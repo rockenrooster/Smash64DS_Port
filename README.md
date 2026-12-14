@@ -15,42 +15,38 @@ repository contains no Nintendo assets or ROM-derived data.
 
 Please support me on Patreon to help me continue this project! (slow progress for now) https://www.patreon.com/cw/Rockenrooster
 
-## Current status (2026-10-02)
+## Current status (2026-10-29)
 
-The port has grown well past its first vertical slice (a one-minute Mario vs.
-Fox match on Dream Land with items off). Working today:
+Working today:
 
-- Title screen and full menu navigation.
-- All twelve fighters and all stages.
-- The 1P campaign is playable start to finish.
-- Four-fighter matches on one console (1 human + up to 3 CPUs; no actual DS
-  multiplayer yet).
-- All items.
+- Title screen and full menu navigation; the 1P campaign is playable start to finish.
+- All twelve original fighters and all original stages.
+- **17 fighters from [Smash Remix](https://github.com/JSsixtyfour/smashremix)**, built from your own ROM by the build:
+  Falco, Ganondorf, Wolf, Bowser, Marth, Roy, Wario, Peach, Crash, Lanky, Sheik, Sonic, Dedede, Mad Piano, Meta
+  Knight, Mr. Game & Watch and Snake.
+- **Seven more VS stages:** Meta Crystal, Duel Zone and Final Destination from the 1P mode, and Smash Remix's First
+  Destination, Dinosaur Land, Bowser's Stadium (with its bombs) and Hyrule Temple.
+- All items, and four-fighter matches on one console (one human and up to three CPUs).
+- **Wireless multiplayer:** two to four Nintendo DS consoles play VS matches together over the DS's own local
+  wireless (no access point), from VS Mode's HOST / JOIN. Every console must run the same ROM build.
+- A stability campaign finished on 2026-10-26: every mode on every fighter, 30-minute soaks, 2-, 3- and 4-console
+  wireless sessions and 50 rematch laps with no crash, freeze or desync.
 
 Not yet finished:
 
-- Stable 30 FPS everywhere. It is mostly there — matches with one to three
-  fighters hold 30 FPS, but four-fighter matches can dip to around 20 FPS until
-  the final optimization pass lands.
-- Training mode (low priority), bonus-stage buttons, the ending scene and
-  credits, the intro cinematic, and proper character unlocks.
-- Wireless multiplayer, planned as the next major phase after optimization.
+- A clean one-script build of the current ROM (the 1.0 plan: [docs/RELEASE/RELEASE_PLAN.md](docs/RELEASE/RELEASE_PLAN.md)).
+- Training mode, bonus-stage buttons, the ending scene and credits, the intro cinematic, and proper character unlocks.
 
-Known bugs and compromises:
+Known compromises:
 
-- Random freezes still occur in some areas.
-- Saffron City's garage door is always open.
-- Transition/loading screens are much longer than on N64 — a couple of seconds
-  of black between scenes instead of near-instant loads, because of the DS's
+- The game targets 30 FPS instead of the original's 60. The DS CPU is anemic compared to the N64 and has no
+  coprocessors or FPU to offload work to; the heaviest moments can still drop a few frames.
+- Transition/loading screens are longer than on N64 (a couple of seconds of black between scenes) because of the DS's
   limited RAM and storage bandwidth.
-- Occasional audio stuttering during heavy matches and loading states.
-- The game targets 30 FPS instead of the original's 60. The DS CPU is anemic
-  compared to the N64 and has no coprocessors or FPU to offload work to, so a
-  great deal of optimization was needed to reach 30 FPS at all.
+- Known bugs are tracked in [docs/BUGS.md](docs/BUGS.md) and [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
 
-Overall the project is about 75% complete; multiplayer and final optimization
-are the next big pushes. Gameplay video is captured on melonDS because it is
-easier to record, but the game works fine on real Nintendo DS hardware too.
+Gameplay video is captured on melonDS because it is easier to record, but the game works on real Nintendo DS hardware
+too.
 
 ## Quick start
 
@@ -63,9 +59,9 @@ pwsh -NoProfile -File .\Smash64DS_Port\build.ps1 -Rom C:\path\to\baserom.us.z64
 The script downloads pinned source dependencies, checks the ROM, regenerates the
 required assets locally, and builds `smash64ds.nds`, the current P2 target.
 
-One caveat: building from a completely clean checkout has not been verified end
-to end yet. If the build fails for you, please open an issue — clean-build
-support is part of the planned 1.0 release hardening.
+> **Note:** `build.ps1` dates from September 2026 and predates the wireless, Smash Remix and stage work; it is being
+> replaced by a one-script clean build for 1.0 ([the plan](docs/RELEASE/RELEASE_PLAN.md)). Until then it may fail
+> or build an older ROM. If the build fails for you, please open an issue.
 
 ## Prerequisites
 
@@ -112,6 +108,9 @@ treat small differences as expected until the P2 ROM is formally released.
   decompilation-based port that supplies the original game-code foundation.
 - [ssb-decomp-re](https://github.com/VetriTheRetri/ssb-decomp-re), the pinned
   decompilation source used by the build.
+- [Smash Remix](https://github.com/JSsixtyfour/smashremix) and
+  [Smash Remix Plus Extra](https://github.com/joaorb64/smashremix-plus-extra), the sources of the added fighters
+  and stages (git submodules, applied to your own ROM by the build).
 - [Hydr8gon's sm64 Nintendo DS port](https://github.com/Hydr8gon/sm64), used as
   an architectural reference for Nintendo DS hosting.
 - [libultraship](https://github.com/Kenix3/libultraship) and
