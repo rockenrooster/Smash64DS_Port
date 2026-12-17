@@ -465,6 +465,23 @@ $(NDS_NATIVE_STAGE_BONUS2_PURIN_INC): $(NDS_NATIVE_STAGE_GENERATOR_PREREQ)
 $(NDS_NATIVE_STAGE_BONUS2_NESS_INC): $(NDS_NATIVE_STAGE_GENERATOR_PREREQ)
 	python "$(PROJECT_ROOT)/scripts/stages/generate_nds_native_stage.py" --repo-root "$(PROJECT_ROOT)" --stage bonus2_ness
 	@touch $(NDS_NATIVE_STAGE_BONUS2_NESS_INC)
+# Release R2 (docs/RELEASE/RELEASE_STATUS.md): Dream Land's DS mesh and
+# Mushroom Kingdom's Pakkun packet hold ROM-derived geometry, so they are
+# build outputs made from the user's relocData/O2R like the stage packets
+# above, not tracked files. Both generators reproduce the earlier tracked
+# copies byte for byte (2026-12-17). nds_renderer.c includes both (the
+# assets .c textually, see the note below).
+NDS_R2_DREAMLAND_MESH_INC := $(PROJECT_ROOT)/src/nds/dreamland_ds_mesh.generated.inc
+NDS_R2_INISHIE_PAKKUN_INC := $(PROJECT_ROOT)/src/nds/nds_native_inishie_pakkun.generated.inc
+$(NDS_R2_DREAMLAND_MESH_INC): $(PROJECT_ROOT)/scripts/stages/dreamland/generate_dreamland_ds_mesh.py \
+		$(PROJECT_ROOT)/scripts/stages/dreamland/dreamland_simplifier.py \
+		$(PROJECT_ROOT)/scripts/stages/dreamland/dreamland_world_mesh.py \
+		$(PROJECT_ROOT)/scripts/stages/dreamland/dreamland_quantizer.py
+	python "$(PROJECT_ROOT)/scripts/stages/dreamland/generate_dreamland_ds_mesh.py" --repo-root "$(PROJECT_ROOT)" --output "$@"
+$(NDS_R2_INISHIE_PAKKUN_INC): $(PROJECT_ROOT)/scripts/stages/generate_nds_native_inishie_pakkun.py \
+		$(PROJECT_ROOT)/scripts/stages/native_stage_descriptors/inishie.py
+	python "$(PROJECT_ROOT)/scripts/stages/generate_nds_native_inishie_pakkun.py" --emit
+nds_renderer.o: $(NDS_R2_DREAMLAND_MESH_INC) $(NDS_R2_INISHIE_PAKKUN_INC)
 # nds_renderer.o, not nds_renderer_assets.o: the .c is textually included by
 # nds_renderer.c and no rule builds an nds_renderer_assets.o, so this line
 # used to recompile nothing when a stage packet was regenerated (2026-09-07).

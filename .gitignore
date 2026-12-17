@@ -39,6 +39,17 @@
 /src/nds/generated/
 /src/nds/nds_native_fighter_owner.generated.inc
 /src/nds/nds_native_stage_*.generated.inc
+# Release R2 (docs/RELEASE/RELEASE_STATUS.md): ROM-derived generated sources
+# are build outputs. The tracked exceptions hold port data or factual tables.
+/include/nds/generated/*.generated.h
+!/include/nds/generated/nds_clip_successors.generated.h
+!/include/nds/generated/fx_effect_census.generated.h
+!/include/nds/generated/nds_fighter_admission.generated.h
+!/include/nds/generated/nds_fighter_production.generated.h
+!/include/nds/generated/nds_native_vs_emblem.generated.h
+/src/nds/nds_entry_effects.generated.inc
+/src/nds/dreamland_ds_mesh.generated.inc
+/src/nds/nds_native_inishie_pakkun.generated.inc
 
 # Lab / dev-only
 /artifacts/
