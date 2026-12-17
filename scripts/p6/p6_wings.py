@@ -79,7 +79,9 @@ REPO = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 import dae_reader  # noqa: E402
 
-KIT = REPO / "decomp" / "alt_assets" / "Fighters" / "Super Smash Bros 3DS" / "Palutena" / "godwing"
+import kit_root  # noqa: E402
+
+KIT = kit_root.KIT_3DS / "Palutena" / "godwing"
 SCENE = REPO / "assets" / "p6-art" / "palutena" / "3ds2ds" / "scene_high" / "scene.json"
 RECIPES = REPO / "art" / "p6" / "palutena" / "wings"
 BONES = ("a", "b", "c", "d")

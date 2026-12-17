@@ -157,11 +157,7 @@ def presentation(name: str) -> None:
     """The owner's authored art, committed under art/p6/ (plan D10): the
     select portrait framed by portrait_art.py, and the congratulations
     still the 1P ending shows (assets/congra/c<NN>.png, read by make)."""
-    src = REPO / "art" / "p6" / name / "owner_art" / "portrait_source.png"
-    dst = REPO / "assets" / "p6-art" / name / "owner_art" / "portrait_source.png"
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(src, dst)
-    run(str(P6 / "portrait_art.py"), "--name", name)
+    run(str(P6 / "portrait_art.py"), "--name", name)   # reads art/p6/<name>/owner_art
     check_file(REPO / "assets" / "p6-art" / name / "portrait.png",
                expected().get("portraits", {}).get(name), f"{name}'s portrait")
     congra = REPO / "assets" / "congra"

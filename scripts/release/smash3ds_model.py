@@ -45,8 +45,10 @@ F32 = np.float32
 
 
 def g7(x) -> str:
-    """A float32 as the exporter printed it: 7 significant digits, ties away
-    from zero, no trailing zeros."""
+    """A float32 as the exporter printed it: .NET's "G7" (7 significant
+    digits, ties away from zero, no trailing zeros; scientific notation,
+    "4.971923E-05", when the exponent is below -4 or above 6). Importers
+    parse these digits, not the float, so the text must be the same."""
     v = float(F32(x))
     if v == 0.0 or not math.isfinite(v):
         return "0"
@@ -55,9 +57,14 @@ def g7(x) -> str:
     q = Decimal(1).scaleb(digits - 6)
     r = exact.quantize(q, rounding=ROUND_HALF_UP)
     if r.adjusted() != digits:  # 9.9999995 -> 10.00000: one digit fewer after the point
-        r = exact.quantize(q.scaleb(1), rounding=ROUND_HALF_UP)
-    s = format(r.normalize(), "f")
-    return "-0" if s == "-0" else s
+        digits = r.adjusted()
+        r = exact.quantize(Decimal(1).scaleb(digits - 6), rounding=ROUND_HALF_UP)
+    if -5 < digits < 7:
+        s = format(r.normalize(), "f")
+        return "-0" if s == "-0" else s
+    mant = (r.scaleb(-digits)).normalize()
+    m = format(mant, "f")
+    return f"{m}E{'-' if digits < 0 else '+'}{abs(digits):02d}"
 
 
 @dataclass
