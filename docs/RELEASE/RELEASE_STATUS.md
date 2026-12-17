@@ -60,15 +60,60 @@ This file is the cursor: the first row that is not done is the next job.
 | Palutena: three glow masks | Ultimate effect images from a download | extract from `data.arc` |
 | Portraits, congratulations stills | the owner's art | check they are original, then commit |
 
+## Decisions and findings (2026-12-17)
+
+- **Torch, MSVC and splat leave the build.** `scripts/release/rom_assets.py`
+  writes all 2,159 O2R files, 3,132 relocData files and the 8 credits files
+  byte-identical to the Torch/splat outputs, in about 75 s.
+- **Audio renders:** `scripts/release/audio_renders.py`; the 48 `.bin`
+  renders are byte-identical. Their `.json` sidecars gain an
+  `"ima_encoder"` key; nothing in the build reads them.
+- **Remix/EXTRA staging was not deterministic.** EXTRA's appender numbers the
+  files it adds in `os.listdir` order, which only NTFS keeps sorted (this
+  PC's D: is a DrivePool: 329 of 5,850 files moved). `stage_extra.py` now
+  runs it under `scripts/release/sorted_listing.py` (NTFS order on any drive)
+  with `PYTHONHASHSEED=0`; the staging then matches the owner's exactly
+  (`original_extra.z64` a55fabe6..., `ssb64asm.z64` 7e2bbbe9...).
+- **R2:** 58 ROM-derived generated sources untracked; make writes them (two
+  new rules, one missing prerequisite added). Same ROM. Still tracked: port
+  data, five factual tables, and `nds_rebirth_halo.generated.inc` (owner check,
+  below).
+- **Hygiene:** `artifacts/` (6,925 files, 1.7 GB), the shield-pose blobs and
+  the sm64 decomp's F3DEX microcode are untracked. Merge note: untrack them
+  on master with `git rm -r --cached` before merging, or git deletes the
+  local copies.
+- **Intro stills (R3) must be baked by the owner's melonDS** (owner
+  2026-12-17: "my version of melonds is accurate to DS performance and the
+  official one is not"). That build is
+  `D:\Stuff\DevFolder\melonDS-cache-profiler\build\melonDS.exe`, SHA-256
+  `de80e46bdcf1fd98...`: melonDS commit `aa8850cb` (chemical-x2, 370 commits
+  of timing work past upstream master) plus a host-side ARM9 profiler patch.
+  Users need that exact binary: the owner publishes it (with its source, GPL)
+  and the build script downloads and checks it.
+
+## Version A ROM (reference)
+
+Version A from the release worktree, without intro stills (2026-12-17):
+114,700,288 B, SHA-256 `3D9A31BB...A188`, build id `052ded43ed5f5b2b`, 3,121
+NitroFS files. Its NitroFS list equals `play-ord1`'s minus Ike/Palutena's files
+and the 433 intro stills.
+
+## Owner checks
+
+| Item | Why |
+|---|---|
+| Rebirth halo texture | `generate_nds_rebirth_halo.py` today flips its DD0 texture and makes it 8 texels wide (the tracked copy, from Aug 8, is 16). Look at a respawn platform in a build with the regenerated file; if it is right, the file becomes a build output |
+| melonDS binary | publish the bake's melonDS build (a GitHub release asset) with its source |
+
 ## Cursor
 
 | # | Item | State |
 |---|---|---|
-| 1 | Version A ROM assets from the ROM in Python (O2R, relocData, credits) | next |
-| 2 | Audio renders and Remix/EXTRA staging as script steps | |
-| 3 | Intro stills without a hand-run bake (R3) | |
-| 4 | Version A builds from a fresh worktree; NitroFS list matches the play ROM's minus Ike/Palutena | |
-| 5 | ROM-derived tracked files become build outputs (R2); leak audit | |
+| 1 | Version A ROM assets from the ROM in Python (O2R, relocData, credits) | done |
+| 2 | Audio renders and Remix/EXTRA staging as script steps | done (staging reproduces the owner's) |
+| 3 | Intro stills without a hand-run bake (R3) | in progress: bake with the owner's melonDS |
+| 4 | Version A builds from a fresh worktree; NitroFS list matches the play ROM's minus Ike/Palutena | done, but for the intro stills |
+| 5 | ROM-derived tracked files become build outputs (R2); leak audit | R2 done (but the halo); audit next |
 | 6 | Ultimate `data.arc` reader; Ike's clips and sounds from the dump | |
 | 7 | Palutena's clips, sounds and masks from the dump | |
 | 8 | Smash 3DS reader; Palutena's look from the dump (needs the dump) | blocked: no 3DS dump on this PC |
