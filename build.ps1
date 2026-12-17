@@ -213,8 +213,20 @@ Write-Host '    staging: reference digests'
 # -- 5. Version B: Ike and Palutena ---------------------------------------------
 Write-Step '5/8 Ike and Palutena'
 if ($Version -eq 'B') {
-    Invoke-Logged 'p6-inputs' $Py @('scripts\release\p6_inputs.py', '--arc', (Resolve-Path $UltimateArc).Path,
+    $arcPath = (Resolve-Path $UltimateArc).Path
+    Invoke-Logged 'p6-inputs' $Py @('scripts\release\p6_inputs.py', '--arc', $arcPath,
         '--3ds', (Resolve-Path $Smash3DS).Path) | ForEach-Object { Write-Host "    $_" }
+    # Palutena's gate again: its wings' table poses her through her content
+    # export, which copies the gate (p6_inputs.py wrote a provisional one), so
+    # make her export (the inner make's target), then the gate as the owner's.
+    $msysRoot = '/' + $Repo.Substring(0, 1).ToLower() + ($Repo.Substring(2) -replace '\\', '/')
+    $exportBuild = Join-Path $Repo 'builds\release-export-B'
+    New-Item -ItemType Directory -Force $exportBuild | Out-Null
+    Invoke-Logged 'make-export-palutena' $make (@('--no-print-directory', '-C', $exportBuild, '-f', "$msysRoot/Makefile",
+        "PROJECT_ROOT=$msysRoot", 'BUILD=builds/release-export-B', 'TARGET=smash64ds') + $Flags +
+        @("-j$([Environment]::ProcessorCount)", "$msysRoot/builds/p4-staging/export-x/palutena/resolved.json")) | Out-Null
+    Invoke-Logged 'p6-gate' $Py @('scripts\release\p6_inputs.py', '--arc', $arcPath, '--gate') |
+        ForEach-Object { Write-Host "    $_" }
 } else {
     Write-Host '    Version A: skipped'
 }

@@ -34,7 +34,7 @@ This file is the cursor: the first row that is not done is the next job.
 | N64 | `D:\Games\N64\Super Smash Bros.z64` | SHA-1 `e2929e10...dabf` (matches `DECOMP_PIN.txt`) |
 | Ultimate 1.0.0 `data.arc` | `D:\Stuff\DevFolder\Recomps\ssbu-recomp\build\romfs_xci\data.arc` (14,460,050,172 B) | the stored clips came from it |
 | Ultimate 13.0.x `data.arc` | `...\ssbu-recomp\build\dump\romfs\data.arc` | not used |
-| Smash 3DS | **missing.** Azahar last loaded `D:\Games\3DS\Super Smash Bros. for Nintendo 3DS (USA) (En,Fr,Es) (Rev 7).cci`; that folder is gone | asked the owner |
+| Smash 3DS | `D:\Games\3DS\Super Smash Bros. for Nintendo 3DS (USA) (En,Fr,Es) (Rev 7).cci` (decrypted, program id `00040000000edf00`) | Palutena's kit regenerates from it |
 
 ## Version A: what a fresh checkout lacks (discovery build 2026-12-17)
 
@@ -45,7 +45,7 @@ This file is the cursor: the first row that is not done is the next job.
 | `decomp/.../decomp/src/credits/*.credits.{encoded,metadata}` | the decomp's `tools/creditsTextConverter.py` | run it in the script |
 | `assets/audio/bgm_*_ima.bin` (47) and `fgm_phase_pack_ima.bin` | old `build.ps1` step 5 | run the same renderers in the script |
 | `builds/p4-staging/extra-96621af` | `scripts/p4/stage_extra.py` by hand | run it in the script |
-| `assets/intro/*.s1i` (432) | melonDS bake by hand (R3); a wildcard, so a clean build silently ships none | open |
+| `assets/intro/*.s1i` (432) | melonDS bake by hand (R3); a wildcard, so a clean build silently ships none | `build.ps1` step 6: the bake ROM on 8 melonDS instances (the owner's build), packed, synced per version (A 408, B 432) |
 | Banner icon, stage packets, native fighter tables | make rules | come for free once the above exist |
 
 ## Version B: what Ike and Palutena need
@@ -91,6 +91,64 @@ This file is the cursor: the first row that is not done is the next job.
   Users need that exact binary: the owner publishes it (with its source, GPL)
   and the build script downloads and checks it.
 
+## Version B: exact from the three dumps (2026-12-17)
+
+Every file the build reads for Ike and Palutena now rebuilds on the user's PC
+from their dumps byte-identical to the owner's, and is checked against the
+owner's SHA-256 (`scripts/release/expected.json`, each clip's and cue's
+"frozen" block). Nothing kit-derived is committed: what the repository holds
+for her are anchors (kit vertices and weights), the rip tools' recorded noise,
+and the owner's own recipes and code.
+
+- **Ike:** his look from Roy's staged files and committed ops; 46 clips, 48
+  cues from the 1.0.0 `data.arc`.
+- **Palutena's 3DS kit** (`scripts/release/palutena_kit.py`): all 90 kit files
+  (low and high bodies, gate, godwing, costume alternates) read the same as
+  the downloaded kit's, number texts included (`smash3ds_model.py` prints as
+  the kit's C# exporter, .NET "G7"); her stock icons come from the game's own
+  icons, converted as the owner's sprite sheet shows them (all 1,568 texels).
+- **Her look** (`1b00`, `1b03`, both scenes, `stock.json`): the owner's chain
+  of 2026-10-20 run on the owner's inputs gives the owner's files exactly; the
+  earlier mismatch came from dumps re-exported on 10-21, not from the tools.
+  Those inputs are now made from the dumps:
+  - the work mesh: `art/p6/palutena/look/work_mesh.json`, each vertex an
+    anchor on a kit triangle (`scripts/p6/work_mesh_anchors.py`);
+  - the twelve baked textures: `art/p6/palutena/look/bake_anchors.npz`, every
+    bake sample as kit vertices and float32 weights, captured by replaying the
+    10-13/15 live session's recorded bake code on the owner's file
+    (`scripts/p6/blender/capture_bake_anchors.py`). Two things the saved file
+    had lost were found by search: Blender had triangulated five degenerate
+    baseline n-gons differently (shield, hair), and the face mesh was edited
+    after its bake (the 10-15 dump's face is the baked one). The scripted
+    edits run as code (cheek lift, skirt skin fill, V panel, rod, slit fill);
+  - the costume correspondence the same way (the legs from 10-14's skinny legs).
+  `scripts/release/palutena_look.py` rebuilds all twelve PNGs texel for texel
+  without Blender.
+- **Her clips:** converted on a downloaded Ultimate DAE (a 2019 3ds Max
+  export). `scripts/release/ultimate_kit.py` writes the same joints from the
+  dump's `model.nusktb` plus the rip's recorded differences
+  (`art/p6/palutena/ultimate_skeleton.json`, largest 0.00017); all 134 clips
+  and skirt guides come out frozen-identical.
+- **Her gate** (`gate/1b10`): her light's textures decode from the `.eff`'s
+  BNTX bank (`scripts/release/bntx.py`, BC5/BC7, texel for texel). The owner's
+  10-22 gate kept the smash wings' table baked on 10-18; that bake is
+  reproduced from the smashes' 10-18 recipes on the re-aimed skeleton
+  (`art/p6/palutena/wings/torso_20261018`, `palutena_look.py reaim-scene`).
+  The release writes the gate twice: first with a still torso, then, once make
+  has made her export (which copies the gate), as the owner's.
+
+### Palutena from the dumps: steps
+
+| # | Step | State |
+|---|---|---|
+| P1 | 3DS kit from the cartridge (`palutena_kit.py`, `$S64_KIT_ROOT`) | done: 90/90 files, stock icons |
+| P2 | Ultimate skeletons and light textures from `data.arc` (`ultimate_kit.py`, `bntx.py`) | done: 134 clips exact, textures exact |
+| P3 | Work mesh as kit anchors | done |
+| P4 | Baked textures as kit anchors and recorded edits | done: 12/12 PNGs exact |
+| P5 | Costume correspondence | done (the face's 161 texels differ, its costumes are kept: no effect) |
+| P6 | The chain (`p6_inputs.py`) and the gate | done: look, gate, clips, cues exact |
+| P7 | Version B ROM built by `build.ps1`; two runs identical; boot check | next |
+
 ## Version A ROM (reference)
 
 Version A from the release worktree, without intro stills (2026-12-17):
@@ -98,12 +156,18 @@ Version A from the release worktree, without intro stills (2026-12-17):
 NitroFS files. Its NitroFS list equals `play-ord1`'s minus Ike/Palutena's files
 and the 433 intro stills.
 
+Version A by `build.ps1` from the ROM, intro stills baked (2026-12-17, 27 min):
+122,670,080 B, SHA-256 `4b4c8c63...1774`, build id `88fcab03fcb9145c`
+(`expected.json` `rom_A`).
+
 ## Owner checks
 
 | Item | Why |
 |---|---|
 | Rebirth halo texture | `generate_nds_rebirth_halo.py` today flips its DD0 texture and makes it 8 texels wide (the tracked copy, from Aug 8, is 16). Look at a respawn platform in a build with the regenerated file; if it is right, the file becomes a build output |
 | melonDS binary | publish the bake's melonDS build (a GitHub release asset) with its source |
+| Congratulations stills | `art/p6/congra/c19.png`, `c20.png` are committed as the owner's art (the portraits are: owner, 2026-12-17); confirm the stills are original too |
+| Palutena's smash wings | the game shows the wings' table baked on 2026-10-18 against the smashes' clips of that day (the down smash's arms changed on 10-20); the release keeps it, as the owner's build does |
 
 ## Cursor
 
@@ -111,12 +175,12 @@ and the 433 intro stills.
 |---|---|---|
 | 1 | Version A ROM assets from the ROM in Python (O2R, relocData, credits) | done |
 | 2 | Audio renders and Remix/EXTRA staging as script steps | done (staging reproduces the owner's) |
-| 3 | Intro stills without a hand-run bake (R3) | in progress: bake with the owner's melonDS |
-| 4 | Version A builds from a fresh worktree; NitroFS list matches the play ROM's minus Ike/Palutena | done, but for the intro stills |
+| 3 | Intro stills without a hand-run bake (R3) | done: `build.ps1` bakes 408 (A) / 432 (B) with the owner's melonDS |
+| 4 | Version A builds from a fresh worktree; NitroFS list matches the play ROM's minus Ike/Palutena | done (`rom_A` recorded) |
 | 5 | ROM-derived tracked files become build outputs (R2); leak audit | R2 done (but the halo); audit next |
-| 6 | Ultimate `data.arc` reader; Ike's clips and sounds from the dump | |
-| 7 | Palutena's clips, sounds and masks from the dump | |
-| 8 | Smash 3DS reader; Palutena's look from the dump (needs the dump) | blocked: no 3DS dump on this PC |
-| 9 | New `build.ps1` (A and B), pinned toolchain and Python packages | |
+| 6 | Ultimate `data.arc` reader; Ike's clips and sounds from the dump | done |
+| 7 | Palutena's clips, sounds and masks from the dump | done (exact) |
+| 8 | Smash 3DS reader; Palutena's look from the dump | done (exact) |
+| 9 | New `build.ps1` (A and B), pinned toolchain and Python packages | done for A; B's steps wired, first full run next |
 | 10 | Proof: two clean builds per version, identical hashes, boot check | |
 | 11 | README, credits, owner actions list (licence, Remix/EXTRA permission) | |

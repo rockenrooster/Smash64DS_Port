@@ -24,5 +24,15 @@
     "sha256": "4b4c8c63677d152e653c01417b43647f3d5b320cee57025b4f5819a7bda51774",
     "size": 122670080,
     "build_id": "88fcab03fcb9145c"
+  },
+  "palutena_look": {
+    "assets/p6-art/palutena/3ds2ds/scene_high/scene.json": "a28a1bc6db1b4a96b66d2848441b17c3b62871b363d53726a88a722e13ffbf98",
+    "assets/p6-art/palutena/3ds2ds/scene_low/scene.json": "7a018b72824828b6b3b996390bcc215a0a6d90ca015d1ad1b897030297daf040",
+    "assets/p6-art/palutena/costumes/stock.json": "79a75bce215faea53d80d1a2eb3fa307e19be03e70198d68fa5c115a550c3d76",
+    "assets/p6-art/palutena/look/1b00": "2997d7461afd68f4be8caf7e1579e9e76465016bd8653041b1fcb68ef039d729",
+    "assets/p6-art/palutena/look/1b03": "2239e76e1ad48b4856bc41458d214f21bbd5d950c9c6dec7e3c25bc4abec9945"
+  },
+  "palutena_gate": {
+    "assets/p6-art/palutena/gate/1b10": "1a5b8b225b8acc3ed541c7822e6efb88eed3e062ed3a188bcf506df15919060b"
   }
 }

@@ -3,6 +3,7 @@
 their own dumps (docs/RELEASE/RELEASE_STATUS.md).
 
     p6_inputs.py --arc DATA.ARC [--3ds CCI] [--content ike|palutena|all]
+    p6_inputs.py --arc DATA.ARC --gate     Palutena's gate again, once make has made her export
 
 Needs Python 3.13 (ssbh_data_py), the Remix/EXTRA staging
 (scripts/p4/stage_extra.py) and the user's Super Smash Bros. Ultimate 1.0.0
@@ -24,8 +25,14 @@ Every file the build reads is checked against the SHA-256 its recipe
 records (a recipe's "frozen" block, scripts/release/expected.json for the
 look files): a dump of another version, or a tool that rounds differently,
 stops the step instead of building a ROM that cannot play with others.
-Palutena's look, gate and wings come from Super Smash Bros. for Nintendo
-3DS (--3ds); until that step exists her content is reported as missing.
+Palutena (--3ds, Super Smash Bros. for Nintendo 3DS, decrypted): her kit
+from the cartridge and the data.arc (palutena_kit.py, ultimate_kit.py) into
+builds/release-inputs/kit ($S64_KIT_ROOT for the P6 tools); her look rebuilt
+from the committed anchors (palutena_look.py) through the owner's chain into
+assets/p6-art/palutena/{3ds2ds,costumes,look}; her clips and cues as Ike's;
+her gate first with its wings' table on a still torso (her export, which
+make builds next, copies the gate; the table poses her through it), then
+again with --gate. Every file is checked against the owner's SHA-256.
 """
 from __future__ import annotations
 
@@ -47,6 +54,7 @@ INPUTS = REPO / "builds" / "release-inputs"
 ULT_ROOT = INPUTS / "ultimate"
 ULT_AUDIO = INPUTS / "ultimate-audio"
 WORK = INPUTS / "p6-work"
+KIT = INPUTS / "kit"
 EXPECTED = HERE / "expected.json"
 for p in (HERE, P6, REPO / "scripts" / "p4"):
     sys.path.insert(0, str(p))
@@ -60,8 +68,10 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def run(*args: str) -> None:
-    env = dict(os.environ, PYTHONHASHSEED="0", PYTHONDONTWRITEBYTECODE="1", P6_ULTIMATE_ROOT=str(ULT_ROOT))
+def run(*args: str, extra_env: dict | None = None) -> None:
+    env = dict(os.environ, PYTHONHASHSEED="0", PYTHONDONTWRITEBYTECODE="1", P6_ULTIMATE_ROOT=str(ULT_ROOT),
+               S64_KIT_ROOT=str(KIT))
+    env.update(extra_env or {})
     proc = subprocess.run([sys.executable, *args], cwd=REPO, env=env, capture_output=True, text=True)
     if proc.returncode != 0:
         raise InputError(f"failed: {' '.join(Path(a).name if i == 0 else a for i, a in enumerate(args))}\n"
@@ -148,6 +158,86 @@ def ike_look() -> None:
     print(f"ike look: 1a00, 1a03 ({len(want)} files checked)")
 
 
+# -- Palutena -----------------------------------------------------------------
+
+PAL = REPO / "assets" / "p6-art" / "palutena"
+
+
+def palutena_kit(dump_3ds: Path, arc_path: Path) -> None:
+    """Her 3DS kit from the cartridge, the Ultimate skeletons and effect
+    textures from the data.arc (the rips the owner's tools read, remade)."""
+    run(str(HERE / "palutena_kit.py"), "--3ds", str(dump_3ds), "--out", str(KIT))
+    run(str(HERE / "ultimate_kit.py"), "skeleton", "--arc", str(arc_path), "--out", str(KIT))
+    run(str(HERE / "ultimate_kit.py"), "effects", "--arc", str(arc_path), "--out", str(KIT))
+    print("palutena kit: 3DS kit, Ultimate skeletons and effect textures")
+
+
+def palutena_look() -> None:
+    """Her look (docs/P6/characters/palutena.md, the 2026-10-20 chain) from
+    the kit and the committed anchors: textures, costume correspondence and
+    work dump (palutena_look.py), then look_reduce, look_blend --no-reaim,
+    p6_costumes, look_skirt, look_parts, p6_stock and model_writer."""
+    work = WORK / "palutena"
+    if work.exists():
+        shutil.rmtree(work)
+    work.mkdir(parents=True)
+    run(str(REPO / "scripts" / "p4" / "remix_export.py"), "--staging", str(STAGING), "--fighter", "PEACH",
+        "--out", str(work / "peach_export"))
+    for d in ("high", "low"):
+        run(str(P6 / "model_scene.py"), str(work / "peach_export"), "--detail", d, "--out", str(work / f"peach_{d}"))
+    tex = work / "textures"
+    look = HERE / "palutena_look.py"
+    run(str(look), "textures", "--kit", str(KIT), "--out", str(tex))
+    run(str(look), "corr", "--kit", str(KIT), "--out", str(PAL / "costumes" / "corr.npz"))
+    run(str(look), "work-dump", "--kit", str(KIT), "--textures", str(tex), "--out", str(work / "work_dump.json"))
+    run(str(P6 / "look_reduce.py"), str(work / "work_dump.json"), "--targets",
+        str(REPO / "art" / "p6" / "palutena" / "look" / "low.json"), "--out", str(work / "low_dump.json"))
+    kit_dae = KIT / "Super Smash Bros 3DS" / "Palutena" / "palutena_low_n_c00.dae"
+    scenes = PAL / "3ds2ds"
+    for d, dump in (("high", "work_dump"), ("low", "low_dump")):
+        out = scenes / f"scene_{d}"
+        if out.exists():
+            shutil.rmtree(out)
+        run(str(P6 / "look_blend.py"), "--dump", str(work / f"{dump}.json"), "--kit", str(kit_dae),
+            "--base", str(work / f"peach_{d}" / "scene.json"), "--fit-base", str(work / "peach_high" / "scene.json"),
+            "--detail", d, "--no-reaim", "--out", str(out))
+    high, low = str(scenes / "scene_high" / "scene.json"), str(scenes / "scene_low" / "scene.json")
+    run(str(P6 / "p6_costumes.py"), "--name", "palutena", "--corr", str(PAL / "costumes" / "corr.npz"),
+        "--scene", high, "--scene", low)
+    run(str(P6 / "look_skirt.py"), "--scene", high)
+    run(str(P6 / "look_skirt.py"), "--scene", low)
+    run(str(P6 / "look_parts.py"), "--recipe", str(REPO / "art" / "p6" / "palutena" / "look" / "parts.json"),
+        "--scene", high, "--scene", low)
+    run(str(P6 / "p6_stock.py"), "--name", "palutena", "--base-export", str(work / "peach_export"),
+        "--out", str(PAL / "costumes" / "stock.json"))
+    run(str(P6 / "model_writer.py"), "--base-export", str(work / "peach_export"), "--scene", f"high={high}",
+        "--scene", f"low={low}", "--main-id", "0x1B00", "--model-id", "0x1B03", "--out", str(PAL / "look"),
+        "--alias", "6,8,12,13,14", "--textures", str(PAL / "costumes" / "stock.json"), "--lift-palettes",
+        "--ambient", "6a6a6a")
+    # The scene her smash wings' torso clips convert on (the wings' 10-18 table).
+    run(str(look), "reaim-scene", "--kit", str(KIT), "--base", str(work / "peach_high" / "scene.json"),
+        "--scene", high, "--out", str(scenes / "scene_high_reaim" / "scene.json"))
+    want = expected().get("palutena_look", {})
+    for rel, digest in want.items():
+        check_file(REPO / rel, digest, "Palutena's look")
+    print(f"palutena look: scenes, costumes, 1b00, 1b03 ({len(want)} files checked)")
+
+
+def palutena_gate(provisional: bool) -> None:
+    """Her special file 2 (p6_gate.py): first with the wings' table on a
+    still torso, then, once make has made her export, as the owner's."""
+    out = PAL / "gate" / "1b10"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    run(str(P6 / "p6_gate.py"), "--out", str(out),
+        extra_env={"P6_WINGS_PROVISIONAL": "1"} if provisional else None)
+    if provisional:
+        print("palutena gate: provisional (its wings' table is baked again after her export)")
+        return
+    for rel, digest in expected().get("palutena_gate", {}).items():
+        check_file(REPO / rel, digest, "Palutena's gate")
+    print("palutena gate: 1b10")
+
+
 # -- presentation -------------------------------------------------------------
 
 CONTENT_IDS = {"ike": 19, "palutena": 20}
@@ -224,22 +314,31 @@ def main() -> int:
     ap.add_argument("--arc", type=Path, required=True, help="Ultimate 1.0.0 data.arc")
     ap.add_argument("--3ds", dest="dump_3ds", type=Path, help="Super Smash Bros. for Nintendo 3DS, decrypted")
     ap.add_argument("--content", choices=("ike", "palutena", "all"), default="all")
+    ap.add_argument("--gate", action="store_true", help="only Palutena's gate, once make has made her export")
     args = ap.parse_args()
     if sys.version_info[:2] != (3, 13):
         raise InputError("run this with Python 3.13 (ssbh_data_py has no wheels for later versions)")
+    os.environ["S64_KIT_ROOT"] = str(KIT)
+    os.environ["P6_ULTIMATE_ROOT"] = str(ULT_ROOT)
+    if args.gate:
+        palutena_gate(provisional=False)
+        return 0
     names = ("ike", "palutena") if args.content == "all" else (args.content,)
+    if "palutena" in names and args.dump_3ds is None:
+        raise InputError("Palutena needs Super Smash Bros. for Nintendo 3DS (--3ds)")
     ultimate_files(args.arc)
     ultimate_audio(args.arc)
     for name in names:
         if name == "ike":
             ike_look()
         if name == "palutena":
-            if args.dump_3ds is None:
-                raise InputError("Palutena needs Super Smash Bros. for Nintendo 3DS (--3ds)")
-            raise InputError("Palutena's 3DS step is not written yet (docs/RELEASE/RELEASE_STATUS.md)")
+            palutena_kit(args.dump_3ds, args.arc)
+            palutena_look()
         clips(name)
         cues(name)
         presentation(name)
+        if name == "palutena":
+            palutena_gate(provisional=True)
     return 0
 
 

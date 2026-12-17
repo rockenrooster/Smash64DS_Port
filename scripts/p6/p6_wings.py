@@ -67,6 +67,7 @@ import argparse
 import collections
 import json
 import math
+import os
 import struct
 import sys
 from dataclasses import dataclass, field
@@ -544,6 +545,18 @@ def torso_frames(clip_name: str, scene: dict | None = None) -> list[np.ndarray]:
     import anim as A
     import coverage as C
     import dress_check as DC
+    if os.environ.get("P6_WINGS_PROVISIONAL"):
+        # The release's first pass: her export (which this poses her through)
+        # copies the gate file, so the gate is first written with the table
+        # on a still torso, the export made, then the gate written again
+        # (scripts/release/p6_inputs.py --gate).
+        import remix_rom as R
+        torso_clip = load_recipe(clip_name).get("torso_clip")
+        rp = (REPO / torso_clip) if torso_clip else (REPO / "art" / "p6" / "palutena" / "anims" / f"{clip_name}.json")
+        clip = A.decode(A.build(json.loads(rp.read_text(encoding="utf-8")),
+                                R.Rom(REPO / "builds" / "p4-staging" / "extra-96621af" / "ssb64asm.z64")))
+        length = max((st.length for st in clip.streams.values()), default=0)
+        return [np.eye(4) for _ in range(length + 1)]
     scene = scene or _scene()
     f = C.load(REPO / "builds" / "p4-staging" / "extra-96621af",
                REPO / "builds" / "p4-staging" / "export-x" / "palutena")
