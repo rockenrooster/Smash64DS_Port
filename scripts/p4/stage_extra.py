@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -45,7 +46,10 @@ def sha(path: Path, algo: str) -> str:
 
 
 def run(argv: list[str], cwd: Path, log: Path | None = None) -> None:
-    out = subprocess.run(argv, cwd=cwd, capture_output=True)
+    # A fixed hash seed: Python's set and dict-of-set orders must not vary
+    # between runs (docs/RELEASE/RELEASE_PLAN.md R5).
+    env = dict(os.environ, PYTHONHASHSEED="0")
+    out = subprocess.run(argv, cwd=cwd, capture_output=True, env=env)
     if log is not None:
         log.write_bytes(out.stdout + out.stderr)
     if out.returncode != 0:
@@ -121,7 +125,10 @@ def main() -> int:
     (dest / "roms").mkdir(exist_ok=True)
     for name in ("ssb.rom", "original.z64"):
         shutil.copyfile(nested / "roms" / name, dest / "roms" / name)
-    run([args.python, "character_appender.py"], dest, dest / "appender.out")
+    # The appender numbers the files it adds in directory-listing order,
+    # which only NTFS keeps sorted: run it with sorted listings on any drive.
+    run([args.python, str(REPO / "scripts" / "release" / "sorted_listing.py"),
+         "character_appender.py"], dest, dest / "appender.out")
     run([str(nested / "assembler" / "bass.exe"), "-o", "ssb64asm.z64", "main.asm", "-sym",
          "logfile.log"], dest, dest / "bass.out")
 
