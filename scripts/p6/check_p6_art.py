@@ -56,7 +56,14 @@ IMAGES = (".png", ".bmp", ".tga", ".gif", ".jpg", ".jpeg")
 IMAGE_SCOPES = ("art/p6/", "scripts/p6/", "docs/P6/")
 RECIPE_SCOPES = ("art/p6/", "scripts/p6/")
 # Authored images a P6 recipe may commit (owner D10: authored art is public).
-ALLOWED_IMAGES: set[str] = set()
+# The owner's select portraits (portrait_art.py frames them) and
+# congratulations stills, committed for the Version B release (2026-12-17).
+ALLOWED_IMAGES: set[str] = {
+    "art/p6/ike/owner_art/portrait_source.png",
+    "art/p6/palutena/owner_art/portrait_source.png",
+    "art/p6/congra/c19.png",
+    "art/p6/congra/c20.png",
+}
 DUMP_NUMBERS = 4096
 DUMP_CHARS = 4096
 
