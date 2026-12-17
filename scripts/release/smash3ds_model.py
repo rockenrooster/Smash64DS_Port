@@ -146,59 +146,111 @@ def read_bch(data: bytes) -> Bch:
 
 
 @dataclass
-class Mbn:
+class Pool:
     attrs: list
     positions: np.ndarray      # float32 [n][3]
     normals: np.ndarray
     uvs: np.ndarray
     bone_index: np.ndarray     # u8 [n][2]
     bone_weight: np.ndarray    # u8 [n][2]
-    submeshes: list            # per mesh: [(palette, triangles), ...]
+
+
+@dataclass
+class Mbn:
+    pools: list                # mode 1: one pool for every mesh; mode 0: one a mesh
+    meshes: list               # per mesh: (pool index, [(palette, triangles), ...])
+
+    # The first pool's arrays, for a model with one (mode 1).
+    @property
+    def positions(self):
+        return self.pools[0].positions
+
+
+LAYOUT = [(0, 3), (1, 2), (3, 3), (5, 1), (6, 1)]
+
+
+def _attrs(data: bytes, p: int) -> tuple[list, int]:
+    nattr = struct.unpack_from("<I", data, p)[0]
+    attrs = [struct.unpack_from("<IIf", data, p + 4 + 12 * i) for i in range(nattr)]
+    if [(a[0], a[1]) for a in attrs] != LAYOUT:
+        raise ValueError(f"mbn: vertex layout {attrs} is not the one this reads")
+    return attrs, p + 4 + 12 * nattr
+
+
+def _submeshes(data: bytes, p: int) -> tuple[list, int]:
+    nsub = struct.unpack_from("<I", data, p)[0]
+    p += 4
+    subs = []
+    for _ in range(nsub):
+        nb = struct.unpack_from("<I", data, p)[0]
+        palette = struct.unpack_from(f"<{nb}I", data, p + 4)
+        p += 4 + 4 * nb
+        subs.append((palette, struct.unpack_from("<I", data, p)[0]))
+        p += 4
+    return subs, p
+
+
+def _pool(data: bytes, at: int, attrs: list, size: int) -> Pool:
+    n = size // 18
+    raw = np.frombuffer(data, dtype=np.uint8, count=n * 18, offset=at).reshape(n, 18)
+    return Pool(attrs,
+                raw[:, 0:6].copy().view("<i2").astype(F32) * F32(attrs[0][2]),
+                raw[:, 6:9].copy().view("i1").astype(F32) * F32(attrs[1][2]),
+                raw[:, 10:14].copy().view("<i2").astype(F32) * F32(attrs[2][2]),
+                raw[:, 14:16].copy(), raw[:, 16:18].copy())
+
+
+def _indices(data: bytes, at: int, subs: list) -> tuple[list, int]:
+    mesh = []
+    for palette, nidx in subs:
+        at = (at + 0x1F) & ~0x1F
+        idx = struct.unpack_from(f"<{nidx}H", data, at)
+        at += 2 * nidx
+        mesh.append((palette, [tuple(idx[i:i + 3]) for i in range(0, nidx, 3)]))
+    return mesh, at
 
 
 def read_mbn(data: bytes) -> Mbn:
+    """Mode 1: attributes and one vertex buffer for every mesh, then the
+    meshes' submesh lists. Mode 0: per mesh, its submesh list, attributes
+    and vertex buffer size. Data: each vertex buffer (0x20-aligned) followed
+    by its meshes' index buffers (each 0x20-aligned)."""
     fmt, _ffff, _flags, mode, nmesh = struct.unpack_from("<HHIII", data, 0)
-    if fmt != 6 or mode != 1:
-        raise ValueError(f"mbn: format {fmt} mode {mode} is not the one this reads")
+    if fmt != 6 or mode not in (0, 1):
+        raise ValueError(f"mbn: format {fmt} mode {mode} is not one this reads")
     p = 16
-    nattr = struct.unpack_from("<I", data, p)[0]
-    p += 4
-    attrs = [struct.unpack_from("<IIf", data, p + 12 * i) for i in range(nattr)]
-    p += 12 * nattr
-    if [(a[0], a[1]) for a in attrs] != [(0, 3), (1, 2), (3, 3), (5, 1), (6, 1)]:
-        raise ValueError(f"mbn: vertex layout {attrs} is not the one this reads")
-    vbsize = struct.unpack_from("<I", data, p)[0]
-    p += 4
+    if mode == 1:
+        attrs, p = _attrs(data, p)
+        vbsize = struct.unpack_from("<I", data, p)[0]
+        p += 4
+        layout = []
+        for _ in range(nmesh):
+            subs, p = _submeshes(data, p)
+            layout.append(subs)
+        at = (p + 0x1F) & ~0x1F
+        pools = [_pool(data, at, attrs, vbsize)]
+        at += vbsize
+        meshes = []
+        for subs in layout:
+            mesh, at = _indices(data, at, subs)
+            meshes.append((0, mesh))
+        return Mbn(pools, meshes)
     layout = []
     for _ in range(nmesh):
-        nsub = struct.unpack_from("<I", data, p)[0]
+        subs, p = _submeshes(data, p)
+        attrs, p = _attrs(data, p)
+        vbsize = struct.unpack_from("<I", data, p)[0]
         p += 4
-        subs = []
-        for _ in range(nsub):
-            nb = struct.unpack_from("<I", data, p)[0]
-            palette = struct.unpack_from(f"<{nb}I", data, p + 4)
-            p += 4 + 4 * nb
-            nidx = struct.unpack_from("<I", data, p)[0]
-            p += 4
-            subs.append((palette, nidx))
-        layout.append(subs)
+        layout.append((subs, attrs, vbsize))
     at = (p + 0x1F) & ~0x1F
-    n = vbsize // 18
-    raw = np.frombuffer(data, dtype=np.uint8, count=n * 18, offset=at).reshape(n, 18)
-    pos = raw[:, 0:6].copy().view("<i2").astype(F32) * F32(attrs[0][2])
-    nrm = raw[:, 6:9].copy().view("i1").astype(F32) * F32(attrs[1][2])
-    uv = raw[:, 10:14].copy().view("<i2").astype(F32) * F32(attrs[2][2])
-    at += vbsize
-    submeshes = []
-    for subs in layout:
-        mesh = []
-        for palette, nidx in subs:
-            at = (at + 0x1F) & ~0x1F
-            idx = struct.unpack_from(f"<{nidx}H", data, at)
-            at += 2 * nidx
-            mesh.append((palette, [tuple(idx[i:i + 3]) for i in range(0, nidx, 3)]))
-        submeshes.append(mesh)
-    return Mbn(attrs, pos, nrm, uv, raw[:, 14:16].copy(), raw[:, 16:18].copy(), submeshes)
+    pools, meshes = [], []
+    for subs, attrs, vbsize in layout:
+        at = (at + 0x1F) & ~0x1F
+        pools.append(_pool(data, at, attrs, vbsize))
+        at += vbsize
+        mesh, at = _indices(data, at, subs)
+        meshes.append((len(pools) - 1, mesh))
+    return Mbn(pools, meshes)
 
 
 def _matrix_text(rows) -> str:
@@ -225,17 +277,18 @@ def write_dae(path: Path, bch: Bch, mbn: Mbn) -> None:
     for name, *_ in bch.materials:
         out.append(f'    <material id="{name}_mat_id"><instance_effect url="#{name}_eff_id"/></material>')
     out.append('  </library_materials>')
-    pos_text = " ".join(g7(v) for v in mbn.positions.reshape(-1))
-    nrm_text = " ".join(g7(v) for v in mbn.normals.reshape(-1))
-    uv_text = " ".join(g7(v) for v in mbn.uvs.reshape(-1))
-    nverts = len(mbn.positions)
+    texts = [(" ".join(g7(v) for v in pool.positions.reshape(-1)),
+              " ".join(g7(v) for v in pool.normals.reshape(-1)),
+              " ".join(g7(v) for v in pool.uvs.reshape(-1)), len(pool.positions)) for pool in mbn.pools]
     geoms = []
     for mi, (mat, node, _nsub) in enumerate(bch.meshes):
-        for si, (palette, tris) in enumerate(mbn.submeshes[mi]):
-            geoms.append((f"{bch.objects[node]}_{mi}_{si}", bch.materials[mat][0], palette, tris))
+        pool_index, subs = mbn.meshes[mi]
+        for si, (palette, tris) in enumerate(subs):
+            geoms.append((f"{bch.objects[node]}_{mi}_{si}", bch.materials[mat][0], palette, tris, pool_index))
     out.append('  <library_geometries>')
-    for gname, mat, _palette, tris in geoms:
+    for gname, mat, _palette, tris, pool_index in geoms:
         gid = f"{gname}_id"
+        pos_text, nrm_text, uv_text, nverts = texts[pool_index]
         out += [f'    <geometry id="{gid}" name="{gname}"><mesh>',
                 f'      <source id="{gid}_pos"><float_array id="{gid}_pos_a" count="{nverts * 3}">{pos_text}</float_array><technique_common><accessor source="#{gid}_pos_a" count="{nverts}" stride="3"/></technique_common></source>',
                 f'      <source id="{gid}_nrm"><float_array id="{gid}_nrm_a" count="{nverts * 3}">{nrm_text}</float_array><technique_common><accessor source="#{gid}_nrm_a" count="{nverts}" stride="3"/></technique_common></source>',
@@ -255,8 +308,10 @@ def write_dae(path: Path, bch: Bch, mbn: Mbn) -> None:
         poses += list(m[0:4]) + list(m[4:8]) + list(m[8:12]) + [0.0, 0.0, 0.0, 1.0]
     pose_text = _matrix_text(poses)
     out.append('  <library_controllers>')
-    for gname, mat, palette, tris in geoms:
+    for gname, mat, palette, tris, pool_index in geoms:
         gid = f"{gname}_id"
+        pool = mbn.pools[pool_index]
+        nverts = len(pool.positions)
         weights_used: list[str] = []
         weight_index: dict[str, int] = {}
         vcount = []
@@ -264,10 +319,10 @@ def write_dae(path: Path, bch: Bch, mbn: Mbn) -> None:
         for vi in range(nverts):
             infl = []
             for k in range(2):
-                w = int(mbn.bone_weight[vi][k])
+                w = int(pool.bone_weight[vi][k])
                 if not w:
                     continue
-                local = int(mbn.bone_index[vi][k])
+                local = int(pool.bone_index[vi][k])
                 joint = palette[local] if local < len(palette) else 0
                 text = g7(F32(w) * F32(0.01))
                 if text not in weight_index:
@@ -296,7 +351,9 @@ def write_dae(path: Path, bch: Bch, mbn: Mbn) -> None:
     def node(i: int, depth: int) -> None:
         b = bch.bones[i]
         pad = "  " * depth
-        rx, ry, rz = (math.degrees(float(F32(a))) for a in b.rotation)
+        # Degrees as the exporter made them: float32 radians times float32
+        # 180/pi (matches every joint of the kit's four DAEs, 267 angles).
+        rx, ry, rz = (F32(a) * F32(180.0 / math.pi) for a in b.rotation)
         out.append(f'{pad}<node id="{b.name}_bone_id" name="{b.name}" sid="{b.name}" type="JOINT">')
         out.append(f'{pad}  <translate>{g7(b.translation[0])} {g7(b.translation[1])} {g7(b.translation[2])}</translate>')
         out.append(f'{pad}  <rotate>0 0 1 {g7(rz)}</rotate>')
@@ -311,7 +368,7 @@ def write_dae(path: Path, bch: Bch, mbn: Mbn) -> None:
     for i, b in enumerate(bch.bones):
         if b.parent < 0:
             node(i, 3)
-    for gname, mat, _palette, _tris in geoms:
+    for gname, mat, _palette, _tris, _pool in geoms:
         out += [f'      <node id="{gname}_node" name="{gname}">',
                 f'        <instance_controller url="#{gname}_ctrl"><bind_material><technique_common>'
                 f'<instance_material symbol="{mat}" target="#{mat}_mat_id"/></technique_common></bind_material>'

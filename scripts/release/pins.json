@@ -1,0 +1,27 @@
+{
+ "comment": "What build.ps1 checks before it builds. Every value here decides the ROM's bytes, and so the wireless build id: consoles only play together on identical ROMs.",
+ "python": "3.13",
+ "devkitpro_root": "C:\\devkitPro",
+ "devkitpro_packages": {
+  "devkitARM": "r67.1-1",
+  "devkitarm-gcc": "15.2.0-7",
+  "devkitarm-binutils": "2.45.1-2",
+  "devkitarm-newlib": "4.6.0.20260123-5",
+  "devkitarm-rules": "1.6.0-4",
+  "devkitarm-crtls": "1.2.6-1",
+  "libnds": "2.0.2-1",
+  "calico": "1.2.0-1",
+  "ndstool": "2.3.1-1",
+  "general-tools": "1.4.4-1",
+  "devkitARM-gdb": "14.1-1"
+ },
+ "submodules": {
+  "decomp/smashremix": "5e04fe7fcd023cd43c71f25f89bb6e810d254d55",
+  "decomp/smashremix-plus-extra": "96621afea26a83305abaf81add07dcf5a9c5fe3e"
+ },
+ "melonds": {
+  "comment": "The intro-still bake runs on the owner's timing-accurate melonDS (commit aa8850cb, branch chemical-x2, plus a host-side ARM9 profiler patch), not the official release. url: where the owner publishes that build (with its source); until then pass -MelonDS.",
+  "sha256": "de80e46bdcf1fd986162de6affd9ee1148f8c40565dbaf667b9c2b3ef5475715",
+  "url": null
+ }
+}

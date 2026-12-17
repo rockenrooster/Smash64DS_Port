@@ -1,0 +1,16 @@
+# The release build's Python packages (build.ps1 installs them into
+# builds/release-venv with Python 3.13). Exact versions: the ROM's bytes, and
+# so the wireless build id, depend on them. Verified 2026-12-17 to give the
+# owner's reference outputs (docs/RELEASE/RELEASE_STATUS.md).
+numpy==2.5.2
+pillow==12.3.0
+pandas==3.0.5
+python-dateutil==2.9.0.post0
+six==1.17.0
+tzdata==2026.3
+PyYAML==6.0.3
+lineinfile==0.5.1
+zstandard==0.25.0
+# Version B only: reads Ultimate's .nuanmb and .nusktb files. Its wheels stop
+# at Python 3.13, which is why the release uses 3.13.
+ssbh_data_py==0.9.1
