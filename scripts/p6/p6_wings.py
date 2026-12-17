@@ -538,7 +538,8 @@ def load_recipe(name: str) -> dict:
 
 def torso_frames(clip_name: str, scene: dict | None = None) -> list[np.ndarray]:
     """Her torso row's model-space matrix at every frame of an anims recipe's
-    built clip (anim.py's build, the clip the game plays)."""
+    built clip (anim.py's build, the clip the game plays), or of the clip
+    its wings recipe names ("torso_clip": the clip the table was baked on)."""
     sys.path.insert(0, str(REPO / "scripts" / "p4"))
     import anim as A
     import coverage as C
@@ -547,8 +548,9 @@ def torso_frames(clip_name: str, scene: dict | None = None) -> list[np.ndarray]:
     f = C.load(REPO / "builds" / "p4-staging" / "extra-96621af",
                REPO / "builds" / "p4-staging" / "export-x" / "palutena")
     DC.apply_scene_skeleton(f, scene)
-    recipe = json.loads((REPO / "art" / "p6" / "palutena" / "anims" / f"{clip_name}.json")
-                        .read_text(encoding="utf-8"))
+    torso_clip = load_recipe(clip_name).get("torso_clip")
+    recipe_path = (REPO / torso_clip) if torso_clip else (REPO / "art" / "p6" / "palutena" / "anims" / f"{clip_name}.json")
+    recipe = json.loads(recipe_path.read_text(encoding="utf-8"))
     kind = recipe.get("keyposes") or recipe.get("ultimate") or {}
     if int(kind.get("first_slot", 0)) != 0:
         raise WingError(f"{clip_name}: a TransN clip; the torso bake assumes none")

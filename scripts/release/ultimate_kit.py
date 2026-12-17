@@ -3,6 +3,7 @@
 (docs/RELEASE/RELEASE_STATUS.md, P2).
 
     ultimate_kit.py skeleton --arc DATA.ARC [--out KIT_ROOT]       joints-only palutena.dae, godwing.dae
+    ultimate_kit.py effects --arc DATA.ARC [--out KIT_ROOT]        her light's three effect textures
     ultimate_kit.py record --rip-dir DIR --arc DATA.ARC            (owner, once) the recipes from the rips
 
 Her 134 clips and her smash wings' motions were converted (scripts/p6/
@@ -29,6 +30,11 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 RECIPE = REPO / "art" / "p6" / "palutena" / "ultimate_skeleton.json"
+EFFECT = "effect/fighter/palutena/ef_palutena.eff"
+# The textures p6_light.py reads (Ultimate's backlight and flash), decoded
+# from the .eff's BNTX bank (bntx.py: BC5 and BC7 here, texel for texel the
+# rip's PNGs) into the kit folder where the rip had them.
+EFFECT_TEXTURES = ("ef_palutena_flash01", "ef_palutena_backlight00", "ef_palutena_backlight01")
 SKELETONS = {"palutena": "fighter/palutena/model/body/c00/model.nusktb",
              "godwing": "fighter/palutena/model/godwing/c00/model.nusktb"}
 NS = "{http://www.collada.org/2005/11/COLLADASchema}"
@@ -208,7 +214,7 @@ def write_dae(recipe: dict, game: dict, out: Path) -> None:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("what", choices=("skeleton", "record"))
+    ap.add_argument("what", choices=("skeleton", "effects", "record"))
     ap.add_argument("--arc", type=Path, required=True)
     ap.add_argument("--out", type=Path, default=REPO / "builds" / "release-inputs" / "kit")
     ap.add_argument("--rip-dir", type=Path, help="record: the rip's Fighters/Palutena folder")
@@ -216,6 +222,16 @@ def main() -> int:
     sys.path.insert(0, str(HERE))
     import ult_arc
     arc = ult_arc.Arc(args.arc)
+    if args.what == "effects":
+        import bntx
+        from PIL import Image
+        bank = bntx.read_bank(arc.read(EFFECT))
+        fx = args.out / "Super Smash Bros Ultimate" / "Fighters" / "Palutenas Effects"
+        fx.mkdir(parents=True, exist_ok=True)
+        for name in EFFECT_TEXTURES:
+            Image.fromarray(bntx.decode(bank[name]), "RGBA").save(fx / f"{name}.png")
+        print(f"ultimate kit: {len(EFFECT_TEXTURES)} effect textures -> {fx}")
+        return 0
     game = {k: bones(arc.read(p)) for k, p in SKELETONS.items()}
     if args.what == "record":
         recipe = {"comment": ("Palutena's Ultimate skeletons as the rip DAEs her clips were converted on had "

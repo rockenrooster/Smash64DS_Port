@@ -3,6 +3,8 @@
 
     palutena_look.py textures --kit <kit root> --out <dir>      the twelve baked textures
     palutena_look.py corr --kit <kit root> --out <corr.npz>     the costume correspondence
+    palutena_look.py work-dump --kit <kit root> --textures <dir> --out <work_dump.json>
+    palutena_look.py reaim-scene --kit <kit root> --base <peach high scene> --scene <her high scene> --out <scene.json>
 
 Her DS textures were baked by the owner's 2026-10-13 Blender session from the
 3DS kit (each texel averages kit samples found by rays from her DS mesh),
@@ -390,9 +392,36 @@ def work_dump(kit_root: Path, tex_dir: Path, out: Path, recipe: Path = WORK_MESH
     return out
 
 
+def reaim_scene(kit_root: Path, base_high: Path, scene: Path, out: Path) -> Path:
+    """The scene her smash wings' torso clips convert on
+    (art/p6/palutena/wings/torso_20261018): her high scene with the re-aimed
+    look's skeleton (look_blend.skeleton(reaim=True): the rows and
+    translate_scales her look had on 2026-10-18, when the wings' table was
+    baked). Rows 0-24 and the scales are the re-aimed scene's exactly; the
+    dress rows 25-27 do not reach the smashes' clips."""
+    import json
+    sys.path.insert(0, str(REPO / "scripts" / "p6"))
+    import dae_reader as D
+    import look_blend as LB
+    kit = D.read(kit_root / "Super Smash Bros 3DS" / "Palutena" / "palutena_low_n_c00.dae")
+    base = json.loads(base_high.read_text(encoding="utf-8"))
+    _fit, worlds, scales, _unscaled = LB.skeleton(kit, base, reaim=True)
+    s = json.loads(scene.read_text(encoding="utf-8"))
+    s["joints"] = [dict(j) for j in s["joints"]]
+    for r, w in enumerate(worlds):
+        s["joints"][r]["world"] = [[float(c) for c in row] for row in np.asarray(w)]
+    s["translate_scales"] = scales
+    s["reaim"] = True
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(s), encoding="utf-8")
+    return out
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("what", choices=("textures", "corr", "work-dump"))
+    ap.add_argument("what", choices=("textures", "corr", "work-dump", "reaim-scene"))
+    ap.add_argument("--base", type=Path, help="reaim-scene: Peach's high base scene")
+    ap.add_argument("--scene", type=Path, help="reaim-scene: her high scene")
     ap.add_argument("--textures", type=Path, help="work-dump: the rebuilt textures' folder")
     ap.add_argument("--kit", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
@@ -403,8 +432,10 @@ def main() -> int:
             print(f"palutena look: {name} -> {p}")
     elif args.what == "corr":
         print(f"palutena look: corr -> {corr(args.kit, args.out, args.anchors)}")
-    else:
+    elif args.what == "work-dump":
         print(f"palutena look: work dump -> {work_dump(args.kit, args.textures.resolve(), args.out)}")
+    else:
+        print(f"palutena look: re-aimed scene -> {reaim_scene(args.kit, args.base, args.scene, args.out)}")
     return 0
 
 
