@@ -527,13 +527,23 @@ if ((Test-Path $raw) -and (-not (Test-Path $stamp) -or (Get-Content $stamp -Raw)
 }
 New-Item -ItemType Directory -Force $raw | Out-Null
 Set-Content -LiteralPath $stamp -Value $bakeRomSha -NoNewline
-$bakeLog = Join-Path $Logs "intro-bake-$Version.log"
-Invoke-ProjectScript (Join-Path $Repo 'scripts\menus\bake_1p_intro_stills.ps1') @{
-    Slots = [int[]](0..($slots - 1)); RomDir = $bakeBuild; OutDir = $raw; Contents = [int[]]$ContentIds
-    Metal = $true; SkipExisting = $true; TimeoutSeconds = 400 } $bakeLog
-# One line per job: "<still> BAKED ..." or "<still> TIMEOUT / HALT ... / NO CAPTURE".
-$failed = @(Get-Content -LiteralPath $bakeLog | Where-Object { $_ -match '^\S+ ' -and $_ -notmatch '^jobs:' -and $_ -notmatch ' BAKED ' })
-if ($failed) { $failed | Select-Object -First 5 | ForEach-Object { Write-Host "    $_" }; Stop-Build "the intro bake failed. Log: $bakeLog (rerun to retry the rest)" }
+# A capture now and then fails for no lasting reason (NO CAPTURE, a pair of
+# them at once on a busy PC): bake the missing pictures again, up to three
+# passes (-SkipExisting keeps the captured ones).
+$failed = @()
+for ($pass = 1; $pass -le 3; $pass++) {
+    $bakeLog = Join-Path $Logs ("intro-bake-$Version" + $(if ($pass -gt 1) { "-pass$pass" } else { '' }) + '.log')
+    Invoke-ProjectScript (Join-Path $Repo 'scripts\menus\bake_1p_intro_stills.ps1') @{
+        Slots = [int[]](0..($slots - 1)); RomDir = $bakeBuild; OutDir = $raw; Contents = [int[]]$ContentIds
+        Metal = $true; SkipExisting = $true; TimeoutSeconds = 400 } $bakeLog
+    # One line per job: "<still> BAKED ..." or "<still> TIMEOUT / HALT ... / NO CAPTURE".
+    $failed = @(Get-Content -LiteralPath $bakeLog | Where-Object { $_ -match '^\S+ ' -and $_ -notmatch '^jobs:' -and $_ -notmatch ' BAKED ' })
+    if (-not $failed) { break }
+    if ($pass -lt 3) {
+        Write-Host "    $($failed.Count) picture(s) not captured ($(@($failed | ForEach-Object { ($_ -split ' ')[0] }) -join ', ')): baking them again"
+    }
+}
+if ($failed) { $failed | Select-Object -First 5 | ForEach-Object { Write-Host "    $_" }; Stop-Build "the intro bake failed three times. Log: $bakeLog" }
 $packed = Join-Path $Repo "builds\release-inputs\intro-$Version"
 if (Test-Path $packed) { Remove-Item -LiteralPath $packed -Recurse -Force }
 New-Item -ItemType Directory -Force $packed | Out-Null
