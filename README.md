@@ -70,8 +70,9 @@ C:\Smash64DS\build.cmd
 Without Git, download the project's ZIP, unpack it to `C:\Smash64DS` and run `build.cmd` there: it fetches the rest.
 Or double-click `build.cmd`. It asks for your dumps (file windows), checks your PC, lists everything it will download
 and install, and starts only after you say yes. Then it installs its own tools, makes every game file from your dumps
-and builds the ROM: `builds\release-A\smash64ds.nds` (or `builds\release-B\...`). That takes 30 to 60 minutes;
-up to eight minimized melonDS windows open while the 1P intro's fighter pictures render. Ctrl+C stops it, and
+and builds the ROM: `builds\release-A\smash64ds.nds` (or `builds\release-B\...`). That takes about an hour for
+Version A and two for Version B on a fast PC; two minimized melonDS windows open while the 1P intro's fighter
+pictures render (`-BakeSlots` sets how many run at once: more is faster). Ctrl+C stops it, and
 `build.cmd` continues where it stopped. The log is `builds\release-logs\build.log`.
 
 The dumps can also be given on the command line, for example for Version B:
@@ -87,6 +88,8 @@ build.cmd -Rom "C:\dumps\Super Smash Bros. (USA).z64" ^
 | `-Smash3DS`, `-UltimateArc` | Version B's dumps (below) |
 | `-MelonDS` | the project's melonDS build, if you have it already (otherwise it is downloaded) |
 | `-ToolsDir` | where the tools go (default `C:\Smash64DS-tools`) |
+| `-BakeSlots` | melonDS instances rendering the intro pictures at once (default 2) |
+| `-CheckOnly` | check the dumps and the PC, list what would be downloaded, and stop |
 | `-Yes` | ask nothing: start after the checks |
 
 ## What you need

@@ -15,7 +15,8 @@ together over wireless only on identical ROMs.
 Version A needs only the N64 ROM. Version B also needs Super Smash Bros. for
 Nintendo 3DS and Super Smash Bros. Ultimate, and adds Ike and Palutena.
 
-Takes 30 to 60 minutes; a rerun continues where the last one stopped.
+Takes about an hour for Version A and two for Version B on a fast PC; a rerun
+continues where the last one stopped.
 docs/RELEASE/RELEASE_STATUS.md describes the release.
 
 .PARAMETER Rom
@@ -61,7 +62,8 @@ param(
     [string]$ToolsDir,
     [switch]$Yes,
     [switch]$CheckOnly,
-    # Parallel melonDS instances for the intro bake; 0 picks one per four CPU threads, up to 8.
+    # melonDS instances rendering the intro pictures at once; 0 means two (one on
+    # a PC with four CPU threads or fewer). More is faster but loads the PC more.
     [ValidateRange(0, 32)][int]$BakeSlots = 0
 )
 
@@ -316,8 +318,9 @@ Write-Host "It will download about $mb MB:"
 $need | ForEach-Object { Write-Host "  - $_" }
 Write-Host "The tools go into $Tools, the rest into this folder. Nothing else on this PC changes."
 Write-Host ''
-Write-Host 'Then it builds the ROM: 30 to 60 minutes. While the 1P intro''s pictures render, up to eight'
-Write-Host 'melonDS windows open minimized: leave them alone. Ctrl+C stops the build; build.cmd continues it.'
+Write-Host 'Then it builds the ROM: about an hour for Version A, two for Version B on a fast PC. While the 1P'
+Write-Host 'intro''s pictures render, two melonDS windows open minimized (-BakeSlots changes how many): leave them'
+Write-Host 'alone. Ctrl+C stops the build; build.cmd continues it.'
 Write-Host "To remove everything later, delete this folder and $Tools."
 Write-Host ''
 if ($CheckOnly) { Write-Host 'Checked only (-CheckOnly): nothing was downloaded or installed.'; exit 0 }
@@ -468,7 +471,7 @@ if ($Version -eq 'B') {
 
 # -- 6. the 1P intro's fighter pictures ---------------------------------------
 Write-Step '6/8 Rendering the 1P intro pictures (melonDS)'
-$slots = if ($BakeSlots) { $BakeSlots } else { [Math]::Max(1, [Math]::Min(8, [int]([Environment]::ProcessorCount / 4))) }
+$slots = if ($BakeSlots) { $BakeSlots } elseif ([Environment]::ProcessorCount -le 4) { 1 } else { 2 }
 Invoke-ProjectScript (Join-Path $Repo 'scripts\New-MelonDSRunnerSlots.ps1') @{ Count = $slots; Force = $true } (Join-Path $Logs 'melonds-slots.log')
 $bakeBuild = "builds/release-bake-$Version"
 Invoke-Logged "make-bake-$Version" $make (@('-C', $Repo, 'TARGET=smash64ds', "BUILD=$bakeBuild",
