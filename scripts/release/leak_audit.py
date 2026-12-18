@@ -66,7 +66,6 @@ GENERATED_OK = {
     "include/nds/generated/nds_native_vs_emblem.generated.h": "factual table (R2)",
     "src/nds/nds_p7_messages.generated.inc": "the project's own unlock messages (P7)",
     "src/nds/nds_p7_unlocks.generated.inc": "the project's own unlock table (P7)",
-    "src/nds/nds_rebirth_halo.generated.inc": "owner check pending (RELEASE_STATUS)",
     "docs/optimization/archive/*.generated.json": "archived reports: field names, sizes, offsets",
 }
 

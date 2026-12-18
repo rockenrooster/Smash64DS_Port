@@ -488,7 +488,19 @@ $(NDS_R2_DREAMLAND_MESH_INC): $(PROJECT_ROOT)/scripts/stages/dreamland/generate_
 $(NDS_R2_INISHIE_PAKKUN_INC): $(PROJECT_ROOT)/scripts/stages/generate_nds_native_inishie_pakkun.py \
 		$(PROJECT_ROOT)/scripts/stages/native_stage_descriptors/inishie.py
 	python "$(PROJECT_ROOT)/scripts/stages/generate_nds_native_inishie_pakkun.py" --emit
-nds_renderer.o: $(NDS_R2_DREAMLAND_MESH_INC) $(NDS_R2_INISHIE_PAKKUN_INC)
+# The rebirth halo (the respawn platform's effect): its geometry and textures
+# from the user's EFCommonEffects3 (O2R, SHA-pinned) and relocData. Owner
+# 2026-12-18: the generator's current output, whose DD0 texture is one 8-texel
+# wrap period wide; the copy tracked since 2026-08-08 uploaded it 16 wide with
+# an opaque black half, which the halo's 320-texel band repeated as stripes.
+NDS_R2_REBIRTH_HALO_INC := $(PROJECT_ROOT)/src/nds/nds_rebirth_halo.generated.inc
+$(NDS_R2_REBIRTH_HALO_INC): $(PROJECT_ROOT)/scripts/3d_vfx/generate_nds_rebirth_halo.py \
+		$(PROJECT_ROOT)/scripts/generate_battle_texture_census.py \
+		$(PROJECT_ROOT)/scripts/generate_battle_static_textures.py \
+		$(PROJECT_ROOT)/decomp/BattleShip-main/decomp/assets/us/relocData/85.vpk0.bin \
+		$(PROJECT_ROOT)/decomp/BattleShip-main/BattleShip_o2r/reloc_effects/EFCommonEffects3
+	python "$(PROJECT_ROOT)/scripts/3d_vfx/generate_nds_rebirth_halo.py" --output "$@"
+nds_renderer.o: $(NDS_R2_DREAMLAND_MESH_INC) $(NDS_R2_INISHIE_PAKKUN_INC) $(NDS_R2_REBIRTH_HALO_INC)
 # nds_renderer.o, not nds_renderer_assets.o: the .c is textually included by
 # nds_renderer.c and no rule builds an nds_renderer_assets.o, so this line
 # used to recompile nothing when a stage packet was regenerated (2026-09-07).
