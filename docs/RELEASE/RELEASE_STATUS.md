@@ -293,31 +293,48 @@ What the audit allows, for the owner to confirm:
 - **Local folder names** in 13 docs and tool files (`D:\Stuff\...`): reported,
   not a leak of game data.
 
-## Owner actions before the release
+## Owner decisions (2026-12-18) and what is left
 
-1. Publish the bake's melonDS build (binary and source, GPL; the exe is
-   static, 38 MB) and put its URL in `scripts/release/pins.json`
-   (`melonds.url`). `build.ps1` then downloads it when `-MelonDS` is left out
-   (a bare `melonDS.exe` or a `.zip` holding one; both tried from a local
-   server) and checks its SHA-256. Until then users must pass `-MelonDS`; the
-   README already says the download happens.
-2. Merge `release-ab` into master. First untrack on master what this branch
-   untracked (`artifacts/`, the shield-pose blobs, the sm64 F3DEX microcode,
-   the R2 generated sources, `scripts/generated/`) with `git rm -r --cached`,
-   or the merge deletes the local copies.
-3. Licence (D4) and the Smash Remix / Remix EXTRA teams' permission (R7).
-4. The checks below.
-5. Optional: history still holds the files untracked since (the owner chose
+Done:
+
+- **melonDS published** (owner: publish it with gh): the release
+  `melonds-aa8850cb` on rockenrooster/Smash64DS_Port holds
+  `melonDS-smash64ds-aa8850cb.zip` (the pinned `melonDS.exe`, its GPL-3.0
+  licence, a README) and the complete source as built (chemical-x2 at
+  `aa8850cb` plus the ARM9 profiler patch: its five changed and six added
+  files read before publishing). `pins.json` names the zip; `build.cmd`
+  downloads it (a clean-clone build did so).
+- **Licence: MIT** (`LICENSE`); the README says what keeps its own terms.
+- **The rebirth halo: the corrected texture** (owner: switch). The include
+  tracked since 2026-08-08 uploaded DD0 16 texels wide, its second half
+  opaque black, and the halo samples DD0 across 320 texels with an 8-texel
+  wrap, so every other span drew black (the castle roof's r50 defect). The
+  include is now a build output from the current generator, whose only
+  difference is DD0 one period wide. Both reference ROMs change.
+- **Congratulations stills:** `art/p6/congra/c19.png` and `c20.png` are the
+  owner's own art, dropped into `assets/congra/` on 2026-10-22 19:11
+  (from `Palutena_Ike_Congrats.jpg`), replacing the rendered placeholders of
+  10-19 (P7_STATUS's "studio stills" text predates them); the committed files
+  are byte-identical to the owner's.
+- **Merge** (owner: merge locally): master is untracked of what this branch
+  untracked (7,069 paths, all ignored here, kept on disk), then `release-ab`
+  is merged into it locally; nothing is pushed. None of the 39 files with
+  uncommitted changes on master, and none of its untracked files, is touched.
+
+Left for the owner:
+
+1. The Smash Remix and Remix EXTRA teams' permission for the code ported
+   from them (R7), before the release is announced.
+2. Push master, and tag the release, when ready.
+3. Optional: history still holds the files untracked since (the owner chose
    not to rewrite it); a fresh or shallow public repository avoids shipping
    them.
+4. Optional: a build on another PC (all proofs ran on this one).
 
 ## Owner checks
 
 | Item | Why |
 |---|---|
-| Rebirth halo texture | `generate_nds_rebirth_halo.py` today flips its DD0 texture and makes it 8 texels wide (the tracked copy, from Aug 8, is 16). Look at a respawn platform in a build with the regenerated file; if it is right, the file becomes a build output |
-| melonDS binary | publish the bake's melonDS build (a GitHub release asset) with its source |
-| Congratulations stills | `art/p6/congra/c19.png`, `c20.png` are committed as the owner's art (the portraits are: owner, 2026-12-17); confirm the stills are original too |
 | Intro stills | the release ROM's 1P intro pictures are baked from today's code (above); look at a few fighters' |
 | Palutena's smash wings | the game shows the wings' table baked on 2026-10-18 against the smashes' clips of that day (the down smash's arms changed on 10-20); the release keeps it, as the owner's build does |
 
@@ -329,7 +346,7 @@ What the audit allows, for the owner to confirm:
 | 2 | Audio renders and Remix/EXTRA staging as script steps | done (staging reproduces the owner's) |
 | 3 | Intro stills without a hand-run bake (R3) | done: `build.ps1` bakes 408 (A) / 432 (B) with the owner's melonDS |
 | 4 | Version A builds from a fresh worktree; NitroFS list matches the play ROM's minus Ike/Palutena | done (`rom_A` recorded) |
-| 5 | ROM-derived tracked files become build outputs (R2); leak audit | done: `leak_audit.py` passes (the halo stays an owner check) |
+| 5 | ROM-derived tracked files become build outputs (R2); leak audit | done: `leak_audit.py` passes; the rebirth halo became a build output too (2026-12-18) |
 | 6 | Ultimate `data.arc` reader; Ike's clips and sounds from the dump | done |
 | 7 | Palutena's clips, sounds and masks from the dump | done (exact) |
 | 8 | Smash 3DS reader; Palutena's look from the dump | done (exact) |
