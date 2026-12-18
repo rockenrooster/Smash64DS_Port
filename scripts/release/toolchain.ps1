@@ -84,17 +84,39 @@ function Expand-S64Zip([string]$Zip, [string]$Root, [string]$Inner) {
     }
 }
 
-# CPython from its NuGet package. Returns python.exe.
+# Merges a folder's files into another, making folders as needed (Copy-Item
+# with a wildcard misplaces folders when the destination does not exist yet).
+function Copy-S64Tree([string]$From, [string]$To) {
+    $from = (Resolve-Path -LiteralPath $From).Path.TrimEnd('\')
+    foreach ($file in Get-ChildItem -LiteralPath $from -Recurse -File -Force) {
+        $dest = Join-Path $To $file.FullName.Substring($from.Length + 1)
+        New-Item -ItemType Directory -Force (Split-Path $dest) | Out-Null
+        Copy-Item -LiteralPath $file.FullName -Destination $dest -Force
+    }
+}
+
+# CPython from its NuGet package, plus python.org's tkinter component (the
+# package has none; Remix EXTRA imports it), unpacked by an administrative
+# msiexec, which installs and registers nothing. Returns python.exe.
 function Install-S64Python([hashtable]$Pin, [string]$Dir) {
     $root = Join-Path $Dir "python-$($Pin.version)"
     $exe = Join-Path $root 'python.exe'
     $stamp = Join-Path $root '.s64-complete'
-    if (Test-S64Stamp $stamp $Pin.sha256) { return $exe }
+    $want = "$($Pin.sha256);$($Pin.tcltk.sha256)"
+    if (Test-S64Stamp $stamp $want) { return $exe }
     $pkg = Save-S64Download $Pin.url $Pin.sha256 (Join-Path $Dir "downloads\python-$($Pin.version).nupkg") "Python $($Pin.version) ($($Pin.mb) MB)"
+    $msi = Save-S64Download $Pin.tcltk.url $Pin.tcltk.sha256 (Join-Path $Dir "downloads\python-$($Pin.version)-tcltk.msi") "Python's tkinter ($($Pin.tcltk.mb) MB)"
     Expand-S64Zip $pkg $root 'tools'
-    $check = & $exe -c 'import sys, venv, ensurepip; print(sys.version.split()[0])' 2>&1
+    $unpacked = "$root.tcltk"
+    if (Test-Path -LiteralPath $unpacked) { Remove-Item -LiteralPath $unpacked -Recurse -Force }
+    $p = Start-Process -FilePath 'msiexec.exe' -Wait -PassThru -WindowStyle Hidden `
+        -ArgumentList @('/a', "`"$msi`"", '/qn', "TARGETDIR=`"$unpacked`"")
+    if ($p.ExitCode -ne 0) { Stop-Build "tkinter's package did not unpack (msiexec exit $($p.ExitCode))" }
+    foreach ($part in @('DLLs', 'Lib', 'tcl')) { Copy-S64Tree (Join-Path $unpacked $part) (Join-Path $root $part) }
+    Remove-Item -LiteralPath $unpacked -Recurse -Force
+    $check = & $exe -c 'import sys, venv, ensurepip, tkinter; print(sys.version.split()[0])' 2>&1
     if ("$check".Trim() -ne $Pin.version) { Stop-Build "the installed Python does not run ($check)" }
-    Set-Content -LiteralPath $stamp -Value $Pin.sha256 -NoNewline
+    Set-Content -LiteralPath $stamp -Value $want -NoNewline
     return $exe
 }
 

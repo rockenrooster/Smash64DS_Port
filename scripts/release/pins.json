@@ -42,7 +42,13 @@
    "version": "3.13.17",
    "url": "https://www.nuget.org/api/v2/package/python/3.13.17",
    "sha256": "dce409744b088f94c6e37ba41f8100c384c27e029e843237364c602d30d475e5",
-   "mb": 15
+   "mb": 15,
+   "tcltk": {
+    "comment": "The NuGet package has no tkinter, which Remix EXTRA's appender imports; python.org's own tkinter component, unpacked with msiexec /a (no install, no registry).",
+    "url": "https://www.python.org/ftp/python/3.13.17/amd64/tcltk.msi",
+    "sha256": "ae3e5f9dd998b36d14655cd3444d0af906c1849c60aee40994eeb1e460a3cabf",
+    "mb": 3
+   }
   },
   "git": {
    "version": "2.54.0",

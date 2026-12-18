@@ -273,14 +273,19 @@ if (-not (Test-Path -LiteralPath (Join-Path $devkitRoot '.s64-complete'))) {
     $need.Add("devkitPro for Nintendo DS: MSYS2 and $($tc.packages.Count) pinned packages ($($tc.msys2.mb + $tc.packages_mb) MB)")
     $mb += $tc.msys2.mb + $tc.packages_mb
 }
-if (-not (Test-S64Stamp (Join-Path $pythonRoot '.s64-complete') $tc.python.sha256)) {
-    $need.Add("Python $($tc.python.version) ($($tc.python.mb) MB)")
-    $mb += $tc.python.mb
+if (-not (Test-S64Stamp (Join-Path $pythonRoot '.s64-complete') "$($tc.python.sha256);$($tc.python.tcltk.sha256)")) {
+    $need.Add("Python $($tc.python.version) with tkinter ($($tc.python.mb + $tc.python.tcltk.mb) MB)")
+    $mb += $tc.python.mb + $tc.python.tcltk.mb
 }
-$systemGit = Get-Command git -ErrorAction SilentlyContinue
+# Git for Windows (its version names it), not an MSYS2 or Cygwin git that may
+# come first on PATH; else a private MinGit.
+$systemGit = $null
+foreach ($g in @(Get-Command git.exe -All -ErrorAction SilentlyContinue)) {
+    if ("$(& $g.Source --version 2>$null)" -match '\.windows\.') { $systemGit = $g.Source; break }
+}
 $privateGit = Join-Path $Tools "git-$($tc.git.version)\cmd\git.exe"
 if (-not $systemGit -and -not (Test-S64Stamp (Join-Path (Split-Path (Split-Path $privateGit)) '.s64-complete') $tc.git.sha256)) {
-    $need.Add("Git $($tc.git.version), as this PC has none ($($tc.git.mb) MB)")
+    $need.Add("Git $($tc.git.version), as this PC has no Git for Windows ($($tc.git.mb) MB)")
     $mb += $tc.git.mb
 }
 $need.Add('the build''s Python packages, from PyPI (about 70 MB, once)')
@@ -342,7 +347,7 @@ Write-Step '1/8 Installing the tools'
 $dkp = Install-S64DevkitPro $tc $Tools
 $make = Join-Path $dkp 'msys2\usr\bin\make.exe'
 $pyBase = Install-S64Python $tc.python $Tools
-$Git = if ($systemGit) { $systemGit.Source } else { Install-S64Git $tc.git $Tools }
+$Git = if ($systemGit) { $systemGit } else { Install-S64Git $tc.git $Tools }
 $venv = Join-Path $Repo 'builds\release-venv'
 $Py = Join-Path $venv 'Scripts\python.exe'
 # The venv must come from the pinned Python: recreate one made from another.
@@ -392,8 +397,11 @@ $env:PYTHONHASHSEED = '0'
 # are unchanged by it (2026-12-17).
 $env:OPENBLAS_CORETYPE = 'Haswell'
 $env:OPENBLAS_NUM_THREADS = '1'
-$env:PATH = @((Join-Path $venv 'Scripts'), (Join-Path $dkp 'msys2\usr\bin'), (Join-Path $dkp 'tools\bin'),
-    (Split-Path $Git), $env:PATH) -join ';'
+$env:PATH = @((Join-Path $venv 'Scripts'), (Split-Path $Git), (Join-Path $dkp 'msys2\usr\bin'),
+    (Join-Path $dkp 'tools\bin'), $env:PATH) -join ';'
+# Git never waits for a password or a question: a public clone needs none.
+$env:GIT_TERMINAL_PROMPT = '0'
+$env:GCM_INTERACTIVE = 'never'
 
 # -- 2. sources ---------------------------------------------------------------
 Write-Step '2/8 Checking the sources'
