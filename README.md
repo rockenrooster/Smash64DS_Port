@@ -154,6 +154,13 @@ reference ([scripts/release/expected.json](scripts/release/expected.json)):
   [ssbh_data_py](https://github.com/ScanMountGoat/ssbh_data_py) by ScanMountGoat, which reads Ultimate's animations
   and skeletons.
 
+## Licence
+
+This project's own code and tools are under the MIT licence ([LICENSE](LICENSE)). What it includes from other projects
+keeps its own terms: the decompilations and ports under `decomp/` (each folder's own licence, where it has one), Smash
+Remix and Smash Remix Plus Extra (git submodules), and the code ported from them (`src/port/nds_p4_*.c`). Nintendo's
+games and their data are not part of it: the build makes those files on your PC from your own dumps.
+
 ## Legal
 
 You must supply your own legally obtained Super Smash Bros. cartridge dump, and for Version B your own dumps of
