@@ -44,8 +44,9 @@ REPO = HERE.parents[1]
 
 import n64_model as N  # noqa: E402
 
-FX = (REPO / "decomp" / "alt_assets" / "Fighters" / "Super Smash Bros Ultimate" / "Fighters" /
-      "Palutenas Effects")
+import kit_root  # noqa: E402
+
+FX = kit_root.KIT_ULTIMATE / "Fighters" / "Palutenas Effects"
 
 # Rows of each tree: the root, its cards, the end (p6_gate.py allocates them).
 GLOW_CARDS = (

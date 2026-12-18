@@ -67,6 +67,7 @@ import argparse
 import collections
 import json
 import math
+import os
 import struct
 import sys
 from dataclasses import dataclass, field
@@ -79,7 +80,9 @@ REPO = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 import dae_reader  # noqa: E402
 
-KIT = REPO / "decomp" / "alt_assets" / "Fighters" / "Super Smash Bros 3DS" / "Palutena" / "godwing"
+import kit_root  # noqa: E402
+
+KIT = kit_root.KIT_3DS / "Palutena" / "godwing"
 SCENE = REPO / "assets" / "p6-art" / "palutena" / "3ds2ds" / "scene_high" / "scene.json"
 RECIPES = REPO / "art" / "p6" / "palutena" / "wings"
 BONES = ("a", "b", "c", "d")
@@ -536,17 +539,31 @@ def load_recipe(name: str) -> dict:
 
 def torso_frames(clip_name: str, scene: dict | None = None) -> list[np.ndarray]:
     """Her torso row's model-space matrix at every frame of an anims recipe's
-    built clip (anim.py's build, the clip the game plays)."""
+    built clip (anim.py's build, the clip the game plays), or of the clip
+    its wings recipe names ("torso_clip": the clip the table was baked on)."""
     sys.path.insert(0, str(REPO / "scripts" / "p4"))
     import anim as A
     import coverage as C
     import dress_check as DC
+    if os.environ.get("P6_WINGS_PROVISIONAL"):
+        # The release's first pass: her export (which this poses her through)
+        # copies the gate file, so the gate is first written with the table
+        # on a still torso, the export made, then the gate written again
+        # (scripts/release/p6_inputs.py --gate).
+        import remix_rom as R
+        torso_clip = load_recipe(clip_name).get("torso_clip")
+        rp = (REPO / torso_clip) if torso_clip else (REPO / "art" / "p6" / "palutena" / "anims" / f"{clip_name}.json")
+        clip = A.decode(A.build(json.loads(rp.read_text(encoding="utf-8")),
+                                R.Rom(REPO / "builds" / "p4-staging" / "extra-96621af" / "ssb64asm.z64")))
+        length = max((st.length for st in clip.streams.values()), default=0)
+        return [np.eye(4) for _ in range(length + 1)]
     scene = scene or _scene()
     f = C.load(REPO / "builds" / "p4-staging" / "extra-96621af",
                REPO / "builds" / "p4-staging" / "export-x" / "palutena")
     DC.apply_scene_skeleton(f, scene)
-    recipe = json.loads((REPO / "art" / "p6" / "palutena" / "anims" / f"{clip_name}.json")
-                        .read_text(encoding="utf-8"))
+    torso_clip = load_recipe(clip_name).get("torso_clip")
+    recipe_path = (REPO / torso_clip) if torso_clip else (REPO / "art" / "p6" / "palutena" / "anims" / f"{clip_name}.json")
+    recipe = json.loads(recipe_path.read_text(encoding="utf-8"))
     kind = recipe.get("keyposes") or recipe.get("ultimate") or {}
     if int(kind.get("first_slot", 0)) != 0:
         raise WingError(f"{clip_name}: a TransN clip; the torso bake assumes none")

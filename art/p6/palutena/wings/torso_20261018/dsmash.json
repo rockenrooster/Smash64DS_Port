@@ -1,0 +1,32 @@
+{
+ "comment": "The dsmash clip as it was when her smash wings' table was baked (2026-10-18, commit 2ecd2fc2c54; the table in game since: the owner's 2026-10-22 gate kept it): Ultimate's motion on the re-aimed look's skeleton (scripts/release/palutena_look.py reaim-scene). Only p6_wings.py reads it (its wings recipe's torso_clip); the game plays art/p6/palutena/anims/dsmash.json.",
+ "ultimate": {
+  "fighter": "palutena",
+  "skeleton": "peach",
+  "scene": "assets/p6-art/palutena/3ds2ds/scene_high_reaim/scene.json",
+  "header": "0x1371",
+  "length": 67,
+  "first_slot": 0,
+  "motion": "c04attacklw4",
+  "time": [
+   [
+    0,
+    0
+   ],
+   [
+    61,
+    61
+   ],
+   [
+    67,
+    89
+   ]
+  ],
+  "blend_from": {
+   "motion": "a00wait1",
+   "frame": 0,
+   "frames": 3
+  },
+  "key_step": 2
+ }
+}

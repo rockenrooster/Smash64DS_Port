@@ -48,8 +48,9 @@ sys.path.insert(0, str(HERE.parent / "p4"))
 import n64_model as N  # noqa: E402
 import p6_costumes  # noqa: E402
 
-SHEET = (REPO / "decomp" / "alt_assets" / "Fighters" / "Super Smash Bros 3DS" /
-         "3DS - Super Smash Bros. for Nintendo 3DS - Fighters - Stock Icons (Small).png")
+import kit_root  # noqa: E402
+
+SHEET = kit_root.KIT_3DS / "3DS - Super Smash Bros. for Nintendo 3DS - Fighters - Stock Icons (Small).png"
 CELL = 15                       # the sheet's pitch: a 14-pixel icon and a grid line
 ROWS = {"palutena": 28}
 KIT_COLUMN = {f"c0{k}": k for k in range(8)}
@@ -123,14 +124,31 @@ def shown(rows: list, width: int) -> np.ndarray:
     return np.array(out)
 
 
+def sheet_cell(icon16: np.ndarray) -> np.ndarray:
+    """The game's own 16x16 RGBA4 stock icon (kit_root/stock, upright) as the
+    owner's sprite sheet shows it: its 14x14 inside, alpha 16 times the
+    alpha nibble, each colour nibble times the alpha nibble (the sheet never
+    holds 135: it shows 136). All 1,568 texels of her eight cells match."""
+    nib = (icon16[1:15, 1:15].astype(np.int32) // 17)
+    out = np.empty(nib.shape, dtype=np.int32)
+    out[..., 3] = nib[..., 3] * 16
+    out[..., :3] = nib[..., :3] * nib[..., 3:4]
+    out[..., :3][out[..., :3] == 135] = 136
+    return out.astype(np.uint8)
+
+
 def icons(name: str, picks: list[str], size: tuple[int, int]) -> list[np.ndarray]:
     from PIL import Image
-    sheet = Image.open(SHEET).convert("RGBA")
+    own = [kit_root.KIT_3DS / "stock" / f"{name}_{pick}.png" for pick in picks]
+    sheet = None if all(p.exists() for p in own) else Image.open(SHEET).convert("RGBA")
     r = ROWS[name]
     out = []
-    for pick in picks:
-        c = KIT_COLUMN[pick]
-        cell = sheet.crop((c * CELL + 1, r * CELL + 1, c * CELL + CELL, r * CELL + CELL))
+    for pick, path in zip(picks, own):
+        if sheet is None:
+            cell = Image.fromarray(sheet_cell(np.asarray(Image.open(path).convert("RGBA"))), "RGBA")
+        else:
+            c = KIT_COLUMN[pick]
+            cell = sheet.crop((c * CELL + 1, r * CELL + 1, c * CELL + CELL, r * CELL + CELL))
         out.append(np.asarray(cell.resize(size, Image.BOX)).astype(np.float32))
     return out
 

@@ -40,7 +40,9 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
-KIT = REPO / "decomp" / "alt_assets" / "Fighters" / "Super Smash Bros 3DS"
+import kit_root  # noqa: E402
+
+KIT = kit_root.KIT_3DS
 
 
 class PartsError(SystemExit):

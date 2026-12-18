@@ -58,7 +58,9 @@ import model_writer as M  # noqa: E402
 import p6_light  # noqa: E402
 import p6_wings  # noqa: E402
 
-KIT = REPO / "decomp" / "alt_assets" / "Fighters" / "Super Smash Bros 3DS" / "Palutena" / "gate"
+import kit_root  # noqa: E402
+
+KIT = kit_root.KIT_3DS / "Palutena" / "gate"
 # The O2R resource header every P6 file carries (its own id follows it).
 HEADER = bytes(4) + b"OLER" + bytes(4) + bytes.fromhex("efbeadde") * 2 + bytes(0x40 - 20)
 

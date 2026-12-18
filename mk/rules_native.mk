@@ -149,6 +149,7 @@ NDS_FIGHTER_ADMISSION_PREREQ := \
 	$(PROJECT_ROOT)/scripts/fighters/estimate_fighter_pack.py \
 	$(PROJECT_ROOT)/scripts/_paths.py \
 	$(NDS_FIGHTER_ADMISSION_HEADER) \
+	$(NDS_NATIVE_IMAGE_HEADER) \
 	$(PROJECT_ROOT)/$(BATTLESHIP_DECOMP)/src/ft/ftparam.c \
 	$(wildcard $(BATTLESHIP_RELOCDATA)/*.c $(BATTLESHIP_RELOCDATA)/*.reloc $(BATTLESHIP_RELOCDATA)/*.h)
 NDS_SHIELD_POSE_PREREQ := \

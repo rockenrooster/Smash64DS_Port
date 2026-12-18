@@ -265,7 +265,9 @@ $bakeOne = {
             'bt 6', 'kill', 'quit', 'end'
         ) + $extraGdb + @('continue')
         $g | Set-Content -LiteralPath $cmd -Encoding ascii
-        $gp = Start-Process -FilePath 'C:\devkitPro\devkitARM\bin\arm-none-eabi-gdb.exe' `
+        # The release build's devkitPro is wherever DEVKITARM says (build.ps1).
+        $devkitArm = if ($env:DEVKITARM) { $env:DEVKITARM } else { 'C:\devkitPro\devkitARM' }
+        $gp = Start-Process -FilePath (Join-Path $devkitArm 'bin\arm-none-eabi-gdb.exe') `
             -ArgumentList @('-batch', '-x', $cmd, (Join-Path $root "$romDir\smash64ds.elf")) -PassThru `
             -WindowStyle Hidden -RedirectStandardOutput $log -RedirectStandardError (Join-Path $tmp 'bake.err')
         if (-not $gp.WaitForExit($timeout * 1000)) { Stop-Process -Id $gp.Id -Force; return "$($job.Name) TIMEOUT" }

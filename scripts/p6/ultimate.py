@@ -302,6 +302,16 @@ class ItemMotion:
         return m
 
 
+def kit_path(rel: str) -> Path:
+    """A recipe's rip path: under $S64_KIT_ROOT when it names the rip folder
+    (scripts/p6/kit_root.py), else the repository's."""
+    pre = "decomp/alt_assets/Fighters/"
+    if rel.startswith(pre):
+        import kit_root
+        return kit_root.root() / rel[len(pre):]
+    return REPO / rel
+
+
 class Source:
     """An Ultimate motion on its skeleton, sampled at fractional frames."""
 
@@ -310,7 +320,7 @@ class Source:
         if model == "body" and "skel" in cfg:
             dae = Path(os.environ.get("P6_ULTIMATE_ROOT", DEFAULT_ROOT)) / cfg["skel"]
         else:
-            dae = REPO / cfg["dae" if model == "body" else f"{model}_dae"]
+            dae = kit_path(cfg["dae" if model == "body" else f"{model}_dae"])
         path = motion_dir(fighter, model) / f"{motion}.nuanmb"
         if not dae.exists() or not path.exists():
             raise UltimateError(f"ultimate: {fighter} {motion} needs the owner's local Ultimate files "

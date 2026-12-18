@@ -120,9 +120,13 @@ def make(name: str) -> np.ndarray:
     from PIL import Image
     if name not in ART:
         raise ArtError(f"no portrait recipe for {name!r}")
-    src = REPO / "assets" / "p6-art" / name / "owner_art" / "portrait_source.png"
+    # The owner's pixel portrait: committed under art/p6 (authored art, D1),
+    # else the owner's local copy.
+    src = REPO / "art" / "p6" / name / "owner_art" / "portrait_source.png"
     if not src.exists():
-        raise ArtError(f"{src}: missing (the owner's art, local)")
+        src = REPO / "assets" / "p6-art" / name / "owner_art" / "portrait_source.png"
+    if not src.exists():
+        raise ArtError(f"{src}: missing (the owner's art)")
     art = art_box(np.asarray(Image.open(src).convert("RGB")))
     rgb = np.asarray(Image.fromarray(art).resize((WORK, WORK), Image.BOX)).astype(float)
     alpha = np.where(backdrop(rgb, ART[name]), 0.0, 255.0)

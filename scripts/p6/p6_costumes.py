@@ -39,7 +39,9 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
-KIT = REPO / "decomp" / "alt_assets" / "Fighters" / "Super Smash Bros 3DS"
+import kit_root  # noqa: E402
+
+KIT = kit_root.KIT_3DS
 # Each costume's kit alternate (c00 the default), in the base's costume
 # order: VS uses 0-3 on the C buttons and 2, 3, 4 for the red, blue and
 # green teams (Peach's default_costume rows), so those are red, blue and

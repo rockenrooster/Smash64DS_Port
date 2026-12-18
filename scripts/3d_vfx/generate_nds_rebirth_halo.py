@@ -13,6 +13,7 @@ decoding at runtime.
 
 from __future__ import annotations
 
+import argparse
 import struct
 import sys
 from pathlib import Path
@@ -270,6 +271,10 @@ def group_bounds(vertices: list[tuple[int, ...]]) -> tuple[int, int, int, int, i
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, default=OUTPUT,
+                        help=f"the include to write (default {OUTPUT.relative_to(ROOT).as_posix()})")
+    output = parser.parse_args().output
     data = SOURCE.read_bytes()
     groups = split_groups(data)
     textures = texture_records()
@@ -338,9 +343,9 @@ def main() -> None:
     out.append("    0x7fff, 0x7fff, 0x7fff, 0x7fff, 0x7fff, 0x7fff, 0x7fff, 0x7fff,")
     out.append("};")
 
-    OUTPUT.write_text("\n".join(out) + "\n", encoding="ascii")
+    output.write_text("\n".join(out) + "\n", encoding="ascii", newline="\n")
     print(
-        f"wrote {OUTPUT.relative_to(ROOT)}: {len(flat)//3} triangles, "
+        f"wrote {output}: {len(flat)//3} triangles, "
         f"{sum(len(v[0]) for v in textures.values()) + len(beam)} DS texel bytes"
     )
 

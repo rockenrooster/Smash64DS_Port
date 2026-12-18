@@ -31,7 +31,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import json
 import sys
 from pathlib import Path
 from typing import Any, Sequence
@@ -45,14 +44,14 @@ if str(_scripts_root) not in _sys.path:
     _sys.path.insert(0, str(_scripts_root))
 import _paths  # noqa: E402  -- puts every scripts/ area folder on sys.path
 
+import dreamland_candidate_recipe as candidate_recipe  # noqa: E402
+
 
 SCRIPTS_DIR = _paths.SCRIPTS_ROOT
 REPO_ROOT = SCRIPTS_DIR.parent
-GENERATED_DIR = SCRIPTS_DIR / "generated"
 DEFAULT_OUTPUT = REPO_ROOT / "src" / "nds" / "dreamland_ds_mesh.generated.inc"
 
 CANDIDATE_NAME = "c120"
-CANDIDATES_DIR = GENERATED_DIR / "candidates"
 
 # DS primitive ids (libnds videoGL.h: GL_TRIANGLES=0, GL_QUAD=1, GL_TRIANGLE_STRIP=2).
 # Mirrors dreamland_primitive_compiler.PRIM_*.
@@ -85,9 +84,9 @@ def fnv1a_u32(words: Sequence[int], seed: int = 2166136261) -> int:
 
 def build_blob(name: str, repo_root: Path = REPO_ROOT) -> dict[str, Any]:
     """Build one material-qualified, binding-local static vertex stream."""
-    source = json.loads(
-        (CANDIDATES_DIR / f"{name}.json").read_text(encoding="utf-8")
-    )
+    # The candidate is rebuilt from the stage mesh of the user's ROM and its
+    # committed recipe (dreamland_candidate_recipe.py): no stored geometry.
+    source = candidate_recipe.build(name)
     if not source.get("material_qualified", False):
         raise ValueError(f"{name}: candidate is not material-qualified")
     vertices = source["world_vertices"]

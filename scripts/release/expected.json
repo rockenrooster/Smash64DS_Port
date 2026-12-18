@@ -1,0 +1,43 @@
+{
+  "comment": "SHA-256 digests build.ps1 and the release steps check (owner's PC, 2026-12-17). rom_assets: set digests from rom_assets.py --digests; rom_A/rom_B: the finished ROMs.",
+  "ike_look": {
+    "assets/p6-art/ike/look/1a00": "764a9f602282d49bfbf5c8dccd42195cc929d4423b4ac62c8e943eb49410aa70",
+    "assets/p6-art/ike/look/1a03": "390b52cfe59ad52cb21d80efa40b2bdf62c034d557e67c99f6f5484efb3be886",
+    "assets/p6-art/ike/look/low_v3/scene.json": "43e5049b1cce825ad87bbcc03da1736f1d182ea249ad6146d928976558d5cf64",
+    "assets/p6-art/ike/look/low_v4/scene.json": "ff368b65113e7d337bdacdd75f800095a8243b73b6cd0c9611f53f61f660b81b",
+    "assets/p6-art/ike/costumes/stock.json": "10dddeec9ba02a0ac4222f1313adb486441d6d2e5d36280181795c249fcb40f3"
+  },
+  "portraits": {
+    "ike": "2e2315576a05e50d6f0530218dba19600fbcb9b63af178ea9f419c2e0021a77c",
+    "palutena": "f0f119e77c38a13ae5ff328441ecdf76c11fc1c270196f682fe1f49878ac6d4d"
+  },
+  "rom_assets": {
+    "o2r": "96a73a6a799359b79c09f64d2eea1fc577197074d1ea5e5a924d7b012314629c",
+    "relocdata": "68260f0f2fccecb2318625e297c303612e6bb806f149efebcd19e3a925d61977",
+    "credits": "9710b38c225f88934347a83a0a6baf72f64913b5e506a5f514ac5c5fcc2eb665"
+  },
+  "staging_sha1": {
+    "ssb64asm.z64": "7e2bbbe99127464151f85d3053a22ccd1f48292d",
+    "smashremix/roms/original_extra.z64": "a55fabe6eedfdf91fde031c10ad2d1e46d9bcdc9"
+  },
+  "rom_A": {
+    "sha256": "00786f3c91b23f461c9048ad9359d50ed9f494e9e6849c42f65402275663440d",
+    "size": 122670080,
+    "build_id": "0e178bde9cafba9c"
+  },
+  "rom_B": {
+    "sha256": "881c42eb2554727f3c09c327f904d42f2716f143896702cf0d247f070206d057",
+    "size": 129394688,
+    "build_id": "890b2e3d04ad2630"
+  },
+  "palutena_look": {
+    "assets/p6-art/palutena/3ds2ds/scene_high/scene.json": "a28a1bc6db1b4a96b66d2848441b17c3b62871b363d53726a88a722e13ffbf98",
+    "assets/p6-art/palutena/3ds2ds/scene_low/scene.json": "7a018b72824828b6b3b996390bcc215a0a6d90ca015d1ad1b897030297daf040",
+    "assets/p6-art/palutena/costumes/stock.json": "79a75bce215faea53d80d1a2eb3fa307e19be03e70198d68fa5c115a550c3d76",
+    "assets/p6-art/palutena/look/1b00": "2997d7461afd68f4be8caf7e1579e9e76465016bd8653041b1fcb68ef039d729",
+    "assets/p6-art/palutena/look/1b03": "2239e76e1ad48b4856bc41458d214f21bbd5d950c9c6dec7e3c25bc4abec9945"
+  },
+  "palutena_gate": {
+    "assets/p6-art/palutena/gate/1b10": "1a5b8b225b8acc3ed541c7822e6efb88eed3e062ed3a188bcf506df15919060b"
+  }
+}

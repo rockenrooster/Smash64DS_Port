@@ -1,4 +1,7 @@
 * text=auto eol=lf
+# cmd.exe misreads some LF-only batch files.
+*.cmd text eol=crlf
+*.bat text eol=crlf
 
 *.png binary
 *.jpg binary
