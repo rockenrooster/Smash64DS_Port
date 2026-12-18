@@ -78,6 +78,25 @@ $Expected = Get-Content (Join-Path $Repo 'scripts\release\expected.json') -Raw |
 $Clock = [Diagnostics.Stopwatch]::StartNew()
 $Interactive = (-not $Yes) -and [Environment]::UserInteractive -and -not [Console]::IsInputRedirected
 
+# builds\release-logs\build.log: what the build showed, line for line. Not
+# Start-Transcript: it renders every line a tool writes to stderr, and the
+# compiler's warnings then slowed make about four times over. Lines wait in
+# memory until this run holds the build lock (its log is then its own).
+$BuildLog = Join-Path $Logs 'build.log'
+$BuildLogLines = [Collections.Generic.List[string]]::new()
+$BuildLogOpen = $false
+function Write-Host {
+    param(
+        [Parameter(Position = 0, ValueFromRemainingArguments = $true)][object[]]$Object,
+        [ConsoleColor]$ForegroundColor,
+        [switch]$NoNewline
+    )
+    $text = if ($null -eq $Object) { '' } else { ($Object | ForEach-Object { "$_" }) -join ' ' }
+    $params = @{ Object = $text; NoNewline = $NoNewline }
+    if ($PSBoundParameters.ContainsKey('ForegroundColor')) { $params.ForegroundColor = $ForegroundColor }
+    Microsoft.PowerShell.Utility\Write-Host @params
+    if ($script:BuildLogOpen) { Add-Content -LiteralPath $script:BuildLog -Value $text } else { $script:BuildLogLines.Add($text) }
+}
 function Write-Step([string]$Text) {
     Write-Host ''
     Write-Host ("== {0}  ({1:0} min)" -f $Text, $Clock.Elapsed.TotalMinutes) -ForegroundColor Cyan
@@ -332,7 +351,8 @@ if ($CheckOnly) { Write-Host 'Checked only (-CheckOnly): nothing was downloaded 
 if ($Interactive -and -not (Read-YesNo 'Start?' $true)) { Write-Host 'Stopped: nothing was downloaded or installed.'; exit 1 }
 
 Set-Content -LiteralPath $lock -Value $PID -NoNewline
-Start-Transcript -LiteralPath (Join-Path $Logs 'build.log') -Force | Out-Null
+Set-Content -LiteralPath $BuildLog -Value (@("Smash64DS build, $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')") + $BuildLogLines)
+$BuildLogOpen = $true
 $ContentIds = @(1..11) + @(13..18)
 $ContentNames = @('FALCO', 'GANONDORF', 'WOLF', 'BOWSER', 'MARTH', 'ROY', 'WARIO', 'PEACH', 'CRASH', 'LANKY',
     'SHEIK', 'SONIC', 'DEDEDE', 'PIANO', 'METAKNIGHT', 'MRGAW', 'SNAKE')
@@ -552,5 +572,4 @@ if ($reference) {
     }
 }
 Write-Host ("Done in {0:0} minutes." -f $Clock.Elapsed.TotalMinutes) -ForegroundColor Green
-Stop-Transcript | Out-Null
 Remove-Item -LiteralPath $lock -ErrorAction SilentlyContinue
