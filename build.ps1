@@ -408,16 +408,30 @@ Write-Step '2/8 Checking the sources'
 if (Test-Path (Join-Path $Repo '.git')) {
     Invoke-Logged 'submodules' $Git @('-C', $Repo, 'submodule', 'update', '--init') | Out-Null
 }
+$zipDownload = -not (Test-Path (Join-Path $Repo '.git'))
 foreach ($path in $Pins.submodules.Keys) {
     $dir = Join-Path $Repo $path
-    if (-not (Test-Path (Join-Path $dir '.git'))) {
-        # A download without git (a GitHub ZIP): clone the pinned commit.
-        if ((Test-Path -LiteralPath $dir) -and (Get-ChildItem -LiteralPath $dir -Force)) {
-            Stop-Build "$path is not a git checkout and not empty; clone the project with: git clone --recurse-submodules"
+    $complete = $false
+    if (Test-Path (Join-Path $dir '.git')) {
+        & $Git -C $dir rev-parse --verify --quiet HEAD *> $null
+        $complete = ($LASTEXITCODE -eq 0)
+    }
+    if (-not $complete) {
+        # A download without git (a GitHub ZIP): clone the pinned commit beside
+        # the folder, then move it in, so a stopped clone leaves nothing half done.
+        if (-not $zipDownload) { Stop-Build "$path is not checked out; run: git submodule update --init" }
+        $leftover = (Test-Path -LiteralPath $dir) -and @(Get-ChildItem -LiteralPath $dir -Force).Count
+        if ($leftover -and -not (Test-Path (Join-Path $dir '.git'))) {
+            Stop-Build "$path holds files but no git checkout; empty it, or clone the project with: git clone --recurse-submodules"
         }
         $name = ($path -replace '[\\/]', '-')
-        Invoke-Logged "clone-$name" $Git @('clone', '--quiet', $Pins.submodule_urls[$path], $dir) | Out-Null
-        Invoke-Logged "checkout-$name" $Git @('-C', $dir, 'checkout', '--quiet', $Pins.submodules[$path]) | Out-Null
+        $tmp = "$dir.s64-clone"
+        if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force }
+        Write-Host "    cloning $path"
+        Invoke-Logged "clone-$name" $Git @('clone', '--quiet', $Pins.submodule_urls[$path], $tmp) | Out-Null
+        Invoke-Logged "checkout-$name" $Git @('-C', $tmp, 'checkout', '--quiet', $Pins.submodules[$path]) | Out-Null
+        if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }   # empty, or a stopped clone
+        Move-Item -LiteralPath $tmp -Destination $dir
     }
     $head = (& $Git -C $dir rev-parse HEAD).Trim()
     if ($head -ne $Pins.submodules[$path]) { Stop-Build "$path is at $head, not the pinned $($Pins.submodules[$path])." }
