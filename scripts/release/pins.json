@@ -25,9 +25,9 @@
   "decomp/smashremix-plus-extra": "https://github.com/joaorb64/smashremix-plus-extra.git"
  },
  "melonds": {
-  "comment": "The intro-still bake runs on the owner's timing-accurate melonDS (commit aa8850cb, branch chemical-x2, plus a host-side ARM9 profiler patch), not the official release. url: where the owner publishes that build (a melonDS.exe or a .zip holding one, with its source); until then pass -MelonDS.",
+  "comment": "The intro-still bake runs on the owner's timing-accurate melonDS (commit aa8850cb, branch chemical-x2, plus a host-side ARM9 profiler patch), not the official release. url: the owner's release of that build (a .zip holding melonDS.exe, its GPL-3.0 licence and a README; the source zip beside it); build.ps1 downloads it unless -MelonDS names a copy.",
   "sha256": "de80e46bdcf1fd986162de6affd9ee1148f8c40565dbaf667b9c2b3ef5475715",
-  "url": null
+  "url": "https://github.com/rockenrooster/Smash64DS_Port/releases/download/melonds-aa8850cb/melonDS-smash64ds-aa8850cb.zip"
  },
  "toolchain": {
   "comment": "The tools build.cmd installs, into one folder (dir; -ToolsDir moves it) and nowhere else, each download checked by its SHA-256. devkitPro is an MSYS2 base snapshot plus the pinned package files, fetched by pacman from devkitPro's and MSYS2's servers. The folder must allow hard links (the packages use them), so it defaults to the system drive.",

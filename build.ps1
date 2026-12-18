@@ -310,8 +310,8 @@ if (-not $systemGit -and -not (Test-S64Stamp (Join-Path (Split-Path (Split-Path 
 $need.Add('the build''s Python packages, from PyPI (about 70 MB, once)')
 $mb += 70
 if (-not $MelonDS -and -not $melonReady) {
-    $need.Add("the project's melonDS build (38 MB)")
-    $mb += 38
+    $need.Add("the project's melonDS build, from its GitHub release (17 MB)")
+    $mb += 17
 }
 $hasSubmodules = @($Pins.submodules.Keys | Where-Object { Test-Path -LiteralPath (Join-Path $Repo "$_\.git") }).Count -eq $Pins.submodules.Count
 if (-not $hasSubmodules) {
