@@ -185,6 +185,30 @@ stills were baked on 2026-10-20, before the renderer changes of 10-25/26
 team's scattered triangles fall differently. Owner check: look at the 1P
 intro in the release ROM.
 
+## Same files on other PCs
+
+Wireless play needs every user's ROM to be the reference one, so each step
+must compute alike on any PC. Proven here: two builds of each version on
+this PC (a Zen 3 CPU) agree. What could differ elsewhere, and what holds it:
+
+- **numpy:** the pinned 2.5.2 wheel has no SIMD paths above `X86_V3`
+  (`show_runtime()`: dispatch `X86_V3`, nothing not found), so every AVX2
+  CPU, AVX-512 ones included, runs the same code. `build.ps1` refuses a CPU
+  without AVX2 and FMA, which would run the baseline paths.
+- **OpenBLAS** (numpy's matrix products and solvers) picks kernels by CPU
+  (here `Haswell`; AVX-512 CPUs get SkylakeX or later ones) and splits long
+  sums by thread count (here 24). `build.ps1` sets `OPENBLAS_CORETYPE=Haswell`
+  and `OPENBLAS_NUM_THREADS=1`; with them every Version B input still matches
+  its recorded digest on this PC (look, clips, cues, gate).
+- **The rest:** the compilers are pinned (devkitPro packages); the intro bake
+  runs in the pinned melonDS; file listings are sorted (DrivePool). Python's
+  `math` functions come from Windows' C runtime, which takes its FMA paths on
+  every CPU the build accepts, but is updated with Windows itself. A step whose output differs stops the build when the
+  step is checked (every Version B input, the ROM extraction, the staging);
+  the final check reports any other difference.
+
+Not yet tried: a build on another PC.
+
 ## Leak audit
 
 `scripts/release/leak_audit.py` audits the tracked tree as committed (the

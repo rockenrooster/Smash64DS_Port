@@ -112,6 +112,11 @@ Write-Host "Smash64DS release build: Version $Version" -ForegroundColor Green
 # -- 1. prerequisites ---------------------------------------------------------
 Write-Step '1/8 Checking prerequisites'
 if (-not (Get-Command git -ErrorAction SilentlyContinue)) { Stop-Build 'Git is not installed (https://git-scm.com).' }
+# The reference files were computed on numpy's AVX2/FMA paths and OpenBLAS's
+# Haswell kernels (below); a CPU without those instructions computes otherwise.
+if (-not ([System.Runtime.Intrinsics.X86.Avx2]::IsSupported -and [System.Runtime.Intrinsics.X86.Fma]::IsSupported)) {
+    Stop-Build 'this build needs a CPU with AVX2 and FMA (Intel since 2013, AMD since 2015).'
+}
 $dkp = $Pins.devkitpro_root
 $bash = Join-Path $dkp 'msys2\usr\bin\bash.exe'
 $make = Join-Path $dkp 'msys2\usr\bin\make.exe'
@@ -160,6 +165,12 @@ Write-Host "    devkitPro $($installed['devkitARM']), Python $($Pins.python) ven
 $env:DEVKITPRO = $dkp -replace '\\', '/'
 $env:DEVKITARM = (Join-Path $dkp 'devkitARM') -replace '\\', '/'
 $env:PYTHONHASHSEED = '0'
+# numpy's matrix products and solvers run in OpenBLAS, which picks its kernels
+# by CPU (AVX-512 ones on many) and splits long sums by thread count. One kernel
+# set and one thread make them compute alike on every PC; the reference files
+# are unchanged by it (2026-12-17).
+$env:OPENBLAS_CORETYPE = 'Haswell'
+$env:OPENBLAS_NUM_THREADS = '1'
 $env:PATH = (Join-Path $venv 'Scripts') + ';' + (Join-Path $dkp 'msys2\usr\bin') + ';' + (Join-Path $dkp 'tools\bin') + ';' + $env:PATH
 
 # -- 2. sources ---------------------------------------------------------------

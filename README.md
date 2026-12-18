@@ -80,8 +80,8 @@ A ZIP download has no submodules: clone with `--recurse-submodules`.
 
 ## Prerequisites
 
-- Windows 10 or 11 with [PowerShell 7.2](https://github.com/PowerShell/PowerShell) or later (`pwsh`) and
-  [Git](https://git-scm.com).
+- Windows 10 or 11 on a CPU with AVX2 and FMA (Intel since 2013, AMD since 2015), with
+  [PowerShell 7.2](https://github.com/PowerShell/PowerShell) or later (`pwsh`) and [Git](https://git-scm.com).
 - [devkitPro](https://devkitpro.org/wiki/Getting_Started) in `C:\devkitPro` with the `nds-dev` group and
   `devkitARM-gdb`, at the package versions in [scripts/release/pins.json](scripts/release/pins.json): devkitARM
   r67.1-1, libnds 2.0.2-1, calico 1.2.0-1, ndstool 2.3.1-1. The script checks them; `-AllowToolchainDrift` builds
