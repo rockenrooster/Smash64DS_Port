@@ -225,7 +225,20 @@ warnings beforehand."
   in the tools' private pacman config: the SHA-256 pins name the exact bytes,
   and devkitPro's signing subkeys expire on 2028-08-23.
 - **A ZIP download** (no Git, no submodules): Git comes from MinGit and the
-  submodules are cloned at their pinned commits.
+  submodules are cloned at their pinned commits, each beside its folder and
+  moved in when checked out, so a stopped clone is redone (tried on a
+  `git archive` export holding a stopped clone).
+- **Found by the first clean builds through `build.cmd`:** the NuGet Python
+  has no tkinter, which Remix EXTRA's appender imports (the tools' Python now
+  adds python.org's `tcltk.msi`, unpacked by `msiexec /a`, which registers
+  nothing); an MSYS2 git first on PATH stalled a clone (the build now takes
+  Git for Windows or its MinGit, and git never prompts:
+  `GIT_TERMINAL_PROMPT=0`); Windows PowerShell started from a PowerShell 7
+  session cannot load `Get-FileHash` (the bootstrap hashes and unzips with
+  .NET).
+- **melonDS at a time:** two by default (owner, 2026-12-17: "less concurrent
+  melonds please"; it was one per four CPU threads, six here), `-BakeSlots`
+  to change. A picture is one boot each, so the count changes only the time.
 
 What could still break it: devkitPro's server dropping these package versions
 (the files are in this PC's `C:\devkitPro\msys2\var\cache\pacman\pkg`, for a
