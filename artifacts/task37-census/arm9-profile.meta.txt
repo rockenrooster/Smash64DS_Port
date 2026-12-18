@@ -1,6 +1,0 @@
-format=melonDS-arm9-retail-profile-v2
-instructions=89488670
-cycles=320429492
-program_counters=3688058
-regions=129
-timestamp_discontinuities=0
