@@ -67,7 +67,8 @@ git clone --recurse-submodules https://github.com/rockenrooster/Smash64DS_Port.g
 C:\Smash64DS\build.cmd
 ```
 
-Without Git, download the project's ZIP, unpack it to `C:\Smash64DS` and run `build.cmd` there: it fetches the rest.
+Without Git, download the project's ZIP, unpack it to `C:\Smash64DS` and run `build.cmd` there: it fetches the rest
+(Windows may ask whether to run a file that came from the internet: choose Run).
 Or double-click `build.cmd`. It asks for your dumps (file windows), checks your PC, lists everything it will download
 and install, and starts only after you say yes. Then it installs its own tools, makes every game file from your dumps
 and builds the ROM: `builds\release-A\smash64ds.nds` (or `builds\release-B\...`). That takes about an hour for
