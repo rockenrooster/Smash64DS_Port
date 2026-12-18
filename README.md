@@ -24,6 +24,8 @@ Working today:
 - **17 fighters from [Smash Remix](https://github.com/JSsixtyfour/smashremix)**, built from your own ROM by the build:
   Falco, Ganondorf, Wolf, Bowser, Marth, Roy, Wario, Peach, Crash, Lanky, Sheik, Sonic, Dedede, Mad Piano, Meta
   Knight, Mr. Game & Watch and Snake.
+- **Ike and Palutena** in Version B (below), rebuilt on your PC from your own Super Smash Bros. for Nintendo 3DS and
+  Super Smash Bros. Ultimate dumps.
 - **Seven more VS stages:** Meta Crystal, Duel Zone and Final Destination from the 1P mode, and Smash Remix's First
   Destination, Dinosaur Land, Bowser's Stadium (with its bombs) and Hyrule Temple.
 - All items, and four-fighter matches on one console (one human and up to three CPUs).
@@ -34,7 +36,6 @@ Working today:
 
 Not yet finished:
 
-- A clean one-script build of the current ROM (the 1.0 plan: [docs/RELEASE/RELEASE_PLAN.md](docs/RELEASE/RELEASE_PLAN.md)).
 - Training mode, bonus-stage buttons, the ending scene and credits, the intro cinematic, and proper character unlocks.
 
 Known compromises:
@@ -48,59 +49,70 @@ Known compromises:
 Gameplay video is captured on melonDS because it is easier to record, but the game works on real Nintendo DS hardware
 too.
 
+## Two versions
+
+| | Version A | Version B |
+| --- | --- | --- |
+| You need | your Super Smash Bros. (N64) ROM | the N64 ROM, Super Smash Bros. for Nintendo 3DS and Super Smash Bros. Ultimate |
+| Fighters | the twelve originals and 17 Smash Remix fighters | the same, plus Ike and Palutena |
+
+Both are built on your PC by one script, `build.ps1`, which makes every game file the ROM needs from your own dumps.
+Consoles play together over wireless only on identical ROMs, so the script checks your ROM against the reference ROM
+of its version.
+
 ## Quick start
 
 ```powershell
-git clone https://github.com/rockenrooster/Smash64DS_Port.git Smash64DS_Port
-# Install the Windows prerequisites listed below, then open PowerShell 7.
-pwsh -NoProfile -File .\Smash64DS_Port\build.ps1 -Rom C:\path\to\baserom.us.z64
+git clone --recurse-submodules https://github.com/rockenrooster/Smash64DS_Port.git
+cd Smash64DS_Port
+
+# Version A: the N64 ROM only
+pwsh -File .\build.ps1 -Rom "C:\dumps\Super Smash Bros. (USA).z64" -MelonDS "C:\tools\melonDS\melonDS.exe"
+
+# Version B: add the 3DS cartridge image and Ultimate's data.arc
+pwsh -File .\build.ps1 -Rom "C:\dumps\Super Smash Bros. (USA).z64" -MelonDS "C:\tools\melonDS\melonDS.exe" `
+    -Smash3DS "C:\dumps\Super Smash Bros. for Nintendo 3DS (USA).3ds" -UltimateArc "C:\dumps\Ultimate\data.arc"
 ```
 
-The script downloads pinned source dependencies, checks the ROM, regenerates the
-required assets locally, and builds `smash64ds.nds`, the current P2 target.
-
-> **Note:** `build.ps1` dates from September 2026 and predates the wireless, Smash Remix and stage work; it is being
-> replaced by a one-script clean build for 1.0 ([the plan](docs/RELEASE/RELEASE_PLAN.md)). Until then it may fail
-> or build an older ROM. If the build fails for you, please open an issue.
+The ROM is `builds\release-A\smash64ds.nds` (or `builds\release-B\...`). A build takes about half an hour; up to
+eight minimized melonDS windows open while the 1P intro's fighter pictures render. A rerun skips finished steps.
+A ZIP download has no submodules: clone with `--recurse-submodules`.
 
 ## Prerequisites
 
-The one-command build currently targets Windows. Install devkitPro's `nds-dev`
-group and set `DEVKITPRO` and `DEVKITARM`, then install Git, Python 3, CMake,
-GNU Make, PowerShell 7, and Visual Studio C++ Build Tools with a Windows SDK.
+- Windows 10 or 11 with [PowerShell 7.2](https://github.com/PowerShell/PowerShell) or later (`pwsh`) and
+  [Git](https://git-scm.com).
+- [devkitPro](https://devkitpro.org/wiki/Getting_Started) in `C:\devkitPro` with the `nds-dev` group and
+  `devkitARM-gdb`, at the package versions in [scripts/release/pins.json](scripts/release/pins.json): devkitARM
+  r67.1-1, libnds 2.0.2-1, calico 1.2.0-1, ndstool 2.3.1-1. The script checks them; `-AllowToolchainDrift` builds
+  anyway, but that ROM will not match the reference or play wirelessly with it.
+- [Python 3.13](https://www.python.org/downloads/) (64-bit). The script makes a virtual environment in
+  `builds\release-venv` with the exact packages of
+  [scripts/release/requirements.txt](scripts/release/requirements.txt).
+- The melonDS build the intro pictures are rendered with: the project's timing-accurate build, whose SHA-256 is in
+  `pins.json` (published with its source on this project's Releases page). The pictures are part of the ROM, so the
+  script accepts only that exact build.
 
-These are the exact versions used for the reference build. Other versions may
-work, but they may not reproduce the same ROM byte for byte.
+## Your dumps
 
-| Component | Reference version |
-| --- | --- |
-| PowerShell | 7.6.3 |
-| Git | 2.54.0 |
-| Python | 3.10.11 |
-| CMake | 4.3.3 |
-| GNU Make | 4.4.1 |
-| Visual Studio | Community 2026 18.7.4 |
-| devkitARM | r67.1-1 |
-| ARM GCC / binutils / newlib | 15.2.0 / 2.45.1-2 / 4.6.0.20260123-5 |
-| devkitARM rules | 1.6.0-4 |
-| libnds | 2.0.2-1 |
-| calico | 1.2.0-1 |
-| ndstool | 2.3.1-1 |
-| devkitPro general-tools | 1.4.4-1 |
-| Ninja | 1.12.1 |
+| Game | What the script takes | What it checks |
+| --- | --- | --- |
+| Super Smash Bros. (N64) | the USA v1.0 cartridge (`NALE`), `.z64`, `.v64` or `.n64` | SHA-1 `e2929e10fccc0aa84e5776227e798abc07cedabf` |
+| Super Smash Bros. for Nintendo 3DS (Version B) | the USA cartridge as a decrypted `.3ds`/`.cci` image (GodMode9 makes one) | program ID `00040000000EDF00`, then every file made from it |
+| Super Smash Bros. Ultimate (Version B) | `data.arc` from the base game's RomFS, version 1.0.0 (cartridge or eShop base title, no update) | the 1.0.0 layout, then every file made from it |
 
-The required ROM is the big-endian NTSC-U v1.0 release (`NALE`), exactly
-16,777,216 bytes with SHA-1
-`e2929e10fccc0aa84e5776227e798abc07cedabf`. Byte-swapped `.v64` and
-little-endian `.n64` dumps are rejected.
+Every file the script makes from your dumps is checked against the SHA-256 the reference build recorded, and the
+script stops, naming the file, when one differs.
 
 ## Expected output
 
-The reference toolchain builds `smash64ds.nds`, and the script reports the
-output's size and SHA-256 when it finishes. A byte-exact reference identity is
-not pinned for the P2 ROM yet — the pinned identity in `DECOMP_PIN.txt` still
-describes the frozen P1 artifact `smash64ds-battle-playable-hwtri.nds` — so
-treat small differences as expected until the P2 ROM is formally released.
+The script ends with the ROM's size, SHA-256 and wireless build id, and says whether it matches its version's
+reference ([scripts/release/expected.json](scripts/release/expected.json)):
+
+| Version | Size | SHA-256 |
+| --- | --- | --- |
+| A | 122,670,080 bytes | `4b4c8c63677d152e653c01417b43647f3d5b320cee57025b4f5819a7bda51774` |
+| B | 129,394,688 bytes | `56076fad939aa352f84834586d53c2659576133863ff6769d9358608057faf4e` |
 
 ## Credits
 
@@ -118,14 +130,21 @@ treat small differences as expected until the P2 ROM is formally released.
   extraction tools.
 - [devkitPro](https://devkitpro.org/) and the libnds/calico contributors for the
   Nintendo DS toolchain and runtime libraries.
+- [melonDS](https://melonds.kuribo64.net/) (GPL-3.0), whose timing-accurate build renders the 1P intro's fighter
+  pictures.
+- [ArcCross](https://github.com/Ploaj/ArcCross) by Ploaj, for the layout of Ultimate's `data.arc`, and
+  [ssbh_data_py](https://github.com/ScanMountGoat/ssbh_data_py) by ScanMountGoat, which reads Ultimate's animations
+  and skeletons.
 
 ## Legal
 
-You must supply your own legally obtained Super Smash Bros. cartridge dump.
+You must supply your own legally obtained Super Smash Bros. cartridge dump, and for Version B your own dumps of
+Super Smash Bros. for Nintendo 3DS and Super Smash Bros. Ultimate.
 Nintendo game assets, extracted archives, ROMs, and generated ROM-derived files
 are deliberately excluded from this repository and ignored by Git. The build
 creates them only on your computer.
 
-Super Smash Bros., Nintendo 64, and Nintendo DS are trademarks of their
-respective owners. This is an unofficial fan project and is not affiliated with
-or endorsed by Nintendo or HAL Laboratory.
+Super Smash Bros., Nintendo 64, Nintendo DS, Nintendo 3DS and Nintendo Switch are
+trademarks of their respective owners. This is an unofficial fan project and is
+not affiliated with or endorsed by Nintendo, HAL Laboratory, Sora Ltd. or
+Bandai Namco.

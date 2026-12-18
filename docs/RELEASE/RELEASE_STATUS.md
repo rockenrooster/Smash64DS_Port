@@ -185,6 +185,45 @@ stills were baked on 2026-10-20, before the renderer changes of 10-25/26
 team's scattered triangles fall differently. Owner check: look at the 1P
 intro in the release ROM.
 
+## Leak audit
+
+`scripts/release/leak_audit.py` audits the tracked tree as committed (the
+release is the repository: users clone it). It fails on dump and game-format
+names and signatures, N64 header bytes anywhere, the trees the build writes
+from dumps, extracted relocData assets, `*.generated.*` files outside the
+documented exceptions and binaries over 256 KiB outside an allowlist (each
+with its reason). `release-ab` passes (26,896 files); master `663a114228e`
+fails (58 generated files, 6,977 files in build trees, 20 large binaries, one
+file with N64 header bytes), as did this branch before `scripts/generated/`
+left. `scripts/publish/audit_minimal.ps1` audits the July minimal export,
+which is not how users get the code any more.
+
+What the audit allows, for the owner to confirm:
+
+- **The decomp reference tree** (`decomp/BattleShip-main/decomp/src/relocData`,
+  4,243 files): ssb-decomp-re's committed block sources, which hold the
+  game's data as C (animations, stage geometry), as upstream publishes them;
+  the extracted assets its `.gitignore` keeps out (`.inc.c`, `.bin`, PNGs) are
+  not tracked. Same standing as the rest of the vendored decomp (R7).
+- **`media/`**: the owner's recordings of the port (the README's teaser).
+- **Local folder names** in 13 docs and tool files (`D:\Stuff\...`): reported,
+  not a leak of game data.
+
+## Owner actions before the release
+
+1. Publish the bake's melonDS build (binary and source, GPL) and put its URL
+   in `scripts/release/pins.json` (`melonds.url`); until then users must pass
+   `-MelonDS`. The README points at the project's Releases page.
+2. Merge `release-ab` into master. First untrack on master what this branch
+   untracked (`artifacts/`, the shield-pose blobs, the sm64 F3DEX microcode,
+   the R2 generated sources, `scripts/generated/`) with `git rm -r --cached`,
+   or the merge deletes the local copies.
+3. Licence (D4) and the Smash Remix / Remix EXTRA teams' permission (R7).
+4. The checks below.
+5. Optional: history still holds the files untracked since (the owner chose
+   not to rewrite it); a fresh or shallow public repository avoids shipping
+   them.
+
 ## Owner checks
 
 | Item | Why |
@@ -203,10 +242,10 @@ intro in the release ROM.
 | 2 | Audio renders and Remix/EXTRA staging as script steps | done (staging reproduces the owner's) |
 | 3 | Intro stills without a hand-run bake (R3) | done: `build.ps1` bakes 408 (A) / 432 (B) with the owner's melonDS |
 | 4 | Version A builds from a fresh worktree; NitroFS list matches the play ROM's minus Ike/Palutena | done (`rom_A` recorded) |
-| 5 | ROM-derived tracked files become build outputs (R2); leak audit | R2 done (but the halo); audit next |
+| 5 | ROM-derived tracked files become build outputs (R2); leak audit | done: `leak_audit.py` passes (the halo stays an owner check) |
 | 6 | Ultimate `data.arc` reader; Ike's clips and sounds from the dump | done |
 | 7 | Palutena's clips, sounds and masks from the dump | done (exact) |
 | 8 | Smash 3DS reader; Palutena's look from the dump | done (exact) |
-| 9 | New `build.ps1` (A and B), pinned toolchain and Python packages | done for A; B's steps wired, first full run next |
-| 10 | Proof: two clean builds per version, identical hashes, boot check | |
-| 11 | README, credits, owner actions list (licence, Remix/EXTRA permission) | |
+| 9 | New `build.ps1` (A and B), pinned toolchain and Python packages | done (`rom_A`, `rom_B`) |
+| 10 | Proof: two clean builds per version, identical hashes, boot check | in progress: clean clones of `release-ab` |
+| 11 | README, credits, owner actions list (licence, Remix/EXTRA permission) | done (README: both versions, prerequisites, dumps, credits) |
