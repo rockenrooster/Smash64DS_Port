@@ -62,36 +62,50 @@ of its version.
 
 ## Quick start
 
-```powershell
-git clone --recurse-submodules https://github.com/rockenrooster/Smash64DS_Port.git
-cd Smash64DS_Port
+```bat
+git clone --recurse-submodules https://github.com/rockenrooster/Smash64DS_Port.git C:\Smash64DS
+C:\Smash64DS\build.cmd
+```
 
-# Version A: the N64 ROM only
-pwsh -File .\build.ps1 -Rom "C:\dumps\Super Smash Bros. (USA).z64" -MelonDS "C:\tools\melonDS\melonDS.exe"
+Without Git, download the project's ZIP, unpack it to `C:\Smash64DS` and run `build.cmd` there: it fetches the rest.
+Or double-click `build.cmd`. It asks for your dumps (file windows), checks your PC, lists everything it will download
+and install, and starts only after you say yes. Then it installs its own tools, makes every game file from your dumps
+and builds the ROM: `builds\release-A\smash64ds.nds` (or `builds\release-B\...`). That takes 30 to 60 minutes;
+up to eight minimized melonDS windows open while the 1P intro's fighter pictures render. Ctrl+C stops it, and
+`build.cmd` continues where it stopped. The log is `builds\release-logs\build.log`.
 
-# Version B: add the 3DS cartridge image and Ultimate's data.arc
-pwsh -File .\build.ps1 -Rom "C:\dumps\Super Smash Bros. (USA).z64" -MelonDS "C:\tools\melonDS\melonDS.exe" `
+The dumps can also be given on the command line, for example for Version B:
+
+```bat
+build.cmd -Rom "C:\dumps\Super Smash Bros. (USA).z64" ^
     -Smash3DS "C:\dumps\Super Smash Bros. for Nintendo 3DS (USA).3ds" -UltimateArc "C:\dumps\Ultimate\data.arc"
 ```
 
-The ROM is `builds\release-A\smash64ds.nds` (or `builds\release-B\...`). A build takes about half an hour; up to
-eight minimized melonDS windows open while the 1P intro's fighter pictures render. A rerun skips finished steps.
-A ZIP download has no submodules: clone with `--recurse-submodules`.
+| Option | |
+| --- | --- |
+| `-Rom` | your Super Smash Bros. (N64) ROM |
+| `-Smash3DS`, `-UltimateArc` | Version B's dumps (below) |
+| `-MelonDS` | the project's melonDS build, if you have it already (otherwise it is downloaded) |
+| `-ToolsDir` | where the tools go (default `C:\Smash64DS-tools`) |
+| `-Yes` | ask nothing: start after the checks |
 
-## Prerequisites
+## What you need
 
-- Windows 10 or 11 on a CPU with AVX2 and FMA (Intel since 2013, AMD since 2015), with
-  [PowerShell 7.2](https://github.com/PowerShell/PowerShell) or later (`pwsh`) and [Git](https://git-scm.com).
-- [devkitPro](https://devkitpro.org/wiki/Getting_Started) in `C:\devkitPro` with the `nds-dev` group and
-  `devkitARM-gdb`, at the package versions in [scripts/release/pins.json](scripts/release/pins.json): devkitARM
-  r67.1-1, libnds 2.0.2-1, calico 1.2.0-1, ndstool 2.3.1-1. The script checks them; `-AllowToolchainDrift` builds
-  anyway, but that ROM will not match the reference or play wirelessly with it.
-- [Python 3.13](https://www.python.org/downloads/) (64-bit). The script makes a virtual environment in
-  `builds\release-venv` with the exact packages of
-  [scripts/release/requirements.txt](scripts/release/requirements.txt).
-- The melonDS build the intro pictures are rendered with: the project's timing-accurate build, whose SHA-256 is in
-  `pins.json` (published with its source on this project's Releases page). The pictures are part of the ROM, so the
-  script accepts only that exact build. Pass it with `-MelonDS`, or leave that out and the script downloads it.
+- Windows 10 or 11, 64-bit, on a CPU with AVX2 and FMA (Intel since 2013, AMD since 2015).
+- An internet connection for the first build, and about 6 GB free for Version A (9 GB for Version B) where you
+  cloned the project, plus 3 GB on the system drive for the tools.
+- The project in a folder whose path has no spaces, such as `C:\Smash64DS`.
+- Your dumps (below). Nothing else: `build.cmd` installs what the build needs into `C:\Smash64DS-tools`, pinned to
+  the exact versions the reference ROM was built with, and checks every download by its SHA-256. It changes
+  nothing else on your PC; delete that folder to remove the tools.
+
+  | Tool | Version | From |
+  | --- | --- | --- |
+  | PowerShell (only if the PC has no PowerShell 7) | 7.6.11 | github.com/PowerShell |
+  | devkitPro: devkitARM, libnds, libfat, calico, ndstool (in MSYS2, with GNU Make) | devkitARM r67.1-1, libnds 2.0.2-1, calico 1.2.0-1 | pkg.devkitpro.org, repo.msys2.org |
+  | Python, and the packages in [requirements.txt](scripts/release/requirements.txt) | 3.13.17 | nuget.org, PyPI |
+  | Git (only if the PC has none) | 2.54.0 | github.com/git-for-windows |
+  | The project's melonDS build, which renders the 1P intro's pictures (they are part of the ROM) | see [pins.json](scripts/release/pins.json) | this project's Releases page |
 
 ## Your dumps
 

@@ -1,7 +1,6 @@
 {
- "comment": "What build.ps1 checks before it builds. Every value here decides the ROM's bytes, and so the wireless build id: consoles only play together on identical ROMs.",
+ "comment": "What build.cmd installs and build.ps1 checks. Every value here decides the ROM's bytes, and so the wireless build id: consoles only play together on identical ROMs.",
  "python": "3.13",
- "devkitpro_root": "C:\\devkitPro",
  "devkitpro_packages": {
   "devkitARM": "r67.1-1",
   "devkitarm-gcc": "15.2.0-7",
@@ -10,18 +9,67 @@
   "devkitarm-rules": "1.6.0-4",
   "devkitarm-crtls": "1.2.6-1",
   "libnds": "2.0.2-1",
+  "libfat-nds": "2.1.0-4",
   "calico": "1.2.0-1",
   "ndstool": "2.3.1-1",
   "general-tools": "1.4.4-1",
-  "devkitARM-gdb": "14.1-1"
+  "devkitARM-gdb": "14.1-1",
+  "make": "4.4.1-3"
  },
  "submodules": {
   "decomp/smashremix": "5e04fe7fcd023cd43c71f25f89bb6e810d254d55",
   "decomp/smashremix-plus-extra": "96621afea26a83305abaf81add07dcf5a9c5fe3e"
  },
+ "submodule_urls": {
+  "decomp/smashremix": "https://github.com/JSsixtyfour/smashremix.git",
+  "decomp/smashremix-plus-extra": "https://github.com/joaorb64/smashremix-plus-extra.git"
+ },
  "melonds": {
-  "comment": "The intro-still bake runs on the owner's timing-accurate melonDS (commit aa8850cb, branch chemical-x2, plus a host-side ARM9 profiler patch), not the official release. url: where the owner publishes that build (with its source); until then pass -MelonDS.",
+  "comment": "The intro-still bake runs on the owner's timing-accurate melonDS (commit aa8850cb, branch chemical-x2, plus a host-side ARM9 profiler patch), not the official release. url: where the owner publishes that build (a melonDS.exe or a .zip holding one, with its source); until then pass -MelonDS.",
   "sha256": "de80e46bdcf1fd986162de6affd9ee1148f8c40565dbaf667b9c2b3ef5475715",
   "url": null
+ },
+ "toolchain": {
+  "comment": "The tools build.cmd installs, into one folder (dir; -ToolsDir moves it) and nowhere else, each download checked by its SHA-256. devkitPro is an MSYS2 base snapshot plus the pinned package files, fetched by pacman from devkitPro's and MSYS2's servers. The folder must allow hard links (the packages use them), so it defaults to the system drive.",
+  "dir": "%SystemDrive%\\Smash64DS-tools",
+  "pwsh": {
+   "version": "7.6.11",
+   "url": "https://github.com/PowerShell/PowerShell/releases/download/v7.6.11/PowerShell-7.6.11-win-x64.zip",
+   "sha256": "6be9b24d7675e053209e4c7a388f01524d95c8eb083523b45ee40523d91a463a",
+   "mb": 105
+  },
+  "python": {
+   "version": "3.13.17",
+   "url": "https://www.nuget.org/api/v2/package/python/3.13.17",
+   "sha256": "dce409744b088f94c6e37ba41f8100c384c27e029e843237364c602d30d475e5",
+   "mb": 15
+  },
+  "git": {
+   "version": "2.54.0",
+   "url": "https://github.com/git-for-windows/git/releases/download/v2.54.0.windows.1/MinGit-2.54.0-64-bit.zip",
+   "sha256": "04f937e1f0918b17b9be6f2294cb2bb66e96e1d9832d1c298e2de088a1d0e668",
+   "mb": 39
+  },
+  "msys2": {
+   "url": "https://repo.msys2.org/distrib/x86_64/msys2-base-x86_64-20261120.sfx.exe",
+   "sha256": "4f6dadfdb2c9be5fc1938e30b635cb72bb4344c35e8b6fd225bc3250fcab5897",
+   "mb": 41
+  },
+  "packages_mb": 135,
+  "packages": [
+   {"file": "devkitARM-r67.1-1-any.pkg.tar.zst", "url": "https://pkg.devkitpro.org/packages/devkitARM-r67.1-1-any.pkg.tar.zst", "sha256": "0b727ce22f197dfbc6be0ef1d3feb2dbaca6c51bdd113fa6f3b17cea5a22721e"},
+   {"file": "devkitarm-rules-1.6.0-4-any.pkg.tar.zst", "url": "https://pkg.devkitpro.org/packages/devkitarm-rules-1.6.0-4-any.pkg.tar.zst", "sha256": "35023b2b5f07a2dcfb600063854c712206341fb5df3ffbaf8ff825d3cbc15fcc"},
+   {"file": "devkitarm-crtls-1.2.6-1-any.pkg.tar.zst", "url": "https://pkg.devkitpro.org/packages/devkitarm-crtls-1.2.6-1-any.pkg.tar.zst", "sha256": "65faf10f62c219a1a8a3a182b0c4c56da7992599035ea32b3d79e39e79f964bb"},
+   {"file": "devkitarm-newlib-4.6.0.20260123-5-any.pkg.tar.zst", "url": "https://pkg.devkitpro.org/packages/devkitarm-newlib-4.6.0.20260123-5-any.pkg.tar.zst", "sha256": "d314c644c143bd5b104bd82cdc27602f6449cf907cb9c37ccfb8c0707182f89d"},
+   {"file": "libnds-2.0.2-1-any.pkg.tar.zst", "url": "https://pkg.devkitpro.org/packages/libnds-2.0.2-1-any.pkg.tar.zst", "sha256": "ed7ab1b1879e97bbc11accf1a1a56ebdf6cb303e07ae1fba495a317d3a9057be"},
+   {"file": "libfat-nds-2.1.0-4-any.pkg.tar.zst", "url": "https://pkg.devkitpro.org/packages/libfat-nds-2.1.0-4-any.pkg.tar.zst", "sha256": "10369c4a8bd5306d03283417a67e5b663ad6fda2860f5133db190617fb48e335"},
+   {"file": "calico-1.2.0-1-any.pkg.tar.zst", "url": "https://pkg.devkitpro.org/packages/calico-1.2.0-1-any.pkg.tar.zst", "sha256": "54117cf7697192c59944cf47c98617ae3f684b7bb24ac4bb3d17248f3abbe90d"},
+   {"file": "devkitarm-gcc-15.2.0-7-x86_64.pkg.tar.zst", "url": "https://pkg.devkitpro.org/packages/windows/x86_64/devkitarm-gcc-15.2.0-7-x86_64.pkg.tar.zst", "sha256": "f46899d26c0f334f70a77c4f16529acf6ff5b6f862017ee93a66accc0c744711"},
+   {"file": "devkitarm-binutils-2.45.1-2-x86_64.pkg.tar.zst", "url": "https://pkg.devkitpro.org/packages/windows/x86_64/devkitarm-binutils-2.45.1-2-x86_64.pkg.tar.zst", "sha256": "c74fa5db2d9e5ae0828d1d3c57af87903c0d5689e8c097a5f26ce079c88076db"},
+   {"file": "devkitARM-gdb-14.1-1-x86_64.pkg.tar.zst", "url": "https://pkg.devkitpro.org/packages/windows/x86_64/devkitARM-gdb-14.1-1-x86_64.pkg.tar.zst", "sha256": "f1df017d7ec11dee1918e44bee95b4daedcdfb187b1b97a770ebb810f6b342b0"},
+   {"file": "ndstool-2.3.1-1-x86_64.pkg.tar.zst", "url": "https://pkg.devkitpro.org/packages/windows/x86_64/ndstool-2.3.1-1-x86_64.pkg.tar.zst", "sha256": "a70ec4be66e0f83d0f072613354419f83829b8fe9685de0297ed7212da42a80f"},
+   {"file": "general-tools-1.4.4-1-x86_64.pkg.tar.zst", "url": "https://pkg.devkitpro.org/packages/windows/x86_64/general-tools-1.4.4-1-x86_64.pkg.tar.zst", "sha256": "a0fcea1a26c4f472c2ac98c409847dbec9d8e86ed82cd8b02131454f63d239f1"},
+   {"file": "make-4.4.1-3-x86_64.pkg.tar.zst", "url": "https://repo.msys2.org/msys/x86_64/make-4.4.1-3-x86_64.pkg.tar.zst", "sha256": "af0bdba17f06fe037f0194069adaa31a8fe45f1a11381501896aea1fae37bd5d"}
+  ]
  }
 }

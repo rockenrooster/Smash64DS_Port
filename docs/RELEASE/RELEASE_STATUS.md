@@ -185,6 +185,53 @@ stills were baked on 2026-10-20, before the renderer changes of 10-25/26
 team's scattered triangles fall differently. Owner check: look at the 1P
 intro in the release ROM.
 
+## One script: `build.cmd` (owner, 2026-12-17)
+
+"The only prereqs should be the n64 rom dump or n64 rom dump + 3DS dump +
+Switch dump. The script should handle the entire required toolchain
+automatically and be robust and reliable like an automatic install wizard with
+warnings beforehand."
+
+- **`build.cmd`** (double-click or command line) runs
+  `scripts/release/bootstrap.ps1` in Windows PowerShell 5.1, which every
+  Windows 10/11 has (`-ExecutionPolicy Bypass`, so the default policy does not
+  block it). The bootstrap finds PowerShell 7.2+, or downloads a private copy
+  after asking, then runs `build.ps1` with the same arguments, and keeps the
+  window open when started from Explorer.
+- **The wizard** (`build.ps1`, before anything is downloaded): asks for the
+  dumps in file windows when none were given (Version B after a yes/no),
+  checks each one's first bytes (N64 header and size, the 3DS image's NCSD,
+  the data.arc magic), checks the PC (64-bit, AVX2/FMA, the project's path on
+  a drive letter without spaces or non-ASCII, a warning past 80 characters,
+  free space: 6 GB for A, 9 GB for B, 3 GB for the tools; the tools folder
+  writable with working hard links), lists each download with its size and
+  where it goes, and starts after a yes (`-Yes` skips the questions).
+- **The tools** (`scripts/release/toolchain.ps1`) go into one folder,
+  `%SystemDrive%\Smash64DS-tools` (`-ToolsDir`), and nowhere else: MSYS2 (a
+  pinned base snapshot) with devkitPro's 12 packages and GNU Make, pacman
+  fetching the exact pinned files from devkitPro's and MSYS2's servers (both
+  serve them today, byte-identical to this PC's) and the build checking each
+  file's SHA-256 before installing it; CPython 3.13.17 from its NuGet package
+  (the same build as the reference's); MinGit when the PC has no Git. Each
+  part is stamped when complete, so a stopped install starts that part again
+  and a rerun skips it; new pins install beside old ones. The build's ROM does
+  not depend on where devkitPro lives (`mk/toolchain.mk` maps its path).
+- **Why the system drive:** devkitPro's packages install some programs as hard
+  links, which a pooled drive (this PC's D:) or a FAT drive cannot make;
+  pacman then silently leaves out `arm-none-eabi-gcc.exe`, `ld`, `objcopy` and
+  more. The wizard tests hard links in the tools folder before starting.
+- **Pins:** `libfat-nds` 2.1.0-4 (`-lfat -lfilesystem`) was missing from the
+  version pins; it is pinned now, with make 4.4.1-3. Signature checks are off
+  in the tools' private pacman config: the SHA-256 pins name the exact bytes,
+  and devkitPro's signing subkeys expire on 2028-08-23.
+- **A ZIP download** (no Git, no submodules): Git comes from MinGit and the
+  submodules are cloned at their pinned commits.
+
+What could still break it: devkitPro's server dropping these package versions
+(the files are in this PC's `C:\devkitPro\msys2\var\cache\pacman\pkg`, for a
+mirror; pins.json would then name it), and the melonDS build until it is
+published (owner action 1).
+
 ## Same files on other PCs
 
 Wireless play needs every user's ROM to be the reference one, so each step
@@ -276,3 +323,4 @@ What the audit allows, for the owner to confirm:
 | 9 | New `build.ps1` (A and B), pinned toolchain and Python packages | done (`rom_A`, `rom_B`) |
 | 10 | Proof: two clean builds per version, identical hashes, boot check | in progress: clean clones of `release-ab` |
 | 11 | README, credits, owner actions list (licence, Remix/EXTRA permission) | done (README: both versions, prerequisites, dumps, credits) |
+| 12 | One script (`build.cmd`): wizard, checks, the toolchain installed and pinned | built and tried up to the build (`-CheckOnly`, the tools into a scratch folder); clean-clone builds through `build.cmd` next |

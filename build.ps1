@@ -1,16 +1,22 @@
 #Requires -Version 7.2
 <#
 .SYNOPSIS
-Builds Smash64DS from your own game dumps (docs/RELEASE/RELEASE_STATUS.md).
+Builds Smash64DS from your own game dumps. Start it with build.cmd.
 
 .DESCRIPTION
-Version A needs only the N64 ROM. Version B also needs Super Smash Bros. for
-Nintendo 3DS and Super Smash Bros. Ultimate, and adds Ike and Palutena. Every
-Nintendo-derived file is made here, on your PC, from your dumps; nothing of the
-kind is in the repository. The finished ROM is checked against the reference
-hash, because consoles only play together over wireless on identical ROMs.
+build.cmd runs this in PowerShell 7 (installing a private copy when the PC has
+none). It asks for anything it was not given, checks the PC, lists what it will
+download and install, and waits for a yes. Then it installs its own pinned
+tools into one folder (%SystemDrive%\Smash64DS-tools unless -ToolsDir says
+otherwise; nothing else on the PC changes), makes every game file from your
+dumps, builds the ROM and checks it against the reference: consoles play
+together over wireless only on identical ROMs.
 
-Takes about 25 minutes on a recent PC; a rerun skips finished steps.
+Version A needs only the N64 ROM. Version B also needs Super Smash Bros. for
+Nintendo 3DS and Super Smash Bros. Ultimate, and adds Ike and Palutena.
+
+Takes 30 to 60 minutes; a rerun continues where the last one stopped.
+docs/RELEASE/RELEASE_STATUS.md describes the release.
 
 .PARAMETER Rom
 Super Smash Bros. (USA) for the Nintendo 64, v1.0 (.z64, .n64 or .v64).
@@ -20,28 +26,43 @@ Version B: data.arc from Super Smash Bros. Ultimate's base game, version 1.0.0
 (the RomFS of the cartridge or the eShop base title, without its update).
 
 .PARAMETER Smash3DS
-Version B: Super Smash Bros. for Nintendo 3DS as a decrypted cartridge image
-(.3ds/.cci, for example dumped with GodMode9).
+Version B: Super Smash Bros. for Nintendo 3DS (USA) as a decrypted cartridge
+image (.3ds/.cci, for example dumped with GodMode9).
 
 .PARAMETER MelonDS
 The melonDS build the 1P intro's fighter pictures are rendered with
-(scripts/release/pins.json names the exact one). Without it the script
+(scripts/release/pins.json names the exact one). Without it the build
 downloads that build from pins.json's URL, once the project publishes it.
 
+.PARAMETER ToolsDir
+Where the build's tools go (default %SystemDrive%\Smash64DS-tools): a folder
+without spaces on a drive that supports hard links (a plain NTFS drive, not a
+pooled or FAT one).
+
+.PARAMETER Yes
+Asks nothing: starts after the checks, and stops where it would have asked.
+
+.PARAMETER CheckOnly
+Checks the dumps and the PC, lists what the build would download and install,
+and stops there.
+
 .EXAMPLE
-pwsh -File build.ps1 -Rom "D:\roms\Super Smash Bros. (USA).z64" -MelonDS "D:\tools\melonDS\melonDS.exe"
+build.cmd
+
+.EXAMPLE
+build.cmd -Rom "D:\roms\Super Smash Bros. (USA).z64"
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][string]$Rom,
+    [string]$Rom,
     [string]$UltimateArc,
     [string]$Smash3DS,
     [string]$MelonDS,
+    [string]$ToolsDir,
+    [switch]$Yes,
+    [switch]$CheckOnly,
     # Parallel melonDS instances for the intro bake; 0 picks one per four CPU threads, up to 8.
-    [ValidateRange(0, 32)][int]$BakeSlots = 0,
-    # Build even when devkitPro's package versions differ from the pins (the ROM
-    # will then not match the reference, and cannot play wirelessly with it).
-    [switch]$AllowToolchainDrift
+    [ValidateRange(0, 32)][int]$BakeSlots = 0
 )
 
 Set-StrictMode -Version Latest
@@ -53,13 +74,16 @@ New-Item -ItemType Directory -Force $Logs | Out-Null
 $Pins = Get-Content (Join-Path $Repo 'scripts\release\pins.json') -Raw | ConvertFrom-Json -AsHashtable
 $Expected = Get-Content (Join-Path $Repo 'scripts\release\expected.json') -Raw | ConvertFrom-Json -AsHashtable
 $Clock = [Diagnostics.Stopwatch]::StartNew()
+$Interactive = (-not $Yes) -and [Environment]::UserInteractive -and -not [Console]::IsInputRedirected
 
 function Write-Step([string]$Text) {
     Write-Host ''
     Write-Host ("== {0}  ({1:0} min)" -f $Text, $Clock.Elapsed.TotalMinutes) -ForegroundColor Cyan
 }
 function Stop-Build([string]$Text) {
+    Write-Host ''
     Write-Host "BUILD STOPPED: $Text" -ForegroundColor Red
+    Write-Host "Logs: $Logs. Once it is fixed, run build.cmd again: finished steps are kept." -ForegroundColor Red
     exit 1
 }
 # Runs a program with its output in builds\release-logs\<Name>.log; stops the
@@ -85,21 +109,222 @@ function Invoke-ProjectScript([string]$Path, [hashtable]$Params, [string]$Log) {
     Set-StrictMode -Off
     & $Path @Params *> $Log
 }
+. (Join-Path $Repo 'scripts\release\toolchain.ps1')
 
-# -- which version ------------------------------------------------------------
-if ($UltimateArc -or $Smash3DS) {
-    if (-not ($UltimateArc -and $Smash3DS)) {
-        Stop-Build 'Version B needs both -UltimateArc and -Smash3DS (Version A needs neither).'
+# -- the wizard: what to build, checks, the plan, a yes ---------------------------
+function Read-YesNo([string]$Question, [bool]$Default) {
+    $hint = if ($Default) { '[Y/n]' } else { '[y/N]' }
+    while ($true) {
+        $answer = (Read-Host "$Question $hint").Trim()
+        if (-not $answer) { return $Default }
+        if ($answer -match '^(y|yes)$') { return $true }
+        if ($answer -match '^(n|no)$') { return $false }
     }
+}
+function Select-File([string]$Title, [string]$Filter) {
+    Write-Host "  $Title"
+    try {
+        Add-Type -AssemblyName System.Windows.Forms
+        $owner = [Windows.Forms.Form]@{ TopMost = $true; ShowInTaskbar = $false }
+        $dialog = [Windows.Forms.OpenFileDialog]@{ Title = $Title; Filter = $Filter; CheckFileExists = $true }
+        if ($dialog.ShowDialog($owner) -eq [Windows.Forms.DialogResult]::OK) { return $dialog.FileName }
+    } catch {
+        Write-Host "    (no file window: $($_.Exception.Message))" -ForegroundColor Yellow
+    }
+    $typed = (Read-Host '  Or type or paste its path (Enter alone stops)').Trim().Trim('"')
+    if (-not $typed) { Stop-Build "no file chosen for: $Title" }
+    return $typed
+}
+# A quick look at the first bytes, so a wrong file is caught before any download.
+function Get-DumpProblem([string]$Kind, [string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return "no such file: $Path" }
+    $stream = [IO.File]::OpenRead($Path)
+    try {
+        $head = [byte[]]::new(0x110)
+        $read = $stream.Read($head, 0, $head.Length)
+        $length = $stream.Length
+    } finally {
+        $stream.Dispose()
+    }
+    switch ($Kind) {
+        'Rom' {
+            $magic = [BitConverter]::ToString($head, 0, 4)
+            if ($magic -notin @('80-37-12-40', '37-80-40-12', '40-12-37-80')) { return "$Path is not an N64 ROM image" }
+            if ($length -ne 16MB) { return "$Path is $length bytes; Super Smash Bros. (USA) is 16,777,216" }
+        }
+        'Smash3DS' {
+            if ($read -lt 0x104 -or [Text.Encoding]::ASCII.GetString($head, 0x100, 4) -ne 'NCSD') {
+                return "$Path is not a 3DS cartridge image (.3ds/.cci)"
+            }
+        }
+        'UltimateArc' {
+            if ([BitConverter]::ToString($head, 0, 8) -ne '10-32-54-76-98-EF-CD-AB') { return "$Path is not Super Smash Bros. Ultimate's data.arc" }
+        }
+    }
+    return $null
+}
+
+Write-Host ''
+Write-Host 'Smash64DS build' -ForegroundColor Green
+# One build at a time in this folder.
+$lock = Join-Path $Logs 'build.lock'
+if (Test-Path -LiteralPath $lock) {
+    $other = 0
+    [void][int]::TryParse((Get-Content -LiteralPath $lock -Raw), [ref]$other)
+    if ($other -and $other -ne $PID -and (Get-Process -Id $other -ErrorAction SilentlyContinue)) {
+        Stop-Build "another build is running in this folder (process $other); let it finish or close it first."
+    }
+}
+Write-Host '  Version A needs your Super Smash Bros. (N64) ROM.'
+Write-Host '  Version B also needs Super Smash Bros. for Nintendo 3DS and Super Smash Bros. Ultimate, and adds Ike and Palutena.'
+Write-Host ''
+if (-not $Rom) {
+    if (-not $Interactive) { Stop-Build 'no -Rom given.' }
+    $Rom = Select-File 'Choose your Super Smash Bros. (N64, USA) ROM' 'N64 ROM (*.z64;*.n64;*.v64)|*.z64;*.n64;*.v64|All files (*.*)|*.*'
+    if (-not $UltimateArc -and -not $Smash3DS -and (Read-YesNo 'Build Version B (needs the 3DS and Switch dumps too)?' $false)) {
+        $Smash3DS = Select-File 'Choose Super Smash Bros. for Nintendo 3DS (USA), a decrypted cartridge image' '3DS cartridge image (*.3ds;*.cci)|*.3ds;*.cci|All files (*.*)|*.*'
+        $UltimateArc = Select-File "Choose Super Smash Bros. Ultimate's data.arc (base game 1.0.0)" 'data.arc|data.arc|All files (*.*)|*.*'
+    }
+}
+if ($UltimateArc -or $Smash3DS) {
+    if (-not ($UltimateArc -and $Smash3DS)) { Stop-Build 'Version B needs both -Smash3DS and -UltimateArc (Version A needs neither).' }
     $Version = 'B'
 } else {
     $Version = 'A'
 }
-foreach ($pair in @(@('Rom', $Rom), @('UltimateArc', $UltimateArc), @('Smash3DS', $Smash3DS), @('MelonDS', $MelonDS))) {
-    if ($pair[1] -and -not (Test-Path -LiteralPath $pair[1] -PathType Leaf)) {
-        Stop-Build "-$($pair[0]): no such file: $($pair[1])"
+foreach ($pair in @(@('Rom', $Rom), @('Smash3DS', $Smash3DS), @('UltimateArc', $UltimateArc))) {
+    if (-not $pair[1]) { continue }
+    $problem = Get-DumpProblem $pair[0] $pair[1]
+    if ($problem) { Stop-Build $problem }
+}
+$Rom = (Resolve-Path -LiteralPath $Rom).Path
+if ($Version -eq 'B') {
+    $Smash3DS = (Resolve-Path -LiteralPath $Smash3DS).Path
+    $UltimateArc = (Resolve-Path -LiteralPath $UltimateArc).Path
+}
+
+# melonDS: given, already here, or published (pins.json url); else ask.
+$melonDir = Join-Path $Repo 'emulators\melonds'
+$melonExe = Join-Path $melonDir 'melonDS.exe'
+$melonReady = (Test-Path -LiteralPath $melonExe) -and (Get-Sha256 $melonExe) -eq $Pins.melonds.sha256
+if (-not $MelonDS -and -not $melonReady -and -not $Pins.melonds.url) {
+    if (-not $Interactive) { Stop-Build "pass -MelonDS <melonDS.exe> (the build with SHA-256 $($Pins.melonds.sha256))." }
+    Write-Host "  The 1P intro's pictures are rendered with the project's melonDS build, which is not published yet."
+    $MelonDS = Select-File 'Choose that melonDS.exe' 'melonDS.exe|melonDS.exe|All files (*.*)|*.*'
+}
+if ($MelonDS) {
+    if (-not (Test-Path -LiteralPath $MelonDS -PathType Leaf)) { Stop-Build "-MelonDS: no such file: $MelonDS" }
+    if ((Get-Sha256 $MelonDS) -ne $Pins.melonds.sha256) {
+        Stop-Build "$MelonDS is not the project's melonDS build (SHA-256 $($Pins.melonds.sha256)); another build renders other pictures."
     }
 }
+
+# The PC.
+$tc = $Pins.toolchain
+$Tools = Expand-S64ToolsDir $(if ($ToolsDir) { $ToolsDir } else { $tc.dir })
+$checks = [Collections.Generic.List[object]]::new()
+function Add-Check([string]$Level, [string]$Text) { $checks.Add([pscustomobject]@{ Level = $Level; Text = $Text }) }
+if (-not [Environment]::Is64BitOperatingSystem) { Add-Check 'FAIL' 'a 64-bit Windows is needed' }
+if (([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
+        [Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    Add-Check 'WARN' 'running as administrator is not needed, and a later run without it may not be able to change these files'
+}
+if ([System.Runtime.Intrinsics.X86.Avx2]::IsSupported -and [System.Runtime.Intrinsics.X86.Fma]::IsSupported) {
+    Add-Check 'OK' 'the CPU has AVX2 and FMA'
+} else {
+    Add-Check 'FAIL' 'the CPU lacks AVX2 or FMA (Intel since 2013, AMD since 2015): the reference files are computed with them'
+}
+# A drive letter, no spaces, ASCII only: what MSYS2, make and the tools need.
+function Test-PlainPath([string]$Path) { return $Path -match '^[A-Za-z]:\\' -and $Path -notmatch '\s' -and $Path -cmatch '^[\x21-\x7E]+$' }
+$repoGB = if ($Version -eq 'B') { 9 } else { 6 }
+if (-not (Test-PlainPath $Repo)) {
+    Add-Check 'FAIL' "this folder's path is not on a drive letter or has spaces or non-ASCII characters, which the build tools cannot handle: move it (for example to C:\Smash64DS) and start again"
+} else {
+    if ($Repo.Length -gt 80) {
+        Add-Check 'WARN' "this folder's path is $($Repo.Length) characters long; Windows limits paths to 260, so a shorter one (for example C:\Smash64DS) is safer"
+    } else {
+        Add-Check 'OK' "this folder: $Repo"
+    }
+    $repoFree = [Math]::Floor((Get-PSDrive -Name $Repo.Substring(0, 1)).Free / 1GB)
+    if ($repoFree -lt $repoGB) { Add-Check 'FAIL' "$repoFree GB free on drive $($Repo.Substring(0, 2)); the build needs about $repoGB GB" }
+    else { Add-Check 'OK' "$repoFree GB free on drive $($Repo.Substring(0, 2)) (the build needs about $repoGB GB)" }
+}
+$toolsExisted = Test-Path -LiteralPath $Tools
+if (-not (Test-PlainPath $Tools)) {
+    Add-Check 'FAIL' "the tools folder $Tools has spaces or non-ASCII characters: choose another with -ToolsDir"
+} else {
+    $linksOk = $false
+    try { $linksOk = Test-S64HardLinks $Tools } catch { }
+    if (-not $toolsExisted -and (Test-Path -LiteralPath $Tools) -and -not (Get-ChildItem -LiteralPath $Tools -Force)) {
+        Remove-Item -LiteralPath $Tools   # the check made it; the install makes it again after the yes
+    }
+    if ($linksOk) { Add-Check 'OK' "tools folder: $Tools" }
+    else { Add-Check 'FAIL' "the tools folder $Tools cannot be written, or its drive has no hard links (a pooled or FAT drive): choose a folder on a plain NTFS drive with -ToolsDir" }
+}
+
+# What is missing: each with its download size.
+$devkitRoot = Get-S64DevkitProRoot $tc $Tools
+$pythonRoot = Join-Path $Tools "python-$($tc.python.version)"
+$need = [Collections.Generic.List[string]]::new()
+$mb = 0
+if (-not (Test-Path -LiteralPath (Join-Path $devkitRoot '.s64-complete'))) {
+    $need.Add("devkitPro for Nintendo DS: MSYS2 and $($tc.packages.Count) pinned packages ($($tc.msys2.mb + $tc.packages_mb) MB)")
+    $mb += $tc.msys2.mb + $tc.packages_mb
+}
+if (-not (Test-S64Stamp (Join-Path $pythonRoot '.s64-complete') $tc.python.sha256)) {
+    $need.Add("Python $($tc.python.version) ($($tc.python.mb) MB)")
+    $mb += $tc.python.mb
+}
+$systemGit = Get-Command git -ErrorAction SilentlyContinue
+$privateGit = Join-Path $Tools "git-$($tc.git.version)\cmd\git.exe"
+if (-not $systemGit -and -not (Test-S64Stamp (Join-Path (Split-Path (Split-Path $privateGit)) '.s64-complete') $tc.git.sha256)) {
+    $need.Add("Git $($tc.git.version), as this PC has none ($($tc.git.mb) MB)")
+    $mb += $tc.git.mb
+}
+$need.Add('the build''s Python packages, from PyPI (about 70 MB, once)')
+$mb += 70
+if (-not $MelonDS -and -not $melonReady) {
+    $need.Add("the project's melonDS build (38 MB)")
+    $mb += 38
+}
+$hasSubmodules = @($Pins.submodules.Keys | Where-Object { Test-Path -LiteralPath (Join-Path $Repo "$_\.git") }).Count -eq $Pins.submodules.Count
+if (-not $hasSubmodules) {
+    $need.Add('Smash Remix and Remix EXTRA, at their pinned commits, into this folder (about 110 MB)')
+    $mb += 110
+}
+if ($need.Count -and (Test-PlainPath $Tools)) {
+    $toolsFree = [Math]::Floor((Get-PSDrive -Name $Tools.Substring(0, 1)).Free / 1GB)
+    if ($toolsFree -lt 3) { Add-Check 'FAIL' "$toolsFree GB free on drive $($Tools.Substring(0, 2)); the tools need about 3 GB" }
+}
+
+Write-Host "Version $Version" -ForegroundColor Green
+Write-Host "  N64 ROM               $Rom"
+if ($Version -eq 'B') {
+    Write-Host "  3DS cartridge image   $Smash3DS"
+    Write-Host "  Ultimate data.arc     $UltimateArc"
+}
+Write-Host '  Your dumps are only read: nothing changes them and nothing is sent anywhere.'
+Write-Host ''
+Write-Host 'Checks'
+foreach ($c in $checks) {
+    $color = switch ($c.Level) { 'OK' { 'Green' } 'WARN' { 'Yellow' } default { 'Red' } }
+    Write-Host ("  [{0,-4}] {1}" -f $c.Level, $c.Text) -ForegroundColor $color
+}
+if (@($checks | Where-Object Level -eq 'FAIL').Count) { Stop-Build 'a check failed (above); nothing was downloaded or installed.' }
+Write-Host ''
+Write-Host "It will download about $mb MB:"
+$need | ForEach-Object { Write-Host "  - $_" }
+Write-Host "The tools go into $Tools, the rest into this folder. Nothing else on this PC changes."
+Write-Host ''
+Write-Host 'Then it builds the ROM: 30 to 60 minutes. While the 1P intro''s pictures render, up to eight'
+Write-Host 'melonDS windows open minimized: leave them alone. Ctrl+C stops the build; build.cmd continues it.'
+Write-Host "To remove everything later, delete this folder and $Tools."
+Write-Host ''
+if ($CheckOnly) { Write-Host 'Checked only (-CheckOnly): nothing was downloaded or installed.'; exit 0 }
+if ($Interactive -and -not (Read-YesNo 'Start?' $true)) { Write-Host 'Stopped: nothing was downloaded or installed.'; exit 1 }
+
+Set-Content -LiteralPath $lock -Value $PID -NoNewline
+Start-Transcript -LiteralPath (Join-Path $Logs 'build.log') -Force | Out-Null
 $ContentIds = @(1..11) + @(13..18)
 $ContentNames = @('FALCO', 'GANONDORF', 'WOLF', 'BOWSER', 'MARTH', 'ROY', 'WARIO', 'PEACH', 'CRASH', 'LANKY',
     'SHEIK', 'SONIC', 'DEDEDE', 'PIANO', 'METAKNIGHT', 'MRGAW', 'SNAKE')
@@ -108,61 +333,53 @@ if ($Version -eq 'B') {
     $ContentNames += @('IKE', 'PALUTENA')
 }
 $Flags = @($ContentNames | ForEach-Object { "NDS_P4_$_=1" }) + @('NDS_P5=1')
-Write-Host "Smash64DS release build: Version $Version" -ForegroundColor Green
 
-# -- 1. prerequisites ---------------------------------------------------------
-Write-Step '1/8 Checking prerequisites'
-if (-not (Get-Command git -ErrorAction SilentlyContinue)) { Stop-Build 'Git is not installed (https://git-scm.com).' }
-# The reference files were computed on numpy's AVX2/FMA paths and OpenBLAS's
-# Haswell kernels (below); a CPU without those instructions computes otherwise.
-if (-not ([System.Runtime.Intrinsics.X86.Avx2]::IsSupported -and [System.Runtime.Intrinsics.X86.Fma]::IsSupported)) {
-    Stop-Build 'this build needs a CPU with AVX2 and FMA (Intel since 2013, AMD since 2015).'
-}
-$dkp = $Pins.devkitpro_root
-$bash = Join-Path $dkp 'msys2\usr\bin\bash.exe'
+# -- 1. the tools ----------------------------------------------------------------
+Write-Step '1/8 Installing the tools'
+$dkp = Install-S64DevkitPro $tc $Tools
 $make = Join-Path $dkp 'msys2\usr\bin\make.exe'
-if (-not (Test-Path $bash) -or -not (Test-Path $make)) {
-    Stop-Build "devkitPro is not installed at $dkp. Install it (https://devkitpro.org/wiki/Getting_Started) with the nds-dev group and devkitARM-gdb."
-}
-$installed = @{}
-foreach ($line in @(& $bash -lc ('pacman -Q ' + ($Pins.devkitpro_packages.Keys -join ' ') + ' 2>&1'))) {
-    $parts = "$line".Trim() -split '\s+'
-    if ($parts.Count -eq 2) { $installed[$parts[0]] = $parts[1] }
-}
-$drift = @()
-foreach ($name in $Pins.devkitpro_packages.Keys) {
-    $want = $Pins.devkitpro_packages[$name]
-    $have = $installed[$name]
-    if ($have -ne $want) { $drift += "$name $(if ($have) { $have } else { '(missing)' }), wanted $want" }
-}
-if ($drift) {
-    $drift | ForEach-Object { Write-Host "    devkitPro: $_" -ForegroundColor Yellow }
-    if (-not $AllowToolchainDrift) {
-        Stop-Build ('devkitPro packages differ from scripts\release\pins.json. A different compiler builds a ' +
-            'different ROM, which cannot play wirelessly with the reference. Install the pinned versions, or ' +
-            'pass -AllowToolchainDrift to build anyway.')
-    }
-}
-$py313 = $null
-if (Get-Command py -ErrorAction SilentlyContinue) {
-    $py313 = (& py "-$($Pins.python)" -c 'import sys; print(sys.executable)' 2>$null)
-}
-if (-not $py313 -and (Get-Command "python$($Pins.python)" -ErrorAction SilentlyContinue)) {
-    $py313 = (Get-Command "python$($Pins.python)").Source
-}
-if (-not $py313) { Stop-Build "Python $($Pins.python) is not installed (winget install Python.Python.$($Pins.python))." }
+$pyBase = Install-S64Python $tc.python $Tools
+$Git = if ($systemGit) { $systemGit.Source } else { Install-S64Git $tc.git $Tools }
 $venv = Join-Path $Repo 'builds\release-venv'
 $Py = Join-Path $venv 'Scripts\python.exe'
-if (-not (Test-Path $Py)) {
-    Invoke-Logged 'venv' $py313 @('-m', 'venv', $venv) | Out-Null
+# The venv must come from the pinned Python: recreate one made from another.
+$cfg = Join-Path $venv 'pyvenv.cfg'
+$venvHome = if (Test-Path -LiteralPath $cfg) { (Select-String -LiteralPath $cfg -Pattern '^home\s*=\s*(.+)$').Matches.Groups[1].Value.Trim() } else { '' }
+if ((Test-Path -LiteralPath $venv) -and $venvHome -ne (Split-Path $pyBase)) { Remove-Item -LiteralPath $venv -Recurse -Force }
+if (-not (Test-Path -LiteralPath $Py)) {
+    Invoke-Logged 'venv' $pyBase @('-m', 'venv', $venv) | Out-Null
 }
-Invoke-Logged 'pip' $Py @('-m', 'pip', 'install', '--disable-pip-version-check', '-q', '-r',
+Invoke-Logged 'pip' $Py @('-m', 'pip', 'install', '--disable-pip-version-check', '-q', '--prefer-binary', '-r',
     (Join-Path $Repo 'scripts\release\requirements.txt')) | Out-Null
 $frozen = @(& $Py -m pip freeze --disable-pip-version-check) -join "`n"
 foreach ($req in @(Get-Content (Join-Path $Repo 'scripts\release\requirements.txt') | Where-Object { $_ -match '^[A-Za-z]' })) {
     if ($frozen -notmatch [regex]::Escape($req)) { Stop-Build "the release Python does not have $req" }
 }
-Write-Host "    devkitPro $($installed['devkitARM']), Python $($Pins.python) venv ($venv)"
+if ($MelonDS) {
+    New-Item -ItemType Directory -Force $melonDir | Out-Null
+    if ((Resolve-Path -LiteralPath $MelonDS).Path -ne $melonExe) { Copy-Item -LiteralPath $MelonDS -Destination $melonExe -Force }
+} elseif (-not $melonReady) {
+    # The published build: melonDS.exe itself, or a .zip holding it.
+    New-Item -ItemType Directory -Force $melonDir | Out-Null
+    $download = Join-Path $melonDir ('download' + [IO.Path]::GetExtension(([uri]$Pins.melonds.url).AbsolutePath))
+    Write-Host "    downloading melonDS from $($Pins.melonds.url)"
+    Invoke-WebRequest -Uri $Pins.melonds.url -OutFile $download -MaximumRetryCount 3 -RetryIntervalSec 5
+    if ($download -like '*.zip') {
+        $unpacked = Join-Path $melonDir 'download'
+        Expand-Archive -LiteralPath $download -DestinationPath $unpacked -Force
+        $found = Get-ChildItem -LiteralPath $unpacked -Recurse -Filter 'melonDS.exe' | Select-Object -First 1
+        if (-not $found) { Stop-Build "$($Pins.melonds.url) holds no melonDS.exe." }
+        Move-Item -LiteralPath $found.FullName -Destination $melonExe -Force
+        Remove-Item -LiteralPath $download -Force
+        Remove-Item -LiteralPath $unpacked -Recurse -Force
+    } else {
+        Move-Item -LiteralPath $download -Destination $melonExe -Force
+    }
+}
+if ((Get-Sha256 $melonExe) -ne $Pins.melonds.sha256) {
+    Stop-Build "$melonExe is not the pinned melonDS build (SHA-256 $($Pins.melonds.sha256))."
+}
+Write-Host "    devkitPro ($dkp), Python $($tc.python.version), Git, melonDS"
 $env:DEVKITPRO = $dkp -replace '\\', '/'
 $env:DEVKITARM = (Join-Path $dkp 'devkitARM') -replace '\\', '/'
 $env:PYTHONHASHSEED = '0'
@@ -172,26 +389,33 @@ $env:PYTHONHASHSEED = '0'
 # are unchanged by it (2026-12-17).
 $env:OPENBLAS_CORETYPE = 'Haswell'
 $env:OPENBLAS_NUM_THREADS = '1'
-$env:PATH = (Join-Path $venv 'Scripts') + ';' + (Join-Path $dkp 'msys2\usr\bin') + ';' + (Join-Path $dkp 'tools\bin') + ';' + $env:PATH
+$env:PATH = @((Join-Path $venv 'Scripts'), (Join-Path $dkp 'msys2\usr\bin'), (Join-Path $dkp 'tools\bin'),
+    (Split-Path $Git), $env:PATH) -join ';'
 
 # -- 2. sources ---------------------------------------------------------------
 Write-Step '2/8 Checking the sources'
 if (Test-Path (Join-Path $Repo '.git')) {
-    Invoke-Logged 'submodules' 'git' @('-C', $Repo, 'submodule', 'update', '--init') | Out-Null
+    Invoke-Logged 'submodules' $Git @('-C', $Repo, 'submodule', 'update', '--init') | Out-Null
 }
 foreach ($path in $Pins.submodules.Keys) {
     $dir = Join-Path $Repo $path
     if (-not (Test-Path (Join-Path $dir '.git'))) {
-        Stop-Build "$path is missing. Clone with: git clone --recurse-submodules (a GitHub ZIP has no submodules)."
+        # A download without git (a GitHub ZIP): clone the pinned commit.
+        if ((Test-Path -LiteralPath $dir) -and (Get-ChildItem -LiteralPath $dir -Force)) {
+            Stop-Build "$path is not a git checkout and not empty; clone the project with: git clone --recurse-submodules"
+        }
+        $name = ($path -replace '[\\/]', '-')
+        Invoke-Logged "clone-$name" $Git @('clone', '--quiet', $Pins.submodule_urls[$path], $dir) | Out-Null
+        Invoke-Logged "checkout-$name" $Git @('-C', $dir, 'checkout', '--quiet', $Pins.submodules[$path]) | Out-Null
     }
-    $head = (& git -C $dir rev-parse HEAD).Trim()
+    $head = (& $Git -C $dir rev-parse HEAD).Trim()
     if ($head -ne $Pins.submodules[$path]) { Stop-Build "$path is at $head, not the pinned $($Pins.submodules[$path])." }
 }
 Write-Host '    Smash Remix and Remix EXTRA at their pinned commits'
 
 # -- 3. from the N64 ROM ------------------------------------------------------
 Write-Step '3/8 Extracting from the N64 ROM'
-$out = Invoke-Logged 'rom-assets' $Py @('scripts\release\rom_assets.py', '--rom', (Resolve-Path $Rom).Path, '--digests')
+$out = Invoke-Logged 'rom-assets' $Py @('scripts\release\rom_assets.py', '--rom', $Rom, '--digests')
 foreach ($line in $out) {
     if ($line -match '^digest (\w+) \(\d+ files\): ([0-9a-f]{64})$') {
         if ($Expected.rom_assets[$Matches[1]] -ne $Matches[2]) {
@@ -225,9 +449,8 @@ Write-Host '    staging: reference digests'
 # -- 5. Version B: Ike and Palutena ---------------------------------------------
 Write-Step '5/8 Ike and Palutena'
 if ($Version -eq 'B') {
-    $arcPath = (Resolve-Path $UltimateArc).Path
-    Invoke-Logged 'p6-inputs' $Py @('scripts\release\p6_inputs.py', '--arc', $arcPath,
-        '--3ds', (Resolve-Path $Smash3DS).Path) | ForEach-Object { Write-Host "    $_" }
+    Invoke-Logged 'p6-inputs' $Py @('scripts\release\p6_inputs.py', '--arc', $UltimateArc,
+        '--3ds', $Smash3DS) | ForEach-Object { Write-Host "    $_" }
     # Palutena's gate again: its wings' table poses her through her content
     # export, which copies the gate (p6_inputs.py wrote a provisional one), so
     # make her export (the inner make's target), then the gate as the owner's.
@@ -237,7 +460,7 @@ if ($Version -eq 'B') {
     Invoke-Logged 'make-export-palutena' $make (@('--no-print-directory', '-C', $exportBuild, '-f', "$msysRoot/Makefile",
         "PROJECT_ROOT=$msysRoot", 'BUILD=builds/release-export-B', 'TARGET=smash64ds') + $Flags +
         @("-j$([Environment]::ProcessorCount)", "$msysRoot/builds/p4-staging/export-x/palutena/resolved.json")) | Out-Null
-    Invoke-Logged 'p6-gate' $Py @('scripts\release\p6_inputs.py', '--arc', $arcPath, '--gate') |
+    Invoke-Logged 'p6-gate' $Py @('scripts\release\p6_inputs.py', '--arc', $UltimateArc, '--gate') |
         ForEach-Object { Write-Host "    $_" }
 } else {
     Write-Host '    Version A: skipped'
@@ -245,36 +468,6 @@ if ($Version -eq 'B') {
 
 # -- 6. the 1P intro's fighter pictures ---------------------------------------
 Write-Step '6/8 Rendering the 1P intro pictures (melonDS)'
-$melonDir = Join-Path $Repo 'emulators\melonds'
-$melonExe = Join-Path $melonDir 'melonDS.exe'
-if ($MelonDS) {
-    New-Item -ItemType Directory -Force $melonDir | Out-Null
-    if ((Resolve-Path $MelonDS).Path -ne $melonExe) { Copy-Item -LiteralPath $MelonDS -Destination $melonExe -Force }
-} elseif (-not (Test-Path $melonExe) -and $Pins.melonds.url) {
-    # The published build: melonDS.exe itself, or a .zip holding it.
-    New-Item -ItemType Directory -Force $melonDir | Out-Null
-    $download = Join-Path $melonDir ('download' + [IO.Path]::GetExtension(([uri]$Pins.melonds.url).AbsolutePath))
-    Write-Host "    downloading melonDS from $($Pins.melonds.url)"
-    Invoke-WebRequest -Uri $Pins.melonds.url -OutFile $download
-    if ($download -like '*.zip') {
-        $unpacked = Join-Path $melonDir 'download'
-        Expand-Archive -LiteralPath $download -DestinationPath $unpacked -Force
-        $found = Get-ChildItem -LiteralPath $unpacked -Recurse -Filter 'melonDS.exe' | Select-Object -First 1
-        if (-not $found) { Stop-Build "$($Pins.melonds.url) holds no melonDS.exe." }
-        Move-Item -LiteralPath $found.FullName -Destination $melonExe -Force
-        Remove-Item -LiteralPath $download -Force
-        Remove-Item -LiteralPath $unpacked -Recurse -Force
-    } else {
-        Move-Item -LiteralPath $download -Destination $melonExe -Force
-    }
-}
-if (-not (Test-Path $melonExe)) {
-    Stop-Build ('the intro pictures are rendered with melonDS: pass -MelonDS <melonDS.exe> ' +
-        "(SHA-256 $($Pins.melonds.sha256)).")
-}
-if ((Get-Sha256 $melonExe) -ne $Pins.melonds.sha256) {
-    Stop-Build "$melonExe is not the pinned melonDS build (SHA-256 $($Pins.melonds.sha256))."
-}
 $slots = if ($BakeSlots) { $BakeSlots } else { [Math]::Max(1, [Math]::Min(8, [int]([Environment]::ProcessorCount / 4))) }
 Invoke-ProjectScript (Join-Path $Repo 'scripts\New-MelonDSRunnerSlots.ps1') @{ Count = $slots; Force = $true } (Join-Path $Logs 'melonds-slots.log')
 $bakeBuild = "builds/release-bake-$Version"
@@ -334,3 +527,5 @@ if ($reference) {
     }
 }
 Write-Host ("Done in {0:0} minutes." -f $Clock.Elapsed.TotalMinutes) -ForegroundColor Green
+Stop-Transcript | Out-Null
+Remove-Item -LiteralPath $lock -ErrorAction SilentlyContinue
