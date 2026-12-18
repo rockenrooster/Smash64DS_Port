@@ -334,6 +334,6 @@ What the audit allows, for the owner to confirm:
 | 7 | Palutena's clips, sounds and masks from the dump | done (exact) |
 | 8 | Smash 3DS reader; Palutena's look from the dump | done (exact) |
 | 9 | New `build.ps1` (A and B), pinned toolchain and Python packages | done (`rom_A`, `rom_B`) |
-| 10 | Proof: two clean builds per version, identical hashes, boot check | in progress: clean clones of `release-ab` |
+| 10 | Proof: two clean builds per version, identical hashes, boot check | done on this PC: A three times, B twice from clean clones, all identical to the references; both ROMs boot (3,366 and 3,373 NitroFS reads, 0 failures). Not tried: another PC |
 | 11 | README, credits, owner actions list (licence, Remix/EXTRA permission) | done (README: both versions, prerequisites, dumps, credits) |
-| 12 | One script (`build.cmd`): wizard, checks, the toolchain installed and pinned | Version A proven: a fresh clone, `build.cmd -Yes`, its tools installed into an empty folder from the internet, gives `rom_A` exactly; that run also came through a PC crash (rerunning `build.cmd` went on from step 6, and a second rerun baked four missed pictures; the build now retries those itself). Version B through `build.cmd` next |
+| 12 | One script (`build.cmd`): wizard, checks, the toolchain installed and pinned | done: fresh clones, `build.cmd -Yes`, the tools installed from the internet into an empty folder: Version A gives `rom_A` (through a PC crash: rerunning `build.cmd` went on from step 6; four missed pictures then led to the bake's own retries) and Version B gives `rom_B` (115 min, two melonDS) |
