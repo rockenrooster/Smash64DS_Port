@@ -26,6 +26,19 @@ function Test-FromExplorer {
     }
 }
 $fromExplorer = Test-FromExplorer
+# .NET, not Get-FileHash or Expand-Archive: those live in script modules, which
+# Windows PowerShell fails to load when started from a PowerShell 7 session
+# (its PSModulePath then names PowerShell 7's modules).
+function Get-Sha256Hex([string]$Path) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $stream = [IO.File]::OpenRead($Path)
+    try {
+        return ([BitConverter]::ToString($sha.ComputeHash($stream)) -replace '-', '').ToLowerInvariant()
+    } finally {
+        $stream.Dispose()
+        $sha.Dispose()
+    }
+}
 function Exit-Bootstrap([int]$Code) {
     if ($fromExplorer) {
         Write-Host ''
@@ -83,12 +96,12 @@ try {
         }
         New-Item -ItemType Directory -Force (Join-Path $toolsDir 'downloads') | Out-Null
         $zip = Join-Path $toolsDir "downloads\pwsh-$($pin.version).zip"
-        $have = (Test-Path -LiteralPath $zip) -and ((Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash -eq $pin.sha256)
+        $have = (Test-Path -LiteralPath $zip) -and ((Get-Sha256Hex $zip) -eq $pin.sha256)
         for ($try = 1; -not $have -and $try -le 3; $try++) {
             Write-Host "    downloading PowerShell $($pin.version)"
             try {
                 Invoke-WebRequest -Uri $pin.url -OutFile "$zip.part" -UseBasicParsing
-                if ((Get-FileHash -Algorithm SHA256 -LiteralPath "$zip.part").Hash -eq $pin.sha256) {
+                if ((Get-Sha256Hex "$zip.part") -eq $pin.sha256) {
                     Move-Item -LiteralPath "$zip.part" -Destination $zip -Force
                     $have = $true
                 } else {
@@ -106,7 +119,8 @@ try {
         foreach ($dir in @("$private.tmp", $private)) {
             if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
         }
-        Expand-Archive -LiteralPath $zip -DestinationPath "$private.tmp"
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [IO.Compression.ZipFile]::ExtractToDirectory($zip, "$private.tmp")
         Move-Item -LiteralPath "$private.tmp" -Destination $private
         Set-Content -LiteralPath (Join-Path $private '.s64-complete') -Value $pin.sha256
         $pwsh = $privateExe
