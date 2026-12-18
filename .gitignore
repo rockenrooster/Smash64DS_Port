@@ -50,6 +50,9 @@
 /src/nds/nds_entry_effects.generated.inc
 /src/nds/dreamland_ds_mesh.generated.inc
 /src/nds/nds_native_inishie_pakkun.generated.inc
+# The Dream Land simplifier's outputs (meshes, streams, reports from the
+# stage's geometry); the build rebuilds its one candidate from a recipe.
+/scripts/generated/
 # Nintendo's F3DEX microcode in the reference sm64 decomp (not a build input).
 /decomp/sm64/lib/PR/**/*.bin
 

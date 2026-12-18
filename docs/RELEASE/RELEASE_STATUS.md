@@ -79,7 +79,16 @@ This file is the cursor: the first row that is not done is the next job.
   data, five factual tables, and `nds_rebirth_halo.generated.inc` (owner check,
   below).
 - **Hygiene:** `artifacts/` (6,925 files, 1.7 GB), the shield-pose blobs and
-  the sm64 decomp's F3DEX microcode are untracked. Merge note: untrack them
+  the sm64 decomp's F3DEX microcode are untracked. So is `scripts/generated/`
+  (52 files: the Dream Land simplifier's meshes, streams and reports, made
+  from the stage's geometry). The one the build read, candidate `c120`, is
+  now rebuilt from the user's stage mesh and a recipe
+  (`scripts/stages/dreamland/c120.recipe.json`: per vertex the source
+  vertices it averages, as indices, and the triangles; no geometry). The
+  include comes out byte-identical. The simplifier's `pinv` rounding is
+  replaced by exact fractions plus three recorded one-unit corrections, so
+  no LAPACK result feeds the build. The mesh is compiled only with
+  `NDS_DREAMLAND_DS_MESH=1` (default 0). Merge note: untrack them
   on master with `git rm -r --cached` before merging, or git deletes the
   local copies.
 - **Intro stills (R3) must be baked by the owner's melonDS** (owner
@@ -147,7 +156,7 @@ and the owner's own recipes and code.
 | P4 | Baked textures as kit anchors and recorded edits | done: 12/12 PNGs exact |
 | P5 | Costume correspondence | done (the face's 161 texels differ, its costumes are kept: no effect) |
 | P6 | The chain (`p6_inputs.py`) and the gate | done: look, gate, clips, cues exact |
-| P7 | Version B ROM built by `build.ps1`; two runs identical; boot check | next |
+| P7 | Version B ROM built by `build.ps1`; two runs identical; boot check | built (below); clean-clone runs next |
 
 ## Version A ROM (reference)
 
@@ -160,6 +169,22 @@ Version A by `build.ps1` from the ROM, intro stills baked (2026-12-17, 27 min):
 122,670,080 B, SHA-256 `4b4c8c63...1774`, build id `88fcab03fcb9145c`
 (`expected.json` `rom_A`).
 
+Version B by `build.ps1` from the three dumps (2026-12-17, 36 min):
+129,394,688 B, SHA-256 `56076fad...af4e`, build id `0f63b7ff0c32057b`
+(`expected.json` `rom_B`). Against the owner's play ROM of 2026-10-29
+(`play-ord1`, `2EF9A9D9...A0CB`): ARM9, ARM7, banner and header identical; of
+3,822 NitroFS files 3,471 identical, every Ike and Palutena file among them.
+The rest are 350 of the 432 intro stills and `net/build.id` (made from the
+ROM's contents).
+
+**The intro stills:** the release bakes them with the owner's melonDS; two
+bakes on this PC (A's and B's) agree on all 408 shared stills. The owner's
+stills were baked on 2026-10-20, before the renderer changes of 10-25/26
+(texels uploaded once, particle sheets); today's differ from them in about
+2% of pixels (seven are one pixel wider or narrower), the Fighting Polygon
+team's scattered triangles fall differently. Owner check: look at the 1P
+intro in the release ROM.
+
 ## Owner checks
 
 | Item | Why |
@@ -167,6 +192,7 @@ Version A by `build.ps1` from the ROM, intro stills baked (2026-12-17, 27 min):
 | Rebirth halo texture | `generate_nds_rebirth_halo.py` today flips its DD0 texture and makes it 8 texels wide (the tracked copy, from Aug 8, is 16). Look at a respawn platform in a build with the regenerated file; if it is right, the file becomes a build output |
 | melonDS binary | publish the bake's melonDS build (a GitHub release asset) with its source |
 | Congratulations stills | `art/p6/congra/c19.png`, `c20.png` are committed as the owner's art (the portraits are: owner, 2026-12-17); confirm the stills are original too |
+| Intro stills | the release ROM's 1P intro pictures are baked from today's code (above); look at a few fighters' |
 | Palutena's smash wings | the game shows the wings' table baked on 2026-10-18 against the smashes' clips of that day (the down smash's arms changed on 10-20); the release keeps it, as the owner's build does |
 
 ## Cursor

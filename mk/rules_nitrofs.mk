@@ -469,14 +469,21 @@ $(NDS_NATIVE_STAGE_BONUS2_NESS_INC): $(NDS_NATIVE_STAGE_GENERATOR_PREREQ)
 # Mushroom Kingdom's Pakkun packet hold ROM-derived geometry, so they are
 # build outputs made from the user's relocData/O2R like the stage packets
 # above, not tracked files. Both generators reproduce the earlier tracked
-# copies byte for byte (2026-12-17). nds_renderer.c includes both (the
-# assets .c textually, see the note below).
+# copies byte for byte (2026-12-17). Dream Land's mesh is the simplifier's
+# candidate c120, rebuilt from the stage mesh and its committed recipe
+# (scripts/stages/dreamland/c120.recipe.json: source-vertex indices, no
+# geometry); the simplifier's own outputs (scripts/generated/) are not
+# tracked. nds_renderer.c includes both (the assets .c textually, see the
+# note below).
 NDS_R2_DREAMLAND_MESH_INC := $(PROJECT_ROOT)/src/nds/dreamland_ds_mesh.generated.inc
 NDS_R2_INISHIE_PAKKUN_INC := $(PROJECT_ROOT)/src/nds/nds_native_inishie_pakkun.generated.inc
 $(NDS_R2_DREAMLAND_MESH_INC): $(PROJECT_ROOT)/scripts/stages/dreamland/generate_dreamland_ds_mesh.py \
 		$(PROJECT_ROOT)/scripts/stages/dreamland/dreamland_simplifier.py \
 		$(PROJECT_ROOT)/scripts/stages/dreamland/dreamland_world_mesh.py \
-		$(PROJECT_ROOT)/scripts/stages/dreamland/dreamland_quantizer.py
+		$(PROJECT_ROOT)/scripts/stages/dreamland/dreamland_quantizer.py \
+		$(PROJECT_ROOT)/scripts/stages/dreamland/dreamland_candidate_recipe.py \
+		$(PROJECT_ROOT)/scripts/stages/dreamland/c120.recipe.json \
+		$(NDS_NATIVE_STAGE_GENERATOR_PREREQ)
 	python "$(PROJECT_ROOT)/scripts/stages/dreamland/generate_dreamland_ds_mesh.py" --repo-root "$(PROJECT_ROOT)" --output "$@"
 $(NDS_R2_INISHIE_PAKKUN_INC): $(PROJECT_ROOT)/scripts/stages/generate_nds_native_inishie_pakkun.py \
 		$(PROJECT_ROOT)/scripts/stages/native_stage_descriptors/inishie.py
