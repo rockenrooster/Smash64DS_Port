@@ -235,9 +235,12 @@ What the audit allows, for the owner to confirm:
 
 ## Owner actions before the release
 
-1. Publish the bake's melonDS build (binary and source, GPL) and put its URL
-   in `scripts/release/pins.json` (`melonds.url`); until then users must pass
-   `-MelonDS`. The README points at the project's Releases page.
+1. Publish the bake's melonDS build (binary and source, GPL; the exe is
+   static, 38 MB) and put its URL in `scripts/release/pins.json`
+   (`melonds.url`). `build.ps1` then downloads it when `-MelonDS` is left out
+   (a bare `melonDS.exe` or a `.zip` holding one; both tried from a local
+   server) and checks its SHA-256. Until then users must pass `-MelonDS`; the
+   README already says the download happens.
 2. Merge `release-ab` into master. First untrack on master what this branch
    untracked (`artifacts/`, the shield-pose blobs, the sm64 F3DEX microcode,
    the R2 generated sources, `scripts/generated/`) with `git rm -r --cached`,

@@ -25,7 +25,8 @@ Version B: Super Smash Bros. for Nintendo 3DS as a decrypted cartridge image
 
 .PARAMETER MelonDS
 The melonDS build the 1P intro's fighter pictures are rendered with
-(scripts/release/pins.json names the exact one).
+(scripts/release/pins.json names the exact one). Without it the script
+downloads that build from pins.json's URL, once the project publishes it.
 
 .EXAMPLE
 pwsh -File build.ps1 -Rom "D:\roms\Super Smash Bros. (USA).z64" -MelonDS "D:\tools\melonDS\melonDS.exe"
@@ -249,6 +250,23 @@ $melonExe = Join-Path $melonDir 'melonDS.exe'
 if ($MelonDS) {
     New-Item -ItemType Directory -Force $melonDir | Out-Null
     if ((Resolve-Path $MelonDS).Path -ne $melonExe) { Copy-Item -LiteralPath $MelonDS -Destination $melonExe -Force }
+} elseif (-not (Test-Path $melonExe) -and $Pins.melonds.url) {
+    # The published build: melonDS.exe itself, or a .zip holding it.
+    New-Item -ItemType Directory -Force $melonDir | Out-Null
+    $download = Join-Path $melonDir ('download' + [IO.Path]::GetExtension(([uri]$Pins.melonds.url).AbsolutePath))
+    Write-Host "    downloading melonDS from $($Pins.melonds.url)"
+    Invoke-WebRequest -Uri $Pins.melonds.url -OutFile $download
+    if ($download -like '*.zip') {
+        $unpacked = Join-Path $melonDir 'download'
+        Expand-Archive -LiteralPath $download -DestinationPath $unpacked -Force
+        $found = Get-ChildItem -LiteralPath $unpacked -Recurse -Filter 'melonDS.exe' | Select-Object -First 1
+        if (-not $found) { Stop-Build "$($Pins.melonds.url) holds no melonDS.exe." }
+        Move-Item -LiteralPath $found.FullName -Destination $melonExe -Force
+        Remove-Item -LiteralPath $download -Force
+        Remove-Item -LiteralPath $unpacked -Recurse -Force
+    } else {
+        Move-Item -LiteralPath $download -Destination $melonExe -Force
+    }
 }
 if (-not (Test-Path $melonExe)) {
     Stop-Build ('the intro pictures are rendered with melonDS: pass -MelonDS <melonDS.exe> ' +

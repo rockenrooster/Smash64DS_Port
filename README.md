@@ -91,7 +91,7 @@ A ZIP download has no submodules: clone with `--recurse-submodules`.
   [scripts/release/requirements.txt](scripts/release/requirements.txt).
 - The melonDS build the intro pictures are rendered with: the project's timing-accurate build, whose SHA-256 is in
   `pins.json` (published with its source on this project's Releases page). The pictures are part of the ROM, so the
-  script accepts only that exact build.
+  script accepts only that exact build. Pass it with `-MelonDS`, or leave that out and the script downloads it.
 
 ## Your dumps
 
