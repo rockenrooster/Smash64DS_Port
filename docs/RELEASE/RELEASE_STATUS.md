@@ -169,6 +169,15 @@ Version A by `build.ps1` from the ROM, intro stills baked (2026-12-17, 27 min):
 122,670,080 B, SHA-256 `4b4c8c63...1774`, build id `88fcab03fcb9145c`
 (`expected.json` `rom_A`).
 
+**Current references (2026-12-18, with the corrected rebirth halo):** both
+built by `build.cmd` in fresh clones on their own toolchain. Version A:
+122,670,080 B, SHA-256 `00786f3c...3440d`, build id `0e178bde9cafba9c`.
+Version B: 129,394,688 B, SHA-256 `881c42eb...d057`, build id
+`890b2e3d04ad2630`. Against the ROMs below, each differs in ARM9, the header
+and `net/build.id` only; every NitroFS file is identical, the intro stills
+(baked again) included. The ROMs below are the references before the halo
+change.
+
 Version B by `build.ps1` from the three dumps (2026-12-17, 36 min):
 129,394,688 B, SHA-256 `56076fad...af4e`, build id `0f63b7ff0c32057b`
 (`expected.json` `rom_B`). Against the owner's play ROM of 2026-10-29
@@ -324,7 +333,10 @@ Done:
 Left for the owner:
 
 1. The Smash Remix and Remix EXTRA teams' permission for the code ported
-   from them (R7), before the release is announced.
+   from them (R7), before the release is announced. Asked on 2026-12-18:
+   https://github.com/JSsixtyfour/smashremix/issues/243 and
+   https://github.com/joaorb64/smashremix-plus-extra/issues/77 (plus a note in
+   the Smash Remix Discord, from the owner). Their answer goes in the README.
 2. Push master, and tag the release, when ready.
 3. Optional: history still holds the files untracked since (the owner chose
    not to rewrite it); a fresh or shallow public repository avoids shipping
@@ -351,6 +363,6 @@ Left for the owner:
 | 7 | Palutena's clips, sounds and masks from the dump | done (exact) |
 | 8 | Smash 3DS reader; Palutena's look from the dump | done (exact) |
 | 9 | New `build.ps1` (A and B), pinned toolchain and Python packages | done (`rom_A`, `rom_B`) |
-| 10 | Proof: two clean builds per version, identical hashes, boot check | done on this PC: A three times (twice from clean clones), B twice (once from a clean clone), all identical to the references; both ROMs boot (3,366 and 3,373 NitroFS reads, 0 failures). Not tried: another PC |
+| 10 | Proof: two clean builds per version, identical hashes, boot check | done on this PC before the halo change: A three times (twice from clean clones), B twice (once from a clean clone), all identical; both ROMs boot (3,366 and 3,373 NitroFS reads, 0 failures). The halo-corrected references (2026-12-18) each come from a clean clone through `build.cmd`, and differ from those proven ROMs only in ARM9, the header and the build id. Not tried: another PC |
 | 11 | README, credits, owner actions list (licence, Remix/EXTRA permission) | done (README: both versions, prerequisites, dumps, credits) |
 | 12 | One script (`build.cmd`): wizard, checks, the toolchain installed and pinned | done: fresh clones, `build.cmd -Yes`, the tools installed from the internet into an empty folder: Version A gives `rom_A` (through a PC crash: rerunning `build.cmd` went on from step 6; four missed pictures then led to the bake's own retries) and Version B gives `rom_B` (115 min, two melonDS) |

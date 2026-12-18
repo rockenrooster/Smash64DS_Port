@@ -21,14 +21,14 @@
     "smashremix/roms/original_extra.z64": "a55fabe6eedfdf91fde031c10ad2d1e46d9bcdc9"
   },
   "rom_A": {
-    "sha256": "4b4c8c63677d152e653c01417b43647f3d5b320cee57025b4f5819a7bda51774",
+    "sha256": "00786f3c91b23f461c9048ad9359d50ed9f494e9e6849c42f65402275663440d",
     "size": 122670080,
-    "build_id": "88fcab03fcb9145c"
+    "build_id": "0e178bde9cafba9c"
   },
   "rom_B": {
-    "sha256": "56076fad939aa352f84834586d53c2659576133863ff6769d9358608057faf4e",
+    "sha256": "881c42eb2554727f3c09c327f904d42f2716f143896702cf0d247f070206d057",
     "size": 129394688,
-    "build_id": "0f63b7ff0c32057b"
+    "build_id": "890b2e3d04ad2630"
   },
   "palutena_look": {
     "assets/p6-art/palutena/3ds2ds/scene_high/scene.json": "a28a1bc6db1b4a96b66d2848441b17c3b62871b363d53726a88a722e13ffbf98",
