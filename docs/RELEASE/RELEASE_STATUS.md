@@ -336,4 +336,4 @@ What the audit allows, for the owner to confirm:
 | 9 | New `build.ps1` (A and B), pinned toolchain and Python packages | done (`rom_A`, `rom_B`) |
 | 10 | Proof: two clean builds per version, identical hashes, boot check | in progress: clean clones of `release-ab` |
 | 11 | README, credits, owner actions list (licence, Remix/EXTRA permission) | done (README: both versions, prerequisites, dumps, credits) |
-| 12 | One script (`build.cmd`): wizard, checks, the toolchain installed and pinned | built and tried up to the build (`-CheckOnly`, the tools into a scratch folder); clean-clone builds through `build.cmd` next |
+| 12 | One script (`build.cmd`): wizard, checks, the toolchain installed and pinned | Version A proven: a fresh clone, `build.cmd -Yes`, its tools installed into an empty folder from the internet, gives `rom_A` exactly; that run also came through a PC crash (rerunning `build.cmd` went on from step 6, and a second rerun baked four missed pictures; the build now retries those itself). Version B through `build.cmd` next |
