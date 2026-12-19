@@ -326,7 +326,7 @@ build needs a CPU with AVX2 and FMA, and hard links in its tools folder (a poole
 | Tool | Version | From |
 | --- | --- | --- |
 | PowerShell (only if the PC has no PowerShell 7) | 7.6.11 | github.com/PowerShell |
-| devkitPro: devkitARM, libnds, libfat, calico, ndstool (in MSYS2, with GNU Make) | devkitARM r67.1-1, libnds 2.0.2-1, calico 1.2.0-1 | pkg.devkitpro.org, repo.msys2.org |
+| devkitPro: devkitARM, libnds, libfat, calico, ndstool (in MSYS2, with GNU Make and diffutils) | devkitARM r67.1-1, libnds 2.0.2-1, calico 1.2.0-1 | pkg.devkitpro.org, repo.msys2.org |
 | Python, with tkinter and the packages in [requirements.txt](scripts/release/requirements.txt) | 3.13.17 | nuget.org, python.org, PyPI |
 | Git (only if the PC has no Git for Windows) | 2.54.0 | github.com/git-for-windows |
 | The project's melonDS build, which renders the 1P Game's intro pictures | [melonds-aa8850cb](https://github.com/rockenrooster/Smash64DS_Port/releases/tag/melonds-aa8850cb) (with its source) | this project's Releases page |
@@ -342,7 +342,9 @@ A build that matches these plays wirelessly with every other matching build of i
 | Version | Size | SHA-256 |
 | --- | --- | --- |
 | A | 122,670,080 bytes | `00786f3c91b23f461c9048ad9359d50ed9f494e9e6849c42f65402275663440d` |
-| B | 129,394,688 bytes | `881c42eb2554727f3c09c327f904d42f2716f143896702cf0d247f070206d057` |
+| B | 129,394,688 bytes | `e9ba987e2216286c34b5ac5821360c1b5f7a7b54ff4e17ec2105e8e13c3b7e73` |
+
+Two different PCs (Windows 11 and Windows Server 2022) built exactly these ROMs.
 
 </details>
 

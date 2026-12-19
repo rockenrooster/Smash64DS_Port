@@ -169,11 +169,26 @@ Version A by `build.ps1` from the ROM, intro stills baked (2026-12-17, 27 min):
 122,670,080 B, SHA-256 `4b4c8c63...1774`, build id `88fcab03fcb9145c`
 (`expected.json` `rom_A`).
 
-**Current references (2026-12-18, with the corrected rebirth halo):** both
-built by `build.cmd` in fresh clones on their own toolchain. Version A:
-122,670,080 B, SHA-256 `00786f3c...3440d`, build id `0e178bde9cafba9c`.
-Version B: 129,394,688 B, SHA-256 `881c42eb...d057`, build id
-`890b2e3d04ad2630`. Against the ROMs below, each differs in ARM9, the header
+**Current references:** Version A (2026-12-18, with the corrected rebirth
+halo): 122,670,080 B, SHA-256 `00786f3c...3440d`, build id
+`0e178bde9cafba9c`. Version B (2026-12-19, Ike's and Palutena's maths alike
+on every PC): 129,394,688 B, SHA-256 `e9ba987e...7e73`, build id
+`22e82a09200e376b`. Both come out the same on this PC and on another (Same
+files on other PCs, below). Version B's previous reference (2026-12-18,
+`881c42eb...d057`, build id `890b2e3d04ad2630`) differs from the new one in
+13 of Palutena's dress-keyed clips (her skirt rows 25-28 only: some frames
+of motions 0, 54, 55, 108-111, 161, 191, 198, 209, 215, 218, 222 and menu
+motions 8 and 11), the animation stream made from them, `net/build.id`,
+ARM9's build id and the header; ARM7, the banner, the overlays and every
+other NitroFS file are the same, the intro stills included. The skirt solver
+turns last digits into a different solution: 2-53 degrees on some frames.
+Its own dress check finds the two alike (in those 14 motions, 2 clean
+against 4; a leg outside the dress on 30 frames against 21, the worst by 27
+units against 119). The new ROM boots with the same counts (3,373 NitroFS
+reads, 0 failures).
+
+The 2026-12-18 references: both built by `build.cmd` in fresh clones on
+their own toolchain. Against the ROMs below, each differs in ARM9, the header
 and `net/build.id` only; every NitroFS file is identical, the intro stills
 (baked again) included. The ROMs below are the references before the halo
 change. Each reference came out twice from clean clones: round six from
@@ -225,7 +240,8 @@ warnings beforehand."
   (the Python packages too, since 2026-12-18), so a rerun lists none of it.
 - **The tools** (`scripts/release/toolchain.ps1`) go into one folder,
   `%SystemDrive%\Smash64DS-tools` (`-ToolsDir`), and nowhere else: MSYS2 (a
-  pinned base snapshot) with devkitPro's 12 packages and GNU Make, pacman
+  pinned base snapshot) with devkitPro's 12 packages, GNU Make and diffutils (the makefiles'
+  `cmp`), pacman
   fetching the exact pinned files from devkitPro's and MSYS2's servers (both
   serve them today, byte-identical to this PC's) and the build checking each
   file's SHA-256 before installing it; CPython 3.13.17 from its NuGet package
@@ -253,6 +269,17 @@ warnings beforehand."
   `GIT_TERMINAL_PROMPT=0`); Windows PowerShell started from a PowerShell 7
   session cannot load `Get-FileHash` (the bootstrap hashes and unzips with
   .NET).
+- **Found by the build on another PC** (2026-12-19, Same files on other
+  PCs): the makefiles' `cmp` came from this PC's own devkitPro on the system
+  PATH (diffutils is pinned now); pip's cache went to the user's AppData (now
+  `pip-cache` in the tools folder); Palutena's skirt guides differed in their
+  last digits (checked rounded to 4 places now,
+  `palutena_skirt_guides.json`); four of her dress-keyed clips differed
+  (Windows' maths library, below). And on this PC, a ZIP download's
+  submodule clone could not be renamed into place while the antivirus
+  scanned it, so Move-Item copied part of it instead: it is renamed with
+  Directory.Move now, tried again for a minute, and a half copy is cloned
+  again.
 - **melonDS at a time:** two by default (owner, 2026-12-17: "less concurrent
   melonds please"; it was one per four CPU threads, six here), `-BakeSlots`
   to change. A picture is one boot each, so the count changes only the time.
@@ -286,14 +313,37 @@ this PC (a Zen 3 CPU) agree. What could differ elsewhere, and what holds it:
   sums by thread count (here 24). `build.ps1` sets `OPENBLAS_CORETYPE=Haswell`
   and `OPENBLAS_NUM_THREADS=1`; with them every Version B input still matches
   its recorded digest on this PC (look, clips, cues, gate).
+- **Windows' maths library:** Python's `math` functions and numpy's
+  double-precision ones come from Windows' C runtime, which is updated with
+  Windows itself, and it differs: Windows 11 (build 26300, this PC) and
+  Windows Server 2022 give different last digits for atan2, acos, asin and
+  pow on 0.05-8% of inputs, pow even for squares (Python's `x ** 2` and
+  `x ** 0.5` are its pow). sin, cos, tan, exp, log, hypot and cbrt agreed, and
+  so did numpy's float32 functions. Palutena's skirt solver turned such last
+  digits into different keys, so Version B's scripts take those functions
+  from `scripts/p6/detmath.py` (2026-12-19): fdlibm's atan and atan2 (asin
+  and acos through them, scalar and numpy alike), a correctly rounded pow
+  from Python's decimal module, squares as `x * x`. With it every checked
+  Version B input stayed the same here (looks, clips, cues, gate). Version
+  A's scripts call none of them except `** 0.5` in `generate_p4_fighter.py`
+  (a Remix fighter's vertex inset, rounded to whole units), which came out
+  the same on both PCs.
 - **The rest:** the compilers are pinned (devkitPro packages); the intro bake
-  runs in the pinned melonDS; file listings are sorted (DrivePool). Python's
-  `math` functions come from Windows' C runtime, which takes its FMA paths on
-  every CPU the build accepts, but is updated with Windows itself. A step whose output differs stops the build when the
-  step is checked (every Version B input, the ROM extraction, the staging);
-  the final check reports any other difference.
+  runs in the pinned melonDS; file listings are sorted (DrivePool). A step
+  whose output differs stops the build when the step is checked (every
+  Version B input, the ROM extraction, the staging); the final check reports
+  any other difference.
 
-Not yet tried: a build on another PC.
+**Another PC (2026-12-19):** the miniserver (Windows Server 2022, Intel Core
+i5-8400T, 6 threads, 10 GB) built both versions with `build.cmd` from a
+`git archive` download, its tools installed from the internet into an empty
+folder, the dumps copied from this PC (each checked by its SHA-256). Version
+A came out `rom_A` (88 min, `793a6d9ef2a`). Version B differed at first
+(`2e4afcc5...`: four of Palutena's dress-keyed clips); with `detmath.py`
+(`5ed8e25368b`) the miniserver (150 min) and this PC (86 min, the same
+download in a new folder with new tools) built the same ROM, the new
+`rom_B`: Palutena's 606 build files (export, clips, guides, gate) identical
+on both, then the ROM.
 
 ## Leak audit
 
@@ -369,7 +419,8 @@ Left for the owner:
    history before it (origin's master was `663a114228e`); the push added
    none: every new file version in it passes the audit (2026-12-19). Only
    rewriting the public history would remove them (the owner chose not to).
-4. Optional: a build on another PC (all proofs ran on this one).
+4. A build on another PC: done (2026-12-19, both versions; Same files on
+   other PCs).
 
 ## Owner checks
 
@@ -391,6 +442,6 @@ Left for the owner:
 | 7 | Palutena's clips, sounds and masks from the dump | done (exact) |
 | 8 | Smash 3DS reader; Palutena's look from the dump | done (exact) |
 | 9 | New `build.ps1` (A and B), pinned toolchain and Python packages | done (`rom_A`, `rom_B`) |
-| 10 | Proof: two clean builds per version, identical hashes, boot check | done on this PC before the halo change: A three times (twice from clean clones), B twice (once from a clean clone), all identical; both ROMs boot (3,366 and 3,373 NitroFS reads, 0 failures). The halo-corrected references (2026-12-18) differ from those proven ROMs only in ARM9, the header and the build id, and each came out twice from clean clones through `build.cmd` (round six from `release-ab`, round seven from the merged master `2a8e53df`), and boots with the same counts. Not tried: another PC |
+| 10 | Proof: two clean builds per version, identical hashes, boot check | done on this PC before the halo change: A three times (twice from clean clones), B twice (once from a clean clone), all identical; both ROMs boot (3,366 and 3,373 NitroFS reads, 0 failures). The halo-corrected references (2026-12-18) differ from those proven ROMs only in ARM9, the header and the build id, and each came out twice from clean clones through `build.cmd` (round six from `release-ab`, round seven from the merged master `2a8e53df`), and boots with the same counts. On another PC (2026-12-19): A `rom_A`, B the new `rom_B` (Palutena's maths alike on every PC since), the same as here |
 | 11 | README, credits, owner actions list (licence, Remix/EXTRA permission) | done (README: both versions, prerequisites, dumps, credits) |
 | 12 | One script (`build.cmd`): wizard, checks, the toolchain installed and pinned | done: fresh clones, `build.cmd -Yes`, the tools installed from the internet into an empty folder: Version A gives `rom_A` (through a PC crash: rerunning `build.cmd` went on from step 6; four missed pictures then led to the bake's own retries) and Version B gives `rom_B` (115 min, two melonDS). Round seven's B stopped mid-bake when its session ended; `build.cmd` again kept the 50 finished pictures and gave `rom_B`. The plan lists only what is missing (the Python packages are stamped too, 2026-12-18), and a finished build run again keeps its intro captures (the bake ROM leaves the pictures out, 2026-12-18) |

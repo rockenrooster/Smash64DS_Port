@@ -26,9 +26,9 @@
     "build_id": "0e178bde9cafba9c"
   },
   "rom_B": {
-    "sha256": "881c42eb2554727f3c09c327f904d42f2716f143896702cf0d247f070206d057",
+    "sha256": "e9ba987e2216286c34b5ac5821360c1b5f7a7b54ff4e17ec2105e8e13c3b7e73",
     "size": 129394688,
-    "build_id": "890b2e3d04ad2630"
+    "build_id": "22e82a09200e376b"
   },
   "palutena_look": {
     "assets/p6-art/palutena/3ds2ds/scene_high/scene.json": "a28a1bc6db1b4a96b66d2848441b17c3b62871b363d53726a88a722e13ffbf98",
