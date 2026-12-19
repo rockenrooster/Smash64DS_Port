@@ -25,6 +25,8 @@ Every file the build reads is checked against the SHA-256 its recipe
 records (a recipe's "frozen" block, scripts/release/expected.json for the
 look files): a dump of another version, or a tool that rounds differently,
 stops the step instead of building a ROM that cannot play with others.
+Palutena's skirt guides, raw floats from Windows' maths library, are checked
+with their numbers rounded (palutena_skirt_guides.json, guide_digest).
 Palutena (--3ds, Super Smash Bros. for Nintendo 3DS, decrypted): her kit
 from the cartridge and the data.arc (palutena_kit.py, ultimate_kit.py) into
 builds/release-inputs/kit ($S64_KIT_ROOT for the P6 tools); her look rebuilt
@@ -56,6 +58,8 @@ ULT_AUDIO = INPUTS / "ultimate-audio"
 WORK = INPUTS / "p6-work"
 KIT = INPUTS / "kit"
 EXPECTED = HERE / "expected.json"
+GUIDES = HERE / "palutena_skirt_guides.json"
+GUIDE_DECIMALS = 4
 for p in (HERE, P6, REPO / "scripts" / "p4"):
     sys.path.insert(0, str(p))
 
@@ -80,6 +84,24 @@ def run(*args: str, extra_env: dict | None = None) -> None:
 
 def expected() -> dict:
     return json.loads(EXPECTED.read_text(encoding="utf-8")) if EXPECTED.exists() else {}
+
+
+def guide_digest(guide) -> str:
+    """A skirt guide's SHA-256 with every number rounded to GUIDE_DECIMALS
+    places. Its points come straight from Windows' maths library (sin, acos,
+    atan2 in ultimate.py), whose last digits differ between Windows versions:
+    a fresh Windows Server 2022 PC moved 4 values of one guide by 5e-14
+    (2026-12-19), while the clip beside it, stored rounded, was identical."""
+    def rounded(v):
+        if isinstance(v, float):
+            r = round(v, GUIDE_DECIMALS)
+            return 0.0 if r == 0 else r          # -0.0 and 0.0 alike
+        if isinstance(v, list):
+            return [rounded(x) for x in v]
+        if isinstance(v, dict):
+            return {k: rounded(x) for k, x in v.items()}
+        return v
+    return sha256(json.dumps(rounded(guide)).encode("utf-8"))
 
 
 def check_file(path: Path, want: str | None, what: str) -> None:
@@ -266,6 +288,7 @@ def clips(name: str) -> None:
     rom = remix_rom.Rom(STAGING / "ssb64asm.z64")
     out_dir = REPO / "assets" / "p6-art" / name / "anims"
     out_dir.mkdir(parents=True, exist_ok=True)
+    guides = json.loads(GUIDES.read_text(encoding="utf-8"))["guides"].get(name, {})
     count = 0
     for path in sorted((REPO / "art" / "p6" / name / "anims").glob("*.json")):
         recipe = json.loads(path.read_text(encoding="utf-8"))
@@ -281,9 +304,13 @@ def clips(name: str) -> None:
         clip.write_bytes(blob)
         check_file(clip, frozen["sha256"], f"{name} clip {path.stem}")
         if "skirt_guide" in frozen:
+            # The guide as computed here feeds her dress (p6_author.py); it is
+            # checked rounded (guide_digest), as its last digits are the PC's.
             guide = REPO / frozen["skirt_guide"]
             guide.write_text(json.dumps(extras["skirt_guide"]) + "\n", encoding="utf-8", newline="\n")
-            check_file(guide, frozen["skirt_guide_sha256"], f"{name} skirt guide {path.stem}")
+            if guides.get(path.stem) != guide_digest(extras["skirt_guide"]):
+                raise InputError(f"{name} skirt guide {path.stem}: its points are not the recorded ones "
+                                 f"(rounded to {GUIDE_DECIMALS} places, {GUIDES.name})")
         count += 1
     print(f"{name}: {count} clips")
 
