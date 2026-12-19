@@ -176,7 +176,10 @@ Version B: 129,394,688 B, SHA-256 `881c42eb...d057`, build id
 `890b2e3d04ad2630`. Against the ROMs below, each differs in ARM9, the header
 and `net/build.id` only; every NitroFS file is identical, the intro stills
 (baked again) included. The ROMs below are the references before the halo
-change.
+change. Each reference came out twice from clean clones: round six from
+`release-ab`, round seven from the merged master (`2a8e53df`), B's second
+build continued by `build.cmd` after its session ended mid-bake. Both boot
+with the old references' counts (3,366 and 3,373 NitroFS reads, 0 failures).
 
 Version B by `build.ps1` from the three dumps (2026-12-17, 36 min):
 129,394,688 B, SHA-256 `56076fad...af4e`, build id `0f63b7ff0c32057b`
@@ -214,7 +217,9 @@ warnings beforehand."
   a drive letter without spaces or non-ASCII, a warning past 80 characters,
   free space: 6 GB for A, 9 GB for B, 3 GB for the tools; the tools folder
   writable with working hard links), lists each download with its size and
-  where it goes, and starts after a yes (`-Yes` skips the questions).
+  where it goes, and starts after a yes (`-Yes` skips the questions). The list
+  holds only what is missing: each part is stamped once installed and checked
+  (the Python packages too, since 2026-12-18), so a rerun lists none of it.
 - **The tools** (`scripts/release/toolchain.ps1`) go into one folder,
   `%SystemDrive%\Smash64DS-tools` (`-ToolsDir`), and nowhere else: MSYS2 (a
   pinned base snapshot) with devkitPro's 12 packages and GNU Make, pacman
@@ -248,11 +253,20 @@ warnings beforehand."
 - **melonDS at a time:** two by default (owner, 2026-12-17: "less concurrent
   melonds please"; it was one per four CPU threads, six here), `-BakeSlots`
   to change. A picture is one boot each, so the count changes only the time.
+- **Run again after a finished build** (found 2026-12-18): the ROM build
+  stages `assets/intro/*.s1i` by wildcard, so the bake ROM held the last
+  bake's pictures, its bytes changed, and step 6 threw every capture away: a
+  finished Version A run again baked all 456 (48 min, the same ROM). The bake
+  ROM leaves the pictures out now (`mk/rules_link.mk`; in bake mode the intro
+  renders the live cards and reads none), so a rerun keeps the captures: the
+  finished Version B ran again in 22 min, `jobs: 0`, its bake ROM unchanged,
+  `rom_B` again. A fresh build has no pictures when it bakes, so its bake ROM
+  and both references are unchanged.
 
 What could still break it: devkitPro's server dropping these package versions
 (the files are in this PC's `C:\devkitPro\msys2\var\cache\pacman\pkg`, for a
-mirror; pins.json would then name it), and the melonDS build until it is
-published (owner action 1).
+mirror; pins.json would then name it), and the melonDS release's zip being
+deleted (`-MelonDS` takes a copy of the same build, checked by its SHA-256).
 
 ## Same files on other PCs
 
@@ -325,10 +339,13 @@ Done:
   (from `Palutena_Ike_Congrats.jpg`), replacing the rendered placeholders of
   10-19 (P7_STATUS's "studio stills" text predates them); the committed files
   are byte-identical to the owner's.
-- **Merge** (owner: merge locally): master is untracked of what this branch
-  untracked (7,069 paths, all ignored here, kept on disk), then `release-ab`
-  is merged into it locally; nothing is pushed. None of the 39 files with
-  uncommitted changes on master, and none of its untracked files, is touched.
+- **Merge** (owner: merge locally): master first untracked what this branch
+  untracked (7,069 paths, all ignored here, kept on disk: `20d33ea516a`), then
+  `release-ab` was merged into it locally (`2a8e53df1a3`); nothing is pushed.
+  None of the 39 files with uncommitted changes on master, and none of its
+  untracked files, was touched: their changes are byte-identical to the
+  backup taken just before. Later fixes go on `release-ab`, which master
+  fast-forwards to.
 
 Left for the owner:
 
@@ -363,6 +380,6 @@ Left for the owner:
 | 7 | Palutena's clips, sounds and masks from the dump | done (exact) |
 | 8 | Smash 3DS reader; Palutena's look from the dump | done (exact) |
 | 9 | New `build.ps1` (A and B), pinned toolchain and Python packages | done (`rom_A`, `rom_B`) |
-| 10 | Proof: two clean builds per version, identical hashes, boot check | done on this PC before the halo change: A three times (twice from clean clones), B twice (once from a clean clone), all identical; both ROMs boot (3,366 and 3,373 NitroFS reads, 0 failures). The halo-corrected references (2026-12-18) each come from a clean clone through `build.cmd`, and differ from those proven ROMs only in ARM9, the header and the build id. Not tried: another PC |
+| 10 | Proof: two clean builds per version, identical hashes, boot check | done on this PC before the halo change: A three times (twice from clean clones), B twice (once from a clean clone), all identical; both ROMs boot (3,366 and 3,373 NitroFS reads, 0 failures). The halo-corrected references (2026-12-18) differ from those proven ROMs only in ARM9, the header and the build id, and each came out twice from clean clones through `build.cmd` (round six from `release-ab`, round seven from the merged master `2a8e53df`), and boots with the same counts. Not tried: another PC |
 | 11 | README, credits, owner actions list (licence, Remix/EXTRA permission) | done (README: both versions, prerequisites, dumps, credits) |
-| 12 | One script (`build.cmd`): wizard, checks, the toolchain installed and pinned | done: fresh clones, `build.cmd -Yes`, the tools installed from the internet into an empty folder: Version A gives `rom_A` (through a PC crash: rerunning `build.cmd` went on from step 6; four missed pictures then led to the bake's own retries) and Version B gives `rom_B` (115 min, two melonDS) |
+| 12 | One script (`build.cmd`): wizard, checks, the toolchain installed and pinned | done: fresh clones, `build.cmd -Yes`, the tools installed from the internet into an empty folder: Version A gives `rom_A` (through a PC crash: rerunning `build.cmd` went on from step 6; four missed pictures then led to the bake's own retries) and Version B gives `rom_B` (115 min, two melonDS). Round seven's B stopped mid-bake when its session ended; `build.cmd` again kept the 50 finished pictures and gave `rom_B`. The plan lists only what is missing (the Python packages are stamped too, 2026-12-18), and a finished build run again keeps its intro captures (the bake ROM leaves the pictures out, 2026-12-18) |

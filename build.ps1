@@ -307,8 +307,16 @@ if (-not $systemGit -and -not (Test-S64Stamp (Join-Path (Split-Path (Split-Path 
     $need.Add("Git $($tc.git.version), as this PC has no Git for Windows ($($tc.git.mb) MB)")
     $mb += $tc.git.mb
 }
-$need.Add('the build''s Python packages, from PyPI (about 70 MB, once)')
-$mb += 70
+# The build's Python packages, stamped once pip has installed and checked them,
+# so a run that continues a build lists no download for them. The stamp names
+# the Python the venv must come from, so another -ToolsDir lists them again.
+$venv = Join-Path $Repo 'builds\release-venv'
+$venvStamp = Join-Path $venv '.s64-requirements'
+$venvWant = "$pythonRoot;$(Get-Sha256 (Join-Path $Repo 'scripts\release\requirements.txt'))"
+if (-not (Test-S64Stamp $venvStamp $venvWant)) {
+    $need.Add('the build''s Python packages, from PyPI (about 70 MB)')
+    $mb += 70
+}
 if (-not $MelonDS -and -not $melonReady) {
     $need.Add("the project's melonDS build, from its GitHub release (17 MB)")
     $mb += 17
@@ -338,8 +346,12 @@ foreach ($c in $checks) {
 }
 if (@($checks | Where-Object Level -eq 'FAIL').Count) { Stop-Build 'a check failed (above); nothing was downloaded or installed.' }
 Write-Host ''
-Write-Host "It will download about $mb MB:"
-$need | ForEach-Object { Write-Host "  - $_" }
+if ($need.Count) {
+    Write-Host "It will download about $mb MB:"
+    $need | ForEach-Object { Write-Host "  - $_" }
+} else {
+    Write-Host 'Nothing to download: the tools and packages it needs are already here.'
+}
 Write-Host "The tools go into $Tools, the rest into this folder. Nothing else on this PC changes."
 Write-Host ''
 Write-Host 'Then it builds the ROM: about 1.5 hours for Version A, 2 for Version B on a fast PC. While the 1P'
@@ -368,7 +380,6 @@ $dkp = Install-S64DevkitPro $tc $Tools
 $make = Join-Path $dkp 'msys2\usr\bin\make.exe'
 $pyBase = Install-S64Python $tc.python $Tools
 $Git = if ($systemGit) { $systemGit } else { Install-S64Git $tc.git $Tools }
-$venv = Join-Path $Repo 'builds\release-venv'
 $Py = Join-Path $venv 'Scripts\python.exe'
 # The venv must come from the pinned Python: recreate one made from another.
 $cfg = Join-Path $venv 'pyvenv.cfg'
@@ -383,6 +394,7 @@ $frozen = @(& $Py -m pip freeze --disable-pip-version-check) -join "`n"
 foreach ($req in @(Get-Content (Join-Path $Repo 'scripts\release\requirements.txt') | Where-Object { $_ -match '^[A-Za-z]' })) {
     if ($frozen -notmatch [regex]::Escape($req)) { Stop-Build "the release Python does not have $req" }
 }
+Set-Content -LiteralPath $venvStamp -Value $venvWant -NoNewline
 if ($MelonDS) {
     New-Item -ItemType Directory -Force $melonDir | Out-Null
     if ((Resolve-Path -LiteralPath $MelonDS).Path -ne $melonExe) { Copy-Item -LiteralPath $MelonDS -Destination $melonExe -Force }

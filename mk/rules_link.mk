@@ -242,13 +242,18 @@ $(NITROFS_DIR)/wallpapers/%.bin: $(PROJECT_ROOT)/assets/wallpapers/%.bin
 
 # P2-6. The 1P intro's fighter stills, baked from this renderer by the lab
 # ROM NDS_1P_INTRO_BAKE=1 (scripts/menus/bake_1p_intro_stills.ps1, packed by
-# scripts/menus/pack_1p_intro_stills.py). Campaign builds only.
+# scripts/menus/pack_1p_intro_stills.py). Campaign builds only, and not the
+# bake ROM itself: it renders the live cards and reads no still
+# (battleship_sc1pintro.c), and holding the last bake's stills would change
+# its bytes, so build.ps1 run again would bake every still again.
 ifeq ($(NDS_1P_GAME),1)
+ifneq ($(NDS_1P_INTRO_BAKE),1)
 NDS_1P_INTRO_STILLS := $(wildcard $(PROJECT_ROOT)/assets/intro/*.s1i)
 $(OUTPUT).nds: $(patsubst $(PROJECT_ROOT)/assets/intro/%,$(NITROFS_DIR)/intro/%,$(NDS_1P_INTRO_STILLS))
 $(NITROFS_DIR)/intro/%.s1i: $(PROJECT_ROOT)/assets/intro/%.s1i
 	@mkdir -p $(dir $@)
 	cp $< $@
+endif
 endif
 
 $(NDS_NATIVE_WALLPAPER_INC) $(NDS_NATIVE_WALLPAPER_ASSETS) &: \
