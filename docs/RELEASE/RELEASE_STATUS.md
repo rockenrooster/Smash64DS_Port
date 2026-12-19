@@ -366,8 +366,8 @@ Left for the owner:
 2. Master pushed on 2026-12-19, before the teams answered (owner); the
    release's tag waits for their answer.
 3. History: the files this branch untracks are already public in the
-   history before it (origin's master was `663a114228e`); a push adds none:
-   its 37 commits' 118 new file versions pass the audit (2026-12-18). Only
+   history before it (origin's master was `663a114228e`); the push added
+   none: every new file version in it passes the audit (2026-12-19). Only
    rewriting the public history would remove them (the owner chose not to).
 4. Optional: a build on another PC (all proofs ran on this one).
 
