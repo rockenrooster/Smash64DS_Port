@@ -192,10 +192,14 @@ ROM's contents).
 **The intro stills:** the release bakes them with the owner's melonDS; two
 bakes on this PC (A's and B's) agree on all 408 shared stills. The owner's
 stills were baked on 2026-10-20, before the renderer changes of 10-25/26
-(texels uploaded once, particle sheets); today's differ from them in about
-2% of pixels (seven are one pixel wider or narrower), the Fighting Polygon
-team's scattered triangles fall differently. Owner check: look at the 1P
-intro in the release ROM.
+(texels uploaded once, particle sheets). Of the 432, 82 are identical to
+them and 350 differ slightly: half in under 2% of their pixels, nine in ten
+under 8% (shading at edges), seven are one pixel wider or narrower, the
+Yoshi Team's and the Fighting Polygon Team's crowds fall differently. One changes visibly (compared 2026-12-18): the
+Metal Mario stage's VS picture (`o10`) is silver now, like his three player
+cards (`p*_13_0`, identical in both bakes); the owner's was dark red and
+black. Owner check: look at the 1P intro in the release ROM, Metal Mario's
+above all.
 
 ## One script: `build.cmd` (owner, 2026-12-17)
 
@@ -364,7 +368,7 @@ Left for the owner:
 
 | Item | Why |
 |---|---|
-| Intro stills | the release ROM's 1P intro pictures are baked from today's code (above); look at a few fighters' |
+| Intro stills | the release ROM's 1P intro pictures are baked from today's code (above): Metal Mario's VS picture is silver now, not dark red and black; the rest differ in shading only |
 | Palutena's smash wings | the game shows the wings' table baked on 2026-10-18 against the smashes' clips of that day (the down smash's arms changed on 10-20); the release keeps it, as the owner's build does |
 
 ## Cursor
