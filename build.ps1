@@ -388,6 +388,10 @@ if ((Test-Path -LiteralPath $venv) -and $venvHome -ne (Split-Path $pyBase)) { Re
 if (-not (Test-Path -LiteralPath $Py)) {
     Invoke-Logged 'venv' $pyBase @('-m', 'venv', $venv) | Out-Null
 }
+# pip's download cache in the tools folder, not the user's AppData: the plan
+# promises nothing outside this folder and the tools folder (a fresh PC showed
+# %LOCALAPPDATA%\pip left behind).
+$env:PIP_CACHE_DIR = Join-Path $Tools 'pip-cache'
 Invoke-Logged 'pip' $Py @('-m', 'pip', 'install', '--disable-pip-version-check', '-q', '--prefer-binary', '-r',
     (Join-Path $Repo 'scripts\release\requirements.txt')) | Out-Null
 $frozen = @(& $Py -m pip freeze --disable-pip-version-check) -join "`n"
