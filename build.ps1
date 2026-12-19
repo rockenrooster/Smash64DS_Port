@@ -451,6 +451,12 @@ foreach ($path in $Pins.submodules.Keys) {
     if (Test-Path (Join-Path $dir '.git')) {
         & $Git -C $dir rev-parse --verify --quiet HEAD *> $null
         $complete = ($LASTEXITCODE -eq 0)
+        if ($complete -and $zipDownload) {
+            # A folder a stopped move left half copied has its .git but not
+            # every file: it is cloned again.
+            $changed = & $Git -C $dir status --porcelain --untracked-files=no 2> $null
+            $complete = ($LASTEXITCODE -eq 0) -and -not $changed
+        }
     }
     if (-not $complete) {
         # A download without git (a GitHub ZIP): clone the pinned commit beside
@@ -467,7 +473,18 @@ foreach ($path in $Pins.submodules.Keys) {
         Invoke-Logged "clone-$name" $Git @('clone', '--quiet', $Pins.submodule_urls[$path], $tmp) | Out-Null
         Invoke-Logged "checkout-$name" $Git @('-C', $tmp, 'checkout', '--quiet', $Pins.submodules[$path]) | Out-Null
         if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }   # empty, or a stopped clone
-        Move-Item -LiteralPath $tmp -Destination $dir
+        # A rename, tried again for a minute: an antivirus scanning the new
+        # files can hold the folder (Move-Item then copied part of it, found
+        # on a PC with Defender).
+        for ($try = 1; ; $try++) {
+            try { [System.IO.Directory]::Move($tmp, $dir); break }
+            catch {
+                if ($try -ge 30) {
+                    Stop-Build "could not move $tmp to $dir ($($_.Exception.Message)); run build.cmd again"
+                }
+                Start-Sleep -Seconds 2
+            }
+        }
     }
     $head = (& $Git -C $dir rev-parse HEAD).Trim()
     if ($head -ne $Pins.submodules[$path]) { Stop-Build "$path is at $head, not the pinned $($Pins.submodules[$path])." }
