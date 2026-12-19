@@ -1,25 +1,69 @@
-# Smash 64 DS Port
+<h1 align="center">Smash 64 DS Port</h1>
 
-![Mario vs. Fox on Dream Land — looping teaser](media/match-teaser.gif)
+<p align="center">
+  <img src="media/match-teaser.gif" alt="Mario vs. Fox on Dream Land, running on a Nintendo DS" width="512">
+</p>
 
-**Super Smash Bros. for the N64, on the Nintendo DS.** This is the actual N64 game, ported to the DS from its
-decompiled code: not a remake. It adds 17 fighters from the Smash Remix mods, more stages, and wireless battles for
-up to four players.
+<p align="center">
+  <b>Super Smash Bros. for the N64, on the Nintendo DS.</b><br>
+  The actual N64 game, ported to the DS from its decompiled code: not a remake.<br>
+  17 extra fighters from the Smash Remix mods, more stages, and wireless battles for up to four players.
+</p>
+
+<p align="center">
+  <img alt="Runs on Nintendo DS and melonDS" src="https://img.shields.io/badge/runs_on-Nintendo_DS_%7C_melonDS-e60012">
+  <img alt="30 fighters, 32 in Version B" src="https://img.shields.io/badge/fighters-30_%7C_32_in_Version_B-f39c12">
+  <img alt="1 to 4 players" src="https://img.shields.io/badge/players-1--4,_wireless-2f80ed">
+  <img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-3c9d5d">
+</p>
+
+<p align="center">
+  <a href="#get-the-game"><b>Get the game</b></a> ·
+  <a href="#screenshots">Screenshots</a> ·
+  <a href="#controls">Controls</a> ·
+  <a href="#playing-together">Play together</a> ·
+  <a href="media/match-full.mp4">Watch a full match</a>
+</p>
 
 > **There is no ROM to download here.** You make the game yourself, from your own copy of Super Smash Bros. A script
 > does all the work on a Windows PC in about two hours. [How to get it](#get-the-game)
 
-[Watch a full match](media/match-full.mp4)
-
 Please support me on Patreon to help me continue this project! (slow progress for now) https://www.patreon.com/cw/Rockenrooster
+
+## Screenshots
+
+<table>
+  <tr>
+    <td align="center" width="50%"><img src="media/showcase/battle-dreamland-metaknight-dedede.png" alt="Meta Knight vs. King Dedede on Dream Land" width="100%"><br><sub>Meta Knight vs. King Dedede on Dream Land</sub></td>
+    <td align="center" width="50%"><img src="media/showcase/battle-metacrystal-ike-palutena.png" alt="Ike vs. Palutena on Meta Crystal" width="100%"><br><sub>Ike vs. Palutena on Meta Crystal (Version B)</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="media/showcase/battle-hyrulecastle-ganondorf-link.png" alt="Ganondorf vs. Link on Hyrule Castle" width="100%"><br><sub>Ganondorf vs. Link on Hyrule Castle</sub></td>
+    <td align="center"><img src="media/showcase/battle-firstdestination-snake-sheik.png" alt="Snake vs. Sheik on First Destination" width="100%"><br><sub>Snake vs. Sheik on First Destination</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="media/showcase/battle-mushroomkingdom-bowser-peach.png" alt="Bowser vs. Peach on Mushroom Kingdom" width="100%"><br><sub>Bowser vs. Peach on Mushroom Kingdom</sub></td>
+    <td align="center"><img src="media/showcase/battle-peachscastle-madpiano-luigi.png" alt="Mad Piano vs. Luigi on Peach's Castle" width="100%"><br><sub>Mad Piano vs. Luigi on Peach's Castle</sub></td>
+  </tr>
+</table>
 
 ## At a glance
 
-- **Plays on:** a Nintendo DS or DS Lite with a flashcart, or the melonDS emulator on a PC.
-- **Fighters:** 30, or 32 in Version B (which adds Ike and Palutena).
-- **Stages:** 16 for VS battles, plus the whole 1P Game.
-- **Players:** you and up to 3 CPUs on one DS, or 2 to 4 players over wireless, each with their own DS.
-- **You need:** a Windows PC and your own Super Smash Bros. (N64) game file.
+<table>
+  <tr>
+    <td width="36%"><img src="media/showcase/both-screens.png" alt="Both DS screens: the battle on top, the timer and damage on the bottom" width="100%"></td>
+    <td>
+      <ul>
+        <li><b>Plays on:</b> a Nintendo DS or DS Lite with a flashcart, or the melonDS emulator on a PC.</li>
+        <li><b>Fighters:</b> 30, or 32 in Version B (which adds Ike and Palutena).</li>
+        <li><b>Stages:</b> 16 for VS battles, plus the whole 1P Game.</li>
+        <li><b>Players:</b> you and up to 3 CPUs on one DS, or 2 to 4 players over wireless, each with their own DS.</li>
+        <li><b>You need:</b> a Windows PC and your own Super Smash Bros. (N64) game file.</li>
+      </ul>
+      <p>The battle plays on the top screen; the timer and everyone's damage are on the bottom screen.</p>
+    </td>
+  </tr>
+</table>
 
 ## Get the game
 
@@ -116,6 +160,11 @@ If you cannot connect, check that everyone's build said it **matches** at the en
 
 ### Fighters
 
+<p align="center">
+  <img src="media/showcase/character-select.png" alt="The character select with every fighter, Ike and Palutena chosen" width="512"><br>
+  <sub>The character select, with everyone unlocked</sub>
+</p>
+
 | | Fighters |
 | --- | --- |
 | **The original twelve** | Mario, Donkey Kong, Link, Samus, Yoshi, Kirby, Fox and Pikachu, plus Luigi, Ness, Captain Falcon and Jigglypuff to unlock, as on the N64 |
@@ -124,7 +173,32 @@ If you cannot connect, check that everyone's build said it **matches** at the en
 | **Also playable** | Metal Mario |
 | **Version B only** | Ike and Palutena |
 
+<table>
+  <tr>
+    <td align="center" width="20%"><img src="media/showcase/card-falco-wolf.png" alt="Falco and Wolf" width="100%"><br><sub>Falco, Wolf</sub></td>
+    <td align="center" width="20%"><img src="media/showcase/card-marth-roy.png" alt="Marth and Roy" width="100%"><br><sub>Marth, Roy</sub></td>
+    <td align="center" width="20%"><img src="media/showcase/card-bowser-peach.png" alt="Bowser and Peach" width="100%"><br><sub>Bowser, Peach</sub></td>
+    <td align="center" width="20%"><img src="media/showcase/card-sonic-snake.png" alt="Sonic and Snake" width="100%"><br><sub>Sonic, Snake</sub></td>
+    <td align="center" width="20%"><img src="media/showcase/card-metaknight-dedede.png" alt="Meta Knight and King Dedede" width="100%"><br><sub>Meta Knight, King Dedede</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="media/showcase/card-ganondorf-sheik.png" alt="Ganondorf and Sheik" width="100%"><br><sub>Ganondorf, Sheik</sub></td>
+    <td align="center"><img src="media/showcase/card-wario-lanky.png" alt="Wario and Lanky Kong" width="100%"><br><sub>Wario, Lanky Kong</sub></td>
+    <td align="center"><img src="media/showcase/card-crash-gameandwatch.png" alt="Crash and Mr. Game &amp; Watch" width="100%"><br><sub>Crash, Mr. Game &amp; Watch</sub></td>
+    <td align="center"><img src="media/showcase/card-madpiano-metalmario.png" alt="Mad Piano and Metal Mario" width="100%"><br><sub>Mad Piano, Metal Mario</sub></td>
+    <td align="center"><img src="media/showcase/card-ike-palutena.png" alt="Ike and Palutena" width="100%"><br><sub>Ike, Palutena (Version B)</sub></td>
+  </tr>
+</table>
+
 ### Stages
+
+<table>
+  <tr>
+    <td align="center" width="50%"><img src="media/showcase/stage-select.png" alt="The stage select, Hyrule Temple chosen" width="100%"><br><sub>The stage select, on Hyrule Temple</sub></td>
+    <td align="center" width="50%"><img src="media/showcase/battle-dinosaurland-sonic-mario.png" alt="Sonic vs. Mario on Dinosaur Land" width="100%"><br><sub>Sonic vs. Mario on Dinosaur Land</sub></td>
+  </tr>
+</table>
+
 
 - **The nine N64 stages:** Peach's Castle, Congo Jungle, Hyrule Castle, Planet Zebes, Yoshi's Island, Dream Land,
   Sector Z, Saffron City and Mushroom Kingdom.
