@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import json
 import math
+import detmath  # maths alike on every PC (Version B's ROM: scripts/p6/detmath.py)
 import sys
 import wave
 from pathlib import Path
@@ -137,17 +138,17 @@ def render_cue(row: dict, source: Path) -> tuple[list[int], int]:
     if "trim" in row:
         a, b = row["trim"]
         pcm = pcm[int(a * rate):int(b * rate)] if b else pcm[int(a * rate):]
-    level = 10 ** (SILENCE_DBFS / 20)
+    level = detmath.pow(10.0, SILENCE_DBFS / 20)
     loud = np.nonzero(np.abs(pcm) > level)[0]
     if len(loud) == 0:
         raise AudioError(f"{path}: silent")
     pad = int(0.005 * rate)
     pcm = pcm[max(0, loud[0] - pad):loud[-1] + pad + 1]
     target = RATES[row["kind"]]
-    pitch = 2.0 ** (float(row.get("pitch_semitones", 0.0)) / 12.0)
+    pitch = detmath.pow(2.0, float(row.get("pitch_semitones", 0.0)) / 12.0)
     pcm = _resample(pcm, rate * pitch, target)
     peak = float(np.max(np.abs(pcm))) or 1.0
-    gain = 10 ** ((PEAK_DBFS + float(row.get("gain_db", 0.0))) / 20) / peak
+    gain = detmath.pow(10.0, (PEAK_DBFS + float(row.get("gain_db", 0.0))) / 20) / peak
     pcm = np.clip(pcm * gain, -1.0, 32767 / 32768)
     return [int(round(x * 32767)) for x in pcm], target
 

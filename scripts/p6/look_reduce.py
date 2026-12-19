@@ -31,6 +31,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import detmath  # maths alike on every PC (Version B's ROM: scripts/p6/detmath.py)
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -207,7 +208,7 @@ class Mesh:
                 # Relaxed (small parts whose islands block every collapse,
                 # the shoes): v's uv in its island nearest u's.
                 ours = {_uvkey(self.tris[j]["uv"][self.tris[j]["v"].index(v)]) for j in vt[v]}
-                remap[key] = min(ours, key=lambda w: (w[0] - key[0]) ** 2 + (w[1] - key[1]) ** 2)
+                remap[key] = min(ours, key=lambda w: (w[0] - key[0]) * (w[0] - key[0]) + (w[1] - key[1]) * (w[1] - key[1]))
             # Facing: the triangle with v in u's place keeps its side.
             vs = [v if w == u else w for w in t["v"]]
             n0 = self.normal(t["v"])
@@ -290,7 +291,7 @@ class Mesh:
                 a, b, c = p[k], p[(k + 1) % 3], p[(k + 2) % 3]
                 u, w = b - a, c - a
                 den = np.linalg.norm(u) * np.linalg.norm(w)
-                out.append(np.degrees(np.arccos(np.clip(float(u @ w) / den, -1.0, 1.0))) if den > 0 else 0.0)
+                out.append(np.degrees(detmath.np_acos(np.clip(float(u @ w) / den, -1.0, 1.0))) if den > 0 else 0.0)
             return min(out)
         flipped = 0
         for k, t in enumerate(self.tris):

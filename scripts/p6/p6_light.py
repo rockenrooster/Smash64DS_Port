@@ -38,6 +38,7 @@ import struct
 from pathlib import Path
 
 import numpy as np
+import detmath  # maths alike on every PC (Version B's ROM: scripts/p6/detmath.py)
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
@@ -241,7 +242,7 @@ def image_i4(kind: str) -> tuple[np.ndarray, int, int]:
         # middle row (the card's origin): a soft band about RING_AT.
         ys, xs = np.mgrid[0:256, 0:128].astype(np.float32)
         r = np.hypot((xs + 0.5 - 128.0) / 128.0, (ys + 0.5 - 128.0) / 128.0)
-        a = np.clip(1.0 - np.abs(r - RING_AT) / RING_BAND, 0.0, 1.0) ** 1.5
+        a = detmath.np_pow(np.clip(1.0 - np.abs(r - RING_AT) / RING_BAND, 0.0, 1.0), 1.5)
     elif kind == "orb":
         a = _orb_coverage(ORB_STYLES[ORB_STYLE])
     else:
@@ -253,7 +254,7 @@ def image_i4(kind: str) -> tuple[np.ndarray, int, int]:
         a = np.concatenate([a, a[:, ::-1]], axis=1)
         a = np.concatenate([a, a[::-1, :]], axis=0)
         a = a / max(float(a.max()), 1e-6)
-        a = a ** 0.6
+        a = detmath.np_pow(a, 0.6)
         if kind == "core":
             # The core 25% brighter (owner p6ac): its coverage, white PRIM.
             a = a * 1.25
@@ -261,7 +262,7 @@ def image_i4(kind: str) -> tuple[np.ndarray, int, int]:
         # The 3DS's strokes are solid light: Ultimate's soft edges firmed
         # (gamma 0.6) so each stroke reads as a bar at the DS's size.
         a = a / max(float(a.max()), 1e-6)
-        a = a ** 0.6
+        a = detmath.np_pow(a, 0.6)
     img = Image.fromarray((np.clip(a, 0.0, 1.0) * 255.0).astype(np.uint8), "L")
     # The centre's crisp edges by area (no ringing about the thin ring).
     img = img.resize((w, h), Image.BOX if centre else Image.LANCZOS)

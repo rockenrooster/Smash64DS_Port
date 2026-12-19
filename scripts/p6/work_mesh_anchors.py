@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -72,8 +73,8 @@ def nearest(p, tris, pos):
         A, B, C = (pos[x] for x in tri)
         n = cross(sub(B, A), sub(C, A))
         out = max(0.0, -b0, -b1, -b2)
-        size = dot(sub(B, A), sub(B, A)) ** 0.5 + dot(sub(C, A), sub(C, A)) ** 0.5
-        score = abs(t) * dot(n, n) ** 0.5 + out * size
+        size = math.sqrt(dot(sub(B, A), sub(B, A))) + math.sqrt(dot(sub(C, A), sub(C, A)))
+        score = abs(t) * math.sqrt(dot(n, n)) + out * size
         if best is None or score < best[0]:
             best = (score, tri, s)
     return best

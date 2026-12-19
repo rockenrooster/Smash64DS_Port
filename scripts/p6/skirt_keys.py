@@ -93,6 +93,7 @@ from pathlib import Path
 
 import numpy as np
 
+import detmath  # maths alike on every PC (Version B's ROM: scripts/p6/detmath.py)
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "p4"))
@@ -218,7 +219,7 @@ def _swing_twist(q: np.ndarray, axis: np.ndarray):
     to = q @ axis
     v = np.cross(axis, to)
     s, c = np.linalg.norm(v), float(np.dot(axis, to))
-    swing = np.eye(3) if s < 1e-9 else _turn(v / s, np.arctan2(s, c))
+    swing = np.eye(3) if s < 1e-9 else _turn(v / s, detmath.np_atan2(s, c))
     twist = swing.T @ q
     # twist turns about the axis: its angle from a vector across it.
     e = np.cross(axis, [1.0, 0.0, 0.0])
@@ -226,7 +227,7 @@ def _swing_twist(q: np.ndarray, axis: np.ndarray):
         e = np.cross(axis, [0.0, 0.0, 1.0])
     e /= np.linalg.norm(e)
     f = twist @ e
-    return swing, float(np.arctan2(np.dot(np.cross(e, f), axis), np.dot(e, f)))
+    return swing, float(detmath.np_atan2(np.dot(np.cross(e, f), axis), np.dot(e, f)))
 
 
 def _local(x) -> np.ndarray:
@@ -418,9 +419,9 @@ class Skirt:
         # Each chain's azimuth about the hem's centre (a guide's moves are
         # given by direction, ultimate.py).
         c = self.hem_p.mean(axis=0)
-        self.az_hem = np.arctan2(self.hem_p[:, 0] - c[0], self.hem_p[:, 2] - c[2])
+        self.az_hem = detmath.np_atan2(self.hem_p[:, 0] - c[0], self.hem_p[:, 2] - c[2])
         c = self.mid_p.mean(axis=0)
-        self.az_mid = np.arctan2(self.mid_p[:, 0] - c[0], self.mid_p[:, 2] - c[2])
+        self.az_mid = detmath.np_atan2(self.mid_p[:, 0] - c[0], self.mid_p[:, 2] - c[2])
         # The legs' capsules' radii (hip, knee, ankle) from the leg mesh's
         # rings about each leg's line (bind pose).
         self.radii = []
@@ -509,7 +510,7 @@ class Skirt:
             pd = m[:3, :3] @ self.pelvis_bind_inv @ down
             pd = pd / max(np.linalg.norm(pd), 1e-6)
             tilt_axis = np.cross(pd, down)
-            tilt = float(np.arctan2(np.linalg.norm(tilt_axis), np.dot(pd, down)))
+            tilt = float(detmath.np_atan2(np.linalg.norm(tilt_axis), np.dot(pd, down)))
             tilt = min(tilt, HANG_TILT_MAX)
             ax = tilt_axis / max(np.linalg.norm(tilt_axis), 1e-9)
             back1 = _turn(ax, HANG * tilt) if tilt > 1e-4 else np.eye(3)
@@ -604,7 +605,7 @@ class Skirt:
                     o = o / max(np.linalg.norm(o), 1e-6)
                     need = _exit_along(pc[None], o[None], a, b, ra, rb)[0]
                     if need > 0.0:
-                        w = need / ((1.0 - s) ** 2 + s ** 2)
+                        w = need / ((1.0 - s) * (1.0 - s) + s * s)
                         q[j] += o * w * (1.0 - s)
                         q[jn] += o * w * s
         # The hem level, and on a floor: a point under it is lifted onto it
@@ -618,7 +619,7 @@ class Skirt:
                     continue
                 q[low, 1] = y0
                 dy = np.abs(base[:, 1] - y0)
-                reach = np.sqrt(np.maximum((rest * 0.95) ** 2 - dy ** 2, 0.0))
+                reach = np.sqrt(np.maximum((rest * 0.95) * (rest * 0.95) - dy * dy, 0.0))
                 have = np.linalg.norm((q - base)[:, [0, 2]], axis=1)
                 grow = np.where(low, np.maximum(reach - have, 0.0), 0.0)
                 if grow.any():
@@ -727,7 +728,7 @@ class Skirt:
             twist = min(max(twist, -lim), lim)
             # Tilt capped: the swing's angle at most MAX_TILT_DEG.
             to = swing @ self.rest_axis
-            ang = float(np.arccos(np.clip(np.dot(to, self.rest_axis), -1.0, 1.0)))
+            ang = float(detmath.np_acos(np.clip(np.dot(to, self.rest_axis), -1.0, 1.0)))
             if ang > np.radians(MAX_TILT_DEG):
                 v = np.cross(self.rest_axis, to)
                 swing = _turn(v / max(np.linalg.norm(v), 1e-9), np.radians(MAX_TILT_DEG))

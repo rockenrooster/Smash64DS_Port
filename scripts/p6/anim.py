@@ -33,6 +33,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import detmath  # maths alike on every PC (Version B's ROM: scripts/p6/detmath.py)
 import struct
 import sys
 from dataclasses import dataclass, field
@@ -241,12 +242,12 @@ def to_euler(m, near=(0.0, 0.0, 0.0)) -> tuple:
     nearer `near`, each unwrapped to within pi of it."""
     import math
     sy = max(-1.0, min(1.0, -m[2][0]))
-    ry = math.asin(sy)
+    ry = detmath.asin(sy)
     if abs(math.cos(ry)) < 1e-6:
-        candidates = [(0.0, ry, math.atan2(-m[0][1], m[1][1]))]
+        candidates = [(0.0, ry, detmath.atan2(-m[0][1], m[1][1]))]
     else:
-        rx = math.atan2(m[2][1], m[2][2])
-        rz = math.atan2(m[1][0], m[0][0])
+        rx = detmath.atan2(m[2][1], m[2][2])
+        rz = detmath.atan2(m[1][0], m[0][0])
         candidates = [(rx, ry, rz), (rx + math.pi, math.pi - ry, rz + math.pi)]
 
     def unwrap(a, b):
@@ -254,7 +255,7 @@ def to_euler(m, near=(0.0, 0.0, 0.0)) -> tuple:
     best = None
     for c in candidates:
         c = tuple(unwrap(a, b) for a, b in zip(c, near))
-        d = sum((a - b) ** 2 for a, b in zip(c, near))
+        d = sum((a - b) * (a - b) for a, b in zip(c, near))
         if best is None or d < best[0]:
             best = (d, c)
     return best[1]

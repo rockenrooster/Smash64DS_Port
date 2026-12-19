@@ -75,6 +75,7 @@ from pathlib import Path
 
 import numpy as np
 
+import detmath  # maths alike on every PC (Version B's ROM: scripts/p6/detmath.py)
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 sys.path.insert(0, str(HERE))
@@ -345,12 +346,12 @@ def rpy(r: np.ndarray) -> tuple[float, float, float]:
     rotation matrix: syMatrixRotRpyRF builds R = Rz(z) Ry(y) Rx(x) (column
     vectors; its rows are R's columns)."""
     sy = -float(r[2, 0])
-    y = math.asin(max(-1.0, min(1.0, sy)))
+    y = detmath.asin(max(-1.0, min(1.0, sy)))
     if abs(sy) < 0.99999:
-        x = math.atan2(float(r[2, 1]), float(r[2, 2]))
-        z = math.atan2(float(r[1, 0]), float(r[0, 0]))
+        x = detmath.atan2(float(r[2, 1]), float(r[2, 2]))
+        z = detmath.atan2(float(r[1, 0]), float(r[0, 0]))
     else:                       # gimbal lock: all the turn in x
-        x = math.atan2(-float(r[1, 2]), float(r[1, 1]))
+        x = detmath.atan2(-float(r[1, 2]), float(r[1, 1]))
         z = 0.0
     return x, y, z
 
@@ -358,7 +359,7 @@ def rpy(r: np.ndarray) -> tuple[float, float, float]:
 def _log(r: np.ndarray) -> np.ndarray:
     """A rotation matrix's rotation vector (axis times angle, radians)."""
     c = max(-1.0, min(1.0, (float(np.trace(r)) - 1.0) / 2.0))
-    ang = math.acos(c)
+    ang = detmath.acos(c)
     if ang < 1e-9:
         return np.zeros(3)
     w = np.array([r[2, 1] - r[1, 2], r[0, 2] - r[2, 0], r[1, 0] - r[0, 1]])
@@ -526,8 +527,9 @@ def evaluate(recipe: dict, frame: float) -> Params | None:
         return (vecs[j + 1] - vecs[j - 1]) / (frames[j + 1] - frames[j - 1])
 
     m0, m1 = tangent(i) * (f1 - f0), tangent(i + 1) * (f1 - f0)
-    h00, h10 = 2 * t ** 3 - 3 * t ** 2 + 1, t ** 3 - 2 * t ** 2 + t
-    h01, h11 = -2 * t ** 3 + 3 * t ** 2, t ** 3 - t ** 2
+    t2, t3 = t * t, detmath.pow(t, 3.0)
+    h00, h10 = 2 * t3 - 3 * t2 + 1, t3 - 2 * t2 + t
+    h01, h11 = -2 * t3 + 3 * t2, t3 - t2
     return _params(h00 * vecs[i] + h10 * m0 + h01 * vecs[i + 1] + h11 * m1)
 
 
@@ -707,7 +709,7 @@ def face_camera(wing: Wing, torso: np.ndarray, pose: tuple, w: float) -> tuple:
             across = 1.0 if (not ys or float(np.mean(ys)) >= 0.0) else -1.0
             if mirror:
                 across = across            # MIRROR flips x only: y and z keep their sense
-            base = math.atan2(-a[0, 1], a[0, 2])
+            base = detmath.atan2(-a[0, 1], a[0, 2])
             best = None
             for phi in (base, base + math.pi):
                 phi = (phi + math.pi) % (2.0 * math.pi) - math.pi

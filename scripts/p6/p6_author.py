@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import struct
 import sys
 from pathlib import Path
@@ -608,7 +609,7 @@ def author_skirt(resolved: dict, events: dict, skirt: dict | None, name: str, ou
     fighter = coverage.load(staging, out, resolved, events)
     sk = skirt_keys.Skirt(fighter, scene)
     salt = hashlib.sha256()
-    for src in ("skirt_keys.py", "dress_check.py", "coverage.py", "anim.py"):
+    for src in ("skirt_keys.py", "dress_check.py", "coverage.py", "anim.py", "detmath.py"):
         salt.update((HERE / src).read_bytes())
     salt.update((REPO / skirt["scene"]).read_bytes())
     salt.update(json.dumps([fighter.skel.parents, fighter.skel.translate, fighter.skel.rotate]).encode())
@@ -857,7 +858,7 @@ def author_sword_trails(resolved: dict, rows: dict) -> None:
                      "axis": int(entry["axis"])}
             if "local" in entry:
                 v = [float(c) for c in entry["local"]]
-                n = sum(c * c for c in v) ** 0.5
+                n = math.sqrt(sum(c * c for c in v))
                 if len(v) != 3 or n == 0.0:
                     raise AuthorError(f"spec sword_trails {key}: \"local\" is a nonzero 3-vector")
                 trail["local"] = [c / n for c in v]

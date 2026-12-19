@@ -51,6 +51,7 @@ from pathlib import Path
 
 import numpy as np
 
+import detmath  # maths alike on every PC (Version B's ROM: scripts/p6/detmath.py)
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "p4"))
@@ -173,7 +174,7 @@ class LegSamples:
             def angle(k, ring_):
                 c = self.model[ring_].mean(axis=0)
                 v = self.model[k] - c
-                return np.arctan2(v[2], v[0])
+                return detmath.np_atan2(v[2], v[0])
 
             def nearest(k, ring_):
                 a = angle(k, ring_k)
@@ -202,7 +203,7 @@ class LegSamples:
 def _ring_angles(rel, u, e1, e2):
     a = rel @ u
     radial = rel - np.outer(a, u)
-    return np.arctan2(radial @ e2, radial @ e1), a, np.linalg.norm(radial, axis=1)
+    return detmath.np_atan2(radial @ e2, radial @ e1), a, np.linalg.norm(radial, axis=1)
 
 
 def _periodic(ang, *vals):
@@ -233,9 +234,13 @@ def _band_terms(top: np.ndarray, bottom: np.ndarray, pts: np.ndarray, origin: np
         e1 = np.cross(u, [0.0, 1.0, 0.0])
     e1 = e1 / np.linalg.norm(e1)
     e2 = np.cross(u, e1)
-    xt, (at, rt) = _periodic(*_ring_angles(top - origin, u, e1, e2))
-    xh, (ah, rh) = _periodic(*_ring_angles(bottom - origin, u, e1, e2))
-    ang, a, rho = _ring_angles(pts - origin, u, e1, e2)
+    # Both rings and the points in one call (each row's result is the same
+    # as alone; the skirt solver measures hundreds of thousands of times).
+    nt, nb = len(top), len(bottom)
+    ang, a, rho = _ring_angles(np.concatenate([top, bottom, pts]) - origin, u, e1, e2)
+    xt, (at, rt) = _periodic(ang[:nt], a[:nt], rho[:nt])
+    xh, (ah, rh) = _periodic(ang[nt:nt + nb], a[nt:nt + nb], rho[nt:nt + nb])
+    ang, a, rho = ang[nt + nb:], a[nt + nb:], rho[nt + nb:]
     a_top, r_top = np.interp(ang, xt, at), np.interp(ang, xt, rt)
     a_hem, r_hem = np.interp(ang, xh, ah), np.interp(ang, xh, rh)
     span = np.maximum(a_hem - a_top, 1.0)

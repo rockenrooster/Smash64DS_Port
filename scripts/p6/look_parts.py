@@ -37,6 +37,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import detmath  # maths alike on every PC (Version B's ROM: scripts/p6/detmath.py)
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
@@ -117,8 +118,8 @@ def authored_pillar_burst(w: int, h: int) -> np.ndarray:
         for x in range(s):
             dx, dy = x - cx, y - cx
             r = math.hypot(dx, dy) / (cx + 0.5)
-            a = math.atan2(dy, dx)
-            spike = abs(math.cos(4.0 * a)) ** 6
+            a = detmath.atan2(dy, dx)
+            spike = detmath.pow(abs(math.cos(4.0 * a)), 6.0)
             if r < 0.3 or (r < 1.0 and spike > r * 0.9):
                 k = max(0.0, 1.0 - r)
                 out[y, 3 * q + x] = (180 + 75 * k, 235 + 20 * k, 255, 255)

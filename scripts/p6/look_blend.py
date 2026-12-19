@@ -54,6 +54,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import detmath  # maths alike on every PC (Version B's ROM: scripts/p6/detmath.py)
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -284,7 +285,7 @@ def _kmeans(pts: np.ndarray, k: int, rng) -> np.ndarray:
 def _cielab(rgb: np.ndarray) -> np.ndarray:
     """sRGB 0-255 to CIELAB (D65)."""
     c = np.asarray(rgb, dtype=float) / 255.0
-    c = np.where(c > 0.04045, ((c + 0.055) / 1.055) ** 2.4, c / 12.92)
+    c = np.where(c > 0.04045, detmath.np_pow((c + 0.055) / 1.055, 2.4), c / 12.92)
     xyz = c @ np.array([[0.4124, 0.3576, 0.1805], [0.2126, 0.7152, 0.0722],
                         [0.0193, 0.1192, 0.9505]]).T / np.array([0.95047, 1.0, 1.08883])
     f = np.where(xyz > 0.008856, np.cbrt(xyz), 7.787 * xyz + 16.0 / 116.0)
@@ -395,7 +396,7 @@ def hold_staff(posed: dict, dump: dict) -> dict:
     r = _turn(qn, n if np.dot(qn, n) >= 0 else -n)
     posed["DS_staff_gem_bb"] = [qc + r @ (p - qc) for p in q]
     return {"grip": [round(float(c), 1) for c in grip], "slide": round(slide, 1), "turn_degrees":
-            round(float(np.degrees(np.arccos(np.clip((np.trace(turn) - 1) / 2, -1, 1)))), 1)}
+            round(float(np.degrees(detmath.np_acos(np.clip((np.trace(turn) - 1) / 2, -1, 1)))), 1)}
 
 
 def _pow2_down(n: int, least: int) -> int:

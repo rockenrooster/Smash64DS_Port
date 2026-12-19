@@ -80,6 +80,7 @@ import math
 
 import numpy as np
 
+import detmath  # maths alike on every PC (Version B's ROM: scripts/p6/detmath.py)
 import anim as A
 import pose_ops as P
 
@@ -119,7 +120,7 @@ def _first_child(skel: A.Skeleton, row: int) -> int:
 def _log(m):
     """The rotation vector of a rotation matrix."""
     c = float(np.clip((np.trace(m) - 1.0) * 0.5, -1.0, 1.0))
-    th = math.acos(c)
+    th = detmath.acos(c)
     v = np.array([m[2, 1] - m[1, 2], m[0, 2] - m[2, 0], m[1, 0] - m[0, 1]])
     if th < 1e-6:
         return 0.5 * v
@@ -236,7 +237,7 @@ def _twist_to(skel, local, trans, row, along, hinge, n):
     if np.linalg.norm(h) < 1e-6 or np.linalg.norm(m) < 1e-6:
         return
     h = h / np.linalg.norm(h); m = m / np.linalg.norm(m)
-    th = math.atan2(float(np.dot(np.cross(h, m), ax)), float(np.dot(h, m)))
+    th = detmath.atan2(float(np.dot(np.cross(h, m), ax)), float(np.dot(h, m)))
     k = np.array([[0, -ax[2], ax[1]], [ax[2], 0, -ax[0]], [-ax[1], ax[0], 0]])
     w = (np.eye(3) + math.sin(th) * k + (1 - math.cos(th)) * (k @ k)) @ rots[row]
     p = skel.parents[row]

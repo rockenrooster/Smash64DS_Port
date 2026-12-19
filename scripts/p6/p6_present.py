@@ -327,7 +327,7 @@ def kid_icarus_emblem() -> np.ndarray:
                 px = cx + dx * t
                 py = base_y + dy * t
                 thick = 2.6 * (1 - t / (length + 6))
-                m = (xx - px) ** 2 + (yy - py) ** 2 <= thick ** 2
+                m = (xx - px) ** 2 + (yy - py) ** 2 <= thick * thick
                 img[m] = 1.0
     return (img * 255).astype(int)
 

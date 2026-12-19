@@ -39,6 +39,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import detmath  # maths alike on every PC (Version B's ROM: scripts/p6/detmath.py)
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -326,14 +327,14 @@ class Builder:
                     # Quads facing the part's `facing` direction read the
                     # front region in the bake (a face), the rest the part's.
                     mid = twist + 2 * math.pi * (i + 0.5) / n
-                    off = math.degrees(math.atan2(math.sin(mid), math.cos(mid)))
+                    off = math.degrees(detmath.atan2(math.sin(mid), math.cos(mid)))
                     if abs(off) <= part.get("front_span", 70.0):
                         qregion = part["front_region"]
                 if "front_material" in part and shape != "ribbon":
                     # Quads facing the part's `facing` direction (angle 0)
                     # take the front material (a face on a head).
                     mid = twist + 2 * math.pi * (i + 0.5) / n
-                    off = math.degrees(math.atan2(math.sin(mid), math.cos(mid)))
+                    off = math.degrees(detmath.atan2(math.sin(mid), math.cos(mid)))
                     if abs(off) <= part.get("front_span", 70.0):
                         qmat = part["front_material"]
                 fpart = part if qregion is None else dict(part, bake_region=qregion)

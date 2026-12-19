@@ -31,6 +31,7 @@ import math
 
 import numpy as np
 
+import detmath  # maths alike on every PC (Version B's ROM: scripts/p6/detmath.py)
 import anim as A
 
 
@@ -79,7 +80,7 @@ def slerp(a, b, t):
     if d > 0.9995:
         q = qa + (qb - qa) * t
     else:
-        th = np.arccos(d)
+        th = detmath.np_acos(d)
         q = (np.sin((1 - t) * th) * qa + np.sin(t * th) * qb) / np.sin(th)
     return _mat(q)
 
@@ -209,7 +210,7 @@ def pin_target(ref: np.ndarray, up, pos) -> np.ndarray:
     d = r @ (np.asarray(up, float) / np.linalg.norm(up))
     w = np.array([0.0, 1.0, 0.0])
     c = np.cross(d, w)
-    q = np.eye(3) if np.linalg.norm(c) < 1e-9 else _about(c, np.arccos(np.clip(d @ w, -1.0, 1.0)))
+    q = np.eye(3) if np.linalg.norm(c) < 1e-9 else _about(c, detmath.np_acos(np.clip(d @ w, -1.0, 1.0)))
     out = np.eye(4)
     out[:3, :3] = q @ r
     out[:3, 3] = np.asarray(pos, float)

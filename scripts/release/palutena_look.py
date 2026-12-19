@@ -70,7 +70,7 @@ def collada_float(tok: str) -> np.float32:
     for ch in ip + fp:
         m = F32(m * F32(10) + F32(int(ch)))
     k = len(fp) - exp
-    v = F32(m * F32(10.0 ** -k)) if k > 0 else (F32(m * F32(10.0 ** -k)) if k < 0 else m)
+    v = F32(m * F32(float(f"1e{-k}"))) if k != 0 else m
     return F32(-v) if neg else v
 
 

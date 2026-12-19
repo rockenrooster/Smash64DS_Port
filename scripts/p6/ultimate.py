@@ -63,6 +63,7 @@ from pathlib import Path
 
 import numpy as np
 
+import detmath  # maths alike on every PC (Version B's ROM: scripts/p6/detmath.py)
 import anim as A
 import keyposes as K
 import pose_ops as P
@@ -253,7 +254,7 @@ def _slerp(q0, q1, t):
     if d > 0.9995:
         q = q0 + t * (q1 - q0)
         return q / np.linalg.norm(q)
-    th = math.acos(d)
+    th = detmath.acos(d)
     return (math.sin((1 - t) * th) * q0 + math.sin(t * th) * q1) / math.sin(th)
 
 
@@ -413,7 +414,7 @@ def _twist_about(w, axis, have, want):
     if np.linalg.norm(h) < 1e-6 or np.linalg.norm(m) < 1e-6:
         return w
     h = h / np.linalg.norm(h); m = m / np.linalg.norm(m)
-    th = math.atan2(float(np.dot(np.cross(h, m), ax)), float(np.dot(h, m)))
+    th = detmath.atan2(float(np.dot(np.cross(h, m), ax)), float(np.dot(h, m)))
     return _axis_angle(ax, th) @ w
 
 
@@ -600,7 +601,7 @@ class Retarget:
             # (a -> S * (1 - exp(-a / S))).
             hang = world[hr] @ self.bind[hr].T @ np.array([0.0, -1.0, 0.0])
             down = np.array([0.0, -1.0, 0.0])
-            a = float(np.arccos(np.clip(np.dot(hang, down) / max(np.linalg.norm(hang), 1e-9), -1.0, 1.0)))
+            a = float(detmath.np_acos(np.clip(np.dot(hang, down) / max(np.linalg.norm(hang), 1e-9), -1.0, 1.0)))
             if a > 1e-3:
                 soft = math.radians(HAIR_SOFT)
                 ax = np.cross(hang, down)
@@ -690,7 +691,7 @@ class Retarget:
     def skirt_azimuths(self, names=None):
         pts = np.array([self.src_bind_pos[n] for n in (names or self.cfg["skirt"])])
         c = pts.mean(axis=0)
-        return [float(a) for a in np.arctan2(pts[:, 0] - c[0], pts[:, 2] - c[2])]
+        return [float(a) for a in detmath.np_atan2(pts[:, 0] - c[0], pts[:, 2] - c[2])]
 
     def _below(self, r, top):
         while r >= 0:
@@ -826,7 +827,7 @@ def _legs(skel: A.Skeleton, spec: dict, per_rot: list, per_tr: list, length: int
         return v / max(float(np.linalg.norm(v)), 1e-9)
 
     def angle(u, v):
-        return math.acos(max(-1.0, min(1.0, float(u @ v))))
+        return detmath.acos(max(-1.0, min(1.0, float(u @ v))))
 
     def turn_row(g, r, axis, rad, rr):
         n = float(np.linalg.norm(axis))
@@ -945,7 +946,7 @@ def _item_path(skel: A.Skeleton, cfg: dict, ip: dict, per_rot: list, per_tr: lis
     # The blade's angle in the camera's plane at release and at the catch:
     # rot_x(phi) takes an angle atan2(y, z) down by phi.
     b0, b1 = r_rel @ axis, held[c1][0] @ axis
-    turn = (math.atan2(b0[1], b0[2]) - math.atan2(b1[1], b1[2])) % (2.0 * math.pi)
+    turn = (detmath.atan2(b0[1], b0[2]) - detmath.atan2(b1[1], b1[2])) % (2.0 * math.pi)
     span = max(c1 - r0, 1)
     turns = max(round(math.radians(float(ip.get("spin", 24.0))) * span / (2.0 * math.pi)), 0)
     total = turn + 2.0 * math.pi * turns
