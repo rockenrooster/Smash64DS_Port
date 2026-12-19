@@ -198,8 +198,7 @@ under 8% (shading at edges), seven are one pixel wider or narrower, the
 Yoshi Team's and the Fighting Polygon Team's crowds fall differently. One changes visibly (compared 2026-12-18): the
 Metal Mario stage's VS picture (`o10`) is silver now, like his three player
 cards (`p*_13_0`, identical in both bakes); the owner's was dark red and
-black. Owner check: look at the 1P intro in the release ROM, Metal Mario's
-above all.
+black. The owner keeps the release's (2026-12-18).
 
 ## One script: `build.cmd` (owner, 2026-12-17)
 
@@ -350,6 +349,12 @@ Done:
   untracked files, was touched: their changes are byte-identical to the
   backup taken just before. Later fixes go on `release-ab`, which master
   fast-forwards to.
+- **Owner checks** (2026-12-18): the intro pictures as the release bakes them
+  (Metal Mario's VS picture silver), and Palutena's smash wings as in the
+  owner's build. Her torso in today's down smash is turned about 10 degrees
+  from the clip the table was baked on, all through the smash; re-baked on
+  it, her wings would move at most 4.3% of their span on screen (frames
+  49-54, median 1.8%). The forward smash's: 0.3 degrees, 0.2%.
 
 Left for the owner:
 
@@ -358,18 +363,20 @@ Left for the owner:
    https://github.com/JSsixtyfour/smashremix/issues/243 and
    https://github.com/joaorb64/smashremix-plus-extra/issues/77 (plus a note in
    the Smash Remix Discord, from the owner). Their answer goes in the README.
-2. Push master, and tag the release, when ready.
-3. Optional: history still holds the files untracked since (the owner chose
-   not to rewrite it); a fresh or shallow public repository avoids shipping
-   them.
+2. Push master, and tag the release, once the teams answer (owner,
+   2026-12-18).
+3. History: the files this branch untracks are already public in the
+   history before it (origin's master was `663a114228e`); a push adds none:
+   its 37 commits' 118 new file versions pass the audit (2026-12-18). Only
+   rewriting the public history would remove them (the owner chose not to).
 4. Optional: a build on another PC (all proofs ran on this one).
 
 ## Owner checks
 
 | Item | Why |
 |---|---|
-| Intro stills | the release ROM's 1P intro pictures are baked from today's code (above): Metal Mario's VS picture is silver now, not dark red and black; the rest differ in shading only |
-| Palutena's smash wings | the game shows the wings' table baked on 2026-10-18 against the smashes' clips of that day (the down smash's arms changed on 10-20); the release keeps it, as the owner's build does |
+| Intro stills | decided 2026-12-18: the release's, baked from today's code (above): Metal Mario's VS picture is silver now, not dark red and black; the rest differ in shading only |
+| Palutena's smash wings | decided 2026-12-18: as is. The game shows the wings' table baked on 2026-10-18 against the smashes' clips of that day (the down smash's arms changed on 10-20, its torso about 10 degrees with them); a re-bake would move the down smash's wings at most 4.3% of their span |
 
 ## Cursor
 
