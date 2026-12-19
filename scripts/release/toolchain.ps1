@@ -217,8 +217,11 @@ function Install-S64DevkitPro([hashtable]$Toolchain, [string]$Dir) {
     Write-Host "    installing devkitPro"
     $files = ($Toolchain.packages | ForEach-Object { "/var/cache/pacman/pkg/$($_.file)" }) -join ' '
     Invoke-S64Msys 'toolchain-install' $root "pacman --config /etc/pacman-s64.conf -U --noconfirm $files"
+    # Every program the makefiles run, from this install alone: one another
+    # devkitPro on PATH would otherwise supply (cmp was missed that way).
     foreach ($tool in @('devkitARM\bin\arm-none-eabi-gcc.exe', 'devkitARM\bin\arm-none-eabi-objcopy.exe',
-            'devkitARM\bin\arm-none-eabi-gdb.exe', 'tools\bin\ndstool.exe', 'msys2\usr\bin\make.exe')) {
+            'devkitARM\bin\arm-none-eabi-gdb.exe', 'tools\bin\ndstool.exe', 'msys2\usr\bin\make.exe',
+            'msys2\usr\bin\cmp.exe')) {
         if (-not (Test-Path -LiteralPath (Join-Path $root $tool))) { Stop-Build "the devkitPro install lacks $tool" }
     }
     Set-Content -LiteralPath $stamp -Value (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')

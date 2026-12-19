@@ -30,7 +30,7 @@
   "url": "https://github.com/rockenrooster/Smash64DS_Port/releases/download/melonds-aa8850cb/melonDS-smash64ds-aa8850cb.zip"
  },
  "toolchain": {
-  "comment": "The tools build.cmd installs, into one folder (dir; -ToolsDir moves it) and nowhere else, each download checked by its SHA-256. devkitPro is an MSYS2 base snapshot plus the pinned package files, fetched by pacman from devkitPro's and MSYS2's servers. The folder must allow hard links (the packages use them), so it defaults to the system drive.",
+  "comment": "The tools build.cmd installs, into one folder (dir; -ToolsDir moves it) and nowhere else, each download checked by its SHA-256. devkitPro is an MSYS2 base snapshot plus the pinned package files, fetched by pacman from devkitPro's and MSYS2's servers. The folder must allow hard links (the packages use them), so it defaults to the system drive. diffutils is for cmp, which the makefiles use and the MSYS2 base lacks: a PC with a devkitPro of its own on PATH has one, a fresh PC does not (found on a fresh PC, 2026-12-19).",
   "dir": "%SystemDrive%\\Smash64DS-tools",
   "pwsh": {
    "version": "7.6.11",
@@ -75,7 +75,8 @@
    {"file": "devkitARM-gdb-14.1-1-x86_64.pkg.tar.zst", "url": "https://pkg.devkitpro.org/packages/windows/x86_64/devkitARM-gdb-14.1-1-x86_64.pkg.tar.zst", "sha256": "f1df017d7ec11dee1918e44bee95b4daedcdfb187b1b97a770ebb810f6b342b0"},
    {"file": "ndstool-2.3.1-1-x86_64.pkg.tar.zst", "url": "https://pkg.devkitpro.org/packages/windows/x86_64/ndstool-2.3.1-1-x86_64.pkg.tar.zst", "sha256": "a70ec4be66e0f83d0f072613354419f83829b8fe9685de0297ed7212da42a80f"},
    {"file": "general-tools-1.4.4-1-x86_64.pkg.tar.zst", "url": "https://pkg.devkitpro.org/packages/windows/x86_64/general-tools-1.4.4-1-x86_64.pkg.tar.zst", "sha256": "a0fcea1a26c4f472c2ac98c409847dbec9d8e86ed82cd8b02131454f63d239f1"},
-   {"file": "make-4.4.1-3-x86_64.pkg.tar.zst", "url": "https://repo.msys2.org/msys/x86_64/make-4.4.1-3-x86_64.pkg.tar.zst", "sha256": "af0bdba17f06fe037f0194069adaa31a8fe45f1a11381501896aea1fae37bd5d"}
+   {"file": "make-4.4.1-3-x86_64.pkg.tar.zst", "url": "https://repo.msys2.org/msys/x86_64/make-4.4.1-3-x86_64.pkg.tar.zst", "sha256": "af0bdba17f06fe037f0194069adaa31a8fe45f1a11381501896aea1fae37bd5d"},
+   {"file": "diffutils-3.12-1-x86_64.pkg.tar.zst", "url": "https://repo.msys2.org/msys/x86_64/diffutils-3.12-1-x86_64.pkg.tar.zst", "sha256": "7902c8ce3d4dd69a0f5e98dc9d5c83c17b23314ba486169db57ef6e2835ce3b6"}
   ]
  }
 }
