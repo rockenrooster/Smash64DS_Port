@@ -363,8 +363,8 @@ Left for the owner:
    https://github.com/JSsixtyfour/smashremix/issues/243 and
    https://github.com/joaorb64/smashremix-plus-extra/issues/77 (plus a note in
    the Smash Remix Discord, from the owner). Their answer goes in the README.
-2. Push master, and tag the release, once the teams answer (owner,
-   2026-12-18).
+2. Master pushed on 2026-12-19, before the teams answered (owner); the
+   release's tag waits for their answer.
 3. History: the files this branch untracks are already public in the
    history before it (origin's master was `663a114228e`); a push adds none:
    its 37 commits' 118 new file versions pass the audit (2026-12-18). Only
