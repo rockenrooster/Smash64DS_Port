@@ -59,7 +59,6 @@ WORK = INPUTS / "p6-work"
 KIT = INPUTS / "kit"
 EXPECTED = HERE / "expected.json"
 GUIDES = HERE / "palutena_skirt_guides.json"
-GUIDE_DECIMALS = 4
 for p in (HERE, P6, REPO / "scripts" / "p4"):
     sys.path.insert(0, str(p))
 
@@ -87,21 +86,10 @@ def expected() -> dict:
 
 
 def guide_digest(guide) -> str:
-    """A skirt guide's SHA-256 with every number rounded to GUIDE_DECIMALS
-    places. Its points come straight from Windows' maths library (sin, acos,
-    atan2 in ultimate.py), whose last digits differ between Windows versions:
-    a fresh Windows Server 2022 PC moved 4 values of one guide by 5e-14
-    (2026-12-19), while the clip beside it, stored rounded, was identical."""
-    def rounded(v):
-        if isinstance(v, float):
-            r = round(v, GUIDE_DECIMALS)
-            return 0.0 if r == 0 else r          # -0.0 and 0.0 alike
-        if isinstance(v, list):
-            return [rounded(x) for x in v]
-        if isinstance(v, dict):
-            return {k: rounded(x) for k, x in v.items()}
-        return v
-    return sha256(json.dumps(rounded(guide)).encode("utf-8"))
+    """A skirt guide's digest with its numbers rounded (scripts/p6/anim.py
+    guide_digest, which the export's stored-clip check uses too)."""
+    import anim
+    return anim.guide_digest(guide)
 
 
 def check_file(path: Path, want: str | None, what: str) -> None:
@@ -310,7 +298,7 @@ def clips(name: str) -> None:
             guide.write_text(json.dumps(extras["skirt_guide"]) + "\n", encoding="utf-8", newline="\n")
             if guides.get(path.stem) != guide_digest(extras["skirt_guide"]):
                 raise InputError(f"{name} skirt guide {path.stem}: its points are not the recorded ones "
-                                 f"(rounded to {GUIDE_DECIMALS} places, {GUIDES.name})")
+                                 f"(rounded to {anim.GUIDE_DECIMALS} places, {GUIDES.name})")
         count += 1
     print(f"{name}: {count} clips")
 

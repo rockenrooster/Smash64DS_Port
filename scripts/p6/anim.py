@@ -46,6 +46,10 @@ import p4_anim_compact as C  # noqa: E402
 
 ANIM_EPS = 2                    # generate_p4_fighter.ANIM_EPS
 PREVIOUS = (12345, -23456)      # two previous poses: a track that differs depends on it
+# A skirt guide made on another PC: its numbers rounded (guide_digest) against
+# the release's table, as its last digits are that PC's maths library's.
+GUIDE_DECIMALS = 4
+GUIDES_TABLE = HERE.parents[1] / "scripts" / "release" / "palutena_skirt_guides.json"
 SLOT_TRANSN, SLOT_XROTN, SLOT_YROTN, SLOT_ROWS = 0, 1, 2, 3
 
 
@@ -653,6 +657,37 @@ def with_transn_slot(clip: Clip) -> Clip:
     return out
 
 
+def guide_digest(guide) -> str:
+    """A skirt guide's SHA-256 with every number rounded to GUIDE_DECIMALS
+    places. Its points come straight from Windows' maths library (sin, acos,
+    atan2 in ultimate.py), whose last digits differ between Windows versions:
+    a fresh Windows Server 2022 PC moved 4 values of one guide by 5e-14
+    (2026-12-19), while the clip beside it, stored rounded, was identical."""
+    import hashlib
+
+    def rounded(v):
+        if isinstance(v, float):
+            r = round(v, GUIDE_DECIMALS)
+            return 0.0 if r == 0 else r          # -0.0 and 0.0 alike
+        if isinstance(v, list):
+            return [rounded(x) for x in v]
+        if isinstance(v, dict):
+            return {k: rounded(x) for k, x in v.items()}
+        return v
+    return hashlib.sha256(json.dumps(rounded(guide)).encode("utf-8")).hexdigest()
+
+
+def guide_known(rel: str, data: bytes) -> bool:
+    """A stored skirt guide made on another PC (assets/p6-art/<name>/anims/
+    <clip>.skirt.json): its rounded numbers are the release table's."""
+    if not GUIDES_TABLE.exists():
+        return False
+    path = Path(rel)
+    want = json.loads(GUIDES_TABLE.read_text(encoding="utf-8"))["guides"].get(
+        path.parent.parent.name, {}).get(path.name[:-len(".skirt.json")])
+    return want is not None and want == guide_digest(json.loads(data.decode("utf-8")))
+
+
 def frozen_clip(frozen: dict, extras: dict | None = None) -> bytes:
     """A recipe's stored clip ("frozen": {"clip", "sha256"}, plus
     "skirt_guide" and "skirt_guide_sha256" for a clip that has one): the
@@ -669,7 +704,8 @@ def frozen_clip(frozen: dict, extras: dict | None = None) -> bytes:
         if not path.exists():
             raise ValueError(f"{frozen[key]}: not stored (scripts/p6/p6_freeze.py writes it)")
         data = path.read_bytes()
-        if hashlib.sha256(data).hexdigest() != frozen[sha]:
+        if hashlib.sha256(data).hexdigest() != frozen[sha] and not (
+                key == "skirt_guide" and guide_known(frozen[key], data)):
             raise ValueError(f"{frozen[key]}: not the recipe's stored file (re-freeze: scripts/p6/p6_freeze.py)")
         blobs[key] = data
     if "skirt_guide" in blobs and extras is not None:
