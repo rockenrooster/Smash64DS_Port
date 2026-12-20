@@ -26,7 +26,7 @@
 </p>
 
 > **There is no ROM to download here.** You make the game yourself, from your own copy of Super Smash Bros. A script
-> does all the work on a Windows PC in a quarter of an hour to an hour. [How to get it](#get-the-game)
+> does all the work on a Windows PC in about 15 minutes to an hour. [How to get it](#get-the-game)
 
 Please support me on Patreon to help me continue this project! (slow progress for now) https://www.patreon.com/cw/Rockenrooster
 
@@ -54,33 +54,44 @@ All 20 fighters this port adds, Metal Mario included, as the character select sh
 ## At a glance
 
 - **Plays on:** a Nintendo DS or DS Lite with a flashcart, or the melonDS emulator on a PC.
-- **Fighters:** 30, or 32 in Version B (which adds Ike and Palutena).
+- **Fighters:** 30, or 32 in the optional Version B (which adds Ike and Palutena).
 - **Stages:** 16 for VS battles, plus the whole 1P Game.
 - **Players:** you and up to 3 CPUs on one DS, or 2 to 4 players over wireless, each with their own DS.
-- **You need:** a Windows PC and your own Super Smash Bros. (N64) game file.
+- **You need:** a Windows PC and your own copy of Super Smash Bros. for the N64. (Version B also needs Smash 3DS and
+  Smash Ultimate.)
 
 ## Get the game
 
-There are two versions:
+You build the game on your own PC, from your own game files. There are two versions:
 
-- **Version A** needs only your Super Smash Bros. (N64) game file.
-- **Version B** also adds **Ike and Palutena**. Their models, animations and sounds are made from your own copies of
-  *Super Smash Bros. for Nintendo 3DS* and *Super Smash Bros. Ultimate*, so it needs those two games as well.
+| | **Version A** (recommended) | **Version B** (optional, experimental) |
+| --- | --- | --- |
+| **Fighters** | 30 | 32: everyone in Version A, plus Ike and Palutena |
+| **Game files you need** | Super Smash Bros. (N64) | Super Smash Bros. (N64), Super Smash Bros. for Nintendo 3DS and Super Smash Bros. Ultimate |
+| **Build time on a fast PC** | about 13 minutes | about 22 minutes |
+| **Free disk space** | about 9 GB | about 12 GB |
+| **The finished game** | one `.nds` file, 117 MB | one `.nds` file, 123 MB |
+
+**Not sure which? Build Version A.** It has everything except Ike and Palutena.
+
+**Version B is experimental.** Ike and Palutena are made on your PC from the 3DS and Switch games. They are newer than
+the other fighters and may still have rough edges, and the build takes longer. Versions A and B cannot play wirelessly
+with each other, so friends who play together should all build the same one.
 
 ### What you need
 
-- **A Windows 10 or 11 PC** (64-bit). Most PCs from 2015 or later work; the build checks yours before it starts.
-- **An internet connection,** for the first build only.
-- **About 9 GB of free space** (12 GB for Version B).
+- **A Windows 10 or 11 PC** (64-bit), from about 2015 or later. The build checks yours before it starts.
+- **An internet connection,** for the first build only. It downloads 300 to 500 MB of tools.
 - **Your game files,** copied from games you own:
 
-| Game | Needed for | Which file |
-| --- | --- | --- |
-| Super Smash Bros. (N64) | both versions | the **USA** release, **version 1.0**, as a `.z64`, `.v64` or `.n64` file |
-| Super Smash Bros. for Nintendo 3DS | Version B | the **USA** cartridge as a **decrypted** `.3ds` or `.cci` file (GodMode9 can make one) |
-| Super Smash Bros. Ultimate | Version B | the game's `data.arc` file from **version 1.0.0**, without any update installed |
+| Game file | Needed for | It must be | Size |
+| --- | --- | --- | --- |
+| **Super Smash Bros.** (N64) | both versions | the **USA** game, **version 1.0**: a `.z64`, `.v64` or `.n64` file | 16 MB (16,777,216 bytes) |
+| **Super Smash Bros. for Nintendo 3DS** | Version B only | the **USA** cartridge, **decrypted**: a `.3ds` or `.cci` file (GodMode9 can make one) | 2 GB (2,147,483,648 bytes), less if trimmed |
+| **Super Smash Bros. Ultimate** | Version B only | the game's **`data.arc`** file, from **version 1.0.0** with no update installed | 13.4 GB as Windows shows it (14,460,050,172 bytes) |
 
-The build checks each file and tells you if one is not the right version.
+You don't have to check these yourself: the build checks every file before it starts and tells you if one is not
+right.
 
 ### 1. Download this project
 
@@ -94,7 +105,7 @@ spaces in its path**, such as `C:\Smash64DS`.
 Double-click **`build.cmd`** in that folder. If Windows asks whether to run a file from the internet, choose **Run**.
 
 1. A window asks for your N64 game file. Pick it.
-2. It asks whether to build **Version B**. Press **Enter** for Version A, or type **y** and press Enter for Version B,
+2. It asks whether to build **Version B**. Press **Enter** for Version A. For Version B, type **y** and press Enter,
    then pick your Smash 3DS file and your Smash Ultimate `data.arc`.
 3. It checks your PC and your files, and shows what it will download (300 to 500 MB). Nothing is downloaded until you
    say yes: press **Enter** at *Start?*
@@ -109,10 +120,10 @@ It installs what it needs into `C:\Smash64DS-tools` and nowhere else, and it nev
 
 ### 3. Play
 
-Your game is in the project folder:
+Your game is one file, `smash64ds.nds`, in the project folder:
 
-- Version A: `builds\release-A\smash64ds.nds`
-- Version B: `builds\release-B\smash64ds.nds`
+- Version A: `builds\release-A\smash64ds.nds` (117 MB)
+- Version B: `builds\release-B\smash64ds.nds` (123 MB)
 
 **On a DS:** copy it to your flashcart's SD card and start it like any other homebrew.
 
@@ -246,6 +257,9 @@ It is stable: before release, every mode was played with every fighter, includin
 every item and wireless sessions of two, three and four consoles, with no crash or freeze.
 
 ## FAQ
+
+**Which version should I build?**
+Version A, unless you want Ike and Palutena and have the 3DS and Ultimate games too. Version B is experimental.
 
 **Why can't I just download the game?**
 It is made from Nintendo's game, which cannot be shared. Instead, the build makes it on your PC from your own copy.
