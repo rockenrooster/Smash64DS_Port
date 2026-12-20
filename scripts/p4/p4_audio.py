@@ -760,7 +760,8 @@ def main() -> int:
         plan = bgm_plan(args.staging, content, args.export_root / EXPORT_DIRS[content])
         if plan is not None and plan[0] not in plans:
             plans[plan[0]] = plan
-    jobs = max(1, min(len(plans), 8, (os.cpu_count() or 2) // 2))
+    # One render a core (build.ps1's SMASH64DS_CORES; else half the threads).
+    jobs = max(1, min(len(plans), 8, (int(os.environ.get("SMASH64DS_CORES") or 0) or (os.cpu_count() or 2) // 2)))
     with ThreadPoolExecutor(max_workers=jobs) as pool:
         tracks = list(pool.map(lambda plan: build_bgm(args.staging, plan[0], plan[1], args.out),
                                plans.values()))

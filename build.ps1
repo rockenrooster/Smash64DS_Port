@@ -561,6 +561,13 @@ $env:PYTHONHASHSEED = '0'
 # are unchanged by it (2026-12-17).
 $env:OPENBLAS_CORETYPE = 'Haswell'
 $env:OPENBLAS_NUM_THREADS = '1'
+# Physical cores: Palutena's skirt and the Remix songs run one worker a core
+# (half the threads counted that on a PC whose cores run two each, but a
+# whole half of one whose cores run one).
+try {
+    $cores = (Get-CimInstance -ClassName Win32_Processor -ErrorAction Stop | Measure-Object -Property NumberOfCores -Sum).Sum
+    if ($cores -ge 1) { $env:SMASH64DS_CORES = "$cores" }
+} catch { }
 $env:PATH = @((Join-Path $venv 'Scripts'), (Split-Path $Git), (Join-Path $dkp 'msys2\usr\bin'),
     (Join-Path $dkp 'tools\bin'), $env:PATH) -join ';'
 
