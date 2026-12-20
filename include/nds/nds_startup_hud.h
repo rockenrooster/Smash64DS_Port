@@ -140,7 +140,7 @@ enum NDSTickHudBucket {
     nNDSTickHudBucketSrcInterrupt,
     nNDSTickHudBucketSrcPhysicsDefault,
     nNDSTickHudBucketSrcPhysicsCapture,
-    /* P2-2p8 Phase 0 (docs/p2/FOUR_FIGHTER_30FPS_ARCHITECTURE.md section 2).
+    /* P2-2p8 Phase 0 (docs/archive/p2/FOUR_FIGHTER_30FPS_ARCHITECTURE.md section 2).
      * MISC is a residual (DRAW minus the named draw owners) and ~200K of it
      * matched no named symbol. These four are the per-frame deltas of the
      * existing cumulative sub-path counters (weapon, effect and particle draw,

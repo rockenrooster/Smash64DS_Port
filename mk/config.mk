@@ -356,7 +356,7 @@ NDS_LAB_LEAN_ROOT_CENSUS ?=
 # 7 -- and the Boundary shell lap then hung inside libfat `get_fat` on the
 # transition into the select screen, blowing the harness's 3000 s budget on
 # both the run and its retry. The eager load is the real defect, not
-# Jigglypuff: see docs/p2/P2-3-fighter-production.md. Raise this again once
+# Jigglypuff: see docs/archive/p2/P2-3-fighter-production.md. Raise this again once
 # the character select stops loading every roster member at once.
 #
 # 2026-09-17: RAISED TO 8. That release condition was met on 2026-09-09 by

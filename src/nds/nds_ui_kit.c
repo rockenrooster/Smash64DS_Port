@@ -1,5 +1,5 @@
 /* P2-1c -- the VS shell's 2D UI kit. Contract: include/nds/nds_ui_kit.h.
- * Per-scene VRAM bank ownership: docs/p2/P2-1c-vram-map.md. */
+ * Per-scene VRAM bank ownership: docs/archive/p2/P2-1c-vram-map.md. */
 
 #include "nds_build_config.h"
 
@@ -902,7 +902,7 @@ u32 ndsUiKitSetNumber(u32 slot, u32 slots_available, s32 value, s32 right_x,
  *
  * The destination is the main engine's BG2 bitmap -- the surface the menu
  * shell already clears on every screen entry -- so this costs no VRAM bank
- * and no per-frame work. See docs/p2/P2-1c-vram-map.md.
+ * and no per-frame work. See docs/archive/p2/P2-1c-vram-map.md.
  *
  * Rows travel through the same 2 KiB staging buffer the pack load uses, and
  * for the same hardware reason: VRAM drops 8-bit writes and `fread` is a byte

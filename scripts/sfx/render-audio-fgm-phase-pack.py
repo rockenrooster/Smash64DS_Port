@@ -4482,7 +4482,7 @@ SELECTED += (
 # note to share one pitch code and his are 13 / 12 / 13, so a replay would have
 # to carry a per-note frequency the 4-byte envelope point has no room for.
 # Extending the pack format is a row of its own; until then this one voice
-# stays silent and is recorded as remaining in docs/p2/fighters/falcon.md.
+# stays silent and is recorded as remaining in docs/archive/p2/fighters/falcon.md.
 SELECTED += (
     # 73 CaptainLanding is its own root program, byte-identical to 72 --
     # the program MarioLanding (77) plays through a fork. Same articulation 3,

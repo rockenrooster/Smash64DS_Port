@@ -1803,7 +1803,7 @@ static void ndsStageGCDrawAllLoopSubmitGroundActorDObj(GObj *actor_gobj,
         NDS_DIAG(gNdsStageGCDrawAllLoopGroundActorRejectCount++);
         /* A recognised ground actor that scanned its whole tree and emitted
          * nothing is a successful empty draw, which the native-only contract
-         * forbids outright (docs/reviews/NATIVE_ONLY_IMPLEMENTATION_GOAL.md:
+         * forbids outright (docs/archive/reviews/NATIVE_ONLY_IMPLEMENTATION_GOAL.md:
          * a required unsupported state is a failure, not an empty draw). The
          * counter alone said how often it happened and never which actor, so
          * Saffron's gate and the Sector Arwing were indistinguishable in it. */

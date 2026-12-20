@@ -2,7 +2,7 @@
  * decomp/BattleShip-main/decomp/src/it/itground/itgbumper.c:12-116.
  *
  * Art is the shared ITCommonData (reloc 0xfb) the item core already holds
- * resident -- no new asset work (docs/p2/P2-5-items.md:160-164). The reloc
+ * resident -- no new asset work (docs/archive/p2/P2-5-items.md:160-164). The reloc
  * token for the attribute row is 0xCF0
  * (reloc_data.us.h:3784); the port's generated reloc header does
  * not publish a GBumper token, so this TU owns its uintptr_t token the same

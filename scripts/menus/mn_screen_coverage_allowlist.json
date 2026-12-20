@@ -79,7 +79,7 @@
       "kind": "missing",
       "key": "re:llMNMaps(PeachsCastle|CongoJungle|HyruleCastle|PlanetZebes|YoshisIsland|SectorZ|SaffronCity|MushroomKingdom)Sprite",
       "reason": "The stage icons for the eight grounds this build does not have. Their cells draw the source's own locked plate instead.",
-      "ruling": "docs/P2_PLAN.md phase P2-4 (stage production); P2-1f's ground-mask bound",
+      "ruling": "docs/archive/P2_PLAN.md phase P2-4 (stage production); P2-1f's ground-mask bound",
       "status": "ruled"
     },
     {

@@ -129,7 +129,7 @@ def validate_coverage_contract(d: Path, tasks: list[dict]) -> list[str]:
 
 def validate(root: Path) -> tuple[list[str],dict]:
     errors: list[str]=[]
-    d=root/'docs/p2/native-optimization'
+    d=root/'docs/archive/p2/native-optimization'
     try: payload=json.loads((d/'tasks.json').read_text(encoding='utf-8'))
     except (OSError,ValueError) as exc:return [f'cannot read tasks.json: {exc}'],{}
     tasks=payload.get('tasks')

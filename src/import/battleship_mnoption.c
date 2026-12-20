@@ -5,7 +5,7 @@
  * later measured DS arena rebudget has a seam and the diff stays reviewable).
  * The adapter is a verbatim pass-through; no behaviour invented here.
  *
- * Source pins (docs/p2/P2-7-modes-meta.md OPTIONS rows):
+ * Source pins (docs/archive/p2/P2-7-modes-meta.md OPTIONS rows):
  * - 3 rows Sound/ScreenAdjust/BackupClear, decomp mn/mndef.h:124-130.
  * - Sound row = mono/stereo toggle only (:423-430 + :808; volumes UNVERIFIED).
  * - FLASH toggle is_allow_screenflash (:810, :820 + lbtypes.h:271).

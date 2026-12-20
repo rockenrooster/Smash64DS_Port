@@ -5,7 +5,7 @@
  * later measured DS arena rebudget has a seam and the diff stays reviewable).
  * The adapter is a verbatim pass-through; no behaviour invented here.
  *
- * Source pins (docs/p2/P2-7-modes-meta.md OPTIONS rows):
+ * Source pins (docs/archive/p2/P2-7-modes-meta.md OPTIONS rows):
  * - 6 targets Newcomers/1PHighScore/BonusStageTime/VSRecord/Prize/AllData,
  *   rows :78-99, option enum decomp mn/mndef.h:134-147.
  * - Apply path mnBackupClearApplyOptionID :525-557: one lbBackupClear* call

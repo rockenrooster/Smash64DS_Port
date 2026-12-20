@@ -164,7 +164,7 @@ intermediate versions.**
 
 The worktree is dirty with a staged-but-uncommitted collision-stack experiment (arms c147–c150) plus modified renderer/platform sources, and HANDOFF records two verifier reds from existing edits. No measurement is trustworthy on this tree.
 
-1. Read `STACK.md` and the four arm artifacts; land the verdict the evidence supports (KEEP commits with Boundary green, or clean revert with the refutation note). Explicit paths; owner's own files (`AGENTS.md`, `docs/OPTIMIZE_LIST.md`, BUGS wording) untouched.
+1. Read `STACK.md` and the four arm artifacts; land the verdict the evidence supports (KEEP commits with Boundary green, or clean revert with the refutation note). Explicit paths; owner's own files (`AGENTS.md`, `docs/archive/OPTIMIZE_LIST.md`, BUGS wording) untouched.
 2. Repair the two verifier reds or revert their causes — Boundary green on the settled HEAD.
 3. Re-confirm the c147 bank reproduces on settled HEAD (one gate run only if sources changed).
 4. Owner playtest queue stays live (Fox offset v2 24→36, Dream Land BG stretch, Whispy pixel-cadence probe) — bugs-first standing order; fold into this or the next cycle.

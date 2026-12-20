@@ -21,7 +21,7 @@
  * attribute its own result, and the ISA switch would roughly double the byte
  * cost of every admission against a section with 1,060 bytes free.
  *
- * See docs/optimization/ClaudeFable5_Task37_ItcmRepack_20260722.md.
+ * See docs/archive/optimization/ClaudeFable5_Task37_ItcmRepack_20260722.md.
  */
 
 /* NDS_ITCM_LIB_LEAVES is a bitmask so the admissions can be bisected; the

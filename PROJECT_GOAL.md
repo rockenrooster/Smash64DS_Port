@@ -319,7 +319,7 @@ regression-guarded by the Boundary verifier. The P1 ROM
 # Current Milestone — P2: The Rest of the Game
 
 P2 turns the vertical slice into the complete game described by the Ultimate
-Goal. Execution order (operational detail lives in `docs/P2_PLAN.md`):
+Goal. Execution order (operational detail lives in `docs/archive/P2_PLAN.md`):
 
 1. **VS shell** — the full flow Title → main menu → character select
    (Mario/Fox) → stage select (Dream Land) → battle → results → back to

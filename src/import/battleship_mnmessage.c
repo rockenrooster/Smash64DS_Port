@@ -5,7 +5,7 @@
  * later measured DS arena rebudget has a seam and the diff stays reviewable).
  * The adapter is a verbatim pass-through; no behaviour invented here.
  *
- * Source pins (docs/p2/P2-7-modes-meta.md item 2):
+ * Source pins (docs/archive/p2/P2-7-modes-meta.md item 2):
  * - Bits are decomp lb/lbdef.h:134-140, applied at mnmessage.c:284-301:
  *   unlock_mask |= (1 << id), fighter_mask |= (1 << fkind) plus
  *   characters_fkind = fkind for the four newcomers (Luigi/Ness/Captain/

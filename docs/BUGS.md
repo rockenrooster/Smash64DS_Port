@@ -1,11 +1,11 @@
 **Follow Bug fixing workflow contained in `BUG_FIXING_PROCESS.md`.**
 AI Agent should mark fixed items with **FIXED** prefix or a 100 char summary (or less) if not fixed yet, always using ** ** to encapsulate agent added text.
-(Investigation details live in `docs/p2/BUG_NOTES.md`; this queue stays lean.)
+(Investigation details live in `docs/archive/p2/BUG_NOTES.md`; this queue stays lean.)
 **Owner: removal from this file means FIXED; absence never means a symptom was unreal.**
 
 treat anything not going through native renderer a failure.
 
-**Plan and evidence: docs/p2/REMAINING_BUGS_IMPLEMENTATION_PLAN_2026-09-22.md**
+**Plan and evidence: docs/archive/p2/REMAINING_BUGS_IMPLEMENTATION_PLAN_2026-09-22.md**
 
 Owner notes: This isn't meant to be comprehensive, just my quick observations:
 

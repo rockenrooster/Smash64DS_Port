@@ -1,6 +1,6 @@
 """Saffron haze omission as generated-program/geometry proof; no ROM or emulator.
 
-Owner authorization: docs/reviews/NATIVE_ONLY_IMPLEMENTATION_GOAL.md permits
+Owner authorization: docs/archive/reviews/NATIVE_ONLY_IMPLEMENTATION_GOAL.md permits
 removal of only Saffron's identified white haze panel (file 112, layer-3 DObj
 slot 2 / link 1 / head 1, target DL 0x1664). This test generates the Yamabuki
 packet in memory and proves the omission removes only that drawable while
@@ -25,8 +25,8 @@ ROOT = Path(__file__).resolve().parents[2]
 SOURCE_112 = (
     ROOT / "decomp/BattleShip-main/decomp/src/relocData/112_StageYamabukiFile2.c"
 )
-# The notes moved from docs/p2/ to docs/ (owner, 2026-10-22); either holds them.
-BUG_NOTES = next((path for path in (ROOT / "docs/BUG_NOTES.md", ROOT / "docs/p2/BUG_NOTES.md")
+# The notes moved from docs/archive/p2/ to docs/ (owner, 2026-10-22); either holds them.
+BUG_NOTES = next((path for path in (ROOT / "docs/BUG_NOTES.md", ROOT / "docs/archive/p2/BUG_NOTES.md")
                   if path.exists()), ROOT / "docs/BUG_NOTES.md")
 
 DRAW_FIELDS = ("triangle_count", "run_count", "source_vertex_count",

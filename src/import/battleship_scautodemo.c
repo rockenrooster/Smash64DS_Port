@@ -6,7 +6,7 @@
  * arena rebudget has a seam and diff stays reviewable). Adapter is verbatim
  * pass-through; no behaviour invented here.
  *
- * Source pins (docs/p2/P2-7-modes-meta.md ATTRACT rows):
+ * Source pins (docs/archive/p2/P2-7-modes-meta.md ATTRACT rows):
  * - demo setup: game_type Demo, stage cycle dSCAutoDemoGroundOrder, all COM
  *   lv9, dmg 0-30 P1/P2 else 40-100 (:546-579, :535-543).
  * - fighters: first 2 from title pick gSCManagerSceneData.demo_fkind, rest

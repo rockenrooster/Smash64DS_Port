@@ -50,7 +50,7 @@ static OSPiHandle sRomHandle;
  * marks the thread STOPPED, drops it out of the pump, and lets its 16 KiB go
  * back (see the reclaim at both finish sites in libultra_os.c).
  *
- * Owner review, docs/optimization/OTHR.md candidate O1, 2026-09-17. */
+ * Owner review, docs/archive/optimization/OTHR.md candidate O1, 2026-09-17. */
 static void ndsBootServiceThread(u32 ready_flag)
 {
     gNdsOriginalBootStage |= ready_flag;

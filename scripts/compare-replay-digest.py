@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compare the gameplay replay digest of two four-CPU tick-HUD runs.
 
-P2-2p8 Phase 0 (docs/p2/FOUR_FIGHTER_30FPS_ARCHITECTURE.md section 5). Each run's
+P2-2p8 Phase 0 (docs/archive/p2/FOUR_FIGHTER_30FPS_ARCHITECTURE.md section 5). Each run's
 rows CSV (scripts/verify-p2-four-fighter-stress.ps1 -RowsCsv) carries two
 digest columns per presented frame: DGSA after the undrawn logic tick and DGSB
 after the drawn one (src/port/nds_replay_digest.c). A candidate and its control

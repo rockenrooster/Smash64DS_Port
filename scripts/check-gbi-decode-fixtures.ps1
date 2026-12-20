@@ -1805,7 +1805,7 @@ foreach ($origin in @(-1, 1)) {
         "Wallpaper overlapping-strip flattening drifted at origin=$origin."
 }
 # The SObj preview's DECODER and RASTERISER are host-only since the
-# native-only migration (docs/reviews/NATIVE_ONLY_IMPLEMENTATION_GOAL.md):
+# native-only migration (docs/archive/reviews/NATIVE_ONLY_IMPLEMENTATION_GOAL.md):
 # no ROM may link a generic sprite rasteriser, so that code moved to
 # src/host/graphics_reference/sprite_reference.c while the port backend kept
 # admission and the native routing. These fixtures pin the DECODE behaviour,
@@ -1840,7 +1840,7 @@ Assert-True ($spritePreview.Contains('ndsSObjNativeFailureReasonFor(sobj)') -and
     $spritePreview.Contains('ndsSObjRecordSpriteFailure(gobj, sobj,')) 'Layered SObj path no longer records a native failure for every unsupported or unimplemented sprite.'
 # RETIRED, not lost: the BG3 foreground overlay it guarded was a software
 # compositor, and the native-only migration removed it outright
-# (docs/reviews/NATIVE_ONLY_IMPLEMENTATION_GOAL.md). Countdown and GO now
+# (docs/archive/reviews/NATIVE_ONLY_IMPLEMENTATION_GOAL.md). Countdown and GO now
 # take native paths and any other visible sprite records a native failure,
 # which the pin above enforces, so there is no retained overlay to flicker.
 Assert-True ($spritePreview.Contains('u32 *dst_pairs = (u32 *)dst;')) 'Opaque Dream Land wallpaper no longer packs aligned final BG2 rows into word stores.'

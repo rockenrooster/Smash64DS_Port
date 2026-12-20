@@ -5,7 +5,7 @@
  * later measured DS arena rebudget has a seam and the diff stays reviewable).
  * The adapter is a verbatim pass-through; no behaviour invented here.
  *
- * Source pins (docs/p2/P2-7-modes-meta.md OPTIONS rows):
+ * Source pins (docs/archive/p2/P2-7-modes-meta.md OPTIONS rows):
  * - 3 rows Music/Sound/Voice (:692, option enum decomp mn/mndef.h:98-108);
  *   U/D walks rows with wraparound (:789-832), L/R walks the row's ID with
  *   wraparound (:833-934).

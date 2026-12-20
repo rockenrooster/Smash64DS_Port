@@ -21,7 +21,7 @@
 
 /* P2-1d -- the VS shell's real screens: title, main menu, VS menu and its
  * rules, plus P2-1e/1f's character and stage selects.
- * `docs/p2/P2-1-vs-shell.md` work item 4.
+ * `docs/archive/p2/P2-1-vs-shell.md` work item 4.
  *
  * WHAT THIS IS. Native DS screens drawn out of the P2-1c UI kit, each
  * running as a REAL SCENE: `scManagerRunLoop` dispatches to a `<X>StartScene`,

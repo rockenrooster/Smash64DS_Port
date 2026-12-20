@@ -1,9 +1,9 @@
 # Architecture
 
-[PROJECT_GOAL.md](../PROJECT_GOAL.md) owns scope, fidelity and acceptance. This
-file owns stable implementation boundaries, not completion status or a refactoring
-queue. [P2_EXECUTION_BOARD.md](P2_EXECUTION_BOARD.md) owns current configurations,
-budgets, blockers and deferrals.
+The rules the code follows. For a plain-language overview of how the port works, read
+[HOW_IT_WORKS.md](HOW_IT_WORKS.md) first. [PROJECT_GOAL.md](../PROJECT_GOAL.md) owns scope,
+fidelity and acceptance; [P8/P8_STATUS.md](P8/P8_STATUS.md) holds the latest status. This
+file owns stable implementation boundaries, not completion status or a work queue.
 
 ## Design rule
 
@@ -121,15 +121,15 @@ separate. Native root identity cells are not executable source display lists.
 Source file IDs/offsets, packed offsets and native addresses are different domains;
 relocation/binding must translate them explicitly and preserve pointer lifetime.
 
-[P2-texture-residency.md](p2/P2-texture-residency.md) requires complete deterministic
+[P2-texture-residency.md](archive/p2/P2-texture-residency.md) requires complete deterministic
 admission before GO and stable handles for that epoch. Mandatory battle/motion/
 texture demand reads and required texture create/upload/delete/evict/convert work
 are zero after lock. Pre-admitted native material/palette animation remains valid.
 Unplanned gameplay LRU/reload is not an over-capacity solution. This is a required
 contract, not a claim that current streaming and output debt have been eliminated.
 
-[P2-2-pack-estimator.md](p2/P2-2-pack-estimator.md) owns semantic cost/profile verdicts;
-[P2-1c-vram-map.md](p2/P2-1c-vram-map.md) owns scene bank claims. Admission validates
+[P2-2-pack-estimator.md](archive/p2/P2-2-pack-estimator.md) owns semantic cost/profile verdicts;
+[P2-1c-vram-map.md](archive/p2/P2-1c-vram-map.md) owns scene bank claims. Admission validates
 all independent storage, view, palette, atlas and transient constraints before
 publishing handles. A capacity-only result does not prove complete resident output.
 
@@ -152,7 +152,7 @@ A buffer remains live until its final CPU, DMA, GX or audio consumer finishes.
 Cache maintenance belongs at the ownership handoff. Results/rematch and other
 scene transitions must release or invalidate renderer, texture, relocation, audio
 and arena state in dependency order, without stale references or double teardown.
-[p2/RESULTS_OAM_DESIGN.md](p2/RESULTS_OAM_DESIGN.md) owns Results composition.
+[p2/RESULTS_OAM_DESIGN.md](archive/p2/RESULTS_OAM_DESIGN.md) owns Results composition.
 Observe re-entry for leaks; legitimate content-dependent peaks are not automatically
 leaks, and one completed gameplay window does not prove transition safety.
 

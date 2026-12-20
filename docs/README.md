@@ -1,78 +1,55 @@
-# Documentation Index
+# Documentation
 
-One fact, one owner. `PROJECT_GOAL.md` owns product/fidelity/milestone acceptance. Current implementation state, blockers, artifact identity and next action live in `P8/P8_STATUS.md`, the cursor of the live plan `P8/P8_PLAN.md` (`P2_EXECUTION_BOARD.md` is P2's history). Static plans describe required outcomes and dependencies, not duplicate live completion counts.
+Start with **[HOW_IT_WORKS.md](HOW_IT_WORKS.md)**: a plain-language guide to how the port works, why it is built the
+way it is, and where help would matter most. To build and play the game, see the [main README](../README.md).
 
-## Continuation reading path
+## Current documents
 
-The goal points to the destination; the **Cursor** in
-`P8/P8_STATUS.md` points to the next unfinished action. Use it directly in
-an intact context. After context loss, read `HANDOFF.md`, the cursor and its receipt
-once; inspect only relevant changes before continuing that phase. Read applicable
-contracts/skills before relying on them, not all linked history on every turn.
+| Document | What it is for |
+| --- | --- |
+| [HOW_IT_WORKS.md](HOW_IT_WORKS.md) | The overview: CPUs, rendering, memory, precomputed data, math, wireless, testing |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | The rules the code follows: what goes where, and what the renderer, assets and audio must and must not do |
+| [DECOMP_MAP.md](DECOMP_MAP.md) | The reference sources under `decomp/` and which one to read for what |
+| [VERIFYING.md](VERIFYING.md) | How to build test ROMs, run the checks and measure performance |
+| [RELEASE/RELEASE_STATUS.md](RELEASE/RELEASE_STATUS.md) | How `build.cmd` works: the steps, the pinned tools, the reference ROMs, the build-time work |
+| [BUGS.md](BUGS.md) | Bugs reported from playtesting, in the owner's words |
+| [KNOWN_ISSUES.md](KNOWN_ISSUES.md) | Known gaps and technical notes that are not simple bugs |
+| [BACKLOG.md](BACKLOG.md) | Minor bugs deferred for later |
+| [STABILITY_AUDIT.md](STABILITY_AUDIT.md) | The stability tests and their results |
+| [RAM_RECOVERY_PLAN.md](RAM_RECOVERY_PLAN.md) | How main RAM is budgeted and where memory was recovered |
+| [DIAGNOSTIC_REFERENCE.md](DIAGNOSTIC_REFERENCE.md) | Reference for the diagnostic counters and markers the test tools read |
+| [PERF_LEDGER.md](PERF_LEDGER.md) | Where the performance measurements are recorded |
+| [OLD_MACHINERY_DELETED.md](OLD_MACHINERY_DELETED.md) | Code that was removed late in the project, and how to bring any of it back |
+| [PORTING.md](PORTING.md) | The project's running log, oldest first (very long; for looking things up) |
+| [balance/](balance/README.md) | Fighter and stage balance changes |
+| [../scripts/README.md](../scripts/README.md), [../scripts/tools/README.md](../scripts/tools/README.md) | The scripts and the build, test and measurement tools |
+| [../PROJECT_GOAL.md](../PROJECT_GOAL.md) | The project's goals and acceptance rules (fidelity, 30 FPS target, scope) |
 
-For P2-2p8 the canonical implementation specification is `p2/native-optimization/`.
-The nested package at `optimization/Smash64DS_Implementation_Plan/` is an imported
-reference copy, not a second workflow or status source. Never use its PLANNED
-metadata to reopen a settled action. Research under `optimization/` is lookup-only.
-`reviews/Briefs/` is reviewed by changed identity and relevance; record disposition
-in the existing batch receipt rather than reapplying unchanged patches.
+## The project's phases
 
-## Active routing
+The work was done in phases. Each folder holds that phase's plan and its final status, with per-fighter or per-stage
+notes where they apply.
 
-| Document | Responsibility |
-|---|---|
-| `P8/` | The live plan (stability, readability, RAM and CPU loops) and its cursor, `P8_STATUS.md`: the only dynamic queue |
-| `P2_EXECUTION_BOARD.md` | P2's queue, owner decisions and artifact identity, kept as history |
-| `HANDOFF.md` | Short restart route and immediate package pointer; no second live measurement table |
-| `P2_PLAN.md` + `p2/` | Seven phases, shared dependencies, bounded outcome packages and source-backed unit contracts |
-| `p2/native-optimization/` | Static P2-2p8 native-runtime implementation breakdown; the execution board remains the only live queue |
-| `VERIFYING.md` | Environment/build, the proof a batch needs, focused checks, A/B, runner isolation, capture and publication |
-| `BUGS.md` | Owner-reported playtest wording/order; short permitted annotations only |
-| `BUG_FIXING_PROCESS.md` | Bug diagnosis, native-only rule, observable proof and closure |
-| `p2/BUG_NOTES.md` | Append-only investigation evidence, eliminated hypotheses and scoped measurements |
-| `ARCHITECTURE.md` | Stable component/backend/source boundaries |
-| `N64_vs_Nintendo_DS_Hardware_Reference.md` | Owner-provided hardware reference; supporting material for DS architecture work |
-| `RAM_RECOVERY_PLAN.md` | RAM recovery/resource work; current P2 capacity contract is linked to the semantic estimator |
-| `KNOWN_ISSUES.md` | Durable unresolved gaps |
-| `BACKLOG.md` | Owner-deferred minor bugs |
-| `OPTIMIZE_LIST.md` | Owner specialization/baking/offload wish list, not permission to override current priorities |
-| `optimization/README.md` + `optimization/Smash64DS_Native_Optimization_Plan.md` | Supporting research and historical evidence; implementation uses `p2/native-optimization/`, scheduling uses its `13_AGENT_EXECUTION.md` and the board |
-| `PERF_LEDGER.md` | Where the measurements are: the July-September rows in `archive/`, since October each phase's status |
-| `PORTING.md` | Append-only chronology, lookup-only |
-| `DIAGNOSTIC_REFERENCE.md` | Diagnostic marker definitions and manual lookup |
-| `DECOMP_MAP.md`, `FTSTRUCT_PARITY.md` | Source map and source/DS ABI reference |
-| `../.agents/skills/n64-to-nds-porting/` | Project-specific source translation rules and semantic fixtures; not workflow policy |
-| `../.agents/skills/nds-coding-practices/` | Project-specific DS hardware/API recipes; not scheduling, verification cadence or closure policy |
-| `P3_Multiplayer/` | P3 wireless plans; outside P2 |
-| `P4/` | Later new-character plans; outside original-content P2 |
-| `P5/` | Smash Remix stages: owner brief, implementation plan (seven stages, the 6x3 stage select), live status |
-| `P6/` | Ike and Palutena: fighters converted from the owner's 3DS models onto the P4 content pipeline (`P6_PLAN.md`, `P6_STATUS.md`, cards) |
-| `P7/` | Unlocks, saves, cheats and fighter balance: owner brief, implementation plan, live status |
-| `balance/` | Fighter and stage balance: the balance sheet (local, rebuilt by `scripts/p7/build-balance-table.ps1`) and the owner's changes in force |
-| `../scripts/README.md` | Repository script layout/path convention |
-| `../scripts/tools/README.md` | The live build, probe, audit and measurement tools |
+| Phase | What it delivered | Where |
+| --- | --- | --- |
+| P1 | The first playable battle on the DS | [archive/](archive/README.md) |
+| P2 | The whole original game: menus, every fighter and stage, items, 1P Game, modes | [archive/p2/](archive/p2/) |
+| P3 | Wireless multiplayer (2 to 4 consoles) | [P3_Multiplayer/](P3_Multiplayer/P3_STATUS.md) |
+| P4 | The Smash Remix fighters | [P4/](P4/P4_STATUS.md) |
+| P5 | The Smash Remix stages | [P5/](P5/P5_STATUS.md) |
+| P6 | Ike and Palutena (Version B) | [P6/](P6/P6_STATUS.md) |
+| P7 | Unlocks, saves, cheats and balance | [P7/](P7/P7_STATUS.md) |
+| P8 | Stability, memory, speed and code readability | [P8/](P8/P8_STATUS.md) |
+| Release | The one-script build and the two versions | [RELEASE/](RELEASE/RELEASE_STATUS.md) |
 
-## P2 owners
+## History
 
-The existing `P2-1` through `P2-7` files remain the phase entry points. Existing `p2/fighters`, `p2/stages` and `p2/items` files own per-unit source/behavior/output requirements. Do not create another queue, one document per commit or an alternative mandatory workflow.
+[archive/](archive/README.md) holds the working notes of earlier phases: execution boards, plans, performance research,
+design reviews and investigation logs. They are kept because they record what was tried and measured, including what
+did not work, but they describe the project as it was at the time.
 
-`p2/P2-2-pack-estimator.md` owns semantic set/cost verdicts; `p2/P2-texture-residency.md` owns required texture/palette/atlas admission; `p2/P2-1c-vram-map.md` owns scene bank/OBJ claims; `p2/RESULTS_OAM_DESIGN.md` owns Results composition. The stage parent owns Dream Land/PupupuSmall regression; the Yoshi stage unit owns YosterSmall; other campaign venues and all bonus boards have existing unit owners.
+## For AI agents
 
-`p2/P2-1k-source-notes.md` and `p2/stages/stage-actor-census-2026-09-05.md` are dated reference indexes, not active instructions. Unsupported proposals and old “no route/not started” observations do not override current source/evidence.
-
-## Retained history
-
-The documentation bundle's guarded installer preserves each changed file at its reviewed baseline under `archive/P2_PLAN_BASELINE_2026-09-10/`, with paths relative to `docs/`. This is immutable lookup evidence, not another project workflow or live state owner. Until installed, each replacement document also links its immutable GitHub baseline.
-
-Keep existing `archive/P2_CLOSED_ROWS.md`, archived P1 execution/Runtime2 plans and historical performance references. Do not erase useful failed-theory evidence or rewrite append-only investigations as current fact. Never bulk-delete `decomp/`, `artifacts/` or an uncertain worktree: parts are tracked; follow the actual repository cleanup policy.
-
-| Document | Responsibility |
-|---|---|
-| `HW_RENDERER_VISIBILITY_FINDINGS.md` | Historical July 2026 hardware renderer visibility and texture-color checkpoint; lookup-only evidence, not current P2 acceptance |
-
-## Editing rules
-
-Prefer focused changes to the owning active document, preserving source pins and valid proof. Status/owner/next action go to the board; current source requirements go to the unit; detailed evidence goes to its existing owner. A source-present/compiled/runtime-verified/accepted distinction must survive every summary.
-
-The September 15 owner-requested workflow revision aligns the root agent files,
-Opus overlays and their canonical skill. It does not change `PROJECT_GOAL.md`. Follow their current owner permissions and explicit newer directions. Any remaining conflict in protected text is reported, not silently edited. New top-level documents require explicit need and an entry here; further splitting should normally use sections inside existing owners.
+`AGENTS.md` and `CLAUDE.md` at the repository root give the agent workflow. The skills under `../.agents/skills/` hold
+porting and DS coding recipes. Keep one fact in one place: update the document that owns a topic rather than adding a
+new one, and add any new top-level document to this page.

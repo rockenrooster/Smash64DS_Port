@@ -149,7 +149,7 @@ Correct as they stand, recorded so they are not re-reported:
   - `worktree-agent-a15dedc9b2cf19349` — the DS pack step:
     `scripts/generate_nds_particle_banks.py` (1,310 lines),
     `scripts/check-nds-particle-banks.ps1` (207),
-    `docs/optimization/NDS_PARTICLE_BANKS.generated.json` (1,082),
+    `docs/archive/optimization/NDS_PARTICLE_BANKS.generated.json` (1,082),
     a generated header, and the Makefile wiring.
   - `worktree-agent-a8c9ad131bc0073b0` — the runtime half:
     `src/import/battleship_lbparticle.c` (677 lines),
@@ -222,7 +222,7 @@ Correct as they stand, recorded so they are not re-reported:
   for NULL, so a global NULL return would trade a hang for a wild write. An
   optional allocation must call `ndsSyMallocWouldFit` first and take its own
   fallback. Most `syTaskmanMalloc` call sites still commit blind — see
-  `docs/optimization/archive/TASK_STANDING_RULES.md` for the unguarded list.
+  `docs/archive/optimization/archive/TASK_STANDING_RULES.md` for the unguarded list.
   Corollary for harnesses: the halt is an infinite loop, so a verifier that
   waits on a marker will **time out** rather than fail. Read
   `gNdsSyMallocOverflowCount` before reading any timeout on this build as a

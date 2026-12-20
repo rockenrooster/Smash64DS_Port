@@ -15,7 +15,7 @@
  *     mixer at boot (src/nds/nds_audio_bgm.c owns dSYAudioSoundQuality and the
  *     setter; the value is also kept in gNdsBackupSoundMode), and
  *     syVideoSetCenterOffsets is an N64 screen-adjust with no DS meaning -- an
- *     intentional delta, docs/p2/P2-7-modes-meta.md item 5.
+ *     intentional delta, docs/archive/p2/P2-7-modes-meta.md item 5.
  * Everything else, including the double copy, the checksum, the 666 signature
  * and lbBackupCorrectErrors' fallbacks, is the source's. */
 #include <ssb_types.h>

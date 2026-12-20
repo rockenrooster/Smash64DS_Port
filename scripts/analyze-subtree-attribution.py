@@ -5,7 +5,7 @@ The tick-HUD buckets are *inclusive* timers wrapped around a handful of gateway
 functions, but a census reports *self* time -- and a gateway's self time is
 nothing. `ftMainProcUpdateInterrupt` is 0.04% of non-idle by itself while its
 `SINT` bucket is the single largest over-gate discriminator at +88,082. Asking
-"which child causes that" is the question `docs/optimization/SRC_CPI_OPTIMIZATION.md`
+"which child causes that" is the question `docs/archive/optimization/SRC_CPI_OPTIMIZATION.md`
 calls "the big one", and nothing in the toolchain answered it.
 
 This builds the static call graph out of a disassembly, walks the subtree under a

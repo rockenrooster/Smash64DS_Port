@@ -94,7 +94,7 @@ void ndsBaseGRCommonSetupInitAll(void);
  * - The cannon mesh, the birds and the background draw through the port's
  *   existing DObj renderer rather than a Jungle-specific native packet. The
  *   law 8 packet for every stage is one pipeline job, sized in
- *   docs/p2/P2-4-stage-production.md, not eight per-stage bakes.
+ *   docs/archive/p2/P2-4-stage-production.md, not eight per-stage bakes.
  */
 void ndsGRJungleSetupInitAll(void)
 {

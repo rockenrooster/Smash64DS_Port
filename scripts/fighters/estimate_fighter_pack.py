@@ -2,8 +2,8 @@
 """Semantic pack estimator, stage 3: typed index -> disposition ledger ->
 recovery levers.
 
-Specification: ``docs/p2/P2-2-pack-estimator.md`` (which binds
-``docs/reviews/Review_Deriving_Fighter_Live_After_Setup_Set.md`` to this
+Specification: ``docs/archive/p2/P2-2-pack-estimator.md`` (which binds
+``docs/archive/reviews/Review_Deriving_Fighter_Live_After_Setup_Set.md`` to this
 repository).  Nothing here re-derives a figure that document already carries;
 the verified inputs are read back from
 ``scripts/fighters/fighter_production_manifest.json``.
@@ -2301,7 +2301,7 @@ def build_json(idx, entry):
     doc["schema"] = "smash64ds.pack_estimator.object_index.v1"
     doc["stage"] = 1
     doc["fighter"] = entry["fighter"]
-    doc["spec"] = "docs/p2/P2-2-pack-estimator.md"
+    doc["spec"] = "docs/archive/p2/P2-2-pack-estimator.md"
     doc["closure"] = closure
     doc["closure_data_bytes"] = sum(m["data_bytes"] for m in closure)
     doc["indexed_bytes"] = sum(pf.accounted_bytes for pf in idx.files)
@@ -2365,9 +2365,9 @@ def layout_dump(types, names):
 # Stage 2: the disposition ledger
 # ==========================================================================
 #
-# Specification: ``docs/p2/P2-2-pack-estimator.md`` ("The disposition table
+# Specification: ``docs/archive/p2/P2-2-pack-estimator.md`` ("The disposition table
 # this corpus needs") plus the two audited corrections from
-# ``docs/reviews/Independent_Review_P2_Residency_and_Four_Fighter_Plans.md``
+# ``docs/archive/reviews/Independent_Review_P2_Residency_and_Four_Fighter_Plans.md``
 # section 2.2, applied verbatim:
 #
 #   * hurtbox defaults are NOT setup-only -- ``ftParamResetFighterDamageCollsAll``
@@ -4833,7 +4833,7 @@ def build_ledger_json(ledgers, census, flags_name):
     doc = OrderedDict()
     doc["schema"] = "smash64ds.pack_estimator.disposition_ledger.v4"
     doc["stage"] = 3
-    doc["spec"] = "docs/p2/P2-2-pack-estimator.md"
+    doc["spec"] = "docs/archive/p2/P2-2-pack-estimator.md"
     doc["constants"] = OrderedDict(
         f_new_base=F_NEW_BASE, floor_bytes=FLOOR_BYTES,
         w_ceiling=W_CEILING, green_band=GREEN_BAND,

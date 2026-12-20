@@ -13,7 +13,7 @@ param(
     [ValidateRange(0,3600)][int]$DelaySeconds = 5,
     [string]$Target = 'smash64ds-p2-shell-loop-hwtri',
     [string]$Build = 'build-p2-shell-loop',
-    # THE PHASE-CLOSE GATE IS 20 (docs/p2/P2-1-vs-shell.md, exit criterion 1).
+    # THE PHASE-CLOSE GATE IS 20 (docs/archive/p2/P2-1-vs-shell.md, exit criterion 1).
     # The ROM is compiled with that budget; a smaller value is poked into
     # gNdsMenuShellWalkBudget at the first stop and costs no build.
     # P2-1M amendment (owner, 2026-08-19): "twenty battle legs is excessive
@@ -40,7 +40,7 @@ param(
     # band and the same monotonic-leak rejection used for match-owned content;
     # deterministic menus remain byte-flat below.
     [ValidateRange(0,131072)][int]$PlayersVSHighWaterSpreadMax = 8192,
-    # docs/p2/P2-1-vs-shell.md work item 2: N loops leak nothing. 32 KiB of
+    # docs/archive/p2/P2-1-vs-shell.md work item 2: N loops leak nothing. 32 KiB of
     # arena still free at the worst scene exit of the run.
     [ValidateRange(0,1048576)][int]$MinArenaFreeFloor = 32768,
     # Which stage the scripted walk selects, as a gkind; 255 leaves the ROM to

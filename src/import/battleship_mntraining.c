@@ -6,7 +6,7 @@
  * and the diff stays reviewable). The adapter is a verbatim pass-through;
  * no behaviour invented here.
  *
- * Source pins (docs/p2/P2-7-modes-meta.md TRAINING rows):
+ * Source pins (docs/archive/p2/P2-7-modes-meta.md TRAINING rows):
  * - select writes training_man/com fkind+costume via
  *   mnPlayers1PTrainingSetSceneData (:2911-2918), called on B-back to
  *   1PMode (:2046-2056), 5-minute idle timeout to Title and START-ready

@@ -16100,7 +16100,7 @@ Still deferred:
 - Added permanent `_Static_assert` guards for the imported-TU field surface,
   including collision, status/damage/kinetics, attack-collision, joints,
   modelpart, callback, passive/status var, and extension-boundary offsets.
-  `docs/FTSTRUCT_PARITY.md` records the before/after parity report.
+  `docs/archive/FTSTRUCT_PARITY.md` records the before/after parity report.
 - Adjusted the stage MP cliff-climb/cliff-attack verifier expectations to the
   source union layout: BattleShip `ftcommoncliffclimb.c:70,73-78` calls
   `ftMainSetStatus` and writes `status_vars.common.cliffmotion.status_id` /

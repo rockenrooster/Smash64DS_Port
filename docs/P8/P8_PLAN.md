@@ -546,7 +546,7 @@ Hyrule Temple decimation (nothing to take).
 | P12 | Lower update rates where `PROJECT_GOAL.md` allows them (particles, background animation) | | visible: owner's yes first, and only after P1-P11. Tried 2026-10-25 (material animations and stage layers at 15 Hz, a particle-draw bound: P95 -1K to -14K mean); not taken (owner: "drop 15hz, not worth it") |
 
 Added 2026-10-25 from the modern-techniques audit
-(`docs/optimization/MODERN_TECHNIQUES_AUDIT.md`; its bounds are from the
+(`docs/archive/optimization/MODERN_TECHNIQUES_AUDIT.md`; its bounds are from the
 `s70`/`s82` profiles, none built). Each is one gate trial, cheapest first:
 
 | # | lever | target | notes |

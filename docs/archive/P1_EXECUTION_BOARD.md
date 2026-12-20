@@ -4,7 +4,7 @@ Updated: 2026-08-05 (cycle 80). Boundary: `battle_playable_realtime`, mode `163`
 
 This board was rewritten from a 10,207-line append log into a queue. Every
 verdict, baseline, and instrument note carried forward unchanged; the full
-pre-rewrite text is `docs/optimization/archive/P1_EXECUTION_BOARD_pre-cycle79.md`.
+pre-rewrite text is `docs/archive/optimization/archive/P1_EXECUTION_BOARD_pre-cycle79.md`.
 Closed work goes to that archive (append a dated section), not back onto this
 board. The charter is `docs/Smash64DS_Runtime2_SwitchPlan.md`; measurement and
 workflow rules live in `docs/VERIFYING.md`.
@@ -4384,7 +4384,7 @@ follows is the `FTR` phase split, because `FTR` is the only major bucket that
 has never been partitioned. `SITR` pricing (specialization, precomputation,
 event-driven status updates, fighter/move-specific native code, large LUTs)
 remains available behind it, with
-`docs/optimization/OPTIMIZATION_IDEAS.md` as the ideas store.
+`docs/archive/optimization/OPTIMIZATION_IDEAS.md` as the ideas store.
 
 ### The flat buckets — MEASURED, cycle 93. `FTR` owns 82% of the flat overage, and it is the one bucket never partitioned.
 
@@ -7002,7 +7002,7 @@ the seed really changed from identity to camera, the image would not have been
 pixel-stable.) Slice 13's −1,019 is the dead world-cache stores, full stop; its
 seed rework is behaviour-preserving scaffolding that slice 18 then made pay.
 
-**`docs/optimization/` memory says "Entry PC gives exact call counts" and I did
+**`docs/archive/optimization/` memory says "Entry PC gives exact call counts" and I did
 not use it before spending the build.** A symbol total divided by a guessed
 per-call cost is not a call count.
 

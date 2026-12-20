@@ -7,7 +7,7 @@
  * reviewable). The adapter is a verbatim pass-through; no behaviour invented
  * here.
  *
- * Source pins (docs/p2/P2-7-modes-meta.md RECORDS/HISCORE rows):
+ * Source pins (docs/archive/p2/P2-7-modes-meta.md RECORDS/HISCORE rows):
  * - Init reads scene_prev: from nSCKindData it pages to the saved
  *   characters_fkind, otherwise it runs the two demo fighters
  *   (mnCharactersInitVars :2348-2380).

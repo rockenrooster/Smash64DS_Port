@@ -250,7 +250,7 @@ STARTING ATOMIC IDENTITY:
   HEAD: 458191bef147f1c6963b2f533c601f9f68fc7730
   The user's 344-line ClaudeFable5_JumpABC_Tasks_20260715_2326.md change was
   present, preserved, and excluded from this checkpoint. The new untracked
-  docs/optimization/tasks.md became the authoritative queue.
+  docs/archive/optimization/tasks.md became the authoritative queue.
 
 AUTHORITY / QUEUE POLICY:
   No universal melonDS-to-device multiplier is valid. Emulator is authoritative
@@ -1763,7 +1763,7 @@ MEASURED UPPER BOUND:
   all projected classes.
 LIVE-TREE RECONCILIATION:
   Continued from T2D commit ad71a4a03 and adopted
-  docs/optimization/CODEX_60FPS_FASTEST_PATH_20260712.txt. Preserved all user
+  docs/archive/optimization/CODEX_60FPS_FASTEST_PATH_20260712.txt. Preserved all user
   roadmaps, reviews, prompts, logs, and goal files; decomp remained read-only.
 FILES/FUNCTIONS CHANGED:
   Added one owner-boundary selector, a shared raw-current run executor, narrow
@@ -5452,7 +5452,7 @@ NEXT:
   emitters. Do not begin Task 23R Phase 1.
 
 EVIDENCE:
-  docs/optimization/NDS_NATIVE_STAGE_CONSUMED_FIELDS.generated.json
+  docs/archive/optimization/NDS_NATIVE_STAGE_CONSUMED_FIELDS.generated.json
     0A9BB01791F05BB1DF78FA8F358205DF5BEA371EE7268A10D291042722CDA205
   artifacts/performance/2026-07-18_task23r-phase0.md
     854D4CCA580670728B4368B1D5D3A8632B45F1D7C757F0447EABE7D9CE5D48AE
@@ -5679,7 +5679,7 @@ CLOSEOUT VERIFICATION:
 
 EVIDENCE:
   artifacts/performance/2026-07-19_task21r-m2-foundation.md
-  docs/optimization/NDS_NATIVE_FIGHTER_CONSUMED_FIELDS.generated.json
+  docs/archive/optimization/NDS_NATIVE_FIGHTER_CONSUMED_FIELDS.generated.json
   artifacts/performance/2026-07-19_task21r-21b-control.json
   artifacts/performance/2026-07-19_task21r-21b-poison.json
   artifacts/performance/2026-07-19_task21r-21b-candidate.json
@@ -5788,7 +5788,7 @@ EVIDENCE:
   artifacts/performance/2026-07-19_task27-phasea-mario-bound.json
   artifacts/performance/2026-07-19_task27-mario-generated-candidate.json
   artifacts/performance/2026-07-19_task21r-21c-control.json
-  docs/optimization/NDS_NATIVE_FIGHTER_CONSUMED_FIELDS.generated.json
+  docs/archive/optimization/NDS_NATIVE_FIGHTER_CONSUMED_FIELDS.generated.json
 KEEP / REWORK / REVERT: KEEP PHASE-A CERTIFICATE / REVERT MARIO RUNTIME / STOP BEFORE FOX / TASK 20R NEXT
 ```
 
@@ -6898,7 +6898,7 @@ from `objdump -d -l`, not from a profiler: the generic loop is **~112 Thumb
 instructions per pixel**, of which 16 are the seven-way format chain (I4 is the
 LAST arm) and ~45 are the lerp, with nearly every loop-carried value spilled to a
 272-byte frame. The specialized row is 18 instructions per PAIR of pixels. See
-`docs/optimization/TASK_STANDING_RULES.md` rule 8.
+`docs/archive/optimization/TASK_STANDING_RULES.md` rule 8.
 
 **Still 5.13x over the 1.12M gate, and the residual is UNATTRIBUTED.** Sizing
 both blitter arms from the emitted code puts the I4 wallpaper at ~0.71M

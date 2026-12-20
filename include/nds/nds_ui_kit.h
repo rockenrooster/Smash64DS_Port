@@ -23,7 +23,7 @@
  * Main OBJ VRAM (bank E, 64 KiB) is the one main-engine surface that is free
  * during a menu scene, because its battle tenant (`nds_ifcommon_oam.c`) is
  * prepared from the battle scene's own asset load and holds nothing until
- * then. The full per-scene bank ownership table is `docs/p2/P2-1c-vram-map.md`.
+ * then. The full per-scene bank ownership table is `docs/archive/p2/P2-1c-vram-map.md`.
  *
  * WHY BITMAP OBJ AND NOT PALETTED TILES. `ndsPlatformInit` initialises main
  * OAM as `SpriteMapping_Bmp_1D_128`, so direct-colour cells are the mode this
@@ -134,7 +134,7 @@ typedef struct NdsUiKitImageMetric {
 /* P2-1h -- a BACKDROP surface: menu art too large for an OBJ cell, drawn into
  * the main engine's BG2 bitmap.
  *
- * WHY BG2 AND NOT A NEW BANK.  `docs/p2/P2-1c-vram-map.md` prices the three
+ * WHY BG2 AND NOT A NEW BANK.  `docs/archive/p2/P2-1c-vram-map.md` prices the three
  * options a menu background could take (3D through BG0, the existing BG2
  * bitmap compositor, or a texture bank) and every one of the other two costs
  * VRAM this build does not have: main C and D are exactly one 256x256 Bmp16
@@ -307,7 +307,7 @@ void ndsUiKitEraseCachedSurface(u16 field_texel);
  *
  * THE POSE IS A VBLANK COUNT, not a frame count. The source advances one pose
  * per tic at 60 Hz; the peak frame here moves 66,183 texels and may take two
- * VBlanks (the owner's round-4 30 Hz latitude, `docs/P2_EXECUTION_BOARD.md`
+ * VBlanks (the owner's round-4 30 Hz latitude, `docs/archive/P2_EXECUTION_BOARD.md`
  * Decisions), so the caller passes elapsed VBlanks and the animation samples
  * itself. That keeps the wall-clock length the source's 51 tics whatever the
  * cadence turns out to be, instead of running at half speed when it slips.

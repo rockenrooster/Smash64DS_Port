@@ -55,14 +55,14 @@ See scripts/stages/test_yamabuki_gate_animation.py.
 
 from native_stage_descriptors import StageDescriptor
 
-# Owner-authorized native-only omission (docs/reviews/NATIVE_ONLY_IMPLEMENTATION_GOAL.md):
+# Owner-authorized native-only omission (docs/archive/reviews/NATIVE_ONLY_IMPLEMENTATION_GOAL.md):
 # remove only Saffron's source haze panel, preserve every other white surface
 # (layer-0 floor DL 0x4938, side walls, gate door DLs 0x0420/0x04F0 head 0 in
 # MiscDataBank160, collision, and all remaining map geometry).
 #
 # Stable source identity (measured in
 # decomp/BattleShip-main/decomp/src/relocData/112_StageYamabukiFile2.c:2156-2171
-# and docs/p2/BUG_NOTES.md "Saffron white band = the source's own haze panel"):
+# and docs/archive/p2/BUG_NOTES.md "Saffron white band = the source's own haze panel"):
 # file 112, DObj table dStageYamabukiFile2_Layer3DObj at file offset 0x8718
 # (payload word 34584, the layer-3 owner_spec dobj_offset), DObj slot index 2
 # carrying id 2, DLLink table

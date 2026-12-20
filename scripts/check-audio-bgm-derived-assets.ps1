@@ -2,7 +2,7 @@ param(
     [string]$Root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 )
 $ErrorActionPreference = 'Stop'
-# 2026-09-14: scale-12 VADPCM + tempo-map pins; see docs/p2/BUG_NOTES.md section "Inishie and Yoster garble: the VADPCM decoder zeroes scale-12 frames".
+# 2026-09-14: scale-12 VADPCM + tempo-map pins; see docs/archive/p2/BUG_NOTES.md section "Inishie and Yoster garble: the VADPCM decoder zeroes scale-12 frames".
 
 $tracks = @(
     # P2-1L bug (b1), 2026-08-19: re-rendered after fixing

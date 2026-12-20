@@ -1,6 +1,6 @@
 # Shared plan 04 — Evidence required before a stage is complete
 
-**Status:** plan; extends the P2 stage qualification (`docs/p2/P2-4-stage-production.md`)
+**Status:** plan; extends the P2 stage qualification (`docs/archive/p2/P2-4-stage-production.md`)
 and the P4 verification rules. Parent: [master](../New_Stages.md).
 
 ## Four evidence levels

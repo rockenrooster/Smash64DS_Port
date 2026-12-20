@@ -1,6 +1,6 @@
 /* Host-only software SObj rasterizer reference.
  *
- * Owner-adopted `docs/reviews/NATIVE_ONLY_IMPLEMENTATION_GOAL.md` forbids the
+ * Owner-adopted `docs/archive/reviews/NATIVE_ONLY_IMPLEMENTATION_GOAL.md` forbids the
  * generic software scene/sprite compositor in every newly built ROM. This file
  * is the host-only home of that implementation: the exact SObj→preview
  * rasterizer (`ndsDrawSObjIntoPreview`), its wallpaper decode/cache cluster,

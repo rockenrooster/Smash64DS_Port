@@ -1,7 +1,7 @@
 #ifndef NDS_MATCH_CONFIG_H
 #define NDS_MATCH_CONFIG_H
 
-/* The match descriptor -- P2-1a (docs/p2/P2-1-vs-shell.md work item 1).
+/* The match descriptor -- P2-1a (docs/archive/p2/P2-1-vs-shell.md work item 1).
  *
  * ONE struct describes a VS match: who fights, where, under which rules. It is
  * the only input the battle takes. Before this seam the canonical match was

@@ -6,7 +6,7 @@
  * arena rebudget has a seam and diff stays reviewable). Adapter is verbatim
  * pass-through; no behaviour invented here.
  *
- * Source pins (docs/p2/P2-7-modes-meta.md ATTRACT rows):
+ * Source pins (docs/archive/p2/P2-7-modes-meta.md ATTRACT rows):
  * - scexplain scene + voice announce nSYAudioVoiceAnnounceHowToPlay (:794).
  * - battle state: game_type Explain, gkind nGRKindExplain, pl_count 2,
  *   Mario + Luigi both pkind GameKey (:151-169); fighters get scripted

@@ -7,7 +7,7 @@ correction: that decoder turns every frame whose scale index is 12 into
 silence-plus-prediction, which garbled Mushroom Kingdom's lead and Yoshi's
 Island's channel-4 instrument, among 33 music and 153 sound-effect waves.
 `decomp/` is read-only, so the generators load this module instead.
-See docs/p2/BUG_NOTES.md, "Inishie and Yoster garble".
+See docs/archive/p2/BUG_NOTES.md, "Inishie and Yoster garble".
 """
 import struct  # noqa: F401  (kept with the copied module layout)
 

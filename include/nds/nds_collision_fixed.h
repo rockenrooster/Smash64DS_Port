@@ -111,7 +111,7 @@
  *   TestRectangle decisions, 100,000, depth 12 1 flip, at 0.00057 margin
  *
  * THE PHASE 4 SKETCH'S INVERSE IS REFUTED, and the reason is the GAME'S OWN
- * SINE TABLE, not fixed point. docs/optimization/OPTIMIZATION_IDEAS.md's Phase
+ * SINE TABLE, not fixed point. docs/archive/optimization/OPTIMIZATION_IDEAS.md's Phase
  * 4 prescribes the row-scaled near-orthogonal inverse: SSB64's joint matrix is
  * a rotation with each ROW scaled, M = S.Q with Q orthonormal, so
  * M^-1[c][r] = M[r][c] / s_r^2 -- three reciprocals and nine multiplies against

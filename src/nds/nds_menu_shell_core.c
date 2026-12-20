@@ -90,7 +90,7 @@ extern s32 syUtilsRandIntRange(s32 range);
 
 /* The DS backdrop, which is main BG palette entry 0: the only pixel source on
  * this engine that costs no VRAM at all. Both main BG banks are full (C and D
- * are one 256x256 Bmp16 each, exactly 128 KiB, docs/p2/P2-1c-vram-map.md), so
+ * are one 256x256 Bmp16 each, exactly 128 KiB, docs/archive/p2/P2-1c-vram-map.md), so
  * the source's 300x220 artwork collage has nowhere to live and the flat field
  * behind it -- the deep blue the source's own decal bar uses -- is what this
  * row draws. The collage itself is a board decision with a price, not a choice
@@ -1491,7 +1491,7 @@ static void ndsMenuShellTitleFireFrame(u32 presented_frame)
  * loop's iteration was per PRESENT, which is the same thing only while every
  * present costs one VBlank. The pop animation's peak pose moves 66,183 texels,
  * so some of its presents cost two (the owner's round-4 30 Hz latitude,
- * `docs/P2_EXECUTION_BOARD.md` Decisions) -- and an iteration counter would
+ * `docs/archive/P2_EXECUTION_BOARD.md` Decisions) -- and an iteration counter would
  * then run the animation, and the fire beside it, at half the source's speed.
  * Counting VBlanks keeps both at the source's own rate and lets the cadence be
  * whatever the frame costs; the sampling is what drops, not the timeline.
@@ -1669,7 +1669,7 @@ static void ndsMenuShellUpdateTitle(u32 held, u32 taps)
      * from its cache AFTER each animated frame is correct in the buffer and
      * still WRONG ON THE PANEL, because BG2 is scanned out live -- there is no
      * back buffer and none to be had (main C and D are one 256x256 Bmp16 each
-     * with zero slack, docs/p2/P2-1c-vram-map.md). A pose costing 850,240 ticks
+     * with zero slack, docs/archive/p2/P2-1c-vram-map.md). A pose costing 850,240 ticks
      * is longer than the beam takes to reach row 134, so whether the frame the
      * panel shows contains the label depends on where the beam was; two
      * captures at the same blink phase, poses 24 and 30, disagreed. That is a

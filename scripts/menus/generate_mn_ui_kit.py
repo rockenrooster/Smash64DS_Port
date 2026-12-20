@@ -1926,7 +1926,7 @@ IMAGE_SOURCES = [
     ("MNCommon", "llMNCommonInfinitySprite", "INFINITY"),
     # ---- P2-1e, the character-select screen. -----------------------------
     # P2-1L (9) EVICTED `PORTRAIT_LOCKED` (2,048 B), the eviction candidate
-    # `docs/p2/P2-1c-vram-map.md` named at P2-1j.  Its last consumer was the
+    # `docs/archive/p2/P2-1c-vram-map.md` named at P2-1j.  Its last consumer was the
     # stage select's preview placeholder; the preview is the stage's own
     # background art now, and every remaining draw of
     # `llMNPlayersPortraitsPortraitQuestionMarkSprite` -- the CSS locked stack
@@ -2702,7 +2702,7 @@ CSS_PORTRAIT_H = 43
 # is baked at the frame's own 4/5 like everything else and the OBJ cell size
 # stops being a constraint at all.  It also GIVES BACK 4,096 bytes of main OBJ
 # (the two 32x32 cells), which is what pays for the stage select's cursor
-# growing to 4/5 in finding (6) -- see `docs/p2/P2-1c-vram-map.md`.
+# growing to 4/5 in finding (6) -- see `docs/archive/p2/P2-1c-vram-map.md`.
 CSS_PORTRAIT_SYMBOL = {
     0: "llMNPlayersPortraitsMarioSprite",
     1: "llMNPlayersPortraitsFoxSprite",
@@ -3051,7 +3051,7 @@ for _fkind, _portrait, _token in CSS_LOCKED_CELLS:
 # WHY SURFACES AND NOT OBJ CELLS.  The emblem is 64x48 and a name up to 47x16,
 # so one fighter's pair at the frame's own 4/5 is a 64x64 cell plus a 64x16 one
 # = 10,240 B for ONE fighter, against the 3,456 B of free main OBJ P2-1j left
-# (`docs/p2/P2-1c-vram-map.md`).  As part of the gate SURFACE they cost bank E
+# (`docs/archive/p2/P2-1c-vram-map.md`).  As part of the gate SURFACE they cost bank E
 # nothing, and folding them into the card rather than giving them their own
 # surface keeps the runtime a single "which surface does this slot want" choice:
 # every state of a slot is ONE blit that overwrites the last exactly.
@@ -4062,7 +4062,7 @@ def _refresh_stage_dependent_sources() -> None:
 # overwrites the previous state exactly, and one declared `box=` per element
 # so every state of that element shares its rectangle.  Positions, tints and
 # the reasoning are the source's own, converted at the kit's 4/5 frame scale
-# (`docs/p2/P2-5-items.md`, "The Item Switch screen's art, sized").
+# (`docs/archive/p2/P2-5-items.md`, "The Item Switch screen's art, sized").
 #
 #   the plate (`ITEM_SWITCH`): the collage, the decal button at (10,10) tinted
 #     (0x48,0x2A,0x23) (:357), the grey fill rect (79,34)-(310,39) (:191), the

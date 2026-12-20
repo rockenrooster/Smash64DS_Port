@@ -28,7 +28,7 @@ image was built from. There is no second description of the layout to drift.
 WHAT IS DELIBERATELY NOT IN THE IMAGE.
 
   * Mario and Fox keep their frozen combined export byte-identical, per
-    `docs/p2/P2-3-fighter-production.md`'s own bootstrap contract. This tool
+    `docs/archive/p2/P2-3-fighter-production.md`'s own bootstrap contract. This tool
     reads P2-3 owners only.
 
 `PreparedDense` IS in the image even though it is mutable scratch (the

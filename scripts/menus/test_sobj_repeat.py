@@ -48,7 +48,7 @@ from source_test_helpers import function  # noqa: E402
 ROOT = HERE.parent.parent
 BACKEND = ROOT / "src/port/sprite_preview_backend.c"
 # The IA4 texel mapper and the preview blitter are HOST-ONLY since the
-# native-only migration (docs/reviews/NATIVE_ONLY_IMPLEMENTATION_GOAL.md):
+# native-only migration (docs/archive/reviews/NATIVE_ONLY_IMPLEMENTATION_GOAL.md):
 # no ROM may link a generic sprite rasteriser, so they moved out of the port
 # backend, which keeps only the admission predicate. This test still owns
 # their repeat/clamp behaviour, so it reads each function from wherever it

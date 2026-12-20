@@ -1,7 +1,7 @@
 #ifndef NDS_RENDERER_FIGHTER_LEAN_H
 #define NDS_RENDERER_FIGHTER_LEAN_H
 
-/* P2-2p8 Phase 1 -- the lean fighter path (docs/p2/
+/* P2-2p8 Phase 1 -- the lean fighter path (docs/archive/p2/
  * FOUR_FIGHTER_30FPS_ARCHITECTURE.md A1; spec: phase1-spec.md sections 2-4).
  *
  * Slice 1 drew Samus LOW program 0; slice 3 the four stress kinds -- Donkey,

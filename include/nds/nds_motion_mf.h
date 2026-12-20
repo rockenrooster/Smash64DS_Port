@@ -1,7 +1,7 @@
 #ifndef NDS_MOTION_MF_H
 #define NDS_MOTION_MF_H
 
-/* P2-2p8 Phase 3 (docs/p2/FOUR_FIGHTER_30FPS_ARCHITECTURE.md A2, owner ruling
+/* P2-2p8 Phase 3 (docs/archive/p2/FOUR_FIGHTER_30FPS_ARCHITECTURE.md A2, owner ruling
  * D6): MFT1 clip coding in the MFP2 match-bank container.
  *
  * A BPS1 clip (an AObjEvent16 script set, generate_battlepack_anim.py) is

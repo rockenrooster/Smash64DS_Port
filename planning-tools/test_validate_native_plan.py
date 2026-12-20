@@ -13,7 +13,7 @@ from pathlib import Path
 from validate_native_plan import validate, validate_graph
 
 ROOT=Path(__file__).resolve().parents[1]
-DATA=json.loads((ROOT/'docs/p2/native-optimization/tasks.json').read_text())
+DATA=json.loads((ROOT/'docs/archive/p2/native-optimization/tasks.json').read_text())
 
 class PlanValidatorTests(unittest.TestCase):
     def test_real_plan(self):
@@ -47,13 +47,13 @@ class PlanValidatorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
             shutil.copytree(ROOT/'docs',root/'docs')
-            p=root/'docs/p2/native-optimization/README.md'
+            p=root/'docs/archive/p2/native-optimization/README.md'
             p.write_text(p.read_text()+'\n[Missing](not-a-real-file.md)\n')
             self.assertTrue(any('broken relative link' in e for e in validate(root)[0]))
     def test_unknown_source(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);shutil.copytree(ROOT/'docs',root/'docs')
-            p=root/'docs/p2/native-optimization/README.md'
+            p=root/'docs/archive/p2/native-optimization/README.md'
             p.write_text(p.read_text()+'\nUnsupported source [S99].\n')
             self.assertTrue(any('unknown source S99' in e for e in validate(root)[0]))
 
@@ -62,7 +62,7 @@ class RevisionCoverageTests(unittest.TestCase):
     def mutate_file(self, filename, callback):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);shutil.copytree(ROOT/'docs',root/'docs')
-            p=root/'docs/p2/native-optimization'/filename
+            p=root/'docs/archive/p2/native-optimization'/filename
             callback(p)
             return validate(root)[0]
 
@@ -92,7 +92,7 @@ class RevisionCoverageTests(unittest.TestCase):
     def test_rare_overrun_allowance_preserved(self):
         self.assertTrue(self.contract_change('existing_rare_overrun_allowance_preserved',False))
     def test_count_example_wrong(self):
-        obj=copy.deepcopy(json.loads((ROOT/'docs/p2/native-optimization/coverage-contract.json').read_text())['example_full_catalogue'])
+        obj=copy.deepcopy(json.loads((ROOT/'docs/archive/p2/native-optimization/coverage-contract.json').read_text())['example_full_catalogue'])
         obj['base_cases']=12284
         self.assertTrue(self.contract_change('example_full_catalogue',obj))
     def test_missing_release_dependency(self):

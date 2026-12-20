@@ -2,7 +2,7 @@
 """Unit tests for the disposition ledger and recovery levers of
 estimate_fighter_pack.
 
-Specification: ``docs/p2/P2-2-pack-estimator.md`` (disposition table plus the
+Specification: ``docs/archive/p2/P2-2-pack-estimator.md`` (disposition table plus the
 two audited corrections) and review section 7's three recovery levers.  These
 tests pin
 

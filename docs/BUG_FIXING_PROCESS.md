@@ -1,6 +1,6 @@
 # Bug Fixing Process
 
-`PROJECT_GOAL.md` owns the product contract; `docs/VERIFYING.md` owns verification commands. `docs/BUGS.md` is the owner queue; `docs/p2/BUG_NOTES.md` holds investigations and evidence links.
+`PROJECT_GOAL.md` owns the product contract; `docs/VERIFYING.md` owns verification commands. `docs/BUGS.md` is the owner queue; `docs/archive/p2/BUG_NOTES.md` holds investigations and evidence links.
 
 ## Hard rules
 
@@ -79,7 +79,7 @@ lane; existing other-owner work and all unclosed product obligations remain inta
 
 Follow explicit owner priorities. Otherwise: freezes/crashes/corruption/nondeterminism/data loss → gameplay/input/collision/state/timing/flow → telegraphs/VFX/SFX/camera/HUD/results → cosmetic/acoustic mismatch → tooling defects invalidating that evidence. Prefer shared root causes within each class. Non-native rendering is always a failure, never an accepted compromise.
 
-Preserve report wording/order in `docs/BUGS.md`; never silently delete, merge, split, or narrow reports. All agent annotations must be **bold** and at most **20 words**. Use `**FIXED (YYYY-MM-DD)**` only after closure; `**PARTLY FIXED: ...**` only for an independently verified portion with the remainder explicit. Otherwise state the unresolved issue and next action. Keep details in `docs/p2/BUG_NOTES.md`:
+Preserve report wording/order in `docs/BUGS.md`; never silently delete, merge, split, or narrow reports. All agent annotations must be **bold** and at most **20 words**. Use `**FIXED (YYYY-MM-DD)**` only after closure; `**PARTLY FIXED: ...**` only for an independently verified portion with the remainder explicit. Otherwise state the unresolved issue and next action. Keep details in `docs/archive/p2/BUG_NOTES.md`:
 
 ```text
 Bug: <verbatim report>

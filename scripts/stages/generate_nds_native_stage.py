@@ -61,7 +61,7 @@ DEFAULT_CONSUMED_FIELDS_OUTPUT = Path(
 # to 24 KiB; the u8 index fields, not this byte count, are the structural
 # limit. With 41 stages linked the slabs are ~500 KB of RAM, which is the
 # argument for loading packets from NitroFS per scene
-# (docs/p2/P2-4-stage-production.md, remaining seams).
+# (docs/archive/p2/P2-4-stage-production.md, remaining seams).
 MAX_SLAB_BYTES = 24 * 1024
 
 FIELD_CLASS_IMMUTABLE = "immutable_generation"

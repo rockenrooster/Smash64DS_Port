@@ -1,6 +1,6 @@
 /* P2-1d -- the VS shell's real screens. Contract and reasoning:
  * include/nds/nds_menu_shell.h. Per-scene VRAM ownership:
- * docs/p2/P2-1c-vram-map.md. */
+ * docs/archive/p2/P2-1c-vram-map.md. */
 
 #include "nds_build_config.h"
 #include <nds/nds_scene_harness.h>

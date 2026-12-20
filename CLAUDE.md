@@ -14,7 +14,7 @@ Coherent candidates may be `IMPLEMENTED_NOT_ACCEPTED`; preserve their exact stat
 and tests owed without publishing or claiming acceptance. Record commit/push or
 helper availability failures separately from implementation progress. Do not
 retry a denied action indirectly or re-delegate through a known-broken transport.
-P2-2p8 details live in `docs/p2/native-optimization/13_AGENT_EXECUTION.md`.
+P2-2p8 details live in `docs/archive/p2/native-optimization/13_AGENT_EXECUTION.md`.
 
 ## Claude Code specifics
 

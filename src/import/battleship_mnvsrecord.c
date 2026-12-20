@@ -7,7 +7,7 @@
  * reviewable). The adapter is a verbatim pass-through; no behaviour invented
  * here.
  *
- * Source pins (docs/p2/P2-7-modes-meta.md RECORDS/HISCORE rows):
+ * Source pins (docs/archive/p2/P2-7-modes-meta.md RECORDS/HISCORE rows):
  * - Portrait block reads vs_records damage_given/damage_taken plus the
  *   ranking/use% derivations (:1068-1124, esp. :1120-1123).
  * - Ranking sort keys read vs_records time_used (:1167-1169) alongside KOs,

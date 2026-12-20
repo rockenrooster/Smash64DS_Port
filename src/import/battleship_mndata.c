@@ -7,7 +7,7 @@
  * reviewable). The adapter is a verbatim pass-through; no behaviour invented
  * here.
  *
- * Source pins (docs/p2/P2-7-modes-meta.md RECORDS/HISCORE rows):
+ * Source pins (docs/archive/p2/P2-7-modes-meta.md RECORDS/HISCORE rows):
  * - 3 options Characters/VSRecord/SoundTest, SoundTest gated on the unlock
  *   (decomp mn/mndef.h:110-120 + mndata.c:586-618: mnDataInitVars reads
  *   scene_prev for the initial cursor, then mnDataCheckSoundTestUnlocked

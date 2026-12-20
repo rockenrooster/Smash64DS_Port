@@ -347,6 +347,8 @@ Two different PCs (Windows 11 and Windows Server 2022) built exactly these ROMs.
 
 Where to read more:
 
+- [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md): **start here.** How the port works and why, in plain language.
+- [docs/README.md](docs/README.md): a map of all the documentation.
 - [PROJECT_GOAL.md](PROJECT_GOAL.md): the product, fidelity and definition-of-done contract.
 - [docs/RELEASE/RELEASE_STATUS.md](docs/RELEASE/RELEASE_STATUS.md): how the release build works and what it checks.
 - Status of each phase: wireless play in [docs/P3_Multiplayer](docs/P3_Multiplayer/P3_STATUS.md), the Smash Remix

@@ -56,9 +56,9 @@ frame", L6's "hit-detection frame, 66.2% soft-float", the `FTR` flat-cut
 argument, and every 128-frame window figure (the window read the cheapest 6%
 of the match: P95 understated ~306,000, over-gate rate five-fold) — are
 refuted and archived. History lives in
-`docs/optimization/archive/P1_EXECUTION_BOARD_pre-cycle79.md` and this file's
+`docs/archive/optimization/archive/P1_EXECUTION_BOARD_pre-cycle79.md` and this file's
 former header in
-`docs/optimization/archive/Smash64DS_Runtime2_SwitchPlan_pre-cycle79.md`.
+`docs/archive/optimization/archive/Smash64DS_Runtime2_SwitchPlan_pre-cycle79.md`.
 Do not price anything against a pre-2026-08-04 number: earlier baselines were
 taken under a GObj cap that no longer fires, on the bad window, or both.
 

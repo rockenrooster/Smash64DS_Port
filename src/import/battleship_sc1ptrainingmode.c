@@ -18,7 +18,7 @@
  * 1397) are separate scene TUs -- the former is battleship_mntraining.c
  * beside this file, the latter rides the existing battleship_mnmaps.c import.
  *
- * Source pins (docs/p2/P2-7-modes-meta.md TRAINING rows):
+ * Source pins (docs/archive/p2/P2-7-modes-meta.md TRAINING rows):
  * - menu 6 rows + main enum CP/Item/Speed/View/Reset/Exit (:52-60,
  *   decomp sc/scdef.h:399-415); CP opts Stand/Walk/Evade/Jump/Attack
  *   (:63-70, scdef.h:419-429) mapping to nFTComputerBehavior* (ftdef.h).

@@ -4,10 +4,10 @@
 
 Make the required scene/match working set fit reliably, then use recovered RAM
 for measured runtime benefit. [PROJECT_GOAL.md](../PROJECT_GOAL.md) owns product
-requirements; [P2_EXECUTION_BOARD.md](P2_EXECUTION_BOARD.md) owns the active
+requirements; [P2_EXECUTION_BOARD.md](archive/P2_EXECUTION_BOARD.md) owns the active
 capacity package and accepted scope.
-[P2-2-pack-estimator.md](p2/P2-2-pack-estimator.md) owns semantic set/cost verdicts;
-[P2-texture-residency.md](p2/P2-texture-residency.md) owns required scene admission.
+[P2-2-pack-estimator.md](archive/p2/P2-2-pack-estimator.md) owns semantic set/cost verdicts;
+[P2-texture-residency.md](archive/p2/P2-texture-residency.md) owns required scene admission.
 
 The c118 census, 96/128 KiB recovery targets and estimated 82 KiB animation
 deficit were a two-fighter starting snapshot. Do not carry them forward as current

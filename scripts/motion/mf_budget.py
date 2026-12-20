@@ -36,7 +36,7 @@ import mf_corpus as mc  # noqa: E402
 SHIPPING = ("mario", "fox", "donkey", "samus", "luigi", "link", "yoshi",
             "captain", "kirby", "pikachu", "purin", "ness")
 DIR_ROW = 8
-TARGET = 710000   # the A2 budget, "~710 KB" = 0.45 x ~1.58 MB (docs/p2/FOUR_FIGHTER_30FPS_ARCHITECTURE.md:252-257)
+TARGET = 710000   # the A2 budget, "~710 KB" = 0.45 x ~1.58 MB (docs/archive/p2/FOUR_FIGHTER_30FPS_ARCHITECTURE.md:252-257)
 STRESS = ("donkey", "samus", "link", "kirby")
 
 

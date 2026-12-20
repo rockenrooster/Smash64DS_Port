@@ -1441,7 +1441,7 @@ static void ndsCampaignDrivePlayback(void)
 #endif
 
 #if NDS_PATH
-/* P2-2p8 A6 (docs/p2/FOUR_FIGHTER_30FPS_ARCHITECTURE.md). gGMCameraMatrix has a
+/* P2-2p8 A6 (docs/archive/p2/FOUR_FIGHTER_30FPS_ARCHITECTURE.md). gGMCameraMatrix has a
  * GAMEPLAY reader: Link's boomerang projects its position through it to decide
  * the off-screen return (wp/wplink/wplinkboomerang.c:104-107). The source
  * rebuilds the matrix in every frame's draw (gmCameraLookAtFuncMatrix, called

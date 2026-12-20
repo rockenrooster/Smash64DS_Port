@@ -1,6 +1,6 @@
 /* P2-2p8 Phase 0: the gameplay replay digest.
  *
- * docs/p2/FOUR_FIGHTER_30FPS_ARCHITECTURE.md section 5. Every later phase
+ * docs/archive/p2/FOUR_FIGHTER_30FPS_ARCHITECTURE.md section 5. Every later phase
  * replaces machinery around the source's gameplay rules and must leave those
  * rules' results untouched. This is the instrument that says so: after every
  * logic tick it folds the gameplay state into one 32-bit word, and the

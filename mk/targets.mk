@@ -62,7 +62,7 @@ ifeq ($(TARGET),smash64ds-p2-fourcpu-tickhud-hwtri)
 override NDS_FOUR_CPU_STRESS := 1
 override NDS_COMPACT_BATTLE_FIGHTERS := 1
 override NDS_EFFECT_POOL := 38
-# P2-2p8 Phase 0 (docs/p2/FOUR_FIGHTER_30FPS_ARCHITECTURE.md A9): the gate
+# P2-2p8 Phase 0 (docs/archive/p2/FOUR_FIGHTER_30FPS_ARCHITECTURE.md A9): the gate
 # measures the game, not the instrument. The on-screen tick-HUD block cost
 # ~345-450K ticks on every ninth or tenth presented frame -- inside WORK-H and
 # on exactly the frames P95 is decided on -- and the GDB sampler reads the ring,

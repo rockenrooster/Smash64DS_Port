@@ -72,7 +72,7 @@
  * however constant its world is. De-cross them in the generator first (duplicate
  * each foreign corner into the run's binding space at build time), gate that on
  * the Task 49 Tier-2 differ, and crop the changed segments against the control
- * arm. See docs/optimization/ClaudeOpus5_R202_E4_ActorSegmentsRefuted_20260728.md
+ * arm. See docs/archive/optimization/ClaudeOpus5_R202_E4_ActorSegmentsRefuted_20260728.md
  * section 8.
  *
  * The compiled stage verifies baked worlds against this mask at load.
