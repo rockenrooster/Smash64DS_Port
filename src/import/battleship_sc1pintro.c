@@ -658,7 +658,10 @@ static CObj *sNdsIntroBakeStageCamera;
  * most of a still's time in melonDS. Each fighter that was visible is hidden
  * for the draw alone (ndsSC1PIntroBakeBeforeDraw) and shown again first thing
  * after it (ndsSC1PIntroBakeAfterDraw); 0 in gNdsIntroBakeSkipDraw draws every
- * frame. The last few frames draw, so the 3D engine's pipeline is full. */
+ * frame. The last few frames draw, so the 3D engine's pipeline is full. A
+ * plain card's tics before those run back to back, with no draw and no frame
+ * between them (ndsSC1PIntroBakeSkipFrame): each frame cost melonDS as much
+ * again as its update. */
 #define NDS_INTRO_BAKE_DRAW_TICS 8u
 #define NDS_INTRO_BAKE_SKIP_MAX 32u
 volatile u32 gNdsIntroBakeSkipDraw __attribute__((used)) = 1u;
@@ -1000,6 +1003,33 @@ static void ndsSC1PIntroBakeAfterDraw(void)
         gNdsIntroBakeArmed = 0u;
         DC_FlushAll(); /* the GDB stub reads and writes RAM behind the D-cache */ ndsIntroBakeCaptured();
     }
+}
+
+/* The source-menu pump (taskman_seam_harness.c) runs the intro's next update
+ * at once, with no draw and no frame, while this says so: a plain card's tics
+ * before its last drawn ones (a studio still or a card status takes its pose
+ * at the first drawn frame, ndsSC1PIntroBakeBeforeDraw, so those draw every
+ * frame). */
+u32 ndsSC1PIntroBakeSkipFrame(void)
+{
+    return ((gNdsIntroBakeSkipDraw != 0u) &&
+            (gNdsIntroBakeStudioStatus == 0) &&
+            (gNdsIntroBakeStudioDist <= 0) &&
+            (((u32)sc1PIntroTotalTimeTics + NDS_INTRO_BAKE_DRAW_TICS) <
+             gNdsIntroBakeTic)) ? TRUE : FALSE;
+}
+
+/* The pump's pose word for its next update: a tic that will not be drawn
+ * (ndsSC1PIntroBakeSkipFrame's, one ahead) holds the fighters' body poses, as
+ * a battle's ticks between presents do (taskman_seam_battle_host.c): the
+ * drawn tics evaluate them, and the evaluation was most of an update. */
+u32 ndsSC1PIntroBakeHoldPose(void)
+{
+    return ((gNdsIntroBakeSkipDraw != 0u) &&
+            (gNdsIntroBakeStudioStatus == 0) &&
+            (gNdsIntroBakeStudioDist <= 0) &&
+            (((u32)sc1PIntroTotalTimeTics + 1u + NDS_INTRO_BAKE_DRAW_TICS) <
+             gNdsIntroBakeTic)) ? TRUE : FALSE;
 }
 
 /* Team stages bake one member per boot (gNdsIntroBakeMember >= 0), which is

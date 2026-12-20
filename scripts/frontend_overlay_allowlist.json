@@ -8,6 +8,16 @@
       "reason": "The shell-off lab taskman calls this only inside its nSCKindTitle branch. The resident dispatcher loads the frontend before entering Title; no VS frame reaches the branch."
     },
     {
+      "source_symbol": "scene_backend.c::ndsSeamRunSourceMenuScene",
+      "target_symbol": "ndsSC1PIntroBakeHoldPose",
+      "reason": "Only the 1P intro bake ROM (NDS_1P_INTRO_BAKE) calls it, and only while nSCKind1PIntro runs: the frontend is loaded for the intro."
+    },
+    {
+      "source_symbol": "scene_backend.c::ndsSeamRunSourceMenuScene",
+      "target_symbol": "ndsSC1PIntroBakeSkipFrame",
+      "reason": "Only the 1P intro bake ROM (NDS_1P_INTRO_BAKE) calls it, and only while nSCKind1PIntro runs: the frontend is loaded for the intro."
+    },
+    {
       "source_symbol": "syTaskmanRunTask",
       "target_symbol": "ndsMNVSResultsRecordFrame",
       "reason": "The shell-off lab inlines ndsSeamRunSourceMenuScene into taskman. Only the nSCKindVSResults branch passes is_results=1; the dispatcher has reloaded the frontend before Results enters taskman."

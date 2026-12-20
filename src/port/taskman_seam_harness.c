@@ -14,6 +14,13 @@
  * ndsMNVSResultsRecordFrame. Results and 1P fighter display scenes publish
  * their pose evaluation tick here. Pass is_results nonzero for Results,
  * zero for a generic menu. */
+#if NDS_1P_INTRO_BAKE
+/* The intro bake's controller function on the tics it does not draw. */
+static void ndsSeamBakeNoController(void)
+{
+}
+#endif
+
 static u32 ndsSeamRunSourceMenuScene(struct SYTaskFunction *tfunc, u32 is_results)
 {
     /* tic 120 starts a finite winner sequence; run long enough for the
@@ -103,7 +110,29 @@ static u32 ndsSeamRunSourceMenuScene(struct SYTaskFunction *tfunc, u32 is_result
             gNdsFtPoseEvalTick = 1u;
         }
 #endif
+#if NDS_1P_INTRO_BAKE
+        /* The intro bake's tics that will not be drawn hold the body poses,
+         * as a battle's between presents do, and read no controller: the read
+         * waits for the next retrace (controller.c), so each of them took a
+         * frame, and nothing is pressed in the bake's intro
+         * (battleship_sc1pintro.c). */
+        {
+            u32 ndsSC1PIntroBakeHoldPose(void);
+            extern void (*sSYTaskmanFuncController)(void);
+            void (*controller)(void) = sSYTaskmanFuncController;
+
+            if ((gNdsSceneManagerCurrKind == nSCKind1PIntro) &&
+                (ndsSC1PIntroBakeHoldPose() != FALSE))
+            {
+                gNdsFtPoseEvalTick = 0u;
+                sSYTaskmanFuncController = ndsSeamBakeNoController;
+            }
+            tfunc->task_update(tfunc);
+            sSYTaskmanFuncController = controller;
+        }
+#else
         tfunc->task_update(tfunc);
+#endif
         ndsAudioBackendUpdate();
         dSYTaskmanUpdateCount++;
         updates++;
@@ -123,6 +152,19 @@ static u32 ndsSeamRunSourceMenuScene(struct SYTaskFunction *tfunc, u32 is_result
             ndsPlatformTransitionHoldBegin();
             break;
         }
+#if NDS_1P_INTRO_BAKE
+        /* The intro bake's tics that draw nothing run back to back: no draw
+         * and no frame (battleship_sc1pintro.c). */
+        {
+            u32 ndsSC1PIntroBakeSkipFrame(void);
+
+            if ((gNdsSceneManagerCurrKind == nSCKind1PIntro) &&
+                (ndsSC1PIntroBakeSkipFrame() != FALSE))
+            {
+                continue;
+            }
+        }
+#endif
 
         /* Results owns fade progression in display callbacks; preserve the
          * source one-update/one-draw contract in fast verification too. */

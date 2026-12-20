@@ -326,9 +326,13 @@ every asset.
   the fifth frame: 179 frames a picture before, ~36 now), and the intro draws
   no fighter until 8 tics before the capture (each is hidden for the draw
   alone and shown again after it; the animation runs in the updates either
-  way). A picture is then ~350 emulated frames, not ~490, the 240 of the
-  intro's capture tic most of them: Version A's bake took ~7.5 min on the
-  owner's PC, every capture unchanged.
+  way). Those tics also run back to back in the source-menu pump
+  (`taskman_seam_harness.c`, bake ROM only): no draw and no frame between
+  them, the body poses held as a battle's are between presents, and no
+  controller read, which waits for the next retrace (nothing is pressed in
+  the bake's intro). The intro's 240 tics take ~38 emulated frames, not ~266,
+  and a picture ~120, not ~490: Version A's bake took 5.7 min on the owner's
+  PC (one melonDS run a slot), every capture unchanged.
 - **Palutena's skirt.** Its clips are solved in worker processes
   (`p6_author.py`, half the CPU's threads, at most 16; `P6_SKIRT_JOBS`
   overrides): a cold run's 192 results equal the serial solver's.
