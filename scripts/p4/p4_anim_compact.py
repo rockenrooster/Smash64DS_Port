@@ -374,23 +374,58 @@ def _fit_joint(keys, eps):
     if any(knots[-1][0] != end_time for knots in curves.values()):
         return None
 
-    # Each track's exact value at every frame up to its last knot.
-    frames: dict[int, list] = {}
+    # Each track's exact value at every frame up to its last knot, as a
+    # numerator over a positive denominator, and its rounding (round half to
+    # even, as round(Fraction)): fits() is then integer arithmetic with the
+    # Fraction expression's answers, |vals[f] - (qa + (qb - qa) * (f - a) /
+    # (b - a))| > eps times the denominator * (b - a). The knots are
+    # integers (unreduced fractions round and compare alike); any other value
+    # takes Fractions. The Fraction arithmetic was most of a fighter's build.
+    exact: dict[int, tuple] = {}
     for track, knots in curves.items():
-        vals = []
+        nums, dens, rounded = [], [], []
         prev_t, prev_v = 0, starts[track]
-        for t, v in knots:
-            for f in range(prev_t, t):
-                vals.append(Fraction(prev_v) + Fraction(v - prev_v) * (f - prev_t) / (t - prev_t))
-            prev_t, prev_v = t, Fraction(v)
-        vals.append(Fraction(knots[-1][1]))
-        frames[track] = vals
+        if prev_v.denominator == 1 and all(isinstance(v, int) for _, v in knots):
+            prev_v = prev_v.numerator
+            for t, v in knots:
+                span = t - prev_t
+                for f in range(prev_t, t):
+                    n = prev_v * span + (v - prev_v) * (f - prev_t)
+                    nums.append(n)
+                    dens.append(span)
+                    q, r = divmod(n, span)
+                    rounded.append(q + 1 if (2 * r > span or (2 * r == span and q & 1)) else q)
+                prev_t, prev_v = t, v
+            last = knots[-1][1]
+            nums.append(last)
+            dens.append(1)
+            rounded.append(last)
+        else:
+            for t, v in knots:
+                for f in range(prev_t, t):
+                    val = Fraction(prev_v) + Fraction(v - prev_v) * (f - prev_t) / (t - prev_t)
+                    nums.append(val.numerator)
+                    dens.append(val.denominator)
+                    rounded.append(round(val))
+                prev_t, prev_v = t, Fraction(v)
+            last = Fraction(knots[-1][1])
+            nums.append(last.numerator)
+            dens.append(last.denominator)
+            rounded.append(round(last))
+        exact[track] = (nums, dens, rounded)
 
     def fits(a, b):
-        for vals in frames.values():
-            qa, qb = round(vals[a]), round(vals[b])
+        span = b - a
+        for nums, dens, rounded in exact.values():
+            qa = rounded[a]
+            step = rounded[b] - qa
+            base = qa * span
             for f in range(a, b + 1):
-                if abs(vals[f] - (qa + Fraction(qb - qa) * (f - a) / (b - a))) > eps:
+                den = dens[f]
+                diff = nums[f] * span - den * (base + step * (f - a))
+                if diff < 0:
+                    diff = -diff
+                if diff > eps * den * span:
                     return False
         return True
 
@@ -414,8 +449,8 @@ def _fit_joint(keys, eps):
         if track not in curves:
             out[track] = list(lead[track]) + list(other.get(track, []))
             continue
-        vals = frames[track]
-        out[track] = list(lead[track]) + [(a, b - a, LINEAR, round(vals[b]))
+        rounded = exact[track][2]
+        out[track] = list(lead[track]) + [(a, b - a, LINEAR, rounded[b])
                                           for a, b in zip(kept, kept[1:])]
     return out
 
