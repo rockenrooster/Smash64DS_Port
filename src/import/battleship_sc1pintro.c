@@ -653,6 +653,17 @@ volatile s32 gNdsIntroBakeStudioYaw __attribute__((used));
 volatile s32 gNdsIntroBakeStudioStatus __attribute__((used));
 static GObj *sNdsIntroBakeMemberGObj;
 static CObj *sNdsIntroBakeStageCamera;
+/* Until NDS_INTRO_BAKE_DRAW_TICS before the capture tic no fighter is drawn:
+ * the animation runs in the fighters' updates either way, and the draws were
+ * most of a still's time in melonDS. Each fighter that was visible is hidden
+ * for the draw alone (ndsSC1PIntroBakeBeforeDraw) and shown again first thing
+ * after it (ndsSC1PIntroBakeAfterDraw); 0 in gNdsIntroBakeSkipDraw draws every
+ * frame. The last few frames draw, so the 3D engine's pipeline is full. */
+#define NDS_INTRO_BAKE_DRAW_TICS 8u
+#define NDS_INTRO_BAKE_SKIP_MAX 32u
+volatile u32 gNdsIntroBakeSkipDraw __attribute__((used)) = 1u;
+static GObj *sNdsIntroBakeSkipped[NDS_INTRO_BAKE_SKIP_MAX];
+static u32 sNdsIntroBakeSkippedCount;
 extern float cosf(float x);
 extern float sinf(float x);
 extern float sqrtf(float x);
@@ -908,10 +919,31 @@ static void ndsSC1PIntroBakeBeforeDraw(void)
             }
         }
     }
+    sNdsIntroBakeSkippedCount = 0u;
+    if ((gNdsIntroBakeSkipDraw != 0u) &&
+        (((u32)sc1PIntroTotalTimeTics + NDS_INTRO_BAKE_DRAW_TICS) < gNdsIntroBakeTic))
+    {
+        for (fighter_gobj = gGCCommonLinks[nGCCommonLinkIDFighter];
+             (fighter_gobj != NULL) &&
+             (sNdsIntroBakeSkippedCount < NDS_INTRO_BAKE_SKIP_MAX);
+             fighter_gobj = fighter_gobj->link_next)
+        {
+            if ((fighter_gobj->flags & GOBJ_FLAG_HIDDEN) == 0u)
+            {
+                fighter_gobj->flags |= GOBJ_FLAG_HIDDEN;
+                sNdsIntroBakeSkipped[sNdsIntroBakeSkippedCount++] = fighter_gobj;
+            }
+        }
+    }
 }
 
 static void ndsSC1PIntroBakeAfterDraw(void)
 {
+    while (sNdsIntroBakeSkippedCount != 0u)
+    {
+        sNdsIntroBakeSkipped[--sNdsIntroBakeSkippedCount]->flags &=
+            ~GOBJ_FLAG_HIDDEN;
+    }
     gNdsFighterDisplayLightHook = NULL;
     gNdsAdapterLookAtHook = NULL;
     if (gNdsIntroBakeArmed == 0u)
