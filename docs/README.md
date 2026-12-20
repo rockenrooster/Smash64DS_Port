@@ -1,13 +1,15 @@
 # Documentation
 
 Start with **[HOW_IT_WORKS.md](HOW_IT_WORKS.md)**: a plain-language guide to how the port works, why it is built the
-way it is, and where help would matter most. To build and play the game, see the [main README](../README.md).
+way it is, and where help would matter most. Then **[DEVELOPING.md](DEVELOPING.md)**: how to rebuild after a change,
+run the game and the tests, and the rules. To build and play the game, see the [main README](../README.md).
 
 ## Current documents
 
 | Document | What it is for |
 | --- | --- |
 | [HOW_IT_WORKS.md](HOW_IT_WORKS.md) | The overview: CPUs, rendering, memory, precomputed data, math, wireless, testing |
+| [DEVELOPING.md](DEVELOPING.md) | Making a change: rebuilding, running, testing, the rules, debugging |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | The rules the code follows: what goes where, and what the renderer, assets and audio must and must not do |
 | [DECOMP_MAP.md](DECOMP_MAP.md) | The reference sources under `decomp/` and which one to read for what |
 | [VERIFYING.md](VERIFYING.md) | How to build test ROMs, run the checks and measure performance |

@@ -1,174 +1,187 @@
 # How the port works
 
 A guide for developers who want to understand this project, review it or help with it. It explains the design in plain
-terms and points to the detailed documents. If you only want to build and play the game, read the
-[main README](../README.md) instead.
+terms and points to the detailed documents. To set up and make a change, read [DEVELOPING.md](DEVELOPING.md). To
+just build and play the game, read the [main README](../README.md).
 
 ## In one paragraph
 
-This is the real Super Smash Bros. for the N64, compiled for the Nintendo DS. The game's logic is the decompiled N64
-C code ([BattleShip](https://github.com/JRickey/BattleShip)), mostly unchanged. Around it sits a DS backend written
-for this project: rendering, menus, audio, storage, input and wireless. The DS cannot run the N64 game the way the N64
-does, so much of the work is done ahead of time on the PC (the build converts and precomputes graphics, animations
-and music), and the DS mostly plays back prepared data. It runs at 30 frames per second with the game logic at the
-original 60 updates per second.
+This is the original Super Smash Bros. for the N64, compiled for the Nintendo DS. The game's logic is the decompiled
+N64 C code (the [ssb-decomp-re](https://github.com/VetriTheRetri/ssb-decomp-re) decompilation, as pinned by the
+[BattleShip](https://github.com/JRickey/BattleShip) PC port). Around it sits a DS backend written for this project:
+rendering, menus, audio, storage, saving and wireless. The DS cannot run the game the way the N64 does, so much of the
+work is done ahead of time on the PC: the build converts and precomputes graphics, animations and music, and the DS
+mostly plays back prepared data. The game runs at 30 frames per second, with the logic at the original 60 updates per
+second. On top of the original game, it has fighters and stages from the Smash Remix mods and, in Version B, Ike and
+Palutena.
 
-It is not an emulator (nothing interprets N64 code or N64 graphics commands on the DS), and it is not a remake (the
-game logic is the original code).
+It is not an emulator (nothing on the DS interprets N64 machine code or N64 graphics commands), and it is not a remake
+(the game logic is the original code).
 
 ## Where things are
 
 | Folder | What it holds |
 | --- | --- |
-| `decomp/` | Read-only reference sources: the BattleShip decompilation, the [ssb-decomp-re](https://github.com/VetriTheRetri/ssb-decomp-re) decompilation, the Super Mario 64 DS decompilation (used to learn how a DS game does things), and Smash Remix / Remix Plus Extra (git submodules). Never edited. |
-| `src/import/` | The game's own C files compiled for the DS. Each `battleship_*.c` includes the original source file and adds only what the DS needs around it. |
-| `src/port/` | The glue between the game and the DS: the game's task scheduler, loading and relocating the game's data files, the battle loop, diagnostics. |
-| `src/nds/` | The DS backend: renderer, menus, HUD, audio, storage, input, saving, wireless (`net/`). |
+| `decomp/` | Reference sources, treated as read-only. `BattleShip-main/` holds the decompilation the game code comes from (`BattleShip-main/decomp/`). `sm64/`, `sm64-nds/` and `sm64ds-decomp/` are the Super Mario 64 decompilation, a port of it to the DS, and a decompilation of Super Mario 64 DS, used as examples of DS techniques. `smashremix/` and `smashremix-plus-extra/` are git submodules. |
+| `src/import/` | The game's own C files compiled for the DS. Most `battleship_*.c` files include an original source file whole and add only what the DS needs around it; a few replace hot functions with DS versions (for example the `*_fixed.c` files). |
+| `src/port/` | The layer between the game and the DS: the game's task scheduler, loading and relocating the game's data files, collision, the renderer adapters, and the Smash Remix fighters' code (`nds_p4_*.c`). |
+| `src/nds/` | The DS backend: renderer, menus, HUD, audio, storage, saving and wireless (`net/`). |
 | `src/nds/arm7/` | The program for the DS's second CPU. |
-| `src/host/` | PC-side code, including the reference renderer the DS renderer is checked against. |
-| `include/` | Headers: the game's own structures (kept layout-compatible) and the backend's APIs. |
-| `scripts/` | The asset converters and the build tools (mostly Python), plus test drivers. |
-| `Makefile`, `mk/`, `linker/` | The build: compile flags, generated data, the memory layout. |
-| `docs/` | Documentation. See [docs/README.md](README.md) for a map. |
+| `src/host/` | PC-only code: retired software renderers kept as references for host tests. |
+| `include/` | Headers: the game's own structures and the backend's interfaces. |
+| `scripts/` | The asset converters and generators (mostly Python), the build and the test tools. |
+| `Makefile`, `mk/`, `linker/` | The build rules, the build options and the memory layout. |
+| `docs/` | Documentation. [docs/README.md](README.md) is a map. |
 
-[DECOMP_MAP.md](DECOMP_MAP.md) explains the reference sources in more detail, and [ARCHITECTURE.md](ARCHITECTURE.md)
+[DECOMP_MAP.md](DECOMP_MAP.md) explains which reference source to read for what, and [ARCHITECTURE.md](ARCHITECTURE.md)
 lists the rules the code follows.
 
 ## The two CPUs
 
 The DS has two processors, and the port splits the work like this:
 
-- **ARM9 (67 MHz):** everything you see. The game logic, the renderer, the menus and HUD, deciding which sounds and
-  music play, and reading game data. Its time is the main limit of the whole port.
-- **ARM7 (33 MHz):** support work. It runs the SD card driver of the flashcart (DLDI) and a storage thread that
-  answers all of the ARM9's file reads, including reading the next animation data ahead of time during a match. It
-  also streams the music, plays the sound samples and runs the wireless link.
+- **ARM9 (67 MHz):** everything you see. The game logic, the renderer, the menus and HUD, choosing which sounds and
+  music play, and asking for game data. Its time is the main limit of the whole port.
+- **ARM7 (33 MHz):** support work, in `src/nds/arm7/`. It runs the flashcart's SD card driver (DLDI) and a storage
+  thread that serves all of the ARM9's file reads, including reading animation data ahead during a match. It streams
+  the music, hosts the system services the ARM9 uses for sound, and runs the wireless link.
 
-Moving more work to the ARM7 was tried. Both CPUs share the same main RAM, so extra ARM7 work mostly caused memory
-contention and stutter; it keeps the jobs above.
+Moving game work to the ARM7 was decided against (August 2026): it is a much slower CPU with different memory
+characteristics, it already carries the system, audio and storage duties, and synchronizing the two CPUs would add a
+new class of timing bugs. The project aims instead to make work disappear, by precomputing it or by using the DS's
+hardware (the 3D engine and DMA).
 
 ## Timing: 60 Hz logic, 30 FPS picture
 
 The N64 game updates its logic 60 times a second. The port keeps that: each drawn frame runs two logic updates
 (`NDS_UPDATES_PER_PRESENT` in `mk/config.mk`), so gameplay timing is the original, and the screen is redrawn 30 times
-a second. The budget for one drawn frame is about 1.12 million ARM9 cycles, and the target in
-[PROJECT_GOAL.md](../PROJECT_GOAL.md) is that 95% of frames in heavy matches stay under it. Busy moments, such as four
-fighters with many items, can still slow down a little.
+a second.
+
+The budget for one drawn frame is about 1.12 million ARM9 cycles. The goal in [PROJECT_GOAL.md](../PROJECT_GOAL.md) is
+that, in representative play, 95% of frames fit in it, and that a stress match (four CPU players with the most
+demanding fighters on the heaviest stage, every item on) still feels like a stable 30 FPS. The stress matches do not
+always meet the number: on the heaviest stages their 95th-percentile frame has measured up to about 1.5 million
+cycles ([P8/P8_STATUS.md](P8/P8_STATUS.md)), so the busiest moments slow down a little.
 
 ## Drawing the game
 
-The N64 draws by sending display lists (graphics commands) to its graphics chip. The DS's 3D engine is very
-different, so **no N64 graphics commands are interpreted on the DS**. Instead:
+The N64 draws by sending display lists (lists of graphics commands) to its graphics coprocessor. The DS's 3D engine
+works very differently, so **no N64 graphics commands are interpreted on the DS**:
 
-- **At build time,** the converters walk the game's display lists and turn them into native DS drawing programs: for
-  each fighter, stage and effect, generated code and data that send commands straight to the DS 3D engine. Textures
-  are converted to DS formats. (These are called "native owners" in the code and older docs.)
-- **On the PC,** a reference renderer (`src/host/graphics_reference/`) draws what the N64 code describes. The DS
-  renderer was built to match it, so a mismatch is a bug in the DS renderer, not a matter of taste.
-- **2D** (menus, HUD, text, sprites) uses the DS's 2D engines. The menu screens are rebuilt for the DS (the "menu
-  shell") while their behavior follows the original menus.
-- **Two screens:** the game is on the top screen; the bottom screen shows match information.
-
-The first version of the renderer was a software renderer: correct, but under 1 frame per second on the DS. A
-hardware renderer was then written to give the same image, and it has been optimized since.
+- **At build time,** generators walk the game's display lists and turn each fighter, stage and effect into a native DS
+  drawing program: generated code and data that send commands straight to the DS 3D engine (these are called "native
+  owners" in the code). Textures are converted to DS formats.
+- **Every link is checked:** `scripts/check_native_only_rom.py` refuses a ROM that contains display-list scanning or
+  other reference graphics code. Earlier versions did interpret display lists on the DS and drew some things in
+  software; those paths were too slow and were removed. The retired software renderers are kept, PC-only, in
+  `src/host/graphics_reference/` as references for host tests.
+- **2D** (menus, HUD, text, sprites) uses the DS's 2D engines. The menu screens are native DS screens. Their behavior
+  (cursor order, which button does what, which sound plays, which screen comes next) is transcribed from the original
+  menu code, and their look is a close approximation of the N64 menus.
+- **Two screens:** the game is on the top screen; the battle HUD is on the bottom screen.
 
 ## Memory
 
 | Memory | Size | What the port uses it for |
 | --- | --- | --- |
-| Main RAM | 4 MB | The program (about 2.9 MB including its data), then the heaps for the current screen. In the heaviest wireless matches the free heap went down to about 30 KB. |
-| ITCM (fast code memory) | 32 KB | The hottest code: math routines, memory copies, parts of the renderer. Full: 32,728 of 32,768 bytes. |
-| DTCM (fast data memory) | 16 KB | Hot data and stacks. 12 KB used. |
-| Shared WRAM | 32 KB | Given to the ARM9. |
+| Main RAM | 4 MB | The program: about 2.9 MB including its data. The rest is the heaps for the current screen. In the heaviest wireless test matches the free heap went down to about 30 KB. |
+| ITCM (fast code memory) | 32 KB | The hottest code: the float and memory-copy routines, parts of the renderer and collision, and hot game functions. Full: 32,728 of 32,768 bytes. |
+| DTCM (fast data memory) | 16 KB | The main stack and hot data. 12,244 bytes used. |
+| Shared WRAM | 32 KB | All of it given to the ARM9, for the battle fighters' structures, their pose data and their objects. |
 | VRAM | 656 KB | Textures, palettes and 2D graphics, assigned per screen. |
-| ARM7's own WRAM | 64 KB | The ARM7 program. Nearly full. |
+| ARM7's own WRAM | 64 KB | The ARM7 program. Full; parts of the ARM7's work run from main RAM. |
 
-The menu code lives in an **overlay**: a region of memory that a battle reuses for its own data while the menus are
-not running. Each screen loads what it needs into a memory arena that is cleared when the screen changes.
+The menus' code and data live in an **overlay**: a region of memory a battle borrows for its own data while no menu
+runs, loaded again when a menu needs it. Each screen also gets a memory arena that is cleared when the next screen
+starts.
 
-The current numbers and the work done on memory are in [P8/P8_STATUS.md](P8/P8_STATUS.md) and
+The current numbers are in [P8/P8_STATUS.md](P8/P8_STATUS.md), and how RAM is budgeted is in
 [RAM_RECOVERY_PLAN.md](RAM_RECOVERY_PLAN.md).
 
 ## Precomputed versus computed
 
-The N64 has a fast CPU for its time and computes a lot while the game runs. The DS's ARM9 cannot, so the build
-precomputes as much as it can on the PC, and the DS plays back the result:
+The N64 has a CPU with floating-point hardware and a separate coprocessor for graphics and audio, and the game computes
+a lot while it runs. The DS's ARM9 has neither, so the build precomputes what it can on the PC, and the DS plays back
+the result:
 
 | What | On the N64 | In this port |
 | --- | --- | --- |
-| Fighter and stage graphics | Display lists interpreted by the graphics chip | Native DS drawing programs generated by the build |
-| Textures | N64 formats | Converted to DS formats, some into atlases |
-| Fighter animation | Computed from compact animation data | Dense animation tracks prepared by the build and streamed from the SD card during matches |
-| Music | Synthesized from sequences and instruments while playing | Rendered to audio streams by the build, streamed by the ARM7 |
-| Sound effects | Synthesized | Prepared as a sample pack |
-| Particles and effects | Computed | Partly prepared as banks |
-| 1P Game intro pictures | Drawn live | Drawn once by melonDS during the build and stored as pictures |
+| Fighter and stage graphics | Display lists, run by the graphics coprocessor | Native DS drawing programs generated by the build |
+| Textures | N64 formats | Converted to DS formats, some packed into atlases |
+| Fighter animation | Computed from compact keyframe data | Dense animation tracks prepared by the build, read from the SD card during matches |
+| Music | Sequences played through instruments while the game runs | Rendered by the build to compressed audio streams, which the ARM7 streams |
+| Sound effects | Played through the audio library's sound banks | Rendered by the build into a pack of samples |
+| Particles | Computed from particle scripts | Partly prepared as banks by the build |
+| 1P Game intro pictures | Drawn live | Drawn once by melonDS during the build and stored as pictures (408 in Version A, 432 in B) |
 
-The cost of this approach is size: prepared data is larger than what it replaces, so it does not all fit in RAM.
-During a match the port keeps reading data from the SD card (through the flashcart's FAT filesystem, a few MB per
-second depending on the card), and the ARM7 reads animation data ahead so the ARM9 rarely waits. Now and then, a slow
-read still pushes a frame over budget.
+The cost is size. The prepared data is much bigger than what it replaces (the built game is about 117 MB, against the
+N64 cartridge's 16 MB), so it cannot all be in RAM. During a match the port keeps reading from the SD card through the
+flashcart's file system, and the ARM7 reads animation data ahead so that the ARM9 rarely waits. Rarely is not never: in
+the final 96-match test set, late animation reads made 6 frames late ([STABILITY_AUDIT.md](STABILITY_AUDIT.md)).
 
-**This is the main design limit of the port.** It carries the N64 game's structure over to the DS and makes up the
-difference by precomputing, which trades CPU time for memory and card reads. It reaches a stable 30 FPS. A 60 FPS
-version would most likely need a different design that is built around the DS's hardware (for example an animation
-and asset system designed for the DS from the start), not more low-level optimization of this one.
+**This is the main design limit of the port.** It keeps the N64 game's structure and makes up the difference by
+precomputing, which trades CPU time for memory and card reads. It reaches 30 FPS. In the owner's view, 60 FPS would
+need a different design built around the DS from the start (for example, an animation and asset system made for it),
+not more optimization of this one. [PROJECT_GOAL.md](../PROJECT_GOAL.md) lists 60 FPS as aspirational.
 
 ## Math: floating point and fixed point
 
-The N64 code uses floating point. The ARM9 has no floating-point hardware, so every float operation runs in software.
-The port speeds this up two ways:
+The N64 code uses floating point, which the ARM9 has no hardware for, so every float operation runs in software. The
+port speeds this up two ways:
 
-- **Fast float routines** written for the ARM9 and placed in ITCM (`src/nds/nds_float_*`).
-- **Fixed point** (integer math) in the hottest paths: collision, the animation curves, fighter poses and the
-  renderer's transforms. Roughly 90% of the hot math is fixed point.
+- **Faster float routines,** written for the ARM9 and placed in ITCM (`src/nds/nds_float_*`).
+- **Fixed point** (integer math) in hot paths: collision, the animation curves and fighter poses, the renderer's
+  transforms, the camera and parts of the CPU players' logic.
 
-Converting everything to fixed point, and compiling with "fast math" options, were both tried: each made the game
-faster but broke gameplay with small math errors. The remaining float code is a known area where speed could still be
-found, carefully.
+Fixed point is added one path at a time, where it measures faster and its results stay faithful to the original:
+exact, or with small differences accepted on purpose (the battle camera's fixed-point version is one).
+Converting whole subsystems at once was tried and was slower. Building with `-ffast-math` was also tried (October 2026): it changed
+float results, so matches played out differently, and it gave no measurable speed gain. It is still available as a
+build option (`NDS_FAST_MATH`) but is never used for releases.
 
 ## Wireless play
 
-Wireless matches use **lockstep**: every DS runs the whole simulation, and only the players' button presses are sent
-over the air, with an input delay of two drawn frames (about 67 ms). This only works if every console runs exactly the same program and data,
-so the build checks that the ROM is byte-identical to the reference, and the lobby compares a build id before letting
-anyone join. The design is in [P3_Multiplayer/](P3_Multiplayer/P3_STATUS.md).
+Wireless matches use **lockstep**: every DS runs the whole simulation, and only the players' button presses travel over
+the air, with an input delay of two drawn frames (about 67 ms). This only works if every console runs exactly the same
+program and data, so the build checks that the ROM is byte-identical to the reference, and the lobby compares a build
+id before a console can join. The design is in [P3_Multiplayer/P3_STATUS.md](P3_Multiplayer/P3_STATUS.md).
 
 ## How it is tested
 
-- **An accurate emulator.** Stock melonDS does not model the ARM9's caches and runs this game faster than a real DS.
-  The project uses its own melonDS build that models them (and is set slightly slower than real hardware), so
-  performance measurements are close to a real console.
-- **Scripted runs.** Test builds can walk the menus by themselves and play matches with CPU players. Scripts drive them
-  through melonDS's GDB connection and read counters out of the game's memory (frame cost, heap use, failures).
-- **A stability matrix.** Every mode with every fighter, 30-minute four-player matches with every item, wireless
-  sessions with two, three and four consoles, and stress tests with less memory and slow storage. The results are in
-  [STABILITY_AUDIT.md](STABILITY_AUDIT.md).
-- **Reproducible builds.** Two different PCs build byte-identical ROMs, and every release build is checked against
-  those reference hashes.
+- **A timing-accurate emulator.** Measurements use the owner's melonDS build, which models the DS's timing more closely
+  than stock melonDS (in the owner's words, "accurate to DS performance"). It reports about 40% more CPU time than stock
+  melonDS for the same work ([PERF_LEDGER.md](PERF_LEDGER.md)).
+- **Scripted runs.** Test builds can walk the menus and play matches with CPU players on their own. Scripts drive them
+  through melonDS's GDB connection and read counters from the game's memory: frame cost, free heap, failures.
+- **A stability matrix,** run on the final code: the 1P Game, Training and the bonus stages with every fighter; 5- and
+  30-minute four-player matches with every item; 50 rematch laps; random matches; wireless sessions of 2, 3 and 4
+  consoles; and stress runs with 16 KB less memory and slow SD cards. 0 crashes, freezes or desyncs
+  ([STABILITY_AUDIT.md](STABILITY_AUDIT.md)).
+- **Reproducible builds.** Two different PCs build byte-identical ROMs, and every build is checked against those
+  reference hashes.
 
-The commands are in [VERIFYING.md](VERIFYING.md).
+How to run them is in [DEVELOPING.md](DEVELOPING.md) and [VERIFYING.md](VERIFYING.md).
 
 ## The build
 
-`build.cmd` runs one PowerShell script that installs a pinned toolchain, extracts the game's files from your ROM,
-applies Smash Remix and Remix Plus Extra to it, converts everything for the DS, renders the 1P Game's intro pictures in
-melonDS, compiles the ROM and checks its hash. The steps, the tools and what each one checks are described in
-[RELEASE/RELEASE_STATUS.md](RELEASE/RELEASE_STATUS.md).
+`build.cmd` starts one PowerShell script. It installs a pinned toolchain, extracts the game's files from your ROM,
+applies Smash Remix and Remix Plus Extra, converts everything for the DS, draws the 1P Game's intro pictures in
+melonDS, compiles the ROM and checks its hash. [RELEASE/RELEASE_STATUS.md](RELEASE/RELEASE_STATUS.md) describes each
+step, the tools and what each check does.
 
 ## Where help would make the biggest difference
 
 - **Frame rate.** A stable 60 FPS needs a new design around the DS (see "Precomputed versus computed"). Ideas and
   experience from people who know the DS well are very welcome.
-- **The remaining floating-point code**, converted without changing gameplay.
-- **Card reads during matches,** which cause the occasional slow frame.
+- **The remaining floating-point code,** converted without changing gameplay.
+- **Card reads during matches,** which cause the occasional late frame.
 - **Open bugs and missing pieces:** [BUGS.md](BUGS.md), [KNOWN_ISSUES.md](KNOWN_ISSUES.md), and the list in the main
   README.
 
 ## How this project was made
 
-The project is led and playtested by one hobbyist developer (rockenrooster). Most of the code, tools and
-documentation were written by AI coding agents (Anthropic's Claude) working under his direction. The many planning and
-status documents in [archive/](archive/README.md) are those agents' working notes: plans, measurements and reviews kept
-as history. They are detailed and accurate for their time, but written for the agents, not for readers; this guide and
-the documents linked from [docs/README.md](README.md) are the place to start.
+The project is led, directed and playtested by its owner (rockenrooster). Most of the code, tools and documentation
+were written by AI coding agents under the owner's direction, mostly Anthropic's Claude models; each commit's
+`Co-Authored-By` line records which model wrote it. The many plans, boards and reports in [archive/](archive/README.md)
+are the agents' working notes. They are detailed and accurate for their time, but written for the agents rather than
+for readers. This guide and the documents in [docs/README.md](README.md) are the place to start.
