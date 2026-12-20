@@ -478,10 +478,10 @@ static const NdsMenuWalkStep kNdsMenuWalkMode1P[] = {
     { (u16)NDS_INPUT_A, 1u }
 };
 /* P7 C1: the 1P select on the native screen (a P4 build). The START arm's
- * walk snapshot (ndsMenuShellCssWalkRestoreGate) places the walk's fighter,
- * so the script dwells past the 60-tic START arm and presses START. */
+ * walk snapshot (ndsMenuShellCssWalkRestoreGate) places the walk's fighter, so
+ * the script dwells past the 60-tic START arm (less in the bake) and presses START. */
 static const NdsMenuWalkStep kNdsMenuWalkCss1P[] = {
-    { 0u, 90u },
+    { 0u, NDS_1P_INTRO_BAKE ? 40u : 90u },
     { (u16)NDS_INPUT_START, 1u }
 };
 /* nds_menu_shell_css.c, later in this TU. */
