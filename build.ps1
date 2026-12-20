@@ -141,6 +141,25 @@ function Invoke-Logged([string]$Name, [string]$Exe, [string[]]$Arguments, [strin
     }
     return @(Get-Content $log)
 }
+# Invoke-Logged in the background (a job, which inherits the environment and
+# the priority): Wait-Logged waits for it and stops the build when it failed.
+function Start-Logged([string]$Name, [string]$Exe, [string[]]$Arguments, [string]$Cwd = $Repo) {
+    $log = Join-Path $Logs "$Name.log"
+    $job = Start-Job -ScriptBlock {
+        param($Exe, $Arguments, $Cwd, $Log)
+        Set-Location -LiteralPath $Cwd
+        & $Exe @Arguments *> $Log
+        $LASTEXITCODE
+    } -ArgumentList $Exe, $Arguments, $Cwd, $log
+    return @{ Name = $Name; Job = $job; Log = $log }
+}
+function Wait-Logged($Run) {
+    $code = @(Receive-Job -Job $Run.Job -Wait -AutoRemoveJob)[-1]
+    if ($code -ne 0) {
+        Get-Content $Run.Log -Tail 30 | ForEach-Object { Write-Host "    $_" }
+        Stop-Build "$($Run.Name) failed (exit $code). Log: $($Run.Log)"
+    }
+}
 function Get-Sha256([string]$Path) { (Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash.ToLowerInvariant() }
 # The project's melonDS and bake scripts predate strict mode: run them without it.
 function Invoke-ProjectScript([string]$Path, [hashtable]$Params, [string]$Log) {
@@ -571,6 +590,14 @@ Invoke-ProjectScript (Join-Path $Repo 'scripts\New-MelonDSRunnerSlots.ps1') @{ C
 $bakeBuild = "builds/release-bake-$Version"
 Invoke-Logged "make-bake-$Version" $make (@('-C', $Repo, 'TARGET=smash64ds', "BUILD=$bakeBuild",
     "NDS_OUTPUT_ROOT=$((Join-Path $Repo $bakeBuild) -replace '\\', '/')") + $Flags + @('NDS_MENU_WALK=1', 'NDS_1P_INTRO_BAKE=1')) | Out-Null
+# The ROM's own build (step 7) runs meanwhile: only its last steps need the
+# pictures, and step 7 makes them again once they are in. It leaves the
+# melonDS instances two threads each.
+$build = "builds/release-$Version"
+$romOut = (Join-Path $Repo $build) -replace '\\', '/'
+$romJobs = [Math]::Max(1, [Environment]::ProcessorCount - 2 * $slots)
+$early = Start-Logged "make-$Version-early" $make (@('-C', $Repo, 'TARGET=smash64ds', "BUILD=$build",
+    "NDS_OUTPUT_ROOT=$romOut", "NDS_JOBS=$romJobs") + $Flags)
 $raw = Join-Path $Repo "builds\release-inputs\intro-raw-$Version"
 # Captures are reused on a rerun (-SkipExisting) only if the bake ROM is the same.
 $bakeRomSha = Get-Sha256 (Join-Path $Repo "$bakeBuild\smash64ds.nds")
@@ -604,6 +631,9 @@ Invoke-Logged "intro-pack-$Version" $Py @('scripts\menus\pack_1p_intro_stills.py
 $stills = @(Get-ChildItem -LiteralPath $packed -Filter '*.s1i')
 $wantStills = if ($Version -eq 'B') { 432 } else { 408 }
 if ($stills.Count -ne $wantStills) { Stop-Build "the intro bake made $($stills.Count) pictures, not $wantStills." }
+# The ROM's early build read assets\intro (the last run's pictures): it ends
+# before they change.
+Wait-Logged $early
 # The build stages assets\intro\*.s1i by wildcard: it must hold exactly this version's set.
 $intro = Join-Path $Repo 'assets\intro'
 New-Item -ItemType Directory -Force $intro | Out-Null
@@ -614,8 +644,9 @@ Write-Host "    $($stills.Count) pictures on $slots melonDS instance(s)"
 
 # -- 7. the ROM -----------------------------------------------------------------
 Write-Step '7/8 Building the ROM'
-$build = "builds/release-$Version"
-$romOut = (Join-Path $Repo $build) -replace '\\', '/'
+# The early build staged the last run's pictures: this version's set only.
+$staged = Join-Path $Repo "$build\nitrofs\intro"
+if (Test-Path -LiteralPath $staged) { Remove-Item -LiteralPath $staged -Recurse -Force }
 $makeLog = Invoke-Logged "make-$Version" $make (@('-C', $Repo, 'TARGET=smash64ds', "BUILD=$build", "NDS_OUTPUT_ROOT=$romOut") + $Flags)
 $nds = Join-Path $Repo "$build\smash64ds.nds"
 if (-not (Test-Path $nds)) { Stop-Build "make finished without $nds" }

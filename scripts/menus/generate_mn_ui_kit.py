@@ -1254,9 +1254,28 @@ def text_raster(part: Placement) -> list[list[tuple[int, int, int, int]]]:
     return rows
 
 
+# The surfaces place the same artwork many times over (a portrait in every
+# state of every panel): each placement is decoded and scaled once. A
+# placement names its file (o2r) and is frozen, the offsets are numbers, and
+# the rasters that come back are only read (composite writes a canvas of its
+# own), so a repeat gets the very raster a fresh decode would make.
+_PLACED: dict = {}
+
+
 def place_raster(fileobj: RelocFile | None, part: Placement, offset: int,
                  lut_offset: int | None = None
                  ) -> tuple[int, int, list[list[tuple[int, int, int, int]]]]:
+    """place_raster_once, once per (placement, file, offsets)."""
+    key = (part, None if fileobj is None else part.o2r, offset, lut_offset)
+    placed = _PLACED.get(key)
+    if placed is None:
+        placed = _PLACED[key] = place_raster_once(fileobj, part, offset, lut_offset)
+    return placed
+
+
+def place_raster_once(fileobj: RelocFile | None, part: Placement, offset: int,
+                      lut_offset: int | None = None
+                      ) -> tuple[int, int, list[list[tuple[int, int, int, int]]]]:
     """One placement decoded, combined and scaled to the DS frame's 4/5.
 
     Decoded with a NEUTRAL primitive so what comes back is TEXEL0 itself; the
