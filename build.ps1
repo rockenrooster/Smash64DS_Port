@@ -162,6 +162,67 @@ function Wait-Logged($Run) {
     }
 }
 function Get-Sha256([string]$Path) { (Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash.ToLowerInvariant() }
+# A tool installed on a thread of its own while the build goes on: Body runs
+# with toolchain.ps1, a Stop-Build that throws and a Write-Host that keeps its
+# lines, which Receive-Side shows (and stops the build on a failure).
+function Start-Side([scriptblock]$Body, [object[]]$Arguments) {
+    $lines = [Collections.Concurrent.ConcurrentQueue[string]]::new()
+    $job = Start-ThreadJob -ArgumentList (@($Repo, $lines, $Body.ToString()) + $Arguments) -ScriptBlock {
+        param($Repo, $Lines, $BodyText)
+        Set-StrictMode -Version Latest
+        $ErrorActionPreference = 'Stop'
+        $ProgressPreference = 'SilentlyContinue'
+        function Write-Host {
+            param([Parameter(Position = 0, ValueFromRemainingArguments = $true)][object[]]$Object,
+                [ConsoleColor]$ForegroundColor, [switch]$NoNewline)
+            $Lines.Enqueue($(if ($null -eq $Object) { '' } else { ($Object | ForEach-Object { "$_" }) -join ' ' }))
+        }
+        function Stop-Build([string]$Text) { throw $Text }
+        function Get-Sha256([string]$Path) { (Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash.ToLowerInvariant() }
+        . (Join-Path $Repo 'scripts\release\toolchain.ps1')
+        & ([scriptblock]::Create($BodyText)) @args
+    }
+    return @{ Job = $job; Lines = $lines }
+}
+function Receive-Side($Side) {
+    $failed = $null
+    $result = Receive-Job -Job $Side.Job -Wait -AutoRemoveJob -ErrorAction SilentlyContinue -ErrorVariable failed
+    $line = $null
+    while ($Side.Lines.TryDequeue([ref]$line)) { Write-Host $line }
+    if ($failed) { Stop-Build "$($failed[0].Exception.Message)" }
+    return $result
+}
+# A Remix source folder is complete when it has a checkout; a ZIP download's
+# also needs every file (a stopped move leaves its .git but not every file).
+function Test-SourceComplete([string]$Git, [string]$Dir, [bool]$ZipDownload) {
+    if (-not (Test-Path (Join-Path $Dir '.git'))) { return $false }
+    & $Git -C $Dir rev-parse --verify --quiet HEAD *> $null
+    if ($LASTEXITCODE -ne 0) { return $false }
+    if (-not $ZipDownload) { return $true }
+    $changed = & $Git -C $Dir status --porcelain --untracked-files=no 2> $null
+    return ($LASTEXITCODE -eq 0) -and -not $changed
+}
+# A download without git (a GitHub ZIP) clones the pinned Remix sources, each
+# in the background (Start-Logged) into <folder>.s64-clone; step 2 checks them
+# out and moves them in, so a stopped clone leaves nothing half done.
+function Start-SourceClones([string]$Git) {
+    $clones = [Collections.Generic.List[hashtable]]::new()
+    if (Test-Path (Join-Path $Repo '.git')) { return ,$clones }
+    foreach ($path in $Pins.submodules.Keys) {
+        $dir = Join-Path $Repo $path
+        if (Test-SourceComplete $Git $dir $true) { continue }
+        $leftover = (Test-Path -LiteralPath $dir) -and @(Get-ChildItem -LiteralPath $dir -Force).Count
+        if ($leftover -and -not (Test-Path (Join-Path $dir '.git'))) {
+            Stop-Build "$path holds files but no git checkout; empty it, or clone the project with: git clone --recurse-submodules"
+        }
+        $name = ($path -replace '[\\/]', '-')
+        $tmp = "$dir.s64-clone"
+        if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force }
+        $clones.Add(@{ Path = $path; Dir = $dir; Tmp = $tmp; Name = $name
+            Run = (Start-Logged "clone-$name" $Git @('clone', '--quiet', $Pins.submodule_urls[$path], $tmp)) })
+    }
+    return ,$clones
+}
 # The project's melonDS and bake scripts predate strict mode: run them without it.
 function Invoke-ProjectScript([string]$Path, [hashtable]$Params, [string]$Log) {
     Set-StrictMode -Off
@@ -416,10 +477,42 @@ $Flags = @($ContentNames | ForEach-Object { "NDS_P4_$_=1" }) + @('NDS_P5=1')
 
 # -- 1. the tools ----------------------------------------------------------------
 Write-Step '1/8 Installing the tools'
+# Git never waits for a password or a question: a public clone needs none.
+$env:GIT_TERMINAL_PROMPT = '0'
+$env:GCM_INTERACTIVE = 'never'
+# Python, MinGit and melonDS install on threads of their own while devkitPro
+# installs, and a ZIP download's Remix sources clone meanwhile (on a PC without
+# Git, once MinGit is in).
+$pySide = Start-Side { param($Pin, $Dir) Install-S64Python $Pin $Dir } @($tc.python, $Tools)
+$gitSide = if ($systemGit) { $null } else { Start-Side { param($Pin, $Dir) Install-S64Git $Pin $Dir } @($tc.git, $Tools) }
+$melonSide = $null
+if ((-not $MelonDS) -and (-not $melonReady)) {
+    $melonSide = Start-Side {
+        param($Url, $MelonDir, $MelonExe)
+        # The published build: melonDS.exe itself, or a .zip holding it.
+        New-Item -ItemType Directory -Force $MelonDir | Out-Null
+        $download = Join-Path $MelonDir ('download' + [IO.Path]::GetExtension(([uri]$Url).AbsolutePath))
+        Write-Host "    downloading melonDS from $Url"
+        Invoke-WebRequest -Uri $Url -OutFile $download -MaximumRetryCount 3 -RetryIntervalSec 5
+        if ($download -like '*.zip') {
+            $unpacked = Join-Path $MelonDir 'download'
+            Expand-Archive -LiteralPath $download -DestinationPath $unpacked -Force
+            $found = Get-ChildItem -LiteralPath $unpacked -Recurse -Filter 'melonDS.exe' | Select-Object -First 1
+            if (-not $found) { Stop-Build "$Url holds no melonDS.exe." }
+            Move-Item -LiteralPath $found.FullName -Destination $MelonExe -Force
+            Remove-Item -LiteralPath $download -Force
+            Remove-Item -LiteralPath $unpacked -Recurse -Force
+        } else {
+            Move-Item -LiteralPath $download -Destination $MelonExe -Force
+        }
+    } @($Pins.melonds.url, $melonDir, $melonExe)
+}
+$clones = if ($systemGit) { Start-SourceClones $systemGit } else { $null }
 $dkp = Install-S64DevkitPro $tc $Tools
 $make = Join-Path $dkp 'msys2\usr\bin\make.exe'
-$pyBase = Install-S64Python $tc.python $Tools
-$Git = if ($systemGit) { $systemGit } else { Install-S64Git $tc.git $Tools }
+$pyBase = Receive-Side $pySide
+$Git = if ($systemGit) { $systemGit } else { Receive-Side $gitSide }
+if ($null -eq $clones) { $clones = Start-SourceClones $Git }
 $Py = Join-Path $venv 'Scripts\python.exe'
 # The venv must come from the pinned Python: recreate one made from another.
 $cfg = Join-Path $venv 'pyvenv.cfg'
@@ -442,23 +535,8 @@ Set-Content -LiteralPath $venvStamp -Value $venvWant -NoNewline
 if ($MelonDS) {
     New-Item -ItemType Directory -Force $melonDir | Out-Null
     if ((Resolve-Path -LiteralPath $MelonDS).Path -ne $melonExe) { Copy-Item -LiteralPath $MelonDS -Destination $melonExe -Force }
-} elseif (-not $melonReady) {
-    # The published build: melonDS.exe itself, or a .zip holding it.
-    New-Item -ItemType Directory -Force $melonDir | Out-Null
-    $download = Join-Path $melonDir ('download' + [IO.Path]::GetExtension(([uri]$Pins.melonds.url).AbsolutePath))
-    Write-Host "    downloading melonDS from $($Pins.melonds.url)"
-    Invoke-WebRequest -Uri $Pins.melonds.url -OutFile $download -MaximumRetryCount 3 -RetryIntervalSec 5
-    if ($download -like '*.zip') {
-        $unpacked = Join-Path $melonDir 'download'
-        Expand-Archive -LiteralPath $download -DestinationPath $unpacked -Force
-        $found = Get-ChildItem -LiteralPath $unpacked -Recurse -Filter 'melonDS.exe' | Select-Object -First 1
-        if (-not $found) { Stop-Build "$($Pins.melonds.url) holds no melonDS.exe." }
-        Move-Item -LiteralPath $found.FullName -Destination $melonExe -Force
-        Remove-Item -LiteralPath $download -Force
-        Remove-Item -LiteralPath $unpacked -Recurse -Force
-    } else {
-        Move-Item -LiteralPath $download -Destination $melonExe -Force
-    }
+} elseif ($melonSide) {
+    Receive-Side $melonSide | Out-Null
 }
 if ((Get-Sha256 $melonExe) -ne $Pins.melonds.sha256) {
     Stop-Build "$melonExe is not the pinned melonDS build (SHA-256 $($Pins.melonds.sha256))."
@@ -475,9 +553,6 @@ $env:OPENBLAS_CORETYPE = 'Haswell'
 $env:OPENBLAS_NUM_THREADS = '1'
 $env:PATH = @((Join-Path $venv 'Scripts'), (Split-Path $Git), (Join-Path $dkp 'msys2\usr\bin'),
     (Join-Path $dkp 'tools\bin'), $env:PATH) -join ';'
-# Git never waits for a password or a question: a public clone needs none.
-$env:GIT_TERMINAL_PROMPT = '0'
-$env:GCM_INTERACTIVE = 'never'
 
 # -- 2. sources ---------------------------------------------------------------
 Write-Step '2/8 Checking the sources'
@@ -485,46 +560,29 @@ if (Test-Path (Join-Path $Repo '.git')) {
     Invoke-Logged 'submodules' $Git @('-C', $Repo, 'submodule', 'update', '--init') | Out-Null
 }
 $zipDownload = -not (Test-Path (Join-Path $Repo '.git'))
-foreach ($path in $Pins.submodules.Keys) {
-    $dir = Join-Path $Repo $path
-    $complete = $false
-    if (Test-Path (Join-Path $dir '.git')) {
-        & $Git -C $dir rev-parse --verify --quiet HEAD *> $null
-        $complete = ($LASTEXITCODE -eq 0)
-        if ($complete -and $zipDownload) {
-            # A folder a stopped move left half copied has its .git but not
-            # every file: it is cloned again.
-            $changed = & $Git -C $dir status --porcelain --untracked-files=no 2> $null
-            $complete = ($LASTEXITCODE -eq 0) -and -not $changed
+foreach ($c in $clones) {
+    Write-Host "    cloning $($c.Path)"
+    Wait-Logged $c.Run
+    Invoke-Logged "checkout-$($c.Name)" $Git @('-C', $c.Tmp, 'checkout', '--quiet', $Pins.submodules[$c.Path]) | Out-Null
+    if (Test-Path -LiteralPath $c.Dir) { Remove-Item -LiteralPath $c.Dir -Recurse -Force }   # empty, or a stopped clone
+    # A rename, tried again for a minute: an antivirus scanning the new
+    # files can hold the folder (Move-Item then copied part of it, found
+    # on a PC with Defender).
+    for ($try = 1; ; $try++) {
+        try { [System.IO.Directory]::Move($c.Tmp, $c.Dir); break }
+        catch {
+            if ($try -ge 30) {
+                Stop-Build "could not move $($c.Tmp) to $($c.Dir) ($($_.Exception.Message)); run build.cmd again"
+            }
+            Start-Sleep -Seconds 2
         }
     }
-    if (-not $complete) {
-        # A download without git (a GitHub ZIP): clone the pinned commit beside
-        # the folder, then move it in, so a stopped clone leaves nothing half done.
-        if (-not $zipDownload) { Stop-Build "$path is not checked out; run: git submodule update --init" }
-        $leftover = (Test-Path -LiteralPath $dir) -and @(Get-ChildItem -LiteralPath $dir -Force).Count
-        if ($leftover -and -not (Test-Path (Join-Path $dir '.git'))) {
-            Stop-Build "$path holds files but no git checkout; empty it, or clone the project with: git clone --recurse-submodules"
-        }
-        $name = ($path -replace '[\\/]', '-')
-        $tmp = "$dir.s64-clone"
-        if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force }
-        Write-Host "    cloning $path"
-        Invoke-Logged "clone-$name" $Git @('clone', '--quiet', $Pins.submodule_urls[$path], $tmp) | Out-Null
-        Invoke-Logged "checkout-$name" $Git @('-C', $tmp, 'checkout', '--quiet', $Pins.submodules[$path]) | Out-Null
-        if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }   # empty, or a stopped clone
-        # A rename, tried again for a minute: an antivirus scanning the new
-        # files can hold the folder (Move-Item then copied part of it, found
-        # on a PC with Defender).
-        for ($try = 1; ; $try++) {
-            try { [System.IO.Directory]::Move($tmp, $dir); break }
-            catch {
-                if ($try -ge 30) {
-                    Stop-Build "could not move $tmp to $dir ($($_.Exception.Message)); run build.cmd again"
-                }
-                Start-Sleep -Seconds 2
-            }
-        }
+}
+foreach ($path in $Pins.submodules.Keys) {
+    $dir = Join-Path $Repo $path
+    # A ZIP download's folders were checked (and cloned) in step 1.
+    if ((-not $zipDownload) -and -not (Test-SourceComplete $Git $dir $false)) {
+        Stop-Build "$path is not checked out; run: git submodule update --init"
     }
     $head = (& $Git -C $dir rev-parse HEAD).Trim()
     if ($head -ne $Pins.submodules[$path]) { Stop-Build "$path is at $head, not the pinned $($Pins.submodules[$path])." }
