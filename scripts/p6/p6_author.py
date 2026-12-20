@@ -26,6 +26,7 @@ import argparse
 import hashlib
 import json
 import math
+import os
 import struct
 import sys
 from pathlib import Path
@@ -556,26 +557,73 @@ def author_motions(resolved: dict, events: dict, motions: dict, name: str, out: 
 SKIRT_CACHE = REPO / "builds" / "p6-cache" / "skirt"
 
 
-def _skirt_keyed(sk, clip, blob: bytes, flags: int, trail: float, salt, guide: bytes | None = None) -> bytes:
-    """The clip keyed for the skirt (skirt_keys.Skirt.apply; guided by an
-    Ultimate clip's skirt guide when it has one) and encoded over blob's
-    header, from SKIRT_CACHE when the same clip, flags, trail, guide and
-    solver (salt: its sources, the scene, the skeleton) made it before."""
+def _skirt_path(clip, blob: bytes, flags: int, trail: float, salt, guide: bytes | None) -> Path:
+    """Where SKIRT_CACHE keeps the keyed clip: by the clip, flags, trail,
+    guide and solver (salt: its sources, the scene, the skeleton)."""
     import anim as A
     h = salt.copy()
     h.update(A.encode(clip, blob))
     h.update(struct.pack("<If", flags, trail))
     if guide is not None:
         h.update(guide)
-    path = SKIRT_CACHE / f"{h.hexdigest()}.o2r"
-    if path.exists():
-        return path.read_bytes()
+    return SKIRT_CACHE / f"{h.hexdigest()}.o2r"
+
+
+def _skirt_apply(sk, clip, blob: bytes, flags: int, trail: float, guide: bytes | None, path: Path) -> bytes:
+    """The clip keyed for the skirt (skirt_keys.Skirt.apply; guided by an
+    Ultimate clip's skirt guide when it has one), encoded over blob's header
+    and stored at path."""
+    import anim as A
     out = A.encode(sk.apply(clip, flags, trail, json.loads(guide) if guide is not None else None), blob)
     SKIRT_CACHE.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(f".{id(out):x}.tmp")
+    tmp = path.with_suffix(f".{os.getpid():x}.{id(out):x}.tmp")
     tmp.write_bytes(out)
     tmp.replace(path)
     return out
+
+
+# The skirt's solver in worker processes (_skirt_all): each makes its own
+# Skirt from the same inputs, and a clip's keys depend on nothing but its own
+# inputs (content_rom reads every clip once, before any is written), so the
+# clips come out as one process makes them.
+_SKIRT_SK = None
+
+
+def _skirt_pool_init(staging: Path, out: Path, resolved: dict, events: dict, scene: dict) -> None:
+    global _SKIRT_SK
+    import coverage
+    import skirt_keys
+    _SKIRT_SK = skirt_keys.Skirt(coverage.load(staging, out, resolved, events), scene)
+
+
+def _skirt_pool_apply(task: tuple) -> bytes:
+    clip, blob, flags, trail, guide, path = task
+    return _skirt_apply(_SKIRT_SK, clip, blob, flags, trail, guide, Path(path))
+
+
+def _skirt_all(sk, tasks: dict, salt, pool_args: tuple) -> dict:
+    """Every task's keyed clip (key -> bytes): from SKIRT_CACHE when the
+    same inputs made it before, the rest solved on up to half the CPU's
+    threads (P6_SKIRT_JOBS overrides; 1: in this process)."""
+    paths = {key: _skirt_path(clip, blob, flags, trail, salt, guide)
+             for key, (clip, blob, flags, trail, guide) in tasks.items()}
+    results = {key: path.read_bytes() for key, path in paths.items() if path.exists()}
+    todo = [key for key in tasks if key not in results]
+    jobs = int(os.environ.get("P6_SKIRT_JOBS") or max(1, min(8, (os.cpu_count() or 2) // 2)))
+    jobs = min(jobs, len(todo))
+    if jobs <= 1:
+        for key in todo:
+            clip, blob, flags, trail, guide = tasks[key]
+            results[key] = _skirt_apply(sk, clip, blob, flags, trail, guide, paths[key])
+        return results
+    import concurrent.futures
+    import multiprocessing
+    with concurrent.futures.ProcessPoolExecutor(max_workers=jobs, mp_context=multiprocessing.get_context("spawn"),
+                                                initializer=_skirt_pool_init, initargs=pool_args) as pool:
+        futures = {key: pool.submit(_skirt_pool_apply, tasks[key] + (str(paths[key]),)) for key in todo}
+        for key in todo:
+            results[key] = futures[key].result()
+    return results
 
 
 def author_skirt(resolved: dict, events: dict, skirt: dict | None, name: str, out: Path,
@@ -628,6 +676,12 @@ def author_skirt(resolved: dict, events: dict, skirt: dict | None, name: str, ou
                 if (menu, int(index)) in group_of:
                     raise AuthorError(f"spec pose: {key} {index} in two groups")
                 group_of[(menu, int(index))] = g
+    # The clips to key, in the order the loop below meets them, keyed at once
+    # (_skirt_all), then given their ids and written in that order.
+    # (The workers' copies are taken as they start, before the ids below
+    # change resolved.)
+    pool_args = (staging, out, resolved, events, scene)
+    tasks: dict[tuple, tuple] = {}
     for menu, rows in ((False, resolved["motions"]), (True, resolved["menu_motions"])):
         for row in rows:
             fid = row["anim_file_id"]
@@ -635,7 +689,7 @@ def author_skirt(resolved: dict, events: dict, skirt: dict | None, name: str, ou
                 continue
             group = group_of.get((menu, row["index"]))
             key = (fid, row["anim_flags"], group)
-            if key not in made:
+            if key not in tasks:
                 blob = fighter.rom.o2r(fid)
                 clip = A.decode(blob)
                 lead = coverage.first_slot(row["anim_flags"])
@@ -667,8 +721,17 @@ def author_skirt(resolved: dict, events: dict, skirt: dict | None, name: str, ou
                                             target, lead, ts)
                     else:
                         raise AuthorError(f"spec pose: op {kind!r}")
-                new = bytearray(_skirt_keyed(sk, clip, blob, row["anim_flags"], trail, salt,
-                                             guides.get(fid) if group is None else None))
+                tasks[key] = (clip, blob, row["anim_flags"], trail, guides.get(fid) if group is None else None)
+    keyed = _skirt_all(sk, tasks, salt, pool_args)
+    for menu, rows in ((False, resolved["motions"]), (True, resolved["menu_motions"])):
+        for row in rows:
+            fid = row["anim_file_id"]
+            if not fid:
+                continue
+            group = group_of.get((menu, row["index"]))
+            key = (fid, row["anim_flags"], group)
+            if key not in made:
+                new = bytearray(keyed[key])
                 own = window <= fid < window + 0x100 and group is None and not any(
                     k[0] == fid for k in made)
                 nid = fid if own else next_id

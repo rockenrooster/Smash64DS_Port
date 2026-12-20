@@ -88,6 +88,10 @@ def dependency_inputs(path, base):
 
 def forbidden_definitions(path):
     text = path.read_text(encoding="utf-8", errors="replace")
+    # A definition names its function: most inputs (the big generated tables
+    # among them) name none, and are not parsed.
+    if not any(name in text for name in FORBIDDEN):
+        return []
     # Preserve line positions; comments and literals cannot define functions.
     text = re.sub(r'/\*.*?\*/|//[^\n]*|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'',
                   lambda m: "\n" * m[0].count("\n"), text, flags=re.S)

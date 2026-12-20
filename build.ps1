@@ -76,6 +76,18 @@ New-Item -ItemType Directory -Force $Logs | Out-Null
 $Pins = Get-Content (Join-Path $Repo 'scripts\release\pins.json') -Raw | ConvertFrom-Json -AsHashtable
 $Expected = Get-Content (Join-Path $Repo 'scripts\release\expected.json') -Raw | ConvertFrom-Json -AsHashtable
 $Clock = [Diagnostics.Stopwatch]::StartNew()
+# The lowest CPU, I/O and memory priority (background mode, then the idle
+# class), which every tool the build starts inherits: the PC stays responsive
+# while it works, and an idle PC builds as fast.
+try {
+    Add-Type -Namespace Smash64DSBuild -Name Priority -MemberDefinition @'
+[DllImport("kernel32.dll")] public static extern IntPtr GetCurrentProcess();
+[DllImport("kernel32.dll")] public static extern bool SetPriorityClass(IntPtr h, uint c);
+'@
+    $self = [Smash64DSBuild.Priority]::GetCurrentProcess()
+    [void][Smash64DSBuild.Priority]::SetPriorityClass($self, 0x00100000)  # PROCESS_MODE_BACKGROUND_BEGIN
+    [void][Smash64DSBuild.Priority]::SetPriorityClass($self, 0x00000040)  # IDLE_PRIORITY_CLASS
+} catch { }
 $Interactive = (-not $Yes) -and [Environment]::UserInteractive -and -not [Console]::IsInputRedirected
 
 # builds\release-logs\build.log: what the build showed, line for line. Not
@@ -105,6 +117,11 @@ function Stop-Build([string]$Text) {
     Write-Host ''
     Write-Host "BUILD STOPPED: $Text" -ForegroundColor Red
     Write-Host "Logs: $Logs. Once it is fixed, run build.cmd again: finished steps are kept." -ForegroundColor Red
+    # This run's lock goes with it (a run that never held it leaves it alone).
+    $held = Join-Path $Logs 'build.lock'
+    if ((Test-Path -LiteralPath $held) -and ((Get-Content -LiteralPath $held -Raw) -eq "$PID")) {
+        Remove-Item -LiteralPath $held -ErrorAction SilentlyContinue
+    }
     exit 1
 }
 # Runs a program with its output in builds\release-logs\<Name>.log; stops the
@@ -192,7 +209,10 @@ $lock = Join-Path $Logs 'build.lock'
 if (Test-Path -LiteralPath $lock) {
     $other = 0
     [void][int]::TryParse((Get-Content -LiteralPath $lock -Raw), [ref]$other)
-    if ($other -and $other -ne $PID -and (Get-Process -Id $other -ErrorAction SilentlyContinue)) {
+    # A lock left by a run that is gone is stale: Windows gives its process id
+    # to other programs, so only a PowerShell still holding it counts.
+    $holder = if ($other -and $other -ne $PID) { Get-Process -Id $other -ErrorAction SilentlyContinue }
+    if ($holder -and ($holder.ProcessName -match '^(pwsh|powershell)$')) {
         Stop-Build "another build is running in this folder (process $other); let it finish or close it first."
     }
 }
@@ -568,7 +588,7 @@ for ($pass = 1; $pass -le 3; $pass++) {
     $bakeLog = Join-Path $Logs ("intro-bake-$Version" + $(if ($pass -gt 1) { "-pass$pass" } else { '' }) + '.log')
     Invoke-ProjectScript (Join-Path $Repo 'scripts\menus\bake_1p_intro_stills.ps1') @{
         Slots = [int[]](0..($slots - 1)); RomDir = $bakeBuild; OutDir = $raw; Contents = [int[]]$ContentIds
-        Metal = $true; SkipExisting = $true; TimeoutSeconds = 400 } $bakeLog
+        Metal = $true; SkipExisting = $true; TimeoutSeconds = 400; PerBoot = 0 } $bakeLog
     # One line per job: "<still> BAKED ..." or "<still> TIMEOUT / HALT ... / NO CAPTURE".
     $failed = @(Get-Content -LiteralPath $bakeLog | Where-Object { $_ -match '^\S+ ' -and $_ -notmatch '^jobs:' -and $_ -notmatch ' BAKED ' })
     if (-not $failed) { break }

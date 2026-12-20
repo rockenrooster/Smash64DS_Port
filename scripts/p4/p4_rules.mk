@@ -75,17 +75,16 @@ $(NDS_P4_KIRBY_HAT_STAMP): $(NDS_P4_KIRBY_GEN)/nds_p4_kirby.generated.c \
 	python "$(PROJECT_ROOT)/scripts/p4/p4_kirby_hats.py" --staging "$(NDS_P4_STAGING)" \
 		--manifest "$(NDS_P4_KIRBY_GEN)/manifest.json" --out "$(NDS_P4_KIRBY_GEN)"
 	@touch $@
-# Each image TU compiled alone and lifted from .fighter_image into NitroFS.
+# Each image TU compiled alone and lifted from .fighter_image into NitroFS,
+# side by side in the build's job slots (scripts/p4/p4_kirby_hats.mk).
 $(NDS_P4_GEN)/.nitrofs-kirby-hats: $(NDS_P4_KIRBY_HAT_STAMP) $(NDS_BUILD_CONFIG) \
-		$(PROJECT_ROOT)/include/nds/nds_native_fighter_tables.h
+		$(PROJECT_ROOT)/include/nds/nds_native_fighter_tables.h \
+		$(PROJECT_ROOT)/scripts/p4/p4_kirby_hats.mk
 	@mkdir -p $(NITROFS_DIR)/fighters/p4 $(BUILD)/p4_kirby_hats
-	@for f in $(NDS_P4_KIRBY_HATS)/nds_native_fighter_p4kirbyhat_*.image.c; do \
-		n=$${f##*/nds_native_fighter_p4kirbyhat_}; n=$${n%.image.c}; \
-		$(CC) -c $(CFLAGS) -I $(PROJECT_ROOT)/include -I $(BUILD) -I $(NDS_P4_KIRBY_HATS) \
-			-o $(BUILD)/p4_kirby_hats/$$n.o $$f || exit 1; \
-		$(OBJCOPY) -O binary --only-section=.fighter_image $(BUILD)/p4_kirby_hats/$$n.o \
-			$(NITROFS_DIR)/fighters/p4/kirby_hat_$$n.bin || exit 1; \
-	done
+	@$(MAKE) --no-print-directory -B -f $(PROJECT_ROOT)/scripts/p4/p4_kirby_hats.mk \
+		HATS=$(NDS_P4_KIRBY_HATS) OBJ=$(BUILD)/p4_kirby_hats OUT=$(NITROFS_DIR)/fighters/p4 \
+		CC=$(CC) OBJCOPY=$(OBJCOPY) \
+		HAT_CFLAGS='$(CFLAGS) -I $(PROJECT_ROOT)/include -I $(BUILD) -I $(NDS_P4_KIRBY_HATS)'
 	@touch $@
 $(NDS_P4_GEN)/.nitrofs-kirby-staged: $(NDS_P4_KIRBY_HAT_STAMP)
 $(OUTPUT).nds: $(NDS_P4_GEN)/.nitrofs-kirby-hats

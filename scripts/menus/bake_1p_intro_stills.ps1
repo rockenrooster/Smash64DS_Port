@@ -30,12 +30,15 @@ param(
     # Palutena's took her base's intro pose, the staff through her head).
     [int]$CardStatus = 0,
     # Debug: gdb lines added to every job's session before it runs.
-    [string[]]$ExtraGdb = @()
+    [string[]]$ExtraGdb = @(),
+    # Jobs one melonDS boot bakes in a row (1: a boot of its own for each;
+    # 0: four runs a slot).
+    [int]$PerBoot = 1
 )
 # Bakes the 1P intro's fighter stills from the DS renderer (P2-6; the owner
 # chose rendered stills for the shipping intro, which runs static).
 #
-# Each still is one boot of the bake ROM: the menu walk reaches the 1P game,
+# Each still starts like one boot of the bake ROM: the menu walk reaches the 1P game,
 # the campaign stage is poked at the manager's first update, the player and
 # allies are poked into gSCManager1PGameBattleState when the intro reads them
 # (sc1PIntroInitVars), the intro runs unskipped, and at intro tic $Tic the
@@ -165,8 +168,19 @@ if ($Only -ne '') { $jobs = @($jobs | Where-Object { $_.Name -match $Only }) }
 if ($SkipExisting) { $jobs = @($jobs | Where-Object { -not (Test-Path (Join-Path $OutDir ($_.Name + '.raw'))) }) }
 "jobs: $($jobs.Count)"
 
-$bakeOne = {
-    param($root, $romDir, $outDir, $slot, $tic, $timeout, $job, $extraGdb)
+# One melonDS boot bakes a run of jobs (-PerBoot). After a capture the intro
+# ends at its next update (its scheduler tic set past the source's 360-tic
+# exit, sc1pintro.c sc1PIntroFuncRun), the battle the 1P manager starts next
+# is skipped as a soft reset ends one (is_reset, set at the capture; the call
+# returns at entry), and the manager goes back to the 1P mode menu, where the
+# walk takes the 1P select again into the next job's intro: the select's
+# commit writes the kind, costume, content, Metal flag and stage afresh, as on
+# a boot of its own. The GDB stub reads and writes RAM behind the ARM9 data
+# cache, so the bake ROM flushes it before ndsIntroBakeCaptured
+# (battleship_sc1pintro.c), where the reset is set. With one job a boot
+# (-PerBoot 1) the session is the original one boot, one still.
+$bakeChunk = {
+    param($root, $romDir, $outDir, $slot, $tic, $timeout, $chunk, $extraGdb)
     $ErrorActionPreference = 'Stop'
     . (Join-Path $root 'scripts\lib\melonds.ps1')
     $context = Initialize-MelonDSVerifierContext -Root $root -RunnerSlot $slot -NoBuild
@@ -176,43 +190,34 @@ $bakeOne = {
     New-Item -ItemType Directory -Force $tmp | Out-Null
     $cmd = Join-Path $tmp 'bake.gdb'
     $log = Join-Path $tmp 'bake.log'
-    $raw = (Join-Path $outDir ($job.Name + '.raw')) -replace '\\', '/'
+    $jobs = @($chunk)
+    $n = $jobs.Count
     $player = 'gSCManager1PGameBattleState.players[gSCManagerSceneData.player]'
     $ally0 = 'gSCManager1PGameBattleState.players[gSCManagerSceneData.ally_players[0]]'
     $ally1 = 'gSCManager1PGameBattleState.players[gSCManagerSceneData.ally_players[1]]'
     $state = Enable-MelonDSGdbConfig -MelonDSPath $melon -GdbPort $port -Arm7Port $context.Arm7Port `
         -Persistent:([bool]$context.PersistentConfig) -BreakOnStartup -MuteAudio
-    $p = $null
-    try {
-        $p = Start-Process -FilePath $melon -ArgumentList @((Join-Path $root "$romDir\smash64ds.nds")) `
-            -WorkingDirectory (Split-Path $melon) -WindowStyle Minimized -PassThru
-        Wait-MelonDSGdbListener -Process $p -Port $port | Out-Null
-        $g = @(
-            'set pagination off', 'set confirm off', "target remote localhost:$port", 'set $poked = 0',
-            'break sc1PManagerUpdateScene', 'commands', 'silent', 'if $poked == 0',
-            "set variable gSCManagerSceneData.spgame_stage = $($job.Stage)", 'set $poked = 1', 'end', 'continue', 'end',
-            # The walk skips the intro; let this one run.
-            'break ndsSceneManagerEnter', 'commands', 'silent',
-            'if gSCManagerSceneData.scene_curr == 14', 'set variable gNdsMenuShellWalkRoute = 0',
-            'else', 'set variable gNdsMenuShellWalkRoute = 1', 'end'
-        )
+    # The per-job lines, each block run when $job is the job's index.
+    $css = @(); $mgr = @(); $intro = @(); $cap = @()
+    for ($i = 0; $i -lt $n; $i++) {
+        $job = $jobs[$i]
+        $raw = (Join-Path $outDir ($job.Name + '.raw')) -replace '\\', '/'
+        $depth = (Join-Path $outDir ($job.Name + '.depth')) -replace '\\', '/'
         if ($job.ContainsKey('Content')) {
             # The 1P select picks the content as a player would (its walk's
             # target, ndsMenuShellCssWalkOnePTarget): its commit writes the
             # parent's kind and the content, and its preview the content's
             # images, as the campaign's own intro sees them.
-            $g += @('if gSCManagerSceneData.scene_curr == 17',
-                    'set $ca = (unsigned)&gNdsP4OnePlayerContent', 'set $cw = *(unsigned*)($ca & ~3)',
-                    'set $cs = ($ca & 3) * 8',
-                    "set variable *(unsigned*)(`$ca & ~3) = (`$cw & ~(0xff << `$cs)) | ($($job.Content) << `$cs)",
-                    'end')
+            $css += @("if `$job == $i",
+                      'set $ca = (unsigned)&gNdsP4OnePlayerContent', 'set $cw = *(unsigned*)($ca & ~3)',
+                      'set $cs = ($ca & 3) * 8',
+                      "set variable *(unsigned*)(`$ca & ~3) = (`$cw & ~(0xff << `$cs)) | ($($job.Content) << `$cs)",
+                      'end')
         }
-        $g += @(
-            'continue', 'end',
-            'break sc1PIntroInitVars', 'commands', 'silent',
+        $mgr += @("if `$job == $i", "set variable gSCManagerSceneData.spgame_stage = $($job.Stage)", 'end')
+        $g = @("if `$job == $i",
             "set variable $player.fkind = $($job.PlayerKind)", "set variable $player.costume = $($job.PlayerCostume)",
-            "set variable $player.shade = 0"
-        )
+            "set variable $player.shade = 0")
         if ($job.ContainsKey('Content')) {
             # gNdsP4OnePlayerContent is a byte: a word read-modify-write
             # (a gdb byte write stalls melonDS).
@@ -248,20 +253,69 @@ $bakeOne = {
                     "set variable gNdsIntroBakeStudioStatus = $($job.StudioStatus)")
         }
         $member = if ($job.ContainsKey('Member')) { $job.Member } else { -1 }
-        $depth = (Join-Path $outDir ($job.Name + '.depth')) -replace '\\', '/'
-        $g += @(
+        # Only a team member's capture sets the depth: the run's later stills
+        # start from a boot's 0 too.
+        if ($n -gt 1) { $g += 'set variable gNdsIntroBakeDepth = 0' }
+        $intro += $g + @(
             "set variable gNdsIntroBakeMember = $member",
             "set variable gNdsIntroBakeShow = $($job.Show)", "set variable gNdsIntroBakeTic = $tic",
-            'set variable gNdsRendererNativeFailure.count = 0', 'continue', 'end',
-            'break ndsIntroBakeCaptured', 'commands', 'silent',
+            'set variable gNdsRendererNativeFailure.count = 0', 'end')
+        $cap += @("if `$job == $i",
             "dump binary memory $raw 0x06860000 0x06878000",
             "dump binary value $depth gNdsIntroBakeDepth",
-            'printf "BAKED tic=%u nf=%u decline=%u depth=%d\n", sc1PIntroTotalTimeTics, gNdsRendererNativeFailure.count, gNdsFtrDeclineStage, gNdsIntroBakeDepth',
-            'kill', 'quit', 'end',
+            "printf `"$($job.Name) BAKED tic=%u nf=%u decline=%u depth=%d\n`", sc1PIntroTotalTimeTics, gNdsRendererNativeFailure.count, gNdsFtrDeclineStage, gNdsIntroBakeDepth",
+            'end')
+    }
+    $p = $null
+    $lines = @()
+    try {
+        $p = Start-Process -FilePath $melon -ArgumentList @((Join-Path $root "$romDir\smash64ds.nds")) `
+            -WorkingDirectory (Split-Path $melon) -WindowStyle Minimized -PassThru
+        Wait-MelonDSGdbListener -Process $p -Port $port | Out-Null
+        $g = @('set pagination off', 'set confirm off', "target remote localhost:$port",
+               'set $job = 0', 'set $poked = 0', 'set $cap = 0',
+               'break sc1PManagerUpdateScene', 'commands', 'silent', 'if $poked == 0') + $mgr + @(
+               'set $poked = 1', 'end', 'continue', 'end',
+               # The walk skips the intro; let this one run.
+               'break ndsSceneManagerEnter', 'commands', 'silent')
+        if ($n -gt 1) {
+            # Back from the reset, the 1P mode menu starts on the 1P game when
+            # it comes from the 1P select (mn1PModeInitVars), as on the boot
+            # path; any other scene after a capture stops the run.
+            $g += @('if $job > 0',
+                'if gSCManagerSceneData.scene_curr != 8 && gSCManagerSceneData.scene_curr != 17 && gSCManagerSceneData.scene_curr != 14',
+                'printf "HALT unexpected scene=%u job=%d\n", gSCManagerSceneData.scene_curr, $job', 'kill', 'quit', 'end',
+                'if gSCManagerSceneData.scene_curr == 8 && gSCManagerSceneData.scene_prev == 52',
+                'set $qa = (unsigned)&gSCManagerSceneData.scene_prev', 'set $qw = *(unsigned*)($qa & ~3)',
+                'set $qs = ($qa & 3) * 8',
+                'set variable *(unsigned*)($qa & ~3) = ($qw & ~(0xff << $qs)) | (17 << $qs)', 'end', 'end')
+        }
+        $g += @('if gSCManagerSceneData.scene_curr == 14', 'set variable gNdsMenuShellWalkRoute = 0',
+                'else', 'set variable gNdsMenuShellWalkRoute = 1', 'end')
+        if ($css.Count) { $g += @('if gSCManagerSceneData.scene_curr == 17') + $css + @('end') }
+        $g += @('continue', 'end',
+            'break sc1PIntroInitVars', 'commands', 'silent') + $intro + @('continue', 'end',
+            'break ndsIntroBakeCaptured', 'commands', 'silent') + $cap + @(
+            'set $job = $job + 1', 'set $poked = 0', "if `$job == $n", 'kill', 'quit', 'end',
+            # The next job: the soft reset ends this run (is_reset, a byte: its word).
+            'set $ra = (unsigned)&gSCManagerSceneData.is_reset', 'set $rw = *(unsigned*)($ra & ~3)',
+            'set $rs = ($ra & 3) * 8',
+            'set variable *(unsigned*)($ra & ~3) = ($rw & ~(0xff << $rs)) | (1 << $rs)',
+            # and the intro ends at its next update (past the source's 360 tics).
+            'set variable sSYSchedulerTicCount = 361',
+            'set $cap = 1', 'continue', 'end')
+        if ($n -gt 1) {
+            # The battle after a capture is the one the reset ended: it returns
+            # at entry. The stub's PC write is a BX (the address's bit 0 picks
+            # Thumb), so the return goes to lr as it is.
+            $g += @('break sc1PGameStartScene', 'commands', 'silent', 'if $cap == 1', 'set $cap = 0',
+                'set $pc = $lr', 'end', 'continue', 'end')
+        }
+        $g += @(
             'break ndsSyMallocOverflowHalt', 'commands',
-            'printf "HALT malloc-overflow scene=%u tic=%u\n", gSCManagerSceneData.scene_curr, sc1PIntroTotalTimeTics',
+            'printf "HALT malloc-overflow job=%d scene=%u tic=%u\n", $job, gSCManagerSceneData.scene_curr, sc1PIntroTotalTimeTics',
             'bt 8', 'kill', 'quit', 'end',
-            'break __excpt_entry', 'commands', 'printf "HALT exception scene=%u\n", gSCManagerSceneData.scene_curr',
+            'break __excpt_entry', 'commands', 'printf "HALT exception job=%d scene=%u\n", $job, gSCManagerSceneData.scene_curr',
             'bt 6', 'kill', 'quit', 'end'
         ) + $extraGdb + @('continue')
         $g | Set-Content -LiteralPath $cmd -Encoding ascii
@@ -270,32 +324,70 @@ $bakeOne = {
         $gp = Start-Process -FilePath (Join-Path $devkitArm 'bin\arm-none-eabi-gdb.exe') `
             -ArgumentList @('-batch', '-x', $cmd, (Join-Path $root "$romDir\smash64ds.elf")) -PassThru `
             -WindowStyle Hidden -RedirectStandardOutput $log -RedirectStandardError (Join-Path $tmp 'bake.err')
-        if (-not $gp.WaitForExit($timeout * 1000)) { Stop-Process -Id $gp.Id -Force; return "$($job.Name) TIMEOUT" }
+        # $timeout seconds for each still: the session stops when one takes longer.
+        $baked = 0
+        $since = [Diagnostics.Stopwatch]::StartNew()
+        while (-not $gp.WaitForExit(1000)) {
+            $now = @(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue | Where-Object { $_ -match '^\S+ BAKED ' }).Count
+            if ($now -ne $baked) { $baked = $now; $since.Restart() }
+            elseif ($since.Elapsed.TotalSeconds -gt $timeout) { Stop-Process -Id $gp.Id -Force; $lines += 'TIMEOUT'; break }
+        }
     } finally {
         if ($p -and -not $p.HasExited) { Stop-Process -Id $p.Id -Force }
         Restore-MelonDSGdbConfig -State $state
     }
-    $result = (Get-Content $log | Select-String '^BAKED|^HALT|^#' | ForEach-Object { $_.Line }) -join ' | '
-    if ($result -eq '') { $result = 'NO CAPTURE' }
-    return "$($job.Name) $result"
+    $out = @(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue)
+    $done = @{}
+    foreach ($l in $out) { if ($l -match '^(\S+) BAKED (.*)$') { $done[$Matches[1]] = $Matches[2] } }
+    $why = (@($out | Where-Object { $_ -match '^HALT|^#' }) + $lines) -join ' | '
+    if ($why -eq '') { $why = 'NO CAPTURE' }
+    $first = $true
+    foreach ($job in $jobs) {
+        if ($done.ContainsKey($job.Name)) { "$($job.Name) BAKED $($done[$job.Name])" }
+        elseif ($first) { $first = $false; "$($job.Name) $why" }
+        else { "$($job.Name) NOT RUN" }
+    }
 }
 
-$queue = [System.Collections.Queue]::new()
-foreach ($j in $jobs) { $queue.Enqueue($j) }
+# Runs of -PerBoot jobs over the slots. A run that stops after some stills
+# (now and then a loop's intro misses the capture tic and goes on to the
+# battle) gives its other jobs back as a new run, whose first is a boot's own;
+# one whose first still fails reports that job and gives back the rest.
+$chunks = [System.Collections.Queue]::new()
+$per = if ($PerBoot -gt 0) { $PerBoot } else { [Math]::Max(1, [Math]::Ceiling($jobs.Count / (4 * $Slots.Count))) }
+for ($i = 0; $i -lt $jobs.Count; $i += $per) {
+    $chunks.Enqueue(@($jobs[$i..([Math]::Min($i + $per, $jobs.Count) - 1)]))
+}
 $running = @{}
-while (($queue.Count -gt 0) -or ($running.Count -gt 0)) {
+while (($chunks.Count -gt 0) -or ($running.Count -gt 0)) {
     foreach ($slot in $Slots) {
-        if ((-not $running.ContainsKey($slot)) -and ($queue.Count -gt 0)) {
-            $running[$slot] = Start-Job -ScriptBlock $bakeOne `
-                -ArgumentList $root, $RomDir, $OutDir, $slot, $Tic, $TimeoutSeconds, $queue.Dequeue(), $ExtraGdb
+        if ((-not $running.ContainsKey($slot)) -and ($chunks.Count -gt 0)) {
+            $chunk = $chunks.Dequeue()
+            $running[$slot] = @{ Chunk = $chunk; Job = (Start-Job -ScriptBlock $bakeChunk `
+                -ArgumentList $root, $RomDir, $OutDir, $slot, $Tic, $TimeoutSeconds, $chunk, $ExtraGdb) }
         }
     }
     Start-Sleep -Milliseconds 500
     foreach ($slot in @($running.Keys)) {
-        if ($running[$slot].State -ne 'Running') {
-            Receive-Job $running[$slot] | ForEach-Object { $_ }
-            Remove-Job $running[$slot]
-            $running.Remove($slot)
+        $run = $running[$slot]
+        if ($run.Job.State -eq 'Running') { continue }
+        $lines = @(Receive-Job $run.Job)
+        Remove-Job $run.Job
+        $running.Remove($slot)
+        $chunk = @($run.Chunk)
+        $first = -1
+        for ($k = 0; $k -lt $chunk.Count; $k++) {
+            $line = @($lines | Where-Object { $_ -like "$($chunk[$k].Name) *" })[0]
+            if (($null -eq $line) -or ($line -notmatch ' BAKED ')) { $first = $k; break }
+            $line
         }
+        if ($first -lt 0) { continue }
+        if ($first -eq 0) {
+            $line = @($lines | Where-Object { $_ -like "$($chunk[0].Name) *" })[0]
+            if ($null -eq $line) { $line = "$($chunk[0].Name) NO CAPTURE" }
+            $line
+            $first = 1
+        }
+        if ($first -lt $chunk.Count) { $chunks.Enqueue(@($chunk[$first..($chunk.Count - 1)])) }
     }
 }

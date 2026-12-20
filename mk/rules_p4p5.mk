@@ -119,19 +119,13 @@ $(PROJECT_ROOT)/builds/p6-art/palutena/anims/dash_run.o2r: $(PROJECT_ROOT)/art/p
 $(foreach row,$(NDS_P4_ENABLED_ROWS),$(eval $(call NDS_P4_CONTENT_RULES,$(call nds_p4_field,$(row),1),$(call nds_p4_field,$(row),2),$(call nds_p4_field,$(row),3),$(call nds_p4_field,$(row),4),$(shell echo $$((64 + $(call nds_p4_field,$(row),4)))))))
 # Every content's O2R containers, staged into NitroFS beside the vanilla reloc
 # files in one recipe: contents share files (Marth's and Roy's), and two
-# parallel copies of one file race. A file two contents ship must match.
+# parallel copies of one file race. A file two contents ship must match
+# (scripts/p4/stage_o2r.py: one process, not a copy per file).
 $(NDS_P4_GEN)/.nitrofs-staged: \
-		$(foreach name,$(NDS_P4_ENABLED),$(NDS_P4_GEN)/$(name)/nds_p4_$(name).generated.c)
-	@mkdir -p $(NITROFS_DIR)/reloc/p4
-	@seen=""; for name in $(NDS_P4_ENABLED); do \
-		for f in $(NDS_P4_GEN)/$$name/o2r/*; do \
-			id=$${f##*/}; t=$(NITROFS_DIR)/reloc/p4/$$id; \
-			case " $$seen " in \
-			*" $$id "*) cmp -s "$$f" "$$t" || { echo "P4 file $$id differs between contents"; exit 1; } ;; \
-			*) cp -f "$$f" "$$t" || exit 1; seen="$$seen $$id" ;; \
-			esac; \
-		done; \
-	done
+		$(foreach name,$(NDS_P4_ENABLED),$(NDS_P4_GEN)/$(name)/nds_p4_$(name).generated.c) \
+		$(PROJECT_ROOT)/scripts/p4/stage_o2r.py
+	@python "$(PROJECT_ROOT)/scripts/p4/stage_o2r.py" "$(NITROFS_DIR)/reloc/p4" \
+		$(foreach name,$(NDS_P4_ENABLED),"$(NDS_P4_GEN)/$(name)/o2r")
 	@touch $@
 # The content list and the data aggregate (scripts/p4/p4_contents.py),
 # rewritten only when they change: every TU sees the list through nds_p4.h.

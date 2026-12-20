@@ -966,7 +966,7 @@ static void ndsSC1PIntroBakeAfterDraw(void)
     if ((REG_DISPCAPCNT & DCAP_ENABLE) == 0u)
     {
         gNdsIntroBakeArmed = 0u;
-        ndsIntroBakeCaptured();
+        DC_FlushAll(); /* the GDB stub reads and writes RAM behind the D-cache */ ndsIntroBakeCaptured();
     }
 }
 

@@ -43,6 +43,8 @@ from __future__ import annotations
 
 import argparse
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
+import os
 import hashlib
 import importlib.util
 import json
@@ -678,20 +680,26 @@ def remix_songs(bass_out: str) -> dict[int, str]:
 NO_VICTORY_BGM = 0xFFFF
 
 
-def build_bgm(staging: Path, content: str, export_dir: Path, out_dir: Path) -> list[dict]:
-    """The content's victory song, when it is a Remix one: rendered on the
-    vanilla sequence bank by the vanilla BGM renderer, plus its track row."""
+def bgm_plan(staging: Path, content: str, export_dir: Path) -> tuple[int, str] | None:
+    """The content's victory song, when it is a Remix one: (BGM id, its
+    sequence in the staging)."""
     generator = load_module(GENERATOR, "generate_p4_fighter")
     rom = generator.R.Rom(staging / "ssb64asm.z64")
     resolved = json.loads((export_dir / "resolved.json").read_text(encoding="utf-8"))
     bgm_id = generator.present_rows(rom, resolved["kind_tables"])["victory_bgm"]
     # add_victory_bgm(-1) (Mad Piano): no victory song (ndsP4MNVSResultsPlayWinBGM).
     if (bgm_id < VANILLA_BGM_COUNT) or (bgm_id == NO_VICTORY_BGM):
-        return []
+        return None
     songs = remix_songs((staging / "bass.out").read_text(encoding="utf-8", errors="replace"))
     rel = songs.get(bgm_id)
     if rel is None:
         raise ValueError(f"{content}: victory BGM {bgm_id:#x} has no MIDI line in bass.out")
+    return bgm_id, rel
+
+
+def build_bgm(staging: Path, bgm_id: int, rel: str, out_dir: Path) -> dict:
+    """A victory song rendered on the vanilla sequence bank by the vanilla BGM
+    renderer, and its track row."""
     source = staging / rel
     name = f"bgm_p4_{bgm_id:02x}"
     output = out_dir / f"{name}.bin"
@@ -700,7 +708,7 @@ def build_bgm(staging: Path, content: str, export_dir: Path, out_dir: Path) -> l
                    check=True, capture_output=True)
     meta = json.loads(output.with_suffix(".json").read_text(encoding="utf-8"))
     looping = bool(meta["looping"])
-    return [{
+    return {
         "id": bgm_id, "name": name, "source": rel,
         "path": f"nitro:/p4/audio/{name}.bin",
         "stream_bytes": meta["source_pcm_bytes"],
@@ -711,7 +719,7 @@ def build_bgm(staging: Path, content: str, export_dir: Path, out_dir: Path) -> l
         "loop_record": meta["loop_record_offset"] if looping else 0,
         "looping": looping,
         "ima_snr_db": meta.get("ima_snr_db"),
-    }]
+    }
 
 
 def write_bgm_rows(tracks: list[dict], out_dir: Path):
@@ -745,13 +753,17 @@ def main() -> int:
                         help="remix_export.py output root (<content>/resolved.json)")
     args = parser.parse_args()
     manifest = build(args.staging, args.content, args.out, args.export_root)
-    tracks = []
+    # Contents may share a victory song: one track a song, in content order,
+    # each song its own renderer process, side by side.
+    plans = {}
     for content in args.content:
-        # Contents may share a victory song: one track a song.
-        for track in build_bgm(args.staging, content,
-                               args.export_root / EXPORT_DIRS[content], args.out):
-            if all(t["id"] != track["id"] for t in tracks):
-                tracks.append(track)
+        plan = bgm_plan(args.staging, content, args.export_root / EXPORT_DIRS[content])
+        if plan is not None and plan[0] not in plans:
+            plans[plan[0]] = plan
+    jobs = max(1, min(len(plans), 8, (os.cpu_count() or 2) // 2))
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        tracks = list(pool.map(lambda plan: build_bgm(args.staging, plan[0], plan[1], args.out),
+                               plans.values()))
     write_bgm_rows(tracks, args.out)
     for t in tracks:
         print(f"  bgm {t['id']:#x} {t['source']}: {t['asset_bytes']} B, "
