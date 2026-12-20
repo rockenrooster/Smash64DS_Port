@@ -184,7 +184,7 @@ function Install-S64DevkitPro([hashtable]$Toolchain, [string]$Dir) {
     $conf = @(
         '# The Smash64DS toolchain: no repositories. build.ps1 has pacman download'
         '# the pinned package files by URL, checks their SHA-256, then installs them.'
-        '[options]', 'HoldPkg = pacman', 'Architecture = auto', 'CheckSpace',
+        '[options]', 'HoldPkg = pacman', 'Architecture = auto', 'CheckSpace', 'ParallelDownloads = 5',
         'SigLevel = Never', 'LocalFileSigLevel = Never') -join "`n"
     [IO.File]::WriteAllText((Join-Path $msys 'etc\pacman-s64.conf'), "$conf`n")
     Write-Host '    setting up MSYS2'
