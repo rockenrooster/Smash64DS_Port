@@ -15,7 +15,7 @@ together over wireless only on identical ROMs.
 Version A needs only the N64 ROM. Version B also needs Super Smash Bros. for
 Nintendo 3DS and Super Smash Bros. Ultimate, and adds Ike and Palutena.
 
-Takes about half an hour for Version A and 45 minutes for Version B on a fast
+Takes about half an hour for Version A and 40 minutes for Version B on a fast
 PC, up to an hour and a half on a slower one; a rerun continues where the
 last one stopped. It runs at the lowest priority, so the PC stays usable.
 docs/RELEASE/RELEASE_STATUS.md describes the release.
@@ -394,7 +394,7 @@ if ($need.Count) {
 }
 Write-Host "The tools go into $Tools, the rest into this folder. Nothing else on this PC changes."
 Write-Host ''
-Write-Host 'Then it builds the ROM: about half an hour for Version A, 45 minutes for Version B on a fast PC. While the 1P'
+Write-Host 'Then it builds the ROM: about half an hour for Version A, 40 minutes for Version B on a fast PC. While the 1P'
 Write-Host 'intro''s pictures render, two melonDS windows open minimized (-BakeSlots changes how many): leave them'
 Write-Host 'alone. Ctrl+C stops the build; build.cmd continues it.'
 Write-Host "To remove everything later, delete this folder and $Tools."

@@ -98,7 +98,7 @@ Double-click **`build.cmd`** in that folder. If Windows asks whether to run a fi
    then pick your Smash 3DS file and your Smash Ultimate `data.arc`.
 3. It checks your PC and your files, and shows what it will download (300 to 500 MB). Nothing is downloaded until you
    say yes: press **Enter** at *Start?*
-4. Wait. It takes about half an hour on a fast PC (45 minutes for Version B), up to an hour and a half on a slower
+4. Wait. It takes about half an hour on a fast PC (40 minutes for Version B), up to an hour and a half on a slower
    one. You can keep using your PC meanwhile: the build runs at the lowest priority. For part of the build, two
    melonDS windows open minimized: leave them alone, they close by themselves.
 
