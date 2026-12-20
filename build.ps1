@@ -542,7 +542,9 @@ foreach ($line in $out) {
     }
 }
 Write-Host '    O2R, relocData and credits: reference digests'
-Invoke-Logged 'audio' $Py @('scripts\release\audio_renders.py') | Select-Object -Last 2 | ForEach-Object { Write-Host "    $_" }
+# The audio renders (every CPU thread) run while step 4 stages Remix and
+# EXTRA (mostly one): they read the O2R files above, staging the ROM copy.
+$audioRun = Start-Logged 'audio' $Py @('scripts\release\audio_renders.py')
 
 # -- 4. Smash Remix and EXTRA -------------------------------------------------
 Write-Step '4/8 Applying Smash Remix and Remix EXTRA to your ROM'
@@ -563,6 +565,8 @@ if (-not $stagingOk) {
     }
 }
 Write-Host '    staging: reference digests'
+Wait-Logged $audioRun
+Get-Content -LiteralPath $audioRun.Log -Tail 2 | ForEach-Object { Write-Host "    $_" }
 
 # -- 5. Version B: Ike and Palutena ---------------------------------------------
 Write-Step '5/8 Ike and Palutena'
