@@ -26,7 +26,8 @@
 </p>
 
 > **There is no ROM to download here.** You make the game yourself, from your own copy of Super Smash Bros. A script
-> does all the work on a Windows PC in about 15 minutes to an hour. [How to get it](#get-the-game)
+> does all the work on a Windows PC: from about 15 minutes on a fast PC to a few hours on an older one.
+> [How to get it](#get-the-game)
 
 Please support me on Patreon to help me continue this project! (slow progress for now) https://www.patreon.com/cw/Rockenrooster
 
@@ -68,9 +69,12 @@ You build the game on your own PC, from your own game files. There are two versi
 | --- | --- | --- |
 | **Fighters** | 30 | 32: everyone in Version A, plus Ike and Palutena |
 | **Game files you need** | Super Smash Bros. (N64) | Super Smash Bros. (N64), Super Smash Bros. for Nintendo 3DS and Super Smash Bros. Ultimate |
-| **Build time on a fast PC** | about 13 minutes | about 22 minutes |
+| **Build time** | 15 minutes to over an hour | 25 minutes to a few hours |
 | **Free disk space** | about 9 GB | about 12 GB |
 | **The finished game** | one `.nds` file, 117 MB | one `.nds` file, 123 MB |
+
+How long the build takes depends a lot on your PC: a fast desktop is at the short end, an older PC or a laptop can
+take much longer.
 
 **Not sure which? Build Version A.** It has everything except Ike and Palutena.
 
@@ -109,9 +113,9 @@ Double-click **`build.cmd`** in that folder. If Windows asks whether to run a fi
    then pick your Smash 3DS file and your Smash Ultimate `data.arc`.
 3. It checks your PC and your files, and shows what it will download (300 to 500 MB). Nothing is downloaded until you
    say yes: press **Enter** at *Start?*
-4. Wait. It takes about 13 minutes on a fast PC (22 minutes for Version B), up to an hour on a slower
-   one. You can keep using your PC meanwhile: the build runs at the lowest priority. For part of the build, two
-   melonDS windows open minimized: leave them alone, they close by themselves.
+4. Wait. On a fast PC it takes around 15 minutes (25 for Version B); on an older PC or a laptop it can take an hour
+   or more (a few hours for Version B). You can keep using your PC meanwhile: the build runs at the lowest priority.
+   For part of the build, two melonDS windows open minimized: leave them alone, they close by themselves.
 
 If the build gets interrupted (you closed the window, the PC restarted...), just run `build.cmd` again: it carries
 on where it stopped.
