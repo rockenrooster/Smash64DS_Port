@@ -298,7 +298,7 @@ What could still break it: devkitPro's server dropping these package versions
 mirror; pins.json would then name it), and the melonDS release's zip being
 deleted (`-MelonDS` takes a copy of the same build, checked by its SHA-256).
 
-## Build time (2026-12-19, branch `dev`)
+## Build time (2026-12-19 and 20, branch `dev`)
 
 Owner's goal: "reduce compile time as much as possible without changing final
 ROM bytes and overloading PC". After every change below both ROMs are the
@@ -311,7 +311,8 @@ menu walk each, ~17 s apiece on two melonDS), and two ROM builds that each made
 every asset.
 
 - **Intro pictures.** One melonDS boot bakes a run of pictures
-  (`bake_1p_intro_stills.ps1 -PerBoot`; `build.ps1` four runs a slot). After a
+  (`bake_1p_intro_stills.ps1 -PerBoot`; `build.ps1` one run a slot, a boot
+  costing ~7 s). After a
   capture the intro ends, the battle the 1P manager starts next returns at
   entry as a soft reset ends it, and the walk takes the 1P select into the next
   intro, whose commit sets the kind, costume, content, Metal flag and stage as
@@ -334,21 +335,35 @@ every asset.
   and a picture ~120, not ~490: Version A's bake took 5.7 min on the owner's
   PC (one melonDS run a slot), every capture unchanged.
 - **Palutena's skirt.** Its clips are solved in worker processes
-  (`p6_author.py`, half the CPU's threads, at most 16; `P6_SKIRT_JOBS`
+  (`p6_author.py`, one a physical core, at most 16; `P6_SKIRT_JOBS`
   overrides): a cold run's 192 results equal the serial solver's.
+  `build.ps1` counts the physical cores (`SMASH64DS_CORES`), which the Remix
+  song renders use too: half the threads counted that on a PC whose cores
+  run two threads each, but only three of the miniserver's six.
 - **ROM steps.** The menu UI kit decodes each placement once (4-7 min to
   26 s), the Kirby hats compile side by side (`scripts/p4/p4_kirby_hats.mk`,
   219 s to 27 s), the contents' O2R files stage in one process
   (`scripts/p4/stage_o2r.py`, 128 s to seconds), the Remix songs render side
   by side, and `check_native_only_rom.py` skips the inputs that name none of
-  its functions. A cold ROM build on the owner's PC: 625 s to 415 s.
+  its functions. A cold ROM build on the owner's PC: 625 s to 415 s. The
+  Remix fighters' animation compaction (`p4_anim_compact.py`) fits its
+  segments in integer arithmetic instead of 18 million Fraction operations
+  (Snake's generator 31 s to 14 s): a cold bake ROM build 132 s to 115 s.
 - **Extraction.** `rom_assets.py` decoded the same 499 VPK0 files twice (the
   O2R files and relocData, two copies of the decoder's module): it loads the
   module once and keeps what it decoded, and the decoder reads a field at a
   time instead of a bit. 73 s to 29 s on the owner's PC, the digests the ones
   `expected.json` records.
-- **Overlap.** The ROM's own make runs while the pictures bake; step 7 then
-  stages them and links.
+- **Overlap.** The ROM's own make runs while the pictures bake (on the
+  physical cores but two a melonDS: on every thread it slowed the pictures by
+  a third); step 7 then stages them and links. The BGM and FGM renders run
+  while Remix and EXTRA are staged.
+- **Tools.** Python (with its venv and packages), MinGit and melonDS install
+  on threads of their own while devkitPro installs, pacman downloads
+  devkitPro's packages five at a time, and a ZIP download's Remix sources
+  clone meanwhile. tkinter's package unpacks straight into the Python folder
+  (a copy a file at a time took over half a minute). A shallow fetch of the
+  Remix sources was tried and dropped: GitHub serves the full clone faster.
 - **The PC stays usable.** `build.ps1` runs at the lowest CPU, I/O and memory
   priority (the idle class, very low I/O and memory priority), which
   everything it starts inherits. It sets them directly: Windows' background
@@ -358,18 +373,33 @@ every asset.
   lock, and a lock whose process id Windows gave to another program no longer
   blocks the next run.
 
-Measured from fresh downloads of `dev` at a713ca19427 (everything above but
-the 16 workers and the extraction), two melonDS, every ROM the reference: the
-owner's PC (Ryzen 9 5950X) Version A in 27 min, the tools downloaded too, and
-Version B in 37 min in a new folder with the tools kept; the miniserver
-(i5-8400T, six cores, which also runs SQL Server and Veeam) Version A in 50 min
-and Version B in 81 min. Before: Version B 150 min on the miniserver. The
-16 workers cut Palutena's author step on the owner's 32 threads from ~7.5 to
-~5 min, and the extraction is 44 s shorter there.
+Measured from fresh downloads of `dev` at 85d3331297f, two melonDS, every
+ROM the reference: the owner's PC (Ryzen 9 5950X) Version A in 13 min, the
+tools downloaded too (tools and sources 1.6 min, extraction 0.5, audio and
+staging 1.6, the bake ROM 2.1, the pictures 6.2, the ROM 0.7), and Version B
+in 22 min in a new folder with the tools kept; the miniserver (i5-8400T, six
+cores, which also runs SQL Server and Veeam), each from GitHub's ZIP through
+`build.cmd`, Version A in 27 min and Version B in 55 min. Before: Version A
+27 min and Version B 37 min on the owner's PC at a713ca19427 (2026-12-19),
+Version B 150 min on the miniserver before any of this.
 
-Not done: one build folder for the bake ROM and the ROM. About a dozen rules
-depend on the per-build config header, the one thing the two differ in, so
-sharing a folder would make most of it again and slow every rerun.
+Not done, or tried and dropped:
+- One build folder for the bake ROM and the ROM. About a dozen rules depend
+  on the per-build config header, the one thing the two differ in, so sharing
+  a folder would make most of it again and slow every rerun. Their objects
+  also differ byte for byte (the debug information names the folder), so a
+  compile cache shared between them would find nothing to share.
+- Skipping the 1P mode menu in the bake loop (back from the soft reset
+  straight to the 1P select): Version A's 912 captures were identical, but
+  one of Version B's 480 pictures changed (Marth's card in his third
+  costume), so it was reverted (85d3331297f). A bake ROM change is checked
+  on Version B too.
+- Skipping the 1P select in the bake loop as well (its commit for the walk's
+  fighter, then the 1P game): some cards then captured nothing at all, so the
+  select does something the intro needs beyond its commit.
+- A make goal that starts the Remix fighters' generators and the renderer
+  that includes their output first: the same 131 s as without it.
+- More melonDS instances: the owner keeps it to two.
 
 ## Same files on other PCs
 
@@ -518,4 +548,4 @@ Left for the owner:
 | 10 | Proof: two clean builds per version, identical hashes, boot check | done on this PC before the halo change: A three times (twice from clean clones), B twice (once from a clean clone), all identical; both ROMs boot (3,366 and 3,373 NitroFS reads, 0 failures). The halo-corrected references (2026-12-18) differ from those proven ROMs only in ARM9, the header and the build id, and each came out twice from clean clones through `build.cmd` (round six from `release-ab`, round seven from the merged master `2a8e53df`), and boots with the same counts. On another PC (2026-12-19): A `rom_A`, B the new `rom_B` (Palutena's maths alike on every PC since), the same as here |
 | 11 | README, credits, owner actions list (licence, Remix/EXTRA permission) | done (README: both versions, prerequisites, dumps, credits) |
 | 12 | One script (`build.cmd`): wizard, checks, the toolchain installed and pinned | done: fresh clones, `build.cmd -Yes`, the tools installed from the internet into an empty folder: Version A gives `rom_A` (through a PC crash: rerunning `build.cmd` went on from step 6; four missed pictures then led to the bake's own retries) and Version B gives `rom_B` (115 min, two melonDS). Round seven's B stopped mid-bake when its session ended; `build.cmd` again kept the 50 finished pictures and gave `rom_B`. The plan lists only what is missing (the Python packages are stamped too, 2026-12-18), and a finished build run again keeps its intro captures (the bake ROM leaves the pictures out, 2026-12-18) |
-| 13 | Build time (owner, 2026-12-19: "reduce compile time as much as possible without changing final ROM bytes and overloading PC") | done on `dev` (see Build time): `rom_A` and `rom_B` unchanged; from fresh downloads the owner's PC builds A in 27 min and B in 37 min, the miniserver A in 50 min and B in 81 min (150 before) |
+| 13 | Build time (owner, 2026-12-19: "reduce compile time as much as possible without changing final ROM bytes and overloading PC") | done on `dev` (see Build time): `rom_A` and `rom_B` unchanged; from fresh downloads the owner's PC builds A in 13 min and B in 22 min, the miniserver A in 27 min and B in 55 min (150 before) |
