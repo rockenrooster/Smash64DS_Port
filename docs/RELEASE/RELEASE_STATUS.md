@@ -321,9 +321,14 @@ every asset.
   one pass in a hundred misses the capture tic: the rest of that run goes back
   in the queue, its first picture on a boot of its own. All 456 Version A
   pictures are byte-identical to one boot each; on two melonDS the owner's PC
-  bakes them in ~12 min, not ~34. The walk's 1P select dwells 40 frames
-  instead of 90 in the bake ROM (START still comes ~20 frames past the
-  select's 60-tic arm).
+  bakes them in ~12 min, not ~34. In the bake ROM the 1P select takes START
+  at once (its arm and start wait are two tics, and the walk presses START on
+  the fifth frame: 179 frames a picture before, ~36 now), and the intro draws
+  no fighter until 8 tics before the capture (each is hidden for the draw
+  alone and shown again after it; the animation runs in the updates either
+  way). A picture is then ~350 emulated frames, not ~490, the 240 of the
+  intro's capture tic most of them: Version A's bake took ~7.5 min on the
+  owner's PC, every capture unchanged.
 - **Palutena's skirt.** Its clips are solved in worker processes
   (`p6_author.py`, half the CPU's threads, at most 16; `P6_SKIRT_JOBS`
   overrides): a cold run's 192 results equal the serial solver's.

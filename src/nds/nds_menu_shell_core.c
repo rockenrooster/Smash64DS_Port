@@ -445,7 +445,7 @@ static u32 sSssEnterCount;
 /* The CSS script is twenty-four steps (fifteen before the P2-1M clamp
  * normalization) and its holds spend 193 frames, so it takes the shorter gap
  * between steps; the row screens keep theirs. */
-#define NDS_MENU_WALK_DWELL_CSS 40u
+#define NDS_MENU_WALK_DWELL_CSS (NDS_1P_INTRO_BAKE ? 2u : 40u)
 
 typedef struct NdsMenuWalkStep {
     u16 button;
@@ -481,7 +481,7 @@ static const NdsMenuWalkStep kNdsMenuWalkMode1P[] = {
  * walk snapshot (ndsMenuShellCssWalkRestoreGate) places the walk's fighter, so
  * the script dwells past the 60-tic START arm (less in the bake) and presses START. */
 static const NdsMenuWalkStep kNdsMenuWalkCss1P[] = {
-    { 0u, NDS_1P_INTRO_BAKE ? 40u : 90u },
+    { 0u, NDS_1P_INTRO_BAKE ? 1u : 90u },
     { (u16)NDS_INPUT_START, 1u }
 };
 /* nds_menu_shell_css.c, later in this TU. */

@@ -149,8 +149,8 @@ static u32 ndsMenuShellCssSelContent(u32 sel)
 /* mnPlayersVSSelectFighter's re-grab lockout, mnplayersvs.c:2837. */
 #define NDS_CSS_REGRAB_TICS 30
 /* mnPlayersVSFuncRun's ready-START delay and its one-second input guard. */
-#define NDS_CSS_START_WAIT 30
-#define NDS_CSS_START_ARM_TICS 60
+#define NDS_CSS_START_WAIT (NDS_1P_INTRO_BAKE ? 2 : 30) /* the bake ROM: at once */
+#define NDS_CSS_START_ARM_TICS (NDS_1P_INTRO_BAKE ? 2 : 60)
 /* mnPlayersVSDetectBack: B held for forty tics leaves, mnplayersvs.c:3247. */
 #define NDS_CSS_BACK_HOLD_TICS 40
 /* mnPlayersVSReadyProcUpdate: a 40-tic cycle, lit for the first 30. */
