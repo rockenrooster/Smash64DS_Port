@@ -47,20 +47,28 @@ class ExtractError(RuntimeError):
 
 
 class BitReader:
+    """MSB-first bits. A field is read from the bytes it spans in one go: the
+    bit-at-a-time loop this replaces made relocData's 499 VPK0 files the slow
+    part of the ROM's extraction (the same bits come out)."""
+
     def __init__(self, data: bytes) -> None:
         self.data = data
         self.bit_offset = 0
+        self.bit_count = len(data) * 8
 
     def read(self, count: int) -> int:
-        if count < 0 or self.bit_offset + count > len(self.data) * 8:
+        offset = self.bit_offset
+        end = offset + count
+        if count < 0 or end > self.bit_count:
             raise ExtractError("truncated VPK0 bitstream")
-        value = 0
-        for _ in range(count):
-            byte = self.data[self.bit_offset >> 3]
-            bit = (byte >> (7 - (self.bit_offset & 7))) & 1
-            self.bit_offset += 1
-            value = (value << 1) | bit
-        return value
+        self.bit_offset = end
+        if count == 1:
+            return (self.data[offset >> 3] >> (7 - (offset & 7))) & 1
+        if count == 0:
+            return 0
+        last = (end + 7) >> 3
+        chunk = int.from_bytes(self.data[offset >> 3:last], "big")
+        return (chunk >> ((last << 3) - end)) & ((1 << count) - 1)
 
 
 @dataclass(frozen=True)
@@ -145,8 +153,13 @@ def decode_vpk0(data: bytes) -> tuple[bytes, str]:
                 )
             start = len(output) - move_back
             length = lengths.read_value(bits)
-            for index in range(start, start + length):
-                output.append(output[index])
+            if move_back >= length:
+                # Wholly behind the end: one slice.
+                output += output[start:start + length]
+            else:
+                # Overlapping its own output: byte by byte, as it repeats.
+                for index in range(start, start + length):
+                    output.append(output[index])
         else:
             output.append(bits.read(8))
     if len(output) != output_size:

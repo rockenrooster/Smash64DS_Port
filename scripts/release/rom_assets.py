@@ -26,6 +26,7 @@ scripts/release/expected.json records.
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import importlib.util
 import os
@@ -62,6 +63,27 @@ CREDITS = (
 
 class AssetError(SystemExit):
     pass
+
+
+_RELOCDATA_MODULE = None
+
+
+def relocdata_module():
+    """scripts/extract-battleship-relocdata.py, loaded once. The O2R files
+    (remix_rom, whose VPK0 decoder this is) and relocData decode the same 499
+    VPK0 files, the slow part of this step: its decoder keeps what it decoded
+    (a pure function of the file's bytes), and remix_rom uses that one."""
+    global _RELOCDATA_MODULE
+    if _RELOCDATA_MODULE is None:
+        spec = importlib.util.spec_from_file_location(
+            "extract_battleship_relocdata", REPO / "scripts" / "extract-battleship-relocdata.py")
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module  # its dataclasses look themselves up there
+        spec.loader.exec_module(module)
+        module.decode_vpk0 = functools.lru_cache(maxsize=None)(module.decode_vpk0)
+        remix_rom._decode_vpk0 = module.decode_vpk0
+        _RELOCDATA_MODULE = module
+    return _RELOCDATA_MODULE
 
 
 def z64_bytes(data: bytes) -> bytes:
@@ -120,6 +142,7 @@ def fresh_dir(path: Path) -> Path:
 
 
 def write_o2r(rom_path: Path, data: bytes, battleship: Path) -> dict[str, bytes]:
+    relocdata_module()
     yamls = battleship / "yamls" / "us"
     rom = remix_rom.Rom(rom_path)
     files: dict[str, bytes] = {}
@@ -143,11 +166,7 @@ def write_relocdata(data: bytes, decomp: Path) -> None:
     assets = decomp / "assets" / "us"
     assets.mkdir(parents=True, exist_ok=True)
     (assets / "relocData.bin").write_bytes(data[RELOC_SEGMENT[0]:RELOC_SEGMENT[1]])
-    spec = importlib.util.spec_from_file_location(
-        "extract_battleship_relocdata", REPO / "scripts" / "extract-battleship-relocdata.py")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module  # its dataclasses look themselves up there
-    spec.loader.exec_module(module)
+    module = relocdata_module()
     if module.extract(decomp, "us", None) != 0:
         raise AssetError("relocData extraction failed")
     count = sum(1 for p in (assets / "relocData").rglob("*") if p.is_file())
