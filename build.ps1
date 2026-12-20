@@ -77,16 +77,26 @@ New-Item -ItemType Directory -Force $Logs | Out-Null
 $Pins = Get-Content (Join-Path $Repo 'scripts\release\pins.json') -Raw | ConvertFrom-Json -AsHashtable
 $Expected = Get-Content (Join-Path $Repo 'scripts\release\expected.json') -Raw | ConvertFrom-Json -AsHashtable
 $Clock = [Diagnostics.Stopwatch]::StartNew()
-# The lowest CPU, I/O and memory priority (background mode, then the idle
-# class), which every tool the build starts inherits: the PC stays responsive
-# while it works, and an idle PC builds as fast.
+# The lowest CPU, I/O and memory priority (the idle class, very low I/O and
+# memory priority), which every tool the build starts inherits: the PC stays
+# responsive while it works, and an idle PC builds as fast. Set directly, not
+# by background mode, which gives the same three but which children do not
+# inherit, and in which the antivirus's checks of this script's own code took
+# seconds at a time (the bake script 18 s to start; 2026-12-20). Background
+# mode stays the fallback.
 try {
     Add-Type -Namespace Smash64DSBuild -Name Priority -MemberDefinition @'
 [DllImport("kernel32.dll")] public static extern IntPtr GetCurrentProcess();
 [DllImport("kernel32.dll")] public static extern bool SetPriorityClass(IntPtr h, uint c);
+[DllImport("ntdll.dll")] public static extern int NtSetInformationProcess(IntPtr h, int c, ref int info, int len);
 '@
     $self = [Smash64DSBuild.Priority]::GetCurrentProcess()
-    [void][Smash64DSBuild.Priority]::SetPriorityClass($self, 0x00100000)  # PROCESS_MODE_BACKGROUND_BEGIN
+    $ioVeryLow = 0
+    $memoryVeryLow = 1
+    if (([Smash64DSBuild.Priority]::NtSetInformationProcess($self, 33, [ref]$ioVeryLow, 4) -ne 0) -or       # ProcessIoPriority
+        ([Smash64DSBuild.Priority]::NtSetInformationProcess($self, 39, [ref]$memoryVeryLow, 4) -ne 0)) {    # ProcessPagePriority
+        [void][Smash64DSBuild.Priority]::SetPriorityClass($self, 0x00100000)  # PROCESS_MODE_BACKGROUND_BEGIN
+    }
     [void][Smash64DSBuild.Priority]::SetPriorityClass($self, 0x00000040)  # IDLE_PRIORITY_CLASS
 } catch { }
 $Interactive = (-not $Yes) -and [Environment]::UserInteractive -and -not [Console]::IsInputRedirected

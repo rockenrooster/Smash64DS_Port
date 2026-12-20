@@ -346,9 +346,13 @@ every asset.
 - **Overlap.** The ROM's own make runs while the pictures bake; step 7 then
   stages them and links.
 - **The PC stays usable.** `build.ps1` runs at the lowest CPU, I/O and memory
-  priority (background mode, then the idle class), which everything it starts
-  inherits. A stopped build releases its lock, and a lock whose process id
-  Windows gave to another program no longer blocks the next run.
+  priority (the idle class, very low I/O and memory priority), which
+  everything it starts inherits. It sets them directly: Windows' background
+  mode gives the same three, but children do not inherit the mode, and in it
+  the antivirus's checks of the build's own PowerShell took seconds each (the
+  bake script 18 s to start, 0.1 s without). A stopped build releases its
+  lock, and a lock whose process id Windows gave to another program no longer
+  blocks the next run.
 
 Measured from fresh downloads of `dev` at a713ca19427 (everything above but
 the 16 workers and the extraction), two melonDS, every ROM the reference: the
