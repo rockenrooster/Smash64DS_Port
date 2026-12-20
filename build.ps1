@@ -173,12 +173,13 @@ function Wait-Logged($Run) {
 }
 function Get-Sha256([string]$Path) { (Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash.ToLowerInvariant() }
 # A tool installed on a thread of its own while the build goes on: Body runs
-# with toolchain.ps1, a Stop-Build that throws and a Write-Host that keeps its
-# lines, which Receive-Side shows (and stops the build on a failure).
+# with toolchain.ps1, a Stop-Build that throws, an Invoke-Logged and a
+# Write-Host that keeps its lines, which Receive-Side shows (and stops the
+# build on a failure).
 function Start-Side([scriptblock]$Body, [object[]]$Arguments) {
     $lines = [Collections.Concurrent.ConcurrentQueue[string]]::new()
-    $job = Start-ThreadJob -ArgumentList (@($Repo, $lines, $Body.ToString()) + $Arguments) -ScriptBlock {
-        param($Repo, $Lines, $BodyText)
+    $job = Start-ThreadJob -ArgumentList (@($Repo, $Logs, $lines, $Body.ToString()) + $Arguments) -ScriptBlock {
+        param($Repo, $Logs, $Lines, $BodyText)
         Set-StrictMode -Version Latest
         $ErrorActionPreference = 'Stop'
         $ProgressPreference = 'SilentlyContinue'
@@ -189,6 +190,16 @@ function Start-Side([scriptblock]$Body, [object[]]$Arguments) {
         }
         function Stop-Build([string]$Text) { throw $Text }
         function Get-Sha256([string]$Path) { (Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash.ToLowerInvariant() }
+        function Invoke-Logged([string]$Name, [string]$Exe, [string[]]$Arguments) {
+            $log = Join-Path $Logs "$Name.log"
+            & $Exe @Arguments *> $log
+            $code = $LASTEXITCODE
+            if ($code -ne 0) {
+                Get-Content $log -Tail 30 | ForEach-Object { Write-Host "    $_" }
+                Stop-Build "$Name failed (exit $code). Log: $log"
+            }
+            return @(Get-Content $log)
+        }
         . (Join-Path $Repo 'scripts\release\toolchain.ps1')
         & ([scriptblock]::Create($BodyText)) @args
     }
@@ -493,7 +504,29 @@ $env:GCM_INTERACTIVE = 'never'
 # Python, MinGit and melonDS install on threads of their own while devkitPro
 # installs, and a ZIP download's Remix sources clone meanwhile (on a PC without
 # Git, once MinGit is in).
-$pySide = Start-Side { param($Pin, $Dir) Install-S64Python $Pin $Dir } @($tc.python, $Tools)
+# pip's download cache in the tools folder, not the user's AppData: the plan
+# promises nothing outside this folder and the tools folder (a fresh PC showed
+# %LOCALAPPDATA%\pip left behind).
+$env:PIP_CACHE_DIR = Join-Path $Tools 'pip-cache'
+$pySide = Start-Side {
+    param($Pin, $Dir, $Venv, $Requirements)
+    $pyBase = Install-S64Python $Pin $Dir
+    $py = Join-Path $Venv 'Scripts\python.exe'
+    # The venv must come from the pinned Python: recreate one made from another.
+    $cfg = Join-Path $Venv 'pyvenv.cfg'
+    $venvHome = if (Test-Path -LiteralPath $cfg) { (Select-String -LiteralPath $cfg -Pattern '^home\s*=\s*(.+)$').Matches.Groups[1].Value.Trim() } else { '' }
+    if ((Test-Path -LiteralPath $Venv) -and $venvHome -ne (Split-Path $pyBase)) { Remove-Item -LiteralPath $Venv -Recurse -Force }
+    if (-not (Test-Path -LiteralPath $py)) {
+        Invoke-Logged 'venv' $pyBase @('-m', 'venv', $Venv) | Out-Null
+    }
+    Invoke-Logged 'pip' $py @('-m', 'pip', 'install', '--disable-pip-version-check', '-q', '--prefer-binary', '-r',
+        $Requirements) | Out-Null
+    $frozen = @(& $py -m pip freeze --disable-pip-version-check) -join "`n"
+    foreach ($req in @(Get-Content $Requirements | Where-Object { $_ -match '^[A-Za-z]' })) {
+        if ($frozen -notmatch [regex]::Escape($req)) { Stop-Build "the release Python does not have $req" }
+    }
+    $pyBase
+} @($tc.python, $Tools, $venv, (Join-Path $Repo 'scripts\release\requirements.txt'))
 $gitSide = if ($systemGit) { $null } else { Start-Side { param($Pin, $Dir) Install-S64Git $Pin $Dir } @($tc.git, $Tools) }
 $melonSide = $null
 if ((-not $MelonDS) -and (-not $melonReady)) {
@@ -524,23 +557,6 @@ $pyBase = Receive-Side $pySide
 $Git = if ($systemGit) { $systemGit } else { Receive-Side $gitSide }
 if ($null -eq $clones) { $clones = Start-SourceClones $Git }
 $Py = Join-Path $venv 'Scripts\python.exe'
-# The venv must come from the pinned Python: recreate one made from another.
-$cfg = Join-Path $venv 'pyvenv.cfg'
-$venvHome = if (Test-Path -LiteralPath $cfg) { (Select-String -LiteralPath $cfg -Pattern '^home\s*=\s*(.+)$').Matches.Groups[1].Value.Trim() } else { '' }
-if ((Test-Path -LiteralPath $venv) -and $venvHome -ne (Split-Path $pyBase)) { Remove-Item -LiteralPath $venv -Recurse -Force }
-if (-not (Test-Path -LiteralPath $Py)) {
-    Invoke-Logged 'venv' $pyBase @('-m', 'venv', $venv) | Out-Null
-}
-# pip's download cache in the tools folder, not the user's AppData: the plan
-# promises nothing outside this folder and the tools folder (a fresh PC showed
-# %LOCALAPPDATA%\pip left behind).
-$env:PIP_CACHE_DIR = Join-Path $Tools 'pip-cache'
-Invoke-Logged 'pip' $Py @('-m', 'pip', 'install', '--disable-pip-version-check', '-q', '--prefer-binary', '-r',
-    (Join-Path $Repo 'scripts\release\requirements.txt')) | Out-Null
-$frozen = @(& $Py -m pip freeze --disable-pip-version-check) -join "`n"
-foreach ($req in @(Get-Content (Join-Path $Repo 'scripts\release\requirements.txt') | Where-Object { $_ -match '^[A-Za-z]' })) {
-    if ($frozen -notmatch [regex]::Escape($req)) { Stop-Build "the release Python does not have $req" }
-}
 Set-Content -LiteralPath $venvStamp -Value $venvWant -NoNewline
 if ($MelonDS) {
     New-Item -ItemType Directory -Force $melonDir | Out-Null
