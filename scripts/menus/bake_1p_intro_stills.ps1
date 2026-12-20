@@ -32,7 +32,7 @@ param(
     # Debug: gdb lines added to every job's session before it runs.
     [string[]]$ExtraGdb = @(),
     # Jobs one melonDS boot bakes in a row (1: a boot of its own for each;
-    # 0: four runs a slot).
+    # 0: one run a slot, a boot costing ~7 s).
     [int]$PerBoot = 1
 )
 # Bakes the 1P intro's fighter stills from the DS renderer (P2-6; the owner
@@ -354,7 +354,7 @@ $bakeChunk = {
 # battle) gives its other jobs back as a new run, whose first is a boot's own;
 # one whose first still fails reports that job and gives back the rest.
 $chunks = [System.Collections.Queue]::new()
-$per = if ($PerBoot -gt 0) { $PerBoot } else { [Math]::Max(1, [Math]::Ceiling($jobs.Count / (4 * $Slots.Count))) }
+$per = if ($PerBoot -gt 0) { $PerBoot } else { [Math]::Max(1, [Math]::Ceiling($jobs.Count / $Slots.Count)) }
 for ($i = 0; $i -lt $jobs.Count; $i += $per) {
     $chunks.Enqueue(@($jobs[$i..([Math]::Min($i + $per, $jobs.Count) - 1)]))
 }

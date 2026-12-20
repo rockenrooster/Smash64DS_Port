@@ -688,10 +688,12 @@ Invoke-Logged "make-bake-$Version" $make (@('-C', $Repo, 'TARGET=smash64ds', "BU
     "NDS_OUTPUT_ROOT=$((Join-Path $Repo $bakeBuild) -replace '\\', '/')") + $Flags + @('NDS_MENU_WALK=1', 'NDS_1P_INTRO_BAKE=1')) | Out-Null
 # The ROM's own build (step 7) runs meanwhile: only its last steps need the
 # pictures, and step 7 makes them again once they are in. It leaves the
-# melonDS instances two threads each.
+# melonDS instances two cores each: on every thread it slowed them by a
+# third, and it has minutes to spare.
 $build = "builds/release-$Version"
 $romOut = (Join-Path $Repo $build) -replace '\\', '/'
-$romJobs = [Math]::Max(1, [Environment]::ProcessorCount - 2 * $slots)
+$cores = if ($env:SMASH64DS_CORES) { [int]$env:SMASH64DS_CORES } else { [Math]::Max(1, [Math]::Floor([Environment]::ProcessorCount / 2)) }
+$romJobs = [Math]::Max(1, $cores - 2 * $slots)
 $early = Start-Logged "make-$Version-early" $make (@('-C', $Repo, 'TARGET=smash64ds', "BUILD=$build",
     "NDS_OUTPUT_ROOT=$romOut", "NDS_JOBS=$romJobs") + $Flags)
 $raw = Join-Path $Repo "builds\release-inputs\intro-raw-$Version"
