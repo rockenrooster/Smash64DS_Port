@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <a href="#get-the-game"><b>Get the game</b></a> ·
+  <a href="#build-the-game"><b>Build the game</b></a> ·
   <a href="#new-fighters">New fighters</a> ·
   <a href="#controls">Controls</a> ·
   <a href="#playing-together">Play together</a> ·
@@ -27,7 +27,7 @@
 
 > **There is no ROM to download here.** You make the game yourself, from your own copy of Super Smash Bros. A script
 > does all the work on a Windows PC: from about 15 minutes on a fast PC to a few hours on an older one.
-> [How to get it](#get-the-game)
+> [How to build it](#build-the-game)
 
 Please support me on Patreon to help me continue this project! (slow progress for now) https://www.patreon.com/cw/Rockenrooster
 
@@ -61,82 +61,60 @@ All 20 fighters this port adds, Metal Mario included, as the character select sh
 - **You need:** a Windows PC and your own copy of Super Smash Bros. for the N64. (Version B also needs Smash 3DS and
   Smash Ultimate.)
 
-## Get the game
+## Build the game
 
-You build the game on your own PC, from your own game files. There are two versions:
+You make the game on your own PC, from your own game files. You need a 64-bit Windows 10 or 11 PC (most from 2015 or
+later work), an internet connection the first time, and the game files below.
+
+### Choose a version
 
 | | **Version A** (recommended) | **Version B** (optional, experimental) |
 | --- | --- | --- |
-| **Fighters** | 30 | 32: everyone in Version A, plus Ike and Palutena |
-| **Game files you need** | Super Smash Bros. (N64) | Super Smash Bros. (N64), Super Smash Bros. for Nintendo 3DS and Super Smash Bros. Ultimate |
+| **Fighters** | 30 | 32: adds Ike and Palutena |
+| **Game files** | Super Smash Bros. (N64) | Super Smash Bros. (N64), Smash 3DS and Smash Ultimate |
 | **Build time** | 15 minutes to over an hour | 25 minutes to a few hours |
-| **Free disk space** | about 9 GB | about 12 GB |
-| **The finished game** | one `.nds` file, 117 MB | one `.nds` file, 123 MB |
+| **Free disk space** | 9 GB | 12 GB |
 
-How long the build takes depends a lot on your PC: a fast desktop is at the short end, an older PC or a laptop can
-take much longer.
+**Not sure? Choose Version A.** Version B is experimental: Ike and Palutena are newer and may still have rough edges.
+Build times depend a lot on your PC. Versions A and B cannot play wirelessly with each other.
 
-**Not sure which? Build Version A.** It has everything except Ike and Palutena.
+### Your game files
 
-**Version B is experimental.** Ike and Palutena are made on your PC from the 3DS and Switch games. They are newer than
-the other fighters and may still have rough edges, and the build takes longer. Versions A and B cannot play wirelessly
-with each other, so friends who play together should all build the same one.
+Copy them from games you own. The build checks each one and tells you if it is not the right one.
 
-### What you need
-
-- **A Windows 10 or 11 PC** (64-bit), from about 2015 or later. The build checks yours before it starts.
-- **An internet connection,** for the first build only. It downloads 300 to 500 MB of tools.
-- **Your game files,** copied from games you own:
-
-| Game file | Needed for | It must be | Size |
+| Game | For | Which file | Size |
 | --- | --- | --- | --- |
-| **Super Smash Bros.** (N64) | both versions | the **USA** game, **version 1.0**: a `.z64`, `.v64` or `.n64` file | 16 MB (16,777,216 bytes) |
-| **Super Smash Bros. for Nintendo 3DS** | Version B only | the **USA** cartridge, **decrypted**: a `.3ds` or `.cci` file (GodMode9 can make one) | 2 GB (2,147,483,648 bytes), less if trimmed |
-| **Super Smash Bros. Ultimate** | Version B only | the game's **`data.arc`** file, from **version 1.0.0** with no update installed | 13.4 GB as Windows shows it (14,460,050,172 bytes) |
+| **Super Smash Bros.** (N64) | A and B | USA, version 1.0 (`.z64`, `.v64` or `.n64`) | 16 MB |
+| **Super Smash Bros. for Nintendo 3DS** | B only | USA cartridge, decrypted (`.3ds` or `.cci`; GodMode9 can make one) | 2 GB or less |
+| **Super Smash Bros. Ultimate** | B only | `data.arc` from version 1.0.0, with no update installed | 13.4 GB |
 
-You don't have to check these yourself: the build checks every file before it starts and tells you if one is not
-right.
+### Steps
 
-### 1. Download this project
+1. **Download.** Click the green **Code** button at the top of this page, then **Download ZIP**. Unzip it to a folder
+   with no spaces in its path, such as `C:\Smash64DS`.
+2. **Start.** Double-click **`build.cmd`** in that folder (if Windows asks, choose **Run**). Pick your N64 game file.
+   Press **Enter** for Version A, or type **y** and press Enter for Version B and pick your 3DS and Ultimate files.
+   Then press **Enter** at *Start?*
+3. **Wait.** You can keep using your PC. Two melonDS windows open minimized for a while: leave them alone. If the
+   build stops, run `build.cmd` again and it carries on where it left off.
+4. **Play.** Your game is `builds\release-A\smash64ds.nds` (117 MB), or `builds\release-B\smash64ds.nds` (123 MB) for
+   Version B. Copy it to a DS flashcart, or open it in [melonDS](https://melonds.kuribo64.net/): turn on **Config >
+   Emu settings > DLDI > Enable DLDI** first, so the game can save.
 
-Click the green **Code** button at the top of this page, then **Download ZIP**. Unzip it into a folder **with no
-spaces in its path**, such as `C:\Smash64DS`.
+At the end the build should say your game **matches**: it is identical to everyone else's, so it can play wirelessly
+with other copies of the same version.
 
-(Using Git? `git clone --recurse-submodules https://github.com/rockenrooster/Smash64DS_Port.git C:\Smash64DS`)
+<details>
+<summary>More about the build</summary>
 
-### 2. Run `build.cmd`
+- The first time, it downloads 300 to 500 MB of tools into `C:\Smash64DS-tools`, and nothing anywhere else. It shows
+  the list first and waits for your OK.
+- It only reads your game files: it never changes them or sends them anywhere.
+- Using Git? `git clone --recurse-submodules https://github.com/rockenrooster/Smash64DS_Port.git C:\Smash64DS`, then
+  run `build.cmd`.
+- If it stops with a red message, see [If the build stops](#if-the-build-stops).
 
-Double-click **`build.cmd`** in that folder. If Windows asks whether to run a file from the internet, choose **Run**.
-
-1. A window asks for your N64 game file. Pick it.
-2. It asks whether to build **Version B**. Press **Enter** for Version A. For Version B, type **y** and press Enter,
-   then pick your Smash 3DS file and your Smash Ultimate `data.arc`.
-3. It checks your PC and your files, and shows what it will download (300 to 500 MB). Nothing is downloaded until you
-   say yes: press **Enter** at *Start?*
-4. Wait. On a fast PC it takes around 15 minutes (25 for Version B); on an older PC or a laptop it can take an hour
-   or more (a few hours for Version B). You can keep using your PC meanwhile: the build runs at the lowest priority.
-   For part of the build, two melonDS windows open minimized: leave them alone, they close by themselves.
-
-If the build gets interrupted (you closed the window, the PC restarted...), just run `build.cmd` again: it carries
-on where it stopped.
-
-It installs what it needs into `C:\Smash64DS-tools` and nowhere else, and it never changes your game files.
-
-### 3. Play
-
-Your game is one file, `smash64ds.nds`, in the project folder:
-
-- Version A: `builds\release-A\smash64ds.nds` (117 MB)
-- Version B: `builds\release-B\smash64ds.nds` (123 MB)
-
-**On a DS:** copy it to your flashcart's SD card and start it like any other homebrew.
-
-**On a PC:** open it in [melonDS](https://melonds.kuribo64.net/). To let the game save, turn on melonDS's SD card
-first: **Config > Emu settings > DLDI > Enable DLDI**. Without it, the game works but forgets your progress when you
-close it.
-
-At the end, the build checks that your game is identical to everyone else's: it says it **matches**. A matching game
-can play wirelessly with every other matching copy of the same version.
+</details>
 
 ## Controls
 
