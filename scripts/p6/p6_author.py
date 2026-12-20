@@ -603,13 +603,13 @@ def _skirt_pool_apply(task: tuple) -> bytes:
 
 def _skirt_all(sk, tasks: dict, salt, pool_args: tuple) -> dict:
     """Every task's keyed clip (key -> bytes): from SKIRT_CACHE when the
-    same inputs made it before, the rest solved on up to half the CPU's
-    threads (P6_SKIRT_JOBS overrides; 1: in this process)."""
+    same inputs made it before, the rest solved on half the CPU's threads,
+    at most 16 (P6_SKIRT_JOBS overrides; 1: in this process)."""
     paths = {key: _skirt_path(clip, blob, flags, trail, salt, guide)
              for key, (clip, blob, flags, trail, guide) in tasks.items()}
     results = {key: path.read_bytes() for key, path in paths.items() if path.exists()}
     todo = [key for key in tasks if key not in results]
-    jobs = int(os.environ.get("P6_SKIRT_JOBS") or max(1, min(8, (os.cpu_count() or 2) // 2)))
+    jobs = int(os.environ.get("P6_SKIRT_JOBS") or max(1, min(16, (os.cpu_count() or 2) // 2)))
     jobs = min(jobs, len(todo))
     if jobs <= 1:
         for key in todo:

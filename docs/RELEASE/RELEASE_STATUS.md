@@ -323,7 +323,7 @@ every asset.
   pictures are byte-identical to one boot each; on two melonDS the owner's PC
   bakes them in ~12 min, not ~34.
 - **Palutena's skirt.** Its clips are solved in worker processes
-  (`p6_author.py`, half the CPU's threads, at most 8; `P6_SKIRT_JOBS`
+  (`p6_author.py`, half the CPU's threads, at most 16; `P6_SKIRT_JOBS`
   overrides): a cold run's 192 results equal the serial solver's.
 - **ROM steps.** The menu UI kit decodes each placement once (4-7 min to
   26 s), the Kirby hats compile side by side (`scripts/p4/p4_kirby_hats.mk`,
