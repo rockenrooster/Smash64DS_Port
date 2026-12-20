@@ -83,19 +83,6 @@ static void ndsMN1PModeDraw(void)
 
 void mn1PModeStartScene(void)
 {
-#if NDS_1P_INTRO_BAKE
-    /* The intro bake's loop (scripts/menus/bake_1p_intro_stills.ps1) comes
-     * back here from each picture's soft reset, the 1P game's battle before
-     * it: on to the 1P select as the menu's 1P GAME goes (mn1PModeFuncRun's
-     * scene write, player 1), without the menu's frames. */
-    if (gSCManagerSceneData.scene_prev == nSCKind1PGame)
-    {
-        gSCManagerSceneData.scene_prev = nSCKind1PMode;
-        gSCManagerSceneData.scene_curr = nSCKind1PGamePlayers;
-        gSCManagerSceneData.player = 0;
-        return;
-    }
-#endif
     ndsBaseMN1PModeStartScene();
 #if NDS_MENU_SHELL
     ndsMenuShellOnePlayerModeExit();

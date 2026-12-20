@@ -330,11 +330,9 @@ every asset.
   (`taskman_seam_harness.c`, bake ROM only): no draw and no frame between
   them, the body poses held as a battle's are between presents, and no
   controller read, which waits for the next retrace (nothing is pressed in
-  the bake's intro). The intro's 240 tics take ~38 emulated frames, not ~266.
-  Back from each picture's soft reset, the bake ROM's 1P mode menu goes
-  straight on to the 1P select as its 1P GAME would (`mn1PModeStartScene`:
-  scene 17 after 8, player 1), without its 33 frames. A picture is then ~87
-  frames, not ~490, every capture unchanged.
+  the bake's intro). The intro's 240 tics take ~38 emulated frames, not ~266,
+  and a picture ~120, not ~490: Version A's bake took 5.7 min on the owner's
+  PC (one melonDS run a slot), every capture unchanged.
 - **Palutena's skirt.** Its clips are solved in worker processes
   (`p6_author.py`, half the CPU's threads, at most 16; `P6_SKIRT_JOBS`
   overrides): a cold run's 192 results equal the serial solver's.
