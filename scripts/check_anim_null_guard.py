@@ -54,6 +54,12 @@ TARGETS = [
     (DECOMP / "src" / "lb" / "lbcommon.c",
      "lbCommonPlayTranslateScaledDObjAnim",
      "ftParamUpdateAnimKeys play arm when translate_scales is set"),
+    # 2026-12-21: ndsFtUpdateJointMObjs asks the same question of a joint's
+    # MObjs, so the two material bodies carry the same obligation.
+    (DECOMP / "src" / "sys" / "objanim.c", "gcParseMObjMatAnimJoint",
+     "ndsFtUpdateJointMObjs parse"),
+    (DECOMP / "src" / "sys" / "objanim.c", "gcPlayMObjMatAnim",
+     "ndsFtUpdateJointMObjs play"),
 ]
 
 # Statements permitted above the guard. Each is instrumentation with no
@@ -72,7 +78,7 @@ ALLOWED_INIT = re.compile(r"^[\w \t\*]+=\s*(?:NDS_ANIM_CUT_ON\s*\([^()]*\)"
 
 GUARD = re.compile(
     r"if\s*\(\s*(?:NDS_FCMP_NE_C\s*\(\s*)?"
-    r"(?:root_dobj|dobj)\s*->\s*anim_wait\s*(?:,|!=)\s*AOBJ_ANIM_NULL\s*\)")
+    r"(?:root_dobj|dobj|mobj)\s*->\s*anim_wait\s*(?:,|!=)\s*AOBJ_ANIM_NULL\s*\)")
 
 
 def function_body(path: pathlib.Path, name: str):

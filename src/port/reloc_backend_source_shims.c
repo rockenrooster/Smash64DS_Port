@@ -2992,6 +2992,28 @@ static s32 ndsFTStructJointLoopLimit(const FTStruct *fp)
  * without this the parser would appear to lose a third of its callers. */
 volatile u32 gNdsFtAnimNullSkips;
 
+/* A joint's materials, the animated ones only (2026-12-21). Both calls return
+ * at their first test when the MObj's anim_wait is AOBJ_ANIM_NULL: the source
+ * bodies are wrapped whole in it (sys/objanim.c), and the port's wrappers put
+ * back the speed they scale. That is nearly every MObj a fighter has -- 106 of
+ * the 107 stepped a frame with the heavy roster -- and each paid five calls
+ * and ~340 cycles to find out: 2.2% of all battle work with that roster and
+ * 1.6% with the cast, on every stage. Asked once here instead, as slice 33
+ * asks for the joints below; scripts/check_anim_null_guard.py holds the bodies
+ * to it. */
+static inline __attribute__((always_inline)) void
+ndsFtUpdateJointMObjs(MObj *mobj)
+{
+    for (; mobj != NULL; mobj = mobj->next)
+    {
+        if (NDS_FCMP_NE_C(mobj->anim_wait, AOBJ_ANIM_NULL))
+        {
+            gcParseMObjMatAnimJoint(mobj);
+            gcPlayMObjMatAnim(mobj);
+        }
+    }
+}
+
 void NDS_ITCM_PACK2_CODE ftParamUpdateAnimKeys(GObj *fighter_gobj)
 {
     FTStruct *fp = (fighter_gobj != NULL) ? ftGetStruct(fighter_gobj) : NULL;
@@ -3037,8 +3059,6 @@ void NDS_ITCM_PACK2_CODE ftParamUpdateAnimKeys(GObj *fighter_gobj)
 
         for (i = 0; i < joint_limit; i++, p_joint++)
         {
-            MObj *mobj;
-
             joint = *p_joint;
             if (joint == NULL)
             {
@@ -3059,12 +3079,7 @@ void NDS_ITCM_PACK2_CODE ftParamUpdateAnimKeys(GObj *fighter_gobj)
                 }
                 /* A batch's earlier tick plays no material (gNdsMObjTickMul
                  * 0): the joint's DObj is not even read. */
-                for (mobj = (mobj_mul != 0u) ? joint->mobj : NULL;
-                     mobj != NULL; mobj = mobj->next)
-                {
-                    gcParseMObjMatAnimJoint(mobj);
-                    gcPlayMObjMatAnim(mobj);
-                }
+                ndsFtUpdateJointMObjs((mobj_mul != 0u) ? joint->mobj : NULL);
                 continue;
             }
 
@@ -3121,12 +3136,7 @@ void NDS_ITCM_PACK2_CODE ftParamUpdateAnimKeys(GObj *fighter_gobj)
                 translate_scales++;
             }
 
-            for (mobj = (mobj_mul != 0u) ? joint->mobj : NULL; mobj != NULL;
-                 mobj = mobj->next)
-            {
-                gcParseMObjMatAnimJoint(mobj);
-                gcPlayMObjMatAnim(mobj);
-            }
+            ndsFtUpdateJointMObjs((mobj_mul != 0u) ? joint->mobj : NULL);
         }
     }
     else

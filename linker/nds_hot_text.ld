@@ -282,9 +282,7 @@ SECTIONS {
 		 * shipping and lab ELFs. Not here: ndsRendererAdapterNdlDispatchEffect
 		 * (1,300 B inlined in the shipping ROM) and libgcc's __aeabi_lmul /
 		 * __clzdi2 (archive members, not named sections). */
-		*(.text.ndsMObjStepScaled)
 		*(.text.mpCollisionCheckFloorLineCollisionDiff)
-		*(.text.gcParseMObjMatAnimJoint)
 		*(.text.mpCollisionCheckLWallLineCollisionDiff)
 		*(.text.ndsMatrixFloatToFix)
 		*(.text.mpCollisionCheckCeilLineCollisionDiff)
@@ -314,6 +312,16 @@ SECTIONS {
 		 * camera's 12 B forwarder. */
 		*libgcc.a:_udivsi3.o(.text)
 		*(.text.gmCameraDefaultFuncCamera)
+		/* Eleventh pack (2026-12-21): the bytes the material players left when
+		 * ftParamUpdateAnimKeys stopped calling them for idle materials. Ranked by
+		 * the instruction-cache refill the stall attributor charges each function
+		 * (four matchups, 200 frames each), a byte. Nothing was moved out for
+		 * them: 31 residents that looked cheap by the same measure cost ~24K ticks
+		 * a frame once in main RAM (each runs once a fighter tick and misses every
+		 * time), and the stage commit that took their 5 KB returned less. */
+		*(.text.ndsStageGxComposedFor)
+		*(.text.func_ovl2_800F8FFC)
+		*(.text.ndsFixedToF32)
 		*.itcm.* (.text .stub .text.* .gnu.linkonce.t.*)
 		/* P2-2p8 2026-09-27: calico's thread scheduler and word copy/fill run from
 		 * main RAM. The census rents them under 800 cycles a byte, and

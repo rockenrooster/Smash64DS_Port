@@ -55,16 +55,15 @@ volatile u32 gNdsObjAnimBitCompare __attribute__((used, section(".data"))) = 1u;
  * attribute is gone and the dead decomp body sits in main RAM. That is 80 bytes
  * back into an ITCM region with 16 free at the measured route build. The type
  * pull-in stays: the remaining attribute below still has to precede the decomp
- * body, same declaration mechanism as gcPlayDObjAnimJoint. */
+ * body, same declaration mechanism as gcPlayDObjAnimJoint. 2026-12-21: the
+ * last one, ndsBaseGcPlayMObjMatAnim's (820 B), left too: ftParamUpdateAnimKeys
+ * now asks for an idle material before the call, and one or two calls a frame
+ * are left. */
 #include <sys/obj.h>
 extern s32 ndsRelocPointerRangeInLoadedFiles(const void *ptr, size_t size);
 sb32 ndsTraIDescUsable(DObj *dobj, const AObj *aobj, u32 site);
 void ndsBaseGcPlayAnimAll(GObj *gobj);
-/* 732 bytes / 2,950 I-cache-fill tk/fr on the gate's rank-80 frames. It is also
- * the largest single soft-float caller in the build -- 633,842 helper calls over
- * those 80 frames, 7,923 per frame (SHIPPING_REBANK.md softfloat-callers) -- and
- * its ITCM-resident wrapper gcPlayMObjMatAnim already sits beside it. */
-void ndsBaseGcPlayMObjMatAnim(MObj *mobj) __attribute__((section(".itcm")));
+void ndsBaseGcPlayMObjMatAnim(MObj *mobj);
 
 #include <battleship_overlay/src/sys/objanim.c>
 
@@ -3181,7 +3180,6 @@ static void ndsAObjEvent32CorrectMObjColors(MObj *mobj, sb32 force)
     }
 }
 
-void gcPlayMObjMatAnim(MObj *mobj) __attribute__((section(".itcm")));
 void gcPlayMObjMatAnim(MObj *mobj)
 {
     const u32 mul = gNdsMObjTickMul;
