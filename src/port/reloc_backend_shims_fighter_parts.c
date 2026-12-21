@@ -1534,7 +1534,11 @@ void mpCollisionGetSpeedLineID(s32 line_id, Vec3f *vel)
  * reads them. Callers still receive the same pointer on every path. */
 static FTStruct *__attribute__((noinline)) ftGetStructBuildStub(GObj *fighter_gobj);
 
-FTStruct *__attribute__((section(".itcm"))) ftGetStruct(GObj *fighter_gobj)
+/* ARM state (2026-12-21): the same three tests, 456 calls a frame with four
+ * fighters. Thumb-1 cannot tail-call the stub, so its version pushed and
+ * popped a frame on every call; ARM tests and returns without one. */
+FTStruct *__attribute__((section(".itcm"), target("arm")))
+ftGetStruct(GObj *fighter_gobj)
 {
     if ((fighter_gobj != NULL) &&
         (sNdsFTCommonCliffCommon2BridgeStruct != NULL) &&
