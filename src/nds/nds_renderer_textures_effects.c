@@ -23,6 +23,71 @@ static u32 sNdsRendererPrimRgbTexel0AlphaLastParams;
 static u32 sNdsRendererPrimRgbTexel0AlphaLastFormat;
 static u32 sNdsRendererPrimRgbTexel0AlphaLastWidth;
 static u32 sNdsRendererPrimRgbTexel0AlphaLastHeight;
+/* Two residents (2026-12-21). The variables above and the preamble's name and
+ * identity are the ACTIVE upload; this is the other one. With one name, two
+ * live users replaced each other's texture on every draw: Yoshi's Island's
+ * 64x64 cloud and the Heart Container's 32x32 second layer ran the fill, the
+ * upload and the resolver again each frame while a heart lay on the stage
+ * (456 uploads in one match, ~270K ticks a frame for 227 frames, the highest
+ * WORK P95 of the 96-run matrix). A bind that matches the parked upload swaps
+ * the two; a new image takes the place of the one used longer ago. */
+typedef struct NDSRendererPrimRgbTexel0AlphaUpload
+{
+    u32 name;
+    u32 image;
+    u32 extent;
+    u32 prim;
+    u32 mode;
+    u32 env;
+    u32 source_width;
+    u32 source_origin;
+    u32 sampler;
+    u32 gen;
+    u32 last_params;
+    u32 last_format;
+    u32 last_width;
+    u32 last_height;
+} NDSRendererPrimRgbTexel0AlphaUpload;
+static NDSRendererPrimRgbTexel0AlphaUpload sNdsRendererPrimRgbTexel0AlphaParked;
+static u32 sNdsRendererPrimRgbTexel0AlphaGenLast = 1u;
+
+static void __attribute__((noinline)) ndsRendererPrimRgbTexel0AlphaSwap(void)
+{
+    const NDSRendererPrimRgbTexel0AlphaUpload active = {
+        sNdsRendererHardwarePrimRgbTexel0AlphaName,
+        sNdsRendererHardwarePrimRgbTexel0AlphaImage,
+        sNdsRendererHardwarePrimRgbTexel0AlphaExtent,
+        sNdsRendererHardwarePrimRgbTexel0AlphaPrim,
+        sNdsRendererHardwarePrimAlphaTexel0Mode,
+        sNdsRendererHardwarePrimAlphaTexel0Env,
+        sNdsRendererPrimRgbTexel0AlphaSourceWidth,
+        sNdsRendererPrimRgbTexel0AlphaSourceOrigin,
+        sNdsRendererPrimRgbTexel0AlphaSampler,
+        sNdsRendererPrimRgbTexel0AlphaGen,
+        sNdsRendererPrimRgbTexel0AlphaLastParams,
+        sNdsRendererPrimRgbTexel0AlphaLastFormat,
+        sNdsRendererPrimRgbTexel0AlphaLastWidth,
+        sNdsRendererPrimRgbTexel0AlphaLastHeight
+    };
+    const NDSRendererPrimRgbTexel0AlphaUpload parked =
+        sNdsRendererPrimRgbTexel0AlphaParked;
+
+    sNdsRendererPrimRgbTexel0AlphaParked = active;
+    sNdsRendererHardwarePrimRgbTexel0AlphaName = parked.name;
+    sNdsRendererHardwarePrimRgbTexel0AlphaImage = parked.image;
+    sNdsRendererHardwarePrimRgbTexel0AlphaExtent = parked.extent;
+    sNdsRendererHardwarePrimRgbTexel0AlphaPrim = parked.prim;
+    sNdsRendererHardwarePrimAlphaTexel0Mode = parked.mode;
+    sNdsRendererHardwarePrimAlphaTexel0Env = parked.env;
+    sNdsRendererPrimRgbTexel0AlphaSourceWidth = parked.source_width;
+    sNdsRendererPrimRgbTexel0AlphaSourceOrigin = parked.source_origin;
+    sNdsRendererPrimRgbTexel0AlphaSampler = parked.sampler;
+    sNdsRendererPrimRgbTexel0AlphaGen = parked.gen;
+    sNdsRendererPrimRgbTexel0AlphaLastParams = parked.last_params;
+    sNdsRendererPrimRgbTexel0AlphaLastFormat = parked.last_format;
+    sNdsRendererPrimRgbTexel0AlphaLastWidth = parked.last_width;
+    sNdsRendererPrimRgbTexel0AlphaLastHeight = parked.last_height;
+}
 __attribute__((used)) volatile u32 gNdsRendererPrimEnvMaskedBakeCount;
 
 static void ndsRendererRecordTransformedTriangle(
@@ -2408,7 +2473,11 @@ NDS_RENDERER_COLD void ndsRendererHardwareDiscardTextureCache(void)
      * below claiming residency for a name that no longer exists. */
     ndsRendererHardwareReleaseIFCommonCloudAtlas(
         &sNdsRendererHardwarePrimRgbTexel0AlphaName);
-    sNdsRendererPrimRgbTexel0AlphaGen++;
+    ndsRendererHardwareReleaseIFCommonCloudAtlas(
+        &sNdsRendererPrimRgbTexel0AlphaParked.name);
+    memset(&sNdsRendererPrimRgbTexel0AlphaParked, 0,
+           sizeof(sNdsRendererPrimRgbTexel0AlphaParked));
+    sNdsRendererPrimRgbTexel0AlphaGen = ++sNdsRendererPrimRgbTexel0AlphaGenLast;
     sNdsRendererHardwarePrimRgbTexel0AlphaImage = 0u;
     sNdsRendererHardwarePrimRgbTexel0AlphaExtent = 0u;
     sNdsRendererHardwarePrimRgbTexel0AlphaPrim = 0u;

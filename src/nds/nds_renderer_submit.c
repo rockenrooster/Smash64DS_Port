@@ -102,6 +102,14 @@ static s32 ndsRendererHardwareBindTextureOwnerMemo(
     }
     if ((match != FALSE) && (memo->dedicated != 0u))
     {
+        /* The parked upload serves a memo as the active one does. */
+        if ((memo->name != 0u) &&
+            (memo->name == sNdsRendererPrimRgbTexel0AlphaParked.name) &&
+            (memo->entry_generation ==
+             sNdsRendererPrimRgbTexel0AlphaParked.gen))
+        {
+            ndsRendererPrimRgbTexel0AlphaSwap();
+        }
         if ((memo->entry_generation == sNdsRendererPrimRgbTexel0AlphaGen) &&
             (memo->name != 0u) &&
             (memo->name == sNdsRendererHardwarePrimRgbTexel0AlphaName))

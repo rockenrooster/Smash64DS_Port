@@ -1721,7 +1721,7 @@ static u32 ndsRendererHardwarePrimRgbTexel0AlphaSamplerOf(
  * beside the beam's four in nds_renderer_preamble.c, ahead of the discard
  * path that clears them. */
 
-static s32 ndsRendererHardwarePrimRgbTexel0AlphaResident(
+static s32 ndsRendererHardwarePrimRgbTexel0AlphaActiveIs(
     const NDSRendererStats *stats, u32 primary_image,
     u32 source_width, u32 source_origin_s, u32 source_origin_t,
     const NDSRendererTileState *render_tile, s32 materialize_s,
@@ -1761,6 +1761,37 @@ static s32 ndsRendererHardwarePrimRgbTexel0AlphaResident(
     return TRUE;
 }
 
+/* The active upload, or the parked one made active. */
+static s32 ndsRendererHardwarePrimRgbTexel0AlphaResident(
+    const NDSRendererStats *stats, u32 primary_image,
+    u32 source_width, u32 source_origin_s, u32 source_origin_t,
+    const NDSRendererTileState *render_tile, s32 materialize_s,
+    s32 materialize_t, u32 upload_width, u32 upload_height)
+{
+    if (ndsRendererHardwarePrimRgbTexel0AlphaActiveIs(
+            stats, primary_image, source_width, source_origin_s,
+            source_origin_t, render_tile, materialize_s, materialize_t,
+            upload_width, upload_height) != FALSE)
+    {
+        return TRUE;
+    }
+    if ((sNdsRendererPrimRgbTexel0AlphaParked.name == 0u) ||
+        (sNdsRendererPrimRgbTexel0AlphaParked.image != primary_image))
+    {
+        return FALSE;
+    }
+    ndsRendererPrimRgbTexel0AlphaSwap();
+    if (ndsRendererHardwarePrimRgbTexel0AlphaActiveIs(
+            stats, primary_image, source_width, source_origin_s,
+            source_origin_t, render_tile, materialize_s, materialize_t,
+            upload_width, upload_height) != FALSE)
+    {
+        return TRUE;
+    }
+    ndsRendererPrimRgbTexel0AlphaSwap();
+    return FALSE;
+}
+
 static s32 ndsRendererHardwarePreparePrimRgbTexel0AlphaTexture(
     const NDSRendererStats *stats, const NDSRendererConfig *config,
     const u8 *texels_src, u32 primary_image, u32 source_width,
@@ -1773,7 +1804,14 @@ static s32 ndsRendererHardwarePreparePrimRgbTexel0AlphaTexture(
     u32 prim = stats->prim_color & 0xffffff00u;
     u32 mode = ndsRendererHardwarePrimEnvTexel0BlendMode(stats);
 
-    sNdsRendererPrimRgbTexel0AlphaGen++;
+    /* The same image under another colour (the rebirth beam's tint, an
+     * animated cloud) takes its own upload's place; a new image takes the one
+     * used longer ago, the parked one. */
+    if (sNdsRendererHardwarePrimRgbTexel0AlphaImage != primary_image)
+    {
+        ndsRendererPrimRgbTexel0AlphaSwap();
+    }
+    sNdsRendererPrimRgbTexel0AlphaGen = ++sNdsRendererPrimRgbTexel0AlphaGenLast;
     u16 color = (u16)(((prim >> 27) & 0x1fu) |
                       (((prim >> 19) & 0x1fu) << 5) |
                       (((prim >> 11) & 0x1fu) << 10));
@@ -1821,10 +1859,23 @@ static s32 ndsRendererHardwarePreparePrimRgbTexel0AlphaTexture(
             palette[i] = color;
         }
     }
-    if (ndsRendererHardwarePrepareIFCommonCloudAtlas(
+    i = (u32)ndsRendererHardwarePrepareIFCommonCloudAtlas(
             upload_width, upload_height, palette,
             ndsRendererHardwarePrimRgbTexel0AlphaFill, &fill,
-            &sNdsRendererHardwarePrimRgbTexel0AlphaName) == FALSE)
+            &sNdsRendererHardwarePrimRgbTexel0AlphaName);
+    if ((i == FALSE) && (sNdsRendererPrimRgbTexel0AlphaParked.name != 0u))
+    {
+        /* No room for both: the parked upload goes, as the single name did. */
+        ndsRendererHardwareReleaseIFCommonCloudAtlas(
+            &sNdsRendererPrimRgbTexel0AlphaParked.name);
+        memset(&sNdsRendererPrimRgbTexel0AlphaParked, 0,
+               sizeof(sNdsRendererPrimRgbTexel0AlphaParked));
+        i = (u32)ndsRendererHardwarePrepareIFCommonCloudAtlas(
+                upload_width, upload_height, palette,
+                ndsRendererHardwarePrimRgbTexel0AlphaFill, &fill,
+                &sNdsRendererHardwarePrimRgbTexel0AlphaName);
+    }
+    if (i == FALSE)
     {
         sNdsRendererHardwarePrimRgbTexel0AlphaImage = 0u;
         sNdsRendererHardwarePrimRgbTexel0AlphaExtent = 0u;
