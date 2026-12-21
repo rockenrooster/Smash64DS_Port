@@ -3353,7 +3353,17 @@ s32 ndsRendererCommitNativeStageSegment(u32 segment_index)
     NDSRendererStats *stats = sNdsNativeStageOwnerExecution.stats;
     const NDSNativeStageSegment *segment;
 
-    NDS_FIGHTER_PACKET_DMA_WAIT();
+    /* No DMA0 wait at entry (2026-12-21): nothing below writes the FIFO before
+     * its own wait. The fast commit patches this segment's words, which no
+     * running DMA reads, and ndsStageGxFlush waits before it arms DMA0 again;
+     * a CPU-emitted run waits right before its BeginRun. Waiting here made
+     * the CPU sit out the previous segment's whole transfer and only then
+     * start patching (9.3K ticks a frame on Hyrule Temple). Only an open
+     * Task 36 segment's matrix pop is a FIFO write with no wait of its own. */
+    if (sNdsNativeStageOwnerExecution.hw_segment_active != FALSE)
+    {
+        NDS_FIGHTER_PACKET_DMA_WAIT();
+    }
     u32 run_offset;
     u32 segment_triangles = 0u;
     /* P2-4n1 step 7. A DLLink packet's runs sit in DObj preorder with each
