@@ -78,6 +78,7 @@ only the delay changes).
 
 | tool | measures |
 |---|---|
+| `bench.py BUILD TAG RUNS [--compare BASE]` | the quick A/B on a gate ROM: named rosters (`cast`, `mixA`, ...) and one-on-one matches (`duo...`) on any stage, about a minute a match, with the paired difference per frame against another tag's run, the replay digest check, and `--shots` for native-size pictures at chosen frames compared pixel by pixel. At most two emulators run on the PC at once, every tree counted |
 | `worst_case_sweep.ps1` | WORK P50/P95 and the two-VBlank share per stage and roster on a gate ROM; the CSV rows are the replay digest (`scripts/compare-replay-digest.py a.csv b.csv`) |
 | `heap_census.ps1` | one match's heap allocations, ensured files, stage program load, heap low-water, motion cache and lent spans |
 | `load_ledger.ps1 -Build [-Seconds] [-Frames]` | S4's load ledger on a walk ROM: per scene change, the VBlanks from the old scene's exit hold to the new scene's first present; `-Frames` adds the VBlanks between frames per scene (menu spikes: frames past two VBlanks; a gdb stop a frame, slow) |

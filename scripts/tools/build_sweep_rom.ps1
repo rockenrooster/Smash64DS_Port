@@ -10,7 +10,7 @@ param(
     # take DTCM past the boot stack's low-water ceiling.
     [string[]]$EvictSections = @(),
     # A shipping build whose NitroFS fills the files the four-CPU target does
-    # not stage (default: the newest builds/play-*).
+    # not stage (default: the newest builds/play-*, else the seed's own).
     [string]$NitroFrom = ''
 )
 # The four-CPU sweep ROM (TARGET=smash64ds-p2-fourcpu-tickhud-hwtri): the
@@ -51,6 +51,7 @@ if ($NitroFrom -eq '') {
         Where-Object { Test-Path (Join-Path $_.FullName 'nitrofs') } |
         Sort-Object LastWriteTime -Descending | Select-Object -First 1 |
         ForEach-Object { "builds/$($_.Name)/nitrofs" }
+    if (-not $NitroFrom -and $Seed -ne '') { $NitroFrom = "builds/$Seed/nitrofs" }
 }
 Invoke-S64Serialized {
     make @makeArgs *> "builds/$Build-lab.log"
