@@ -228,8 +228,7 @@ sb32 ndsRendererSubmitNativeYosterCloud(const void *packet_base,
             {
                 GFX_COLOR = memo->color[k];
                 GFX_TEX_COORD = memo->texcoord[k];
-                GFX_VERTEX16 = memo->xy[k];
-                GFX_VERTEX16 = memo->z[k];
+                NDS_GX_VERTEX16(memo->xy[k], memo->z[k]);
             }
         }
         else

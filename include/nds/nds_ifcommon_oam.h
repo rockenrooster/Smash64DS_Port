@@ -50,6 +50,7 @@ void ndsIFCommonNativeOamReleaseCloudTextures(void);
 void ndsIFCommonNativeOamBeginFrame(void);
 s32 ndsIFCommonNativeOamDrawGObj(struct GObj *gobj);
 void ndsIFCommonNativeOamCommit(void);
+u32 ndsIFCommonNativeOamSeal(u32 *sprites);     /* 256 words */
 /* P7 C4: Training's menu box and cursor underline (source frame, inclusive
  * corners; alpha < 255 blends), and the box blend's end at scene exit. */
 void ndsIFCommonTrainingFillRect(s32 ulx, s32 uly, s32 lrx, s32 lry,

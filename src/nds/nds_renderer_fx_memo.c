@@ -197,8 +197,7 @@ ndsRendererFxMemoCorner(u32 color, u32 tex, s32 x, s32 y, s32 z)
 {
     GFX_COLOR = color;
     GFX_TEX_COORD = tex;
-    GFX_VERTEX16 = (u32)((y << 16) | (x & 0xFFFF));
-    GFX_VERTEX16 = (u32)(u16)z;
+    NDS_GX_VERTEX16((u32)((y << 16) | (x & 0xFFFF)), (u32)(u16)z);
 }
 
 static void ndsRendererFxMemoClose(NDSRendererStats *stats, u32 triangles)

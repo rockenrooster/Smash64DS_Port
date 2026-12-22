@@ -294,8 +294,7 @@ static sb32 ndsNativeItemWave1Emit(
             {
                 GFX_TEX_COORD = tex_words[k];
             }
-            GFX_VERTEX16 = xy_words[k];
-            GFX_VERTEX16 = (u32)z_words[k];
+            NDS_GX_VERTEX16(xy_words[k], (u32)z_words[k]);
         }
         for (i = 0u; i < triangle_count; i++)
         {
@@ -445,8 +444,7 @@ u32 ndsNativeItemReplayEmits(const NDSItemReplayEmit *emits, u32 count,
                 {
                     GFX_TEX_COORD = v[1];
                 }
-                GFX_VERTEX16 = v[2];
-                GFX_VERTEX16 = v[3];
+                NDS_GX_VERTEX16(v[2], v[3]);
             }
             for (t = 0u; t < e->triangle_count; t++)
             {

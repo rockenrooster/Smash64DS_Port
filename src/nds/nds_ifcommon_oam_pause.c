@@ -1872,13 +1872,37 @@ s32 ndsIFCommonNativeOamDrawGObj(struct GObj *gobj)
     return TRUE;
 }
 
+static void ndsIFCommonNativeOamCommitted(u32 update);
+
+/* The commit of a frame that waits, first half: its sprites as they stand, for
+ * its own swap (nds_platform.c, THE FRAME QUEUE). FALSE when nothing moved. */
+u32 ndsIFCommonNativeOamSeal(u32 *sprites)
+{
+    const u32 moved = sNdsIFCommonFrameNeedsCommit;
+
+    if (moved != FALSE)
+    {
+        memcpy(sprites, oamMain.oamMemory, SPRITE_COUNT * sizeof(SpriteEntry));
+    }
+    ndsIFCommonNativeOamCommitted(FALSE);
+    return moved;
+}
+
 void ndsIFCommonNativeOamCommit(void)
+{
+    ndsIFCommonNativeOamCommitted(TRUE);
+}
+
+static void ndsIFCommonNativeOamCommitted(u32 update)
 {
     if (sNdsIFCommonFrameNeedsCommit != FALSE)
     {
         u32 start = NDS_IFCOMMON_TELEMETRY_TICK();
 
-        oamUpdate(&oamMain);
+        if (update != FALSE)
+        {
+            oamUpdate(&oamMain);
+        }
 #if NDS_SHIP_TELEMETRY
         gNdsIFCommonNativeOamFrameCommitTicks = cpuGetTiming() - start;
 #endif

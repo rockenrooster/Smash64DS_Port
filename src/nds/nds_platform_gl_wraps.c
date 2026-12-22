@@ -2,7 +2,8 @@
  * includes this file in place, between the scene-transition hold and the 3D
  * viewport): every glTexImage2D / glColorTableEXT / glColorSubTableEXT /
  * glDeleteTextures the game makes ends a held 3D frame first (-Wl,--wrap,
- * mk/toolchain.mk), waits out a DMA0 copy, refuses an upload whose VRAM
+ * mk/toolchain.mk), waits out a DMA0 copy, puts what libnds binds into a
+ * recorded frame (glAssignColorTable too), refuses an upload whose VRAM
  * block split libnds's unchecked malloc would fail under the libc floor,
  * and keeps P8 V9's texel aliases (ndsPlatformGlTextureAlias: a name that
  * shows a holder's block; a deleted holder hands its block to an alias).
@@ -19,6 +20,9 @@ void __real_glColorTableEXT(int target, int empty1, u16 width, int empty2,
 void __real_glColorSubTableEXT(int target, int start, int count, int empty1,
                                int empty2, const u16 *data);
 int __real_glDeleteTextures(int n, int *names);
+void __real_glAssignColorTable(int target, int name);
+static void ndsPlatformGlPortsFree(void);
+static void ndsPlatformGlRecordTexture(void);
 
 /* P8 V9: IDENTICAL TEXELS UPLOADED ONCE. A name made by
  * ndsPlatformGlTextureAlias shows another name's texels: its libnds record
@@ -159,7 +163,9 @@ NDS_COLD s32 ndsPlatformGlTextureAlias(int name, int source, int type,
     tex->texIndexExt = 0u;
     tex->texFormat = ((u32)size_x << 20) | ((u32)size_y << 23) |
                      ((u32)type << 26) | (holder->texFormat & 0xffffu);
+    ndsPlatformGlPortsFree();
     glTexParameter(GL_TEXTURE_2D, params);
+    ndsPlatformGlRecordTexture();
     sNdsGlAliasHolders[holder_name >> 5] |= 1u << (holder_name & 31u);
     NDS_DIAG(gNdsGlAliasMade++);
     return TRUE;
@@ -188,10 +194,44 @@ __attribute__((used)) volatile u32 gNdsPlatformGlLibcRefusals;
  * NDS_GX_DMA0_WAIT clears a stall that outlasts four frames). */
 #define NDS_PLATFORM_GL_DMA0_SITE 9u
 
+/* libnds sets the engine's texture and palette itself when it uploads, assigns or
+ * deletes one, at their ports. A frame's chain may be under way (nds_platform.c,
+ * THE FRAME QUEUE), and a word at a port would land inside one of its commands:
+ * it ends first. And a frame being recorded takes the words too: what is bound
+ * is bound in its stream. */
+static void ndsPlatformGlPortsFree(void)
+{
+    ndsGxsWaitSent();
+    NDS_GX_DMA0_WAIT(NDS_PLATFORM_GL_DMA0_SITE);
+}
+
+static void ndsPlatformGlRecordTexture(void)
+{
+    const gl_texture_data *texture;
+    const gl_palette_data *palette;
+
+    if (ndsGxsRecording() == 0u)
+    {
+        return;
+    }
+    texture = (const gl_texture_data *)DynamicArrayGet(
+        &glGlobalData.texturePtrs, (unsigned int)glGlobalData.activeTexture);
+    palette = (const gl_palette_data *)DynamicArrayGet(
+        &glGlobalData.palettePtrs, (unsigned int)glGlobalData.activePalette);
+    ndsGxs1(NDS_GX_CMD_TEXIMAGE,
+            ((glGlobalData.activeTexture != 0) && (texture != NULL)) ?
+                texture->texFormat : 0u);
+    ndsGxs1(NDS_GX_CMD_PLTT,
+            ((glGlobalData.activePalette != 0) && (palette != NULL)) ?
+                palette->addr : 0u);
+}
+
 int __wrap_glTexImage2D(int target, int empty1, GL_TEXTURE_TYPE_ENUM type,
                         int sizeX, int sizeY, int empty2, int param,
                         const void *texture)
 {
+    int result;
+
     ndsPlatformTransitionThawIf3DShown();
     if (ndsTaskmanLibcHasRoom(NDS_PLATFORM_GL_LIBC_ROOM) == FALSE)
     {
@@ -200,21 +240,31 @@ int __wrap_glTexImage2D(int target, int empty1, GL_TEXTURE_TYPE_ENUM type,
     }
     /* New texels into a block aliases show: they keep the old ones (V9). */
     ndsPlatformGlTextureAliasHandOver(glGlobalData.activeTexture);
-    NDS_GX_DMA0_WAIT(NDS_PLATFORM_GL_DMA0_SITE);
-    return __real_glTexImage2D(target, empty1, type, sizeX, sizeY, empty2,
-                               param, texture);
+    ndsPlatformGlPortsFree();
+    result = __real_glTexImage2D(target, empty1, type, sizeX, sizeY, empty2,
+                                 param, texture);
+    ndsPlatformGlRecordTexture();
+    return result;
 }
 
 /* A deleted holder's block passes to an alias first (V9). */
 int __wrap_glDeleteTextures(int n, int *names)
 {
+    const int active = glGlobalData.activeTexture;
+    int result;
     int i;
 
     for (i = 0; i < n; i++)
     {
         ndsPlatformGlTextureAliasHandOver(names[i]);
     }
-    return __real_glDeleteTextures(n, names);
+    ndsPlatformGlPortsFree();
+    result = __real_glDeleteTextures(n, names);
+    if (glGlobalData.activeTexture != active)
+    {
+        ndsPlatformGlRecordTexture();
+    }
+    return result;
 }
 
 void __wrap_glColorTableEXT(int target, int empty1, u16 width, int empty2,
@@ -228,14 +278,22 @@ void __wrap_glColorTableEXT(int target, int empty1, u16 width, int empty2,
         NDS_DIAG(gNdsPlatformGlLibcRefusals++);
         return;
     }
-    NDS_GX_DMA0_WAIT(NDS_PLATFORM_GL_DMA0_SITE);
+    ndsPlatformGlPortsFree();
     __real_glColorTableEXT(target, empty1, width, empty2, empty3, table);
+    ndsPlatformGlRecordTexture();
+}
+
+void __wrap_glAssignColorTable(int target, int name)
+{
+    ndsPlatformGlPortsFree();
+    __real_glAssignColorTable(target, name);
+    ndsPlatformGlRecordTexture();
 }
 
 void __wrap_glColorSubTableEXT(int target, int start, int count, int empty1,
                                int empty2, const u16 *data)
 {
     ndsPlatformTransitionThawIf3DShown();
-    NDS_GX_DMA0_WAIT(NDS_PLATFORM_GL_DMA0_SITE);
+    ndsPlatformGlPortsFree();
     __real_glColorSubTableEXT(target, start, count, empty1, empty2, data);
 }

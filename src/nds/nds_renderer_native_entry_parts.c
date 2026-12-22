@@ -882,9 +882,9 @@ ndsRendererEntryPartDraw(const NDSEntryPart *part, const NDSEntryPartDraw *draw)
                     s++;
                     t++;
                 }
-                GFX_VERTEX16 = ((u32)p->y << (16u + shift)) |
-                               (((u32)p->x << shift) & 0xffffu);
-                GFX_VERTEX16 = ((u32)p->z << shift) & 0xffffu;
+                NDS_GX_VERTEX16(((u32)p->y << (16u + shift)) |
+                               (((u32)p->x << shift) & 0xffffu),
+                                ((u32)p->z << shift) & 0xffffu);
             } while (--left != 0u);
         }
     }
@@ -948,14 +948,15 @@ u32 ndsRendererVisualEffectDraw(u32 template_index,
     ndsRendererHardwareFighterSetMatrixMode(GL_MODELVIEW);
     ndsRendererHardwareFighterLoadMatrix4x4(
         (projection != NULL) ? projection : &sNdsGxIdentity20p12);
+    ndsGxsPut(NDS_GX_CMD_MTX_MULT4X4);
     for (row = 0u; row < 4u; row++)
     {
         const u32 scaled = (row == 3u) ? NDS_RENDERER_HW_WORLD_UNIT_SHIFT : 0u;
 
         for (col = 0u; col < 4u; col++)
         {
-            MATRIX_MULT4x4 = ndsRendererRoundShiftS32Signed(modelview->m[row][col],
-                                                            scaled);
+            ndsGxsPut((u32)ndsRendererRoundShiftS32Signed(modelview->m[row][col],
+                                                          scaled));
         }
     }
     GFX_TEX_FORMAT = 0u;
@@ -968,8 +969,8 @@ u32 ndsRendererVisualEffectDraw(u32 template_index,
         const NDSRendererInputVertex *const v = &vertices[*index++];
 
         GFX_COLOR = RGB15(v->r >> 3, v->g >> 3, v->b >> 3);
-        GFX_VERTEX16 = ((u32)v->y << (16u + shift)) | (((u32)v->x << shift) & 0xffffu);
-        GFX_VERTEX16 = ((u32)v->z << shift) & 0xffffu;
+        NDS_GX_VERTEX16(((u32)v->y << (16u + shift)) | (((u32)v->x << shift) & 0xffffu),
+                        ((u32)v->z << shift) & 0xffffu);
     }
     ndsRendererEntryPartsEnd();
     return group->triangle_count;

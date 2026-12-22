@@ -540,12 +540,13 @@ static inline void ndsRendererHardwareFighterLoadMatrix4x4(
 {
     u32 row;
 
+    ndsGxsPut(NDS_GX_CMD_MTX_LOAD4X4);
     for (row = 0u; row < 4u; row++)
     {
-        MATRIX_LOAD4x4 = matrix->m[row][0];
-        MATRIX_LOAD4x4 = matrix->m[row][1];
-        MATRIX_LOAD4x4 = matrix->m[row][2];
-        MATRIX_LOAD4x4 = matrix->m[row][3];
+        ndsGxsPut((u32)(matrix->m[row][0]));
+        ndsGxsPut((u32)(matrix->m[row][1]));
+        ndsGxsPut((u32)(matrix->m[row][2]));
+        ndsGxsPut((u32)(matrix->m[row][3]));
     }
 }
 
@@ -555,19 +556,20 @@ static inline void ndsRendererHardwareFighterLoadModelviewWorldScaled(
     u32 row;
     u32 col;
 
+    ndsGxsPut(NDS_GX_CMD_MTX_LOAD4X4);
     for (row = 0u; row < 3u; row++)
     {
-        MATRIX_LOAD4x4 = matrix->m[row][0];
-        MATRIX_LOAD4x4 = matrix->m[row][1];
-        MATRIX_LOAD4x4 = matrix->m[row][2];
-        MATRIX_LOAD4x4 = matrix->m[row][3];
+        ndsGxsPut((u32)(matrix->m[row][0]));
+        ndsGxsPut((u32)(matrix->m[row][1]));
+        ndsGxsPut((u32)(matrix->m[row][2]));
+        ndsGxsPut((u32)(matrix->m[row][3]));
     }
     for (col = 0u; col < 4u; col++)
     {
         s32 value = ndsRendererRoundShiftS32Signed(
             matrix->m[3][col], NDS_RENDERER_HW_WORLD_UNIT_SHIFT);
 
-        MATRIX_LOAD4x4 = value;
+        ndsGxsPut((u32)(value));
     }
 }
 
@@ -638,11 +640,12 @@ static inline void ndsRendererHardwareFighterMultMatrix4x3(
 {
     u32 row;
 
+    ndsGxsPut(NDS_GX_CMD_MTX_MULT4X3);
     for (row = 0u; row < 4u; row++)
     {
-        MATRIX_MULT4x3 = matrix->m[row][0];
-        MATRIX_MULT4x3 = matrix->m[row][1];
-        MATRIX_MULT4x3 = matrix->m[row][2];
+        ndsGxsPut((u32)(matrix->m[row][0]));
+        ndsGxsPut((u32)(matrix->m[row][1]));
+        ndsGxsPut((u32)(matrix->m[row][2]));
     }
 }
 
@@ -659,17 +662,18 @@ static inline void ndsRendererHardwareFighterMultMatrixWorldScaled(
     u32 row;
     u32 col;
 
+    ndsGxsPut(NDS_GX_CMD_MTX_MULT4X4);
     for (row = 0u; row < 3u; row++)
     {
-        MATRIX_MULT4x4 = matrix->m[row][0];
-        MATRIX_MULT4x4 = matrix->m[row][1];
-        MATRIX_MULT4x4 = matrix->m[row][2];
-        MATRIX_MULT4x4 = matrix->m[row][3];
+        ndsGxsPut((u32)(matrix->m[row][0]));
+        ndsGxsPut((u32)(matrix->m[row][1]));
+        ndsGxsPut((u32)(matrix->m[row][2]));
+        ndsGxsPut((u32)(matrix->m[row][3]));
     }
     for (col = 0u; col < 4u; col++)
     {
-        MATRIX_MULT4x4 = ndsRendererRoundShiftS32Signed(
-            matrix->m[3][col], NDS_RENDERER_HW_WORLD_UNIT_SHIFT);
+        ndsGxsPut((u32)(ndsRendererRoundShiftS32Signed(
+            matrix->m[3][col], NDS_RENDERER_HW_WORLD_UNIT_SHIFT)));
     }
 }
 

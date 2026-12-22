@@ -168,246 +168,194 @@ const LookAt *ndsRendererAdapterCurrentLookAt(void);
 #include <nds/arm9/postest.h>
 
 
-#if NDS_TICK_HUD
-#define NDS_GX_CENSUS_MAX_WORDS 16u
-#define NDS_GX_CENSUS_CODE \
-    __attribute__((noinline, noclone, cold, optimize("Os"), \
-                   section(".text.gx_census")))
+/* Every command of this unit is a word of the stream (include/nds/nds_gx_stream.h):
+ * the ports' names and libnds's calls write there. GFX_VERTEX16 and the matrix
+ * loads take more than one word and have no such name: NDS_GX_VERTEX16 and the
+ * gl calls below. What libnds itself writes (an upload's own bind) still goes to
+ * the port: it sets state that every user of the stream sets again. */
+#include <nds/nds_gx_stream.h>
 
+#undef GFX_COLOR
+#define GFX_COLOR (*ndsGxsParam(NDS_GX_CMD_COLOR))
+#undef GFX_NORMAL
+#define GFX_NORMAL (*ndsGxsParam(NDS_GX_CMD_NORMAL))
+#undef GFX_TEX_COORD
+#define GFX_TEX_COORD (*ndsGxsParam(NDS_GX_CMD_TEXCOORD))
+#undef GFX_VERTEX16
+#undef GFX_POLY_FORMAT
+#define GFX_POLY_FORMAT (*ndsGxsParam(NDS_GX_CMD_POLY_ATTR))
+#undef GFX_TEX_FORMAT
+#define GFX_TEX_FORMAT (*ndsGxsParam(NDS_GX_CMD_TEXIMAGE))
+#undef GFX_PAL_FORMAT
+#define GFX_PAL_FORMAT (*ndsGxsParam(NDS_GX_CMD_PLTT))
+#undef GFX_DIFFUSE_AMBIENT
+#define GFX_DIFFUSE_AMBIENT (*ndsGxsParam(NDS_GX_CMD_DIF_AMB))
+#undef GFX_LIGHT_VECTOR
+#define GFX_LIGHT_VECTOR (*ndsGxsParam(NDS_GX_CMD_LIGHT_VECTOR))
+#undef GFX_LIGHT_COLOR
+#define GFX_LIGHT_COLOR (*ndsGxsParam(NDS_GX_CMD_LIGHT_COLOR))
+#undef GFX_BEGIN
+#define GFX_BEGIN (*ndsGxsParam(NDS_GX_CMD_BEGIN))
+#undef GFX_END
+#define GFX_END (*ndsGxsParam(NDS_GX_CMD_END))
+#undef GFX_VIEWPORT
+#define GFX_VIEWPORT (*ndsGxsParam(NDS_GX_CMD_VIEWPORT))
+#undef MATRIX_CONTROL
+#define MATRIX_CONTROL (*ndsGxsParam(NDS_GX_CMD_MTX_MODE))
+#undef MATRIX_PUSH
+#define MATRIX_PUSH (*ndsGxsParam(NDS_GX_CMD_MTX_PUSH))
+#undef MATRIX_POP
+#define MATRIX_POP (*ndsGxsParam(NDS_GX_CMD_MTX_POP))
+#undef MATRIX_STORE
+#define MATRIX_STORE (*ndsGxsParam(NDS_GX_CMD_MTX_STORE))
+#undef MATRIX_RESTORE
+#define MATRIX_RESTORE (*ndsGxsParam(NDS_GX_CMD_MTX_RESTORE))
+#undef MATRIX_IDENTITY
+#define MATRIX_IDENTITY (*ndsGxsParam(NDS_GX_CMD_MTX_IDENTITY))
+#undef MATRIX_LOAD4x4
+#undef MATRIX_LOAD4x3
+#undef MATRIX_MULT4x4
+#undef MATRIX_MULT4x3
+#undef MATRIX_MULT3x3
+#undef MATRIX_SCALE
+#undef MATRIX_TRANSLATE
 
-
-static inline void ndsRendererGXCensusRecord(
-    NDSRendererGXClass command_class,
-    const u32 *words,
-    u32 word_count)
-{
-    /* The GX recorders' hook; no recorder is built. */
-}
+/* A port's name as a command number, for the lists that are packed word by word:
+ * libnds takes the port's address, which has a stream behind it now. */
+#undef REG2ID
+#define REG2ID(port) ((u8)NDS_GX_ID_##port)
+#define NDS_GX_ID_GFX_FIFO 0u                  /* libnds's FIFO_NOP */
+#define NDS_GX_ID_GFX_COLOR NDS_GX_CMD_COLOR
+#define NDS_GX_ID_GFX_NORMAL NDS_GX_CMD_NORMAL
+#define NDS_GX_ID_GFX_TEX_COORD NDS_GX_CMD_TEXCOORD
+#define NDS_GX_ID_GFX_VERTEX16 NDS_GX_CMD_VTX16
+#define NDS_GX_ID_GFX_VERTEX10 NDS_GX_CMD_VTX10
+#define NDS_GX_ID_GFX_POLY_FORMAT NDS_GX_CMD_POLY_ATTR
+#define NDS_GX_ID_GFX_TEX_FORMAT NDS_GX_CMD_TEXIMAGE
+#define NDS_GX_ID_GFX_PAL_FORMAT NDS_GX_CMD_PLTT
+#define NDS_GX_ID_GFX_DIFFUSE_AMBIENT NDS_GX_CMD_DIF_AMB
+#define NDS_GX_ID_GFX_LIGHT_VECTOR NDS_GX_CMD_LIGHT_VECTOR
+#define NDS_GX_ID_GFX_LIGHT_COLOR NDS_GX_CMD_LIGHT_COLOR
+#define NDS_GX_ID_GFX_BEGIN NDS_GX_CMD_BEGIN
+#define NDS_GX_ID_GFX_END NDS_GX_CMD_END
+#define NDS_GX_ID_MATRIX_CONTROL NDS_GX_CMD_MTX_MODE
+#define NDS_GX_ID_MATRIX_PUSH NDS_GX_CMD_MTX_PUSH
+#define NDS_GX_ID_MATRIX_POP NDS_GX_CMD_MTX_POP
+#define NDS_GX_ID_MATRIX_STORE NDS_GX_CMD_MTX_STORE
+#define NDS_GX_ID_MATRIX_RESTORE NDS_GX_CMD_MTX_RESTORE
+#define NDS_GX_ID_MATRIX_IDENTITY NDS_GX_CMD_MTX_IDENTITY
+#define NDS_GX_ID_MATRIX_LOAD4x4 NDS_GX_CMD_MTX_LOAD4X4
+#define NDS_GX_ID_MATRIX_LOAD4x3 NDS_GX_CMD_MTX_LOAD4X3
+#define NDS_GX_ID_MATRIX_SCALE NDS_GX_CMD_MTX_SCALE
 
 static inline void ndsRendererGxGlEnable(int bits)
 {
-    u32 value;
-
-    glEnable(bits);
-    value = (u32)GFX_CONTROL;
-    ndsRendererGXCensusRecord(NDS_GX_CLASS_CONTROL, &value, 1u);
+    ndsGxsSetControl(ndsGxsControl() | (u32)bits);
 }
 
 static inline void ndsRendererGxGlDisable(int bits)
 {
-    u32 value;
-
-    glDisable(bits);
-    value = (u32)GFX_CONTROL;
-    ndsRendererGXCensusRecord(NDS_GX_CLASS_CONTROL, &value, 1u);
-}
-
-static inline void ndsRendererGxGlAlphaFunc(int threshold)
-{
-    u32 value = (u32)threshold;
-
-    glAlphaFunc(threshold);
-    ndsRendererGXCensusRecord(NDS_GX_CLASS_ALPHA_TEST, &value, 1u);
-}
-
-static inline void ndsRendererGxGlFogDensity(int index, int density)
-{
-    u32 words[2] = {(u32)index, (u32)density};
-
-    glFogDensity(index, density);
-    ndsRendererGXCensusRecord(NDS_GX_CLASS_FOG_TABLE, words, 2u);
+    ndsGxsSetControl(ndsGxsControl() & ~(u32)bits);
 }
 
 static inline void ndsRendererGxGlFogShift(int shift)
 {
-    u32 value;
-
-    glFogShift(shift);
-    value = (u32)GFX_CONTROL;
-    ndsRendererGXCensusRecord(NDS_GX_CLASS_CONTROL, &value, 1u);
+    ndsGxsSetControl((ndsGxsControl() & 0xf0ffu) | ((u32)shift << 8));
 }
 
-static inline void ndsRendererGxGlFogOffset(int offset)
+/* glBindTexture and glTexParameter as libnds has them, but for where their two
+ * words go. */
+static void __attribute__((noinline)) ndsRendererGxGlBindTexture(int target,
+                                                                 int name)
 {
-    u32 value = (u32)offset;
+    const gl_texture_data *texture;
+    u32 format = 0u;
+    u32 palette = 0u;
+    int palette_name = 0;
 
-    glFogOffset(offset);
-    ndsRendererGXCensusRecord(NDS_GX_CLASS_FOG_OFFSET, &value, 1u);
+    (void)target;
+    if (glGlobalData.activeTexture == name)
+    {
+        return;
+    }
+    texture = (const gl_texture_data *)DynamicArrayGet(
+        &glGlobalData.texturePtrs, (unsigned int)name);
+    if (texture != NULL)
+    {
+        format = texture->texFormat;
+        palette_name = texture->palIndex;
+        if (palette_name != 0)
+        {
+            palette = ((const gl_palette_data *)DynamicArrayGet(
+                &glGlobalData.palettePtrs,
+                (unsigned int)palette_name))->addr;
+        }
+    }
+    else
+    {
+        name = 0;
+    }
+    glGlobalData.activeTexture = name;
+    glGlobalData.activePalette = palette_name;
+    GFX_TEX_FORMAT = format;
+    GFX_PAL_FORMAT = palette;
 }
 
-static inline void ndsRendererGxGlFogColor(
-    u8 red, u8 green, u8 blue, u8 alpha)
+static void __attribute__((noinline)) ndsRendererGxGlTexParameter(int target,
+                                                                  int param)
 {
-    u32 value = RGB15(red, green, blue) | ((u32)alpha << 16);
+    u32 format = 0u;
 
-    glFogColor(red, green, blue, alpha);
-    ndsRendererGXCensusRecord(NDS_GX_CLASS_FOG_COLOR, &value, 1u);
+    (void)target;
+    if (glGlobalData.activeTexture != 0)
+    {
+        gl_texture_data *texture = (gl_texture_data *)DynamicArrayGet(
+            &glGlobalData.texturePtrs,
+            (unsigned int)glGlobalData.activeTexture);
+
+        format = (texture->texFormat & 0x1ff0ffffu) | (u32)param;
+        texture->texFormat = format;
+    }
+    GFX_TEX_FORMAT = format;
 }
 
-static inline void ndsRendererGxGlTexParameter(int target, int param)
+static inline void ndsRendererGxGlScale(int x, int y, int z)
 {
-    u32 value;
+    const u32 words[3] = { (u32)x, (u32)y, (u32)z };
 
-    glTexParameter(target, param);
-    value = glGetTexParameter();
-    ndsRendererGXCensusRecord(NDS_GX_CLASS_TEXTURE_PARAM, &value, 1u);
-}
-
-static inline void ndsRendererGxGlBindTexture(int target, int name)
-{
-    u32 words[2];
-
-    glBindTexture(target, name);
-    words[0] = (u32)name;
-    words[1] = glGetTexParameter();
-    ndsRendererGXCensusRecord(NDS_GX_CLASS_TEXTURE_BIND, words, 2u);
-}
-
-static inline void ndsRendererGxGlMatrixMode(int mode)
-{
-    u32 value = (u32)mode;
-
-    glMatrixMode(mode);
-    ndsRendererGXCensusRecord(NDS_GX_CLASS_MATRIX_MODE, &value, 1u);
-}
-
-static inline void ndsRendererGxGlLoadIdentity(void)
-{
-    u32 value = 0u;
-
-    glLoadIdentity();
-    ndsRendererGXCensusRecord(NDS_GX_CLASS_MATRIX_IDENTITY, &value, 1u);
-}
-
-static inline void ndsRendererGxGlLoadMatrix4x4(const m4x4 *matrix)
-{
-    glLoadMatrix4x4(matrix);
-    ndsRendererGXCensusRecord(
-        NDS_GX_CLASS_MATRIX_LOAD4X4, (const u32 *)matrix, 16u);
-}
-
-static inline void ndsRendererGxGlMultMatrix4x4(const m4x4 *matrix)
-{
-    glMultMatrix4x4(matrix);
-    ndsRendererGXCensusRecord(
-        NDS_GX_CLASS_MATRIX_MULT4X4, (const u32 *)matrix, 16u);
-}
-
-/* Task 51: wrapped emit so the differ (Task 49) observes the 12-word 4x3
- * model-matrix command. Mirrors the MULT4X4 wrapper; records the new class. */
-static inline void ndsRendererGxGlMultMatrix4x3(const m4x3 *matrix)
-{
-    glMultMatrix4x3(matrix);
-    ndsRendererGXCensusRecord(
-        NDS_GX_CLASS_MATRIX_MULT4x3, (const u32 *)matrix, 12u);
-}
-
-static inline void ndsRendererGxGlPushMatrix(void)
-{
-    u32 value = 0u;
-
-    glPushMatrix();
-    ndsRendererGXCensusRecord(NDS_GX_CLASS_MATRIX_PUSH, &value, 1u);
-}
-
-static inline void ndsRendererGxGlPopMatrix(int count)
-{
-    u32 value = (u32)count;
-
-    glPopMatrix(count);
-    ndsRendererGXCensusRecord(NDS_GX_CLASS_MATRIX_POP, &value, 1u);
-}
-
-static inline void ndsRendererGxGlStoreMatrix(int index)
-{
-    u32 value = (u32)index;
-
-    glStoreMatrix(index);
-    ndsRendererGXCensusRecord(NDS_GX_CLASS_MATRIX_STORE, &value, 1u);
-}
-
-static inline void ndsRendererGxGlRestoreMatrix(int index)
-{
-    u32 value = (u32)index;
-
-    glRestoreMatrix(index);
-    ndsRendererGXCensusRecord(NDS_GX_CLASS_MATRIX_RESTORE, &value, 1u);
-}
-
-static inline void ndsRendererGxGlPolyFmt(u32 params)
-{
-    glPolyFmt(params);
-    ndsRendererGXCensusRecord(NDS_GX_CLASS_POLY_FORMAT, &params, 1u);
-}
-
-static inline void ndsRendererGxGlBegin(GL_GLBEGIN_ENUM mode)
-{
-    u32 value = (u32)mode;
-
-    glBegin(mode);
-    ndsRendererGXCensusRecord(NDS_GX_CLASS_BEGIN, &value, 1u);
-}
-
-static inline void ndsRendererGxGlEnd(void)
-{
-    u32 value = 0u;
-
-    glEnd();
-    ndsRendererGXCensusRecord(NDS_GX_CLASS_END, &value, 1u);
-}
-
-static inline void ndsRendererGxGlColor(rgb color)
-{
-    u32 value = (u32)color;
-
-    glColor(color);
-    ndsRendererGXCensusRecord(NDS_GX_CLASS_COLOR, &value, 1u);
-}
-
-static inline void ndsRendererGxGlTexCoord2t16(t16 s, t16 t)
-{
-    u32 value = (u32)(u16)s | ((u32)(u16)t << 16);
-
-    glTexCoord2t16(s, t);
-    ndsRendererGXCensusRecord(NDS_GX_CLASS_TEX_COORD, &value, 1u);
-}
-
-static inline void ndsRendererGxGlVertex3v16(v16 x, v16 y, v16 z)
-{
-    u32 words[2] = {
-        (u32)(u16)x | ((u32)(u16)y << 16),
-        (u32)(u16)z
-    };
-
-    glVertex3v16(x, y, z);
-    ndsRendererGXCensusRecord(NDS_GX_CLASS_VERTEX16, words, 2u);
+    ndsGxsWords(NDS_GX_CMD_MTX_SCALE, words, 3u);
 }
 
 #define glEnable ndsRendererGxGlEnable
 #define glDisable ndsRendererGxGlDisable
-#define glAlphaFunc ndsRendererGxGlAlphaFunc
-#define glFogDensity ndsRendererGxGlFogDensity
+#define glAlphaFunc(reference) ndsGxsSetAlphaRef((u32)(reference))
 #define glFogShift ndsRendererGxGlFogShift
-#define glFogOffset ndsRendererGxGlFogOffset
-#define glFogColor ndsRendererGxGlFogColor
 #define glTexParameter ndsRendererGxGlTexParameter
 #define glBindTexture ndsRendererGxGlBindTexture
-#define glMatrixMode ndsRendererGxGlMatrixMode
-#define glLoadIdentity ndsRendererGxGlLoadIdentity
-#define glLoadMatrix4x4 ndsRendererGxGlLoadMatrix4x4
-#define glMultMatrix4x4 ndsRendererGxGlMultMatrix4x4
-#define glMultMatrix4x3 ndsRendererGxGlMultMatrix4x3
-#define glPushMatrix ndsRendererGxGlPushMatrix
-#define glPopMatrix ndsRendererGxGlPopMatrix
-#define glStoreMatrix ndsRendererGxGlStoreMatrix
-#define glRestoreMatrix ndsRendererGxGlRestoreMatrix
-#define glPolyFmt ndsRendererGxGlPolyFmt
-#define glBegin ndsRendererGxGlBegin
-#define glEnd ndsRendererGxGlEnd
-#define glColor ndsRendererGxGlColor
-#define glTexCoord2t16 ndsRendererGxGlTexCoord2t16
-#define glVertex3v16 ndsRendererGxGlVertex3v16
-#endif
+#define glMatrixMode(mode) ndsGxs1(NDS_GX_CMD_MTX_MODE, (u32)(mode))
+#define glLoadIdentity() ndsGxs1(NDS_GX_CMD_MTX_IDENTITY, 0u)
+#define glLoadMatrix4x4(matrix) \
+    ndsGxsWords(NDS_GX_CMD_MTX_LOAD4X4, (const u32 *)(const void *)(matrix), 16u)
+#define glMultMatrix4x4(matrix) \
+    ndsGxsWords(NDS_GX_CMD_MTX_MULT4X4, (const u32 *)(const void *)(matrix), 16u)
+#define glMultMatrix4x3(matrix) \
+    ndsGxsWords(NDS_GX_CMD_MTX_MULT4X3, (const u32 *)(const void *)(matrix), 12u)
+#define glScalef32 ndsRendererGxGlScale
+#define glPushMatrix() ndsGxs1(NDS_GX_CMD_MTX_PUSH, 0u)
+#define glPopMatrix(count) ndsGxs1(NDS_GX_CMD_MTX_POP, (u32)(count))
+#define glStoreMatrix(index) ndsGxs1(NDS_GX_CMD_MTX_STORE, (u32)(index))
+#define glRestoreMatrix(index) ndsGxs1(NDS_GX_CMD_MTX_RESTORE, (u32)(index))
+#define glViewport(x1, y1, x2, y2) \
+    ndsGxs1(NDS_GX_CMD_VIEWPORT, (u32)(u8)(x1) | ((u32)(u8)(y1) << 8) | \
+                ((u32)(u8)(x2) << 16) | ((u32)(u8)(y2) << 24))
+#define glPolyFmt(format) ndsGxs1(NDS_GX_CMD_POLY_ATTR, (u32)(format))
+#define glBegin(mode) ndsGxs1(NDS_GX_CMD_BEGIN, (u32)(mode))
+#define glEnd() ndsGxs1(NDS_GX_CMD_END, 0u)
+#define glColor(color) ndsGxs1(NDS_GX_CMD_COLOR, (u32)(color))
+#define glTexCoord2t16(s, t) \
+    ndsGxs1(NDS_GX_CMD_TEXCOORD, (u32)(u16)(s) | ((u32)(u16)(t) << 16))
+#define glVertex3v16(x, y, z) \
+    NDS_GX_VERTEX16((u32)(u16)(x) | ((u32)(u16)(y) << 16), (u32)(u16)(z))
 
 /* The bin macro is defined by the G3 capture block above, which is itself
  * nested inside the GX-record configuration guard. This classifier is not, so
@@ -456,8 +404,7 @@ static inline void ndsRendererHardwareWriteTexCoordWord(u32 value)
 
 static inline void ndsRendererHardwareWriteVertex16Words(u32 xy, u32 z)
 {
-    GFX_VERTEX16 = xy;
-    GFX_VERTEX16 = z;
+    NDS_GX_VERTEX16(xy, z);
 }
 
 static inline void ndsRendererHardwareWriteFighterColorWord(u32 value)
@@ -472,8 +419,7 @@ static inline void ndsRendererHardwareWriteFighterTexCoordWord(u32 value)
 
 static inline void ndsRendererHardwareWriteFighterVertex16Words(u32 xy, u32 z)
 {
-    GFX_VERTEX16 = xy;
-    GFX_VERTEX16 = z;
+    NDS_GX_VERTEX16(xy, z);
 }
 
 
@@ -1329,6 +1275,9 @@ void __attribute__((noinline, cold)) ndsGxDma0WaitSlow(u32 site)
     }
 }
 
+/* Frames drawn before this one that are still to be shown or on the screen
+ * (ndsRendererSetFramesBehind). */
+static u32 sNdsRendererFramesBehind;
 static u32 sNdsFighterPacketDmaPending;
 /* A stage segment still queued goes out here, before whoever waits
  * (nds_stage_gx.exec.inc, ndsStageGxKick). */

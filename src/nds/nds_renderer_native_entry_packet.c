@@ -342,6 +342,10 @@ static void ndsRendererEntryEffectPacketBegin(
     NDSEntryEffectPacketRecorder *rec, NDSEntryEffectPacket *packet,
     const NDSRendererStats *stats)
 {
+    if (packet->valid != 0u)
+    {
+        ndsGxsKeep(packet->words, packet->count);
+    }
     rec->packet = packet;
     rec->cmd_word = 0u;
     rec->cmd_slot = 4u;
@@ -464,9 +468,7 @@ static void ndsRendererEntryEffectPacketEnd(
 
 static void ndsEntryPacketDmaStart(const u32 *words, u32 count)
 {
-    DMA_SRC(0) = (u32)(uintptr_t)words;
-    DMA_DEST(0) = (u32)(uintptr_t)&GFX_FIFO;
-    DMA_CR(0) = DMA_FIFO | count;
+    ndsGxsCall(words, count);
 }
 
 static void ndsRendererForgetLibndsTexture(void);

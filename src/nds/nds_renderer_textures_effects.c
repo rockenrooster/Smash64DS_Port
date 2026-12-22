@@ -1933,8 +1933,23 @@ void ndsFtrLeanAdmitCloseHoles(void);
 /* Uploads that took A+B's holes (ndsFtrLeanAdmitOpenHoles). */
 volatile u32 gNdsFtrAdmitHoleUploads;
 
-static s32 ndsRendererHardwareEvictTexture(
-    const NDSRendererHardwareTextureCacheEntry *exclude)
+void ndsRendererSetFramesBehind(u32 frames)
+{
+    sNdsRendererFramesBehind = frames;
+}
+
+/* Has no draw used `entry` in this frame, nor in the `keep` frames before it? */
+static inline u32 ndsRendererHardwareTextureIdle(
+    const NDSRendererHardwareTextureCacheEntry *entry, u32 keep)
+{
+    return (((u32)(sNdsRendererHardwareFrameSerial + 1u) -
+             (u32)entry->last_used_frame) > keep) ? TRUE : FALSE;
+}
+
+/* One texture no draw of this frame uses, nor any of the `keep` frames before
+ * it. */
+static s32 ndsRendererHardwareEvictIdleTexture(
+    const NDSRendererHardwareTextureCacheEntry *exclude, u32 keep)
 {
     u32 i;
 
@@ -1952,13 +1967,26 @@ static s32 ndsRendererHardwareEvictTexture(
         if ((entry != exclude) && (entry->name != 0) &&
             (entry->pinned == 0u) && (entry->stage_warm == 0u) &&
             (entry->admitted == 0u) &&
-            (entry->last_used_frame !=
-             (sNdsRendererHardwareFrameSerial + 1u)))
+            (ndsRendererHardwareTextureIdle(entry, keep) != FALSE))
         {
             ndsRendererProfileRecordTextureEvict();
             (void)ndsRendererHardwareReleaseTexture(entry);
             return TRUE;
         }
+    }
+    return FALSE;
+}
+
+static s32 ndsRendererHardwareEvictTexture(
+    const NDSRendererHardwareTextureCacheEntry *exclude)
+{
+    /* What the frames still to be shown use goes last. */
+    if (((sNdsRendererFramesBehind != 0u) &&
+         (ndsRendererHardwareEvictIdleTexture(
+              exclude, sNdsRendererFramesBehind) != FALSE)) ||
+        (ndsRendererHardwareEvictIdleTexture(exclude, 0u) != FALSE))
+    {
+        return TRUE;
     }
     /* P01, and it is the AIR Thunder Jolt regression. Dedicated names come
      * LAST, so the ordinary cache stays the preferred victim and normal
@@ -2135,7 +2163,10 @@ ndsRendererHardwareAllocTexture(void)
                 ndsRendererHardwareReleaseTexture(entry) : entry;
         }
     }
-    for (i = 0u; i < NDS_RENDERER_HW_TEXTURE_DYNAMIC_COUNT; i++)
+    /* What the frames still to be shown use goes last (a second round). */
+    for (i = (sNdsRendererFramesBehind != 0u) ? 0u :
+             NDS_RENDERER_HW_TEXTURE_DYNAMIC_COUNT;
+         i < 2u * NDS_RENDERER_HW_TEXTURE_DYNAMIC_COUNT; i++)
     {
         index = NDS_RENDERER_HW_TEXTURE_STATIC_COUNT +
             (sNdsRendererHardwareTextureCacheNext %
@@ -2144,8 +2175,9 @@ ndsRendererHardwareAllocTexture(void)
         entry = &sNdsRendererHardwareTextureCache[index];
         if ((entry->pinned == 0u) && (entry->stage_warm == 0u) &&
             (entry->admitted == 0u) &&
-            (entry->last_used_frame !=
-             (sNdsRendererHardwareFrameSerial + 1u)))
+            (ndsRendererHardwareTextureIdle(
+                 entry, (i < NDS_RENDERER_HW_TEXTURE_DYNAMIC_COUNT) ?
+                     sNdsRendererFramesBehind : 0u) != FALSE))
         {
             /* libnds allocates texture VRAM in glTexImage2D. Delete the old
              * allocation, but never recycle a texture referenced this frame. */

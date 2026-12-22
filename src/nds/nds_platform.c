@@ -23,6 +23,7 @@
 #include <nds/nds_ui_kit.h>
 #include <nds/nds_platform.h>
 #include <nds/nds_gx_dma.h>
+#include <nds/nds_gx_stream.h>
 #include <nds/nds_reloc_assets.h>
 #include <nds/nds_renderer.h>
 #include <nds/nds_results_oam.h>
@@ -262,6 +263,9 @@ static void ndsPlatformVramReturnBankDNow(void);
 __attribute__((used)) volatile u32 gNdsVramBankDMissedExits;
 extern volatile u32 gNdsSceneManagerCurrIsBattle __attribute__((weak));
 void ndsFtrLeanAdmitBattleExit(void) __attribute__((weak));
+/* A translucent fighter's list, put back once its frame has been sent. */
+extern u32 gNdsFtrLeanAlphaPending;
+void ndsFtrLeanPacketAlphaRestore(void);
 __attribute__((used)) volatile u32 gNdsVramBankDLent;
 __attribute__((used)) volatile u32 gNdsVramBg3RefusedWrites;
 __attribute__((used)) volatile u32 gNdsVramBankDTakes;
@@ -2276,13 +2280,15 @@ void ndsPlatformSet3DViewportSource(s32 ulx, s32 uly, s32 lrx, s32 lry)
         y1 = SCREEN_HEIGHT - 1;
     }
     ndsRendererFighterPacketDmaWait();
-    glViewport(x0, y0, x1, y1);
+    ndsGxs1(NDS_GX_CMD_VIEWPORT, (u32)x0 | ((u32)y0 << 8) | ((u32)x1 << 16) |
+                                     ((u32)y1 << 24));
 }
 
 void ndsPlatformReset3DViewport(void)
 {
     ndsRendererFighterPacketDmaWait();
-    glViewport(0, 0, SCREEN_WIDTH - 1, SCREEN_HEIGHT - 1);
+    ndsGxs1(NDS_GX_CMD_VIEWPORT, ((u32)(SCREEN_WIDTH - 1) << 16) |
+                                     ((u32)(SCREEN_HEIGHT - 1) << 24));
 }
 
 /* P2-1h. Apply BG2's queued affine NOW instead of at the next present.
@@ -3441,12 +3447,153 @@ static u32 sNdsPresentLeadWhole;
 static volatile u32 sNdsPresentLeadSwap;
 static volatile u32 sNdsPresentLeadArmed;
 
+/* THE FRAME QUEUE (2026-12-22). A battle frame used to be drawn into the engine,
+ * so its draw had to wait until the frame before it had been swapped in, and the
+ * time a quiet frame left over was lost to the next heavy one but for its logic
+ * (BOUNDED PIPELINING below). In eight four-player matches the average frame took
+ * seven tenths of its VBlank, and one in a hundred was late: always a single one,
+ * with room before and behind it.
+ *
+ * Now a frame is recorded (include/nds/nds_gx_stream.h) as soon as its tick has
+ * run. When it is finished it is sealed with all else that belongs to it -- the
+ * sprites, the fade, the wallpaper's place, the palettes its draws queued, the
+ * engine's control word -- and waits. At the retrace that swaps the frame before
+ * it in, the present thread commits that one and sends this one: a chain of
+ * transfers that runs by itself, while the next tick is under way. The next draw
+ * may begin when the chain has been sent, for it writes the same lists again.
+ *
+ * So one frame is on the screen, one waits, and a third is being made: a heavy
+ * frame has nearly two and a half VBlanks before anybody sees it. It costs a
+ * frame's time between a button and its picture, 17 ms: less than half of what
+ * going from 30 frames a second to 60 gained. */
+typedef struct NDSQueuedFrame
+{
+    u32 target;                 /* the VBlank it is meant to be swapped in at */
+    volatile u32 sent;          /* its chain has been started */
+    u32 control;                /* DISP3DCNT and the alpha reference */
+    u32 alpha_ref;
+    u32 fade;
+    u32 affine_moved;
+    s32 affine[4];
+    u32 sprites_moved;
+    NDSDeferredPalettes palettes;
+    u32 sprites[256];
+} NDSQueuedFrame;
+static NDSQueuedFrame sNdsQueue[2];
+static volatile u32 sNdsQueueShown;     /* frames swapped in */
+static volatile u32 sNdsQueueCount;     /* frames sealed */
+static volatile u32 sNdsQueueShownAt[4];    /* their VBlanks, by number */
+static u32 sNdsQueueRecording;
+/* Lab: 1 draws into the engine as before. */
+volatile u32 gNdsQueueOff __attribute__((used));
+/* Frames queued, shown past their VBlank, flushed instead (a transition). */
+volatile u32 gNdsQueueCounts[4] __attribute__((used));
+
+/* The engine has executed all it was sent, the swap at its end included. Right
+ * after a retrace it takes some hundred cycles to say so. */
+static u32 ndsPlatformEngineIdle(void)
+{
+    u32 looks;
+
+    for (looks = 0u; looks < 200u; looks++)
+    {
+        if ((GFX_STATUS & (1u << 27)) == 0u)
+        {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+static void ndsPlatformQueueCommit(const NDSQueuedFrame *frame)
+{
+    /* The last frame's 3D faults latch until written back as 1. */
+    const u32 faults = GFX_CONTROL & ((1u << 12) | (1u << 13));
+
+    gNdsGx3dUnderflowFrames += ((faults & (1u << 12)) != 0u) ? 1u : 0u;
+    gNdsGx3dRamOverflowFrames += ((faults & (1u << 13)) != 0u) ? 1u : 0u;
+    ndsRendererCommitSealedPalettes(&frame->palettes);
+    GFX_CONTROL = (u16)((frame->control & ~((1u << 12) | (1u << 13))) | faults);
+    GFX_ALPHA_TEST = (u16)frame->alpha_ref;
+    if (frame->affine_moved != FALSE)
+    {
+        ndsPlatformSetBg2Affine(frame->affine[0], frame->affine[1],
+                                frame->affine[2], frame->affine[3]);
+    }
+    if (frame->sprites_moved != FALSE)
+    {
+        /* No DMA: this thread may stand in the middle of a draw's upload. */
+        vu32 *const oam = (vu32 *)(void *)OAM;
+        u32 i;
+
+        for (i = 0u; i < 256u; i += 4u)
+        {
+            oam[i] = frame->sprites[i];
+            oam[i + 1u] = frame->sprites[i + 1u];
+            oam[i + 2u] = frame->sprites[i + 2u];
+            oam[i + 3u] = frame->sprites[i + 3u];
+        }
+    }
+    ndsVideoSetSourceFade(frame->fade);
+    ndsVideoBlackoutCommit();
+    sTicks++;
+}
+
+/* A retrace, or a frame sealed: what can go on. (The present thread, or the main
+ * thread with the interrupts held.) */
+static void ndsPlatformQueueAdvance(u32 retrace)
+{
+    u32 shown = sNdsQueueShown;
+    NDSQueuedFrame *frame;
+
+    if (shown == sNdsQueueCount)
+    {
+        return;
+    }
+    frame = &sNdsQueue[shown & 1u];
+    if (frame->sent != 0u)
+    {
+        if (retrace == FALSE)
+        {
+            return;
+        }
+        if (ndsGxsSending() != 0u)
+        {
+            ndsGxsOverdue();
+            return;
+        }
+        /* (Ten retraces without a swap: it was given up.) */
+        if ((ndsPlatformEngineIdle() == FALSE) &&
+            ((s32)(sVBlankCount - frame->target) < 10))
+        {
+            return;
+        }
+        ndsPlatformQueueCommit(frame);
+        sNdsQueueShownAt[shown & 3u] = sVBlankCount;
+        gNdsQueueCounts[1] +=
+            ((s32)(sVBlankCount - frame->target) > 0) ? 1u : 0u;
+        sNdsQueueShown = ++shown;
+        if (shown == sNdsQueueCount)
+        {
+            return;
+        }
+        frame = &sNdsQueue[shown & 1u];
+    }
+    /* It is swapped in at the retrace after its chain. */
+    if ((s32)((sVBlankCount + 1u) - frame->target) >= 0)
+    {
+        frame->sent = 1u;
+        ndsGxsSend();
+    }
+}
+
 static int ndsPlatformPresentThreadMain(void *arg)
 {
     (void)arg;
     for (;;)
     {
         threadWaitForVBlank();
+        ndsPlatformQueueAdvance(TRUE);
         if ((sNdsPresentLeadArmed != 0u) &&
             ((s32)(sVBlankCount - sNdsPresentLeadSwap) >= 0))
         {
@@ -3529,6 +3676,16 @@ static void ndsPlatformPresentLeadWait(u32 swap)
     sIdleLeadLines = 0u;
 }
 
+/* The lists and the buffer are free: every frame sealed has been sent. */
+static u32 ndsPlatformQueueFree(void)
+{
+    const u32 count = sNdsQueueCount;
+
+    return ((count == 0u) ||
+            ((sNdsQueue[(count - 1u) & 1u].sent != 0u) &&
+             (ndsGxsSending() == 0u))) ? TRUE : FALSE;
+}
+
 /* A battle frame with a scheduled retrace and none of the old path's
  * extras leads. */
 static u32 ndsPlatformPresentLeadThisFrame(u32 submitted)
@@ -3549,6 +3706,9 @@ static u32 ndsPlatformPresentLeadThisFrame(u32 submitted)
 }
 #endif
 
+#if NDS_PRESENT_LEAD_LIVE
+static void ndsPlatformQueueDrain(void);
+#endif
 void ndsPlatformPresentLeadEnable(u32 enable)
 {
 #if NDS_PRESENT_LEAD_LIVE
@@ -3556,6 +3716,8 @@ void ndsPlatformPresentLeadEnable(u32 enable)
 
     if ((enable == FALSE) || (lead == 0u) || (lead >= 192u))
     {
+        ndsPlatformQueueDrain();
+        ndsGxsSetBuffer(NULL, 0u);
         (void)ndsPlatformPresentLeadRetire();
         if (sNdsPresentLeadOn != 0u)
         {
@@ -3644,6 +3806,228 @@ u32 ndsPlatformPresentLeadRetire(void)
 #endif
 }
 
+#if NDS_PRESENT_LEAD_LIVE
+/* Everything sealed has been shown; the engine is the caller's. */
+static void ndsPlatformQueueDrain(void)
+{
+    ndsPlatformQueueAwaitShown();
+    ndsGxsDirect();
+    if (gNdsFtrLeanAlphaPending != 0u)
+    {
+        ndsFtrLeanPacketAlphaRestore();
+    }
+    ndsRendererSetFramesBehind(0u);
+}
+
+/* Every frame sealed has been sent: the lists they name are free. */
+static void ndsPlatformQueueWaitFree(void)
+{
+    while (ndsPlatformQueueFree() == FALSE)
+    {
+        NDS_FREEZE_DIAGNOSTICS_VBLANK_WAIT();
+        if (ndsGxsSending() == 0u)
+        {
+            /* The last one waits for a retrace: time for the prefetch. */
+            sIdlePresentVBlank = sVBlankCount + 1u;
+            ndsAnimPrefetchIdle();
+        }
+        if (ndsPlatformQueueFree() == FALSE)
+        {
+            (void)threadIrqWait(false, IRQ_DMA0 | IRQ_VBLANK);
+        }
+    }
+}
+
+/* The recorded frame is finished: sealed, and on its way as soon as may be. */
+static void ndsPlatformQueueFrame(void)
+{
+    NDSQueuedFrame *const frame = &sNdsQueue[sNdsQueueCount & 1u];
+    IrqState st;
+
+    ndsGxs1(NDS_GX_CMD_SWAP, GL_TRANS_MANUALSORT);
+    /* (See ndsPlatformEndFrame's flush.) */
+    ndsGxs1(NDS_GX_CMD_SPE_EMI, 0u);
+    ndsGxsRecordEnd();
+    sNdsQueueRecording = FALSE;
+    ndsGxsRecordedControl(&frame->control, &frame->alpha_ref);
+    frame->target = sEarliestPresentVBlank;
+    sEarliestPresentVBlank = 0u;
+    frame->sent = 0u;
+    frame->fade = 0u;
+    (void)ndsLBFadePeekHardwareLevel(&frame->fade);
+    ndsLBFadeDiscardFrame();
+    frame->affine_moved = ((sNativeWallpaperAffinePending != FALSE) &&
+        (sNativeWallpaperAffineEpoch == sOriginalSpriteOverlayEpoch[0]) &&
+        (sOriginalSpriteOverlayBg >= 0)) ? TRUE : FALSE;
+    memcpy(frame->affine, sNativeWallpaperAffine, sizeof(frame->affine));
+    sNativeWallpaperAffinePending = FALSE;
+    frame->sprites_moved = ndsIFCommonNativeOamSeal(frame->sprites);
+    ndsRendererSealDeferredPalettes(&frame->palettes);
+    gNdsQueueCounts[0]++;
+    st = irqLock();
+    sNdsQueueCount++;
+    ndsPlatformQueueAdvance(FALSE);
+    irqUnlock(st);
+}
+#endif
+
+/* Before a battle frame's draw: records it, once the last one has been sent,
+ * unless something about the scene still needs the frame drawn into the engine
+ * (its first ones, a transition, a held picture). TRUE when it will be queued. */
+u32 ndsPlatformQueueBegin(void)
+{
+#if NDS_PRESENT_LEAD_LIVE
+    if ((gNdsQueueOff != 0u) || (sNdsPresentLeadOn == 0u) ||
+        (sNdsPresentLeadPending != 0u) || (ndsGxsHasBuffer() == 0u) ||
+        (ndsPlatformPresentLeadThisFrame(TRUE) == FALSE) ||
+        (sOriginalSpriteOverlayRevealPending != 0u) ||
+        (sNdsVramBankCReturnPending != 0u))
+    {
+        ndsPlatformQueueDrain();
+        return FALSE;
+    }
+    ndsPlatformQueueWaitFree();
+    if (gNdsFtrLeanAlphaPending != 0u)
+    {
+        ndsFtrLeanPacketAlphaRestore();
+    }
+    ndsRendererSetFramesBehind(2u);
+    ndsGxsRecordBegin((sNdsQueueShown != sNdsQueueCount) ? 1u : 0u);
+    sNdsQueueRecording = TRUE;
+    return TRUE;
+#else
+    return FALSE;
+#endif
+}
+
+/* Every frame sealed has been swapped in. */
+void ndsPlatformQueueAwaitShown(void)
+{
+#if NDS_PRESENT_LEAD_LIVE
+    while (sNdsQueueShown != sNdsQueueCount)
+    {
+        NDS_FREEZE_DIAGNOSTICS_VBLANK_WAIT();
+        threadWaitForVBlank();
+    }
+#endif
+}
+
+/* A list that frames may name is about to be freed or written, outside the draw's
+ * own order. */
+void ndsPlatformQueueRelease(void)
+{
+#if NDS_PRESENT_LEAD_LIVE
+    ndsPlatformQueueWaitFree();
+    if (ndsGxsRecording() != 0u)
+    {
+        ndsGxsSpill();
+    }
+#endif
+}
+
+/* Idle until `vblank` is `ticks` away: the prefetch's time, then asleep to the
+ * scanline. */
+void ndsPlatformIdleUntil(u32 vblank, u32 ticks)
+{
+#if NDS_PRESENT_LEAD_LIVE
+    u32 left = ndsPlatformTicksUntilVBlank(vblank);
+
+    if ((sNdsPresentLeadOn == 0u) || (left <= ticks + 2130u))
+    {
+        return;
+    }
+    sIdlePresentVBlank = vblank;
+    sIdleLeadLines = ticks / 2130u;
+    ndsAnimPrefetchIdle();
+    sIdleLeadLines = 0u;
+    while ((left = ndsPlatformTicksUntilVBlank(vblank)) > ticks + 2130u)
+    {
+        NDS_FREEZE_DIAGNOSTICS_VBLANK_WAIT();
+        SetYtrigger((int)((REG_VCOUNT + ((left - ticks) / 2130u)) % 263u));
+        (void)threadIrqWait(true, IRQ_VCOUNT | IRQ_VBLANK);
+    }
+    SetYtrigger((int)(192u - gNdsPresentLeadLines));
+#else
+    (void)vblank;
+    (void)ticks;
+#endif
+}
+
+u32 ndsPlatformQueueCount(void)
+{
+#if NDS_PRESENT_LEAD_LIVE
+    return sNdsQueueCount;
+#else
+    return 0u;
+#endif
+}
+
+/* The VBlank frame `number` (from 0) was swapped in at; FALSE while it waits. The
+ * last four are known. */
+u32 ndsPlatformQueueShownAt(u32 number, u32 *vblank)
+{
+#if NDS_PRESENT_LEAD_LIVE
+    if ((s32)(sNdsQueueShown - number) > 0)
+    {
+        *vblank = sNdsQueueShownAt[number & 3u];
+        return TRUE;
+    }
+#else
+    (void)number;
+    (void)vblank;
+#endif
+    return FALSE;
+}
+
+/* When the last frame sealed was, or will be, swapped in. */
+u32 ndsPlatformQueueLastSwap(void)
+{
+    u32 at = sVBlankCount;
+#if NDS_PRESENT_LEAD_LIVE
+    const IrqState st = irqLock();
+    const u32 count = sNdsQueueCount;
+    u32 number = sNdsQueueShown;
+
+    if (count != 0u)
+    {
+        at = sNdsQueueShownAt[(number - 1u) & 3u];
+        for (; number != count; number++)
+        {
+            const u32 target = sNdsQueue[number & 1u].target;
+            const u32 soonest = ((s32)(sVBlankCount - at) > 0) ?
+                sVBlankCount : at;
+
+            at = ((s32)(target - (soonest + 1u)) > 0) ? target :
+                (soonest + 1u);
+        }
+    }
+    irqUnlock(st);
+#endif
+    return at;
+}
+
+/* Ticks until the next draw may begin: until the waiting frame has been sent,
+ * which takes about `send`. */
+u32 ndsPlatformQueueTicksToFree(u32 send)
+{
+#if NDS_PRESENT_LEAD_LIVE
+    const u32 count = sNdsQueueCount;
+
+    if (ndsPlatformQueueFree() == FALSE)
+    {
+        if (sNdsQueue[(count - 1u) & 1u].sent != 0u)
+        {
+            return send;        /* on its way: at most that */
+        }
+        return ndsPlatformTicksUntilVBlank(
+                   sNdsQueue[(count - 1u) & 1u].target - 1u) + send;
+    }
+#else
+    (void)send;
+#endif
+    return 0u;
+}
+
 void ndsPlatformEndFrame(void)
 {
 #if NDS_TICK_HUD
@@ -3685,8 +4069,36 @@ void ndsPlatformEndFrame(void)
     {
         ndsAudioReleaseDeferredBGM();
     }
+#if NDS_PRESENT_LEAD_LIVE
+    if (sNdsQueueRecording == FALSE)
+    {
+        /* A frame that was not recorded comes after those that were. */
+        ndsPlatformQueueDrain();
+    }
+#endif
     submitted = ndsRendererHardwareConsumeSubmittedFrame();
 #if NDS_PRESENT_LEAD_LIVE
+    if (sNdsQueueRecording != FALSE)
+    {
+        ndsRendererFighterPacketDmaWait();
+        if ((submitted != 0u) &&
+            (ndsPlatformPresentLeadThisFrame(TRUE) != FALSE))
+        {
+            NDS_DIAG(gNdsHardwareRendererSubmittedFrameCount++);
+            NDS_DIAG(gNdsHardwareRendererFlushCount++);
+            NDS_FREEZE_DIAGNOSTICS_FLUSH();
+            gNdsPlatformFlushTick = cpuGetTiming();
+            sOriginalSpriteOverlayNeedsFlush = FALSE;
+            ndsPlatformQueueFrame();
+            return;
+        }
+        /* A transition began under the draw: this frame goes the old way,
+         * behind the ones that wait. */
+        gNdsQueueCounts[2]++;
+        ndsPlatformQueueDrain();
+        ndsGxsFlush();
+        sNdsQueueRecording = FALSE;
+    }
     lead = ndsPlatformPresentLeadThisFrame(submitted);
 #endif
     if ((submitted != 0u) || (sOriginalSpriteOverlayNeedsFlush != FALSE))

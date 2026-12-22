@@ -677,6 +677,9 @@ u32 ndsFtrLeanPacketPatch(u32 battle_slot, const NDSFtrLeanPatchView *view,
 /* Returns the hardware triangles the list presents (slice 5: no stats
  * block; the frame summary is accounted directly). */
 u32 ndsFtrLeanPacketSubmit(u32 battle_slot);
+/* The slot may be drawn a second time in this frame (the magnifier): its list
+ * goes ahead if the frame has named it. */
+void ndsFtrLeanPacketAgain(u32 battle_slot);
 /* The steady draw's half on the list's side (src/port/renderer_fighter_steady.c:
  * a draw that moves nothing but the joints, the camera and the tint). Arm:
  * where such a draw writes the active list, FALSE when it could not. Steady:

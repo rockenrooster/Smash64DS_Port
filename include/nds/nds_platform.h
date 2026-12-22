@@ -243,6 +243,17 @@ extern volatile u32 gNdsPresentLeadLines;
 void ndsPlatformPresentLeadEnable(u32 enable);
 u32 ndsPlatformPresentLeadRetire(void);
 u32 ndsPlatformPresentLeadPending(void);
+/* THE FRAME QUEUE (nds_platform.c): Begin before a battle frame's draw, TRUE when
+ * the frame is recorded and its EndFrame only seals it; frames are numbered from
+ * 0 as they are sealed. */
+u32 ndsPlatformQueueBegin(void);
+void ndsPlatformIdleUntil(u32 vblank, u32 ticks);
+u32 ndsPlatformQueueCount(void);
+void ndsPlatformQueueRelease(void);
+void ndsPlatformQueueAwaitShown(void);
+u32 ndsPlatformQueueShownAt(u32 number, u32 *vblank);
+u32 ndsPlatformQueueLastSwap(void);
+u32 ndsPlatformQueueTicksToFree(u32 send);
 /* The VBlank a led frame swaps in at; `shown` when none is pending. */
 u32 ndsPlatformPresentLeadSwap(u32 shown);
 /* While set, a led frame's EndFrame returns right after the flush instead of

@@ -238,6 +238,7 @@ static void ndsFighterMagnifyDrawAll(void)
             ndsFighterMagnifyClamp((cx + hx + 2048) >> 12, 0, 255),
             ndsFighterMagnifyClamp((cy + hy + 2048) >> 12, 0, 191));
         sNdsFighterMagnifyFp = fp;
+        ndsFtrLeanPacketAgain((u32)fp->nds_slot);
         ndsFighterDisplayContractSubmit(fighter_gobj);
         sNdsFighterMagnifyFp = NULL;
         /* The submit's bounds test passed, so the source cleared the flag. */
