@@ -292,12 +292,7 @@ static void ndsMenuShellUpdate(u32 screen, u32 held, u32 taps)
     }
     case NDS_MENU_SHELL_SCREEN_SSS:
         ndsMenuShellUpdateSss(held, taps);
-        /* The stage's 3D preview (battleship_mnmaps.c), which loads where a
-         * held direction is let go; a guest's cursor is the host's. */
-        ndsMNMapsPreviewFrame(
-            ((ndsNetRole() != NDS_NET_ROLE_GUEST) &&
-             ((held & (NDS_INPUT_UP | NDS_INPUT_DOWN | NDS_INPUT_LEFT |
-                       NDS_INPUT_RIGHT)) != 0u)) ? TRUE : FALSE);
+        ndsStagePreviewFrame();
         break;
     case NDS_MENU_SHELL_SCREEN_ITEMSWITCH:
         ndsMenuShellUpdateItems(held, taps);
@@ -406,13 +401,13 @@ static void ndsMenuShellRun(u32 screen)
      * cover here, which this screen's first complete frame releases. */
     ndsPlatformTransitionThaw();
 
-    /* Main BG0 is the retained 3D surface in MODE_5_3D. Only the character
-     * select owns 3D inside this native menu shell; every other screen hides
-     * it so CSS's last fighter frame cannot remain composited over Stage
-     * Select or a VS/menu screen after the source GObjs are gone. Battle
-     * explicitly reclaims BG0 at its own scene entry. */
+    /* Main BG0 is the retained 3D surface in MODE_5_3D. Only the two selects
+     * and Characters own 3D inside this native menu shell; every other screen
+     * hides it so their last frame cannot remain composited over a VS/menu
+     * screen. Battle explicitly reclaims BG0 at its own scene entry. */
     ndsPlatformSet3DLayerEnabled(
         ((screen == NDS_MENU_SHELL_SCREEN_CSS) ||
+         (screen == NDS_MENU_SHELL_SCREEN_SSS) ||
          (screen == NDS_MENU_SHELL_SCREEN_CHARACTERS)) ? TRUE : FALSE);
 
     /* The battle's sprite compositor owns BG2/BG3, and a menu must not inherit
@@ -566,8 +561,8 @@ static void ndsMenuShellRun(u32 screen)
     }
     if (screen == NDS_MENU_SHELL_SCREEN_SSS)
     {
-        /* The same for the stage preview's layers and its packet. */
-        ndsMNMapsPreviewExit();
+        /* The read in flight lands in this scene's heap. */
+        ndsStagePreviewExit();
     }
 
     ndsUiKitExit();
@@ -744,7 +739,7 @@ void ndsMenuShellRunCharSelect(void)
 void ndsMenuShellRunStageSelect(void)
 {
     ndsMenuShellSssInit();
-    ndsMNMapsPreviewInit((s32)kNdsSssSlotGkind[sSssCursorSlot]);
+    ndsMenuShellSssStartPreviews();
     ndsMenuShellRun(NDS_MENU_SHELL_SCREEN_SSS);
 }
 

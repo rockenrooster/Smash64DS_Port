@@ -92,7 +92,7 @@
 #include <nds/nds_native_wallpaper.h>
 #include <nds/nds_p5.h>
 #if NDS_P5
-#include "nds_p5_preview.generated.h"
+#include "nds_p5_training.generated.h"
 #endif
 
 /* Port headers declare no gmCamera makers (decomp gm/gmcamera.h:53-83);
