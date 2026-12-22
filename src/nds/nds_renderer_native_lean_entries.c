@@ -906,6 +906,15 @@ static void ndsFtrLeanPatchMaskN(const NDSFighterPacket *packet, u32 *mask,
     {
         NDS_FTR_LEAN_MASK_SET(packet->sites[i].index);
     }
+    for (i = 0u; i < (u32)packet->texgen_group_count; i++)
+    {
+        /* A GX texgen group's matrix (origin_s names its first word). */
+        for (j = 0u; (packet->texgen_groups[i].reserved[1] != 0u) &&
+             (j < 12u); j++)
+        {
+            NDS_FTR_LEAN_MASK_SET(packet->texgen_groups[i].origin_s + j);
+        }
+    }
     for (i = 0u; i < (u32)packet->texgen_site_count; i++)
     {
         NDS_FTR_LEAN_MASK_SET(packet->texgen_sites[i].index);

@@ -517,6 +517,8 @@ extern u32 gNdsFtrLeanRootGeometryKey[];
 #define NDS_FTR_LEAN_VTX_FAIL_BITS 1u   /* a corner off the unit grid */
 #define NDS_FTR_LEAN_VTX_FAIL_RANGE 2u  /* a corner past the format's range */
 u32 ndsFtrLeanLastVtxFail(void);
+/* The model has corners that need half scale (its lists start there). */
+u32 ndsFtrLeanModelIsWide(u32 owner_slot, u32 use_low_detail);
 
 /* The list of `battle_slot` for `key` (still current: tint-tile set, texture
  * fence) as an entry code for ndsFtrLeanEntryActivate -- an entry whose words

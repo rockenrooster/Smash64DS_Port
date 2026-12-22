@@ -2871,6 +2871,48 @@ u32 ndsFtrLeanLastVtxFail(void)
     (NDS_FTR_LEAN_ENTRY_WIDE | NDS_FTR_LEAN_ENTRY_VTX16 | \
      NDS_FTR_LEAN_ENTRY_VTX10H | NDS_FTR_LEAN_ENTRY_NOCOPY)
 
+/* TRUE when a vertex of the owner's model is past VTX_10's range at full scale
+ * and none is at half. A state that draws one (Yoshi's tongue) would put its
+ * list at half scale: every root walked anew, after a walk at full scale that
+ * fails -- 950K ticks for the first tongue of a match. All lists of such a
+ * model start there instead. */
+u32 NDS_FIGHTER_PACKET_COLD_CODE
+ndsFtrLeanModelIsWide(u32 owner_slot, u32 use_low_detail)
+{
+    const NDSNativePreparedDenseVertex *prepared;
+    u32 wide = FALSE;
+    u32 i;
+
+    if ((ndsRendererNativeSelectFighterRuntimeTables(
+             owner_slot, use_low_detail) == FALSE) ||
+        ((prepared = sNdsNativeFighterActiveTables->prepared_dense) == NULL))
+    {
+        return FALSE;
+    }
+    for (i = 0u; i < sNdsNativeFighterActiveTables->dense_count; i++)
+    {
+        const s32 axis[3] = {
+            (s32)(s16)prepared[i].gx_xy >> 4,
+            (s32)(s16)(prepared[i].gx_xy >> 16) >> 4,
+            (s32)(s16)prepared[i].gx_z >> 4
+        };
+        u32 k;
+
+        for (k = 0u; k < 3u; k++)
+        {
+            if ((u32)(((axis[k] + 1) >> 1) + 512) >= 1024u)
+            {
+                return FALSE;
+            }
+            if ((u32)(axis[k] + 512) >= 1024u)
+            {
+                wide = TRUE;
+            }
+        }
+    }
+    return wide;
+}
+
 static inline u32 ndsFtrLeanEntryVtx10(u32 entry)
 {
     return ((entry & NDS_FTR_LEAN_ENTRY_VTX16) != 0u) ? 0u :

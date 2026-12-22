@@ -1192,12 +1192,14 @@ static void ndsFtrLeanView(NDSFtrLeanPatchView *view,
  * list took -- 1 + 0 VTX_16, 1 VTX_10, 2 VTX_10 at half scale -- and that it
  * went wide, under a 24-bit tag of the key, so a list materialized again
  * walks once (four Meta Knights' lists walked two or three times each:
- * VTX_10 declined, then Capacity). Per detail (walk): a list of the slot
- * took half scale, so a new key starts there. A slot-wide VTX_16 or width
+ * VTX_10 declined, then Capacity). Per detail (walk): the model has corners
+ * that need half scale, or a list of the slot took it, so a new key starts
+ * there. A slot-wide VTX_16 or width
  * would put every later list on the larger format: that cost Meta Knight
  * +88K at P95. A tag that collides only picks a first format the ladder
  * still proves. */
 #define NDS_FTR_LEAN_WALK_HALF(low) ((low) ? 2u : 1u)
+#define NDS_FTR_LEAN_WALK_SEEN(low) ((low) ? 8u : 4u)  /* its model was asked */
 #define NDS_FTR_LEAN_WALK_MODE_MASK 3u
 #define NDS_FTR_LEAN_WALK_WIDE 4u
 #define NDS_FTR_LEAN_WALK_TAG_MASK 0xffffff00u
@@ -1431,6 +1433,13 @@ ndsFtrLeanMaterializeFor(u32 slot, u32 *entry, const u32 *key, u32 count,
     wide = ((allow_wide != FALSE) &&
             (((use_low_detail == FALSE) && (inst->wide_high != 0u)) ||
              ((memo & NDS_FTR_LEAN_WALK_WIDE) != 0u))) ? TRUE : FALSE;
+    if ((inst->walk & NDS_FTR_LEAN_WALK_SEEN(use_low_detail)) == 0u)
+    {
+        inst->walk |= (u8)(NDS_FTR_LEAN_WALK_SEEN(use_low_detail) |
+                           ((ndsFtrLeanModelIsWide(owner_slot,
+                                                   use_low_detail) != FALSE) ?
+                                NDS_FTR_LEAN_WALK_HALF(use_low_detail) : 0u));
+    }
     mode = ((memo & NDS_FTR_LEAN_WALK_MODE_MASK) != 0u) ?
         ((memo & NDS_FTR_LEAN_WALK_MODE_MASK) - 1u) :
         (((inst->walk & NDS_FTR_LEAN_WALK_HALF(use_low_detail)) != 0u) ?
