@@ -280,6 +280,82 @@ sb32 ndsFtrSteadyDraw(GObj *fighter_gobj)
     return TRUE;
 }
 
+/* A fighter that takes another hand, face or form gets another list, and that is
+ * 150K to 220K ticks: with two or four fighters on, a frame. The tick that
+ * changed it is followed by an idle, until the frame before has swapped in and
+ * the next may be drawn. So the submit is rehearsed there, up to the transfer,
+ * for each fighter whose status or parts moved in the tick: the draw then finds
+ * the list built and poses it. A rehearsal that outlasts the idle takes no more
+ * than the draw would have.
+ *
+ * Only what a draw will certainly do is rehearsed: a fighter on screen, in the
+ * battle camera, not in an entry nor trailing a sword. */
+#define NDS_FTR_PREPARE_IDLE 10000u     /* ticks worth starting for */
+#if NDS_TICK_HUD
+volatile u32 gNdsFtrPrepareOff;         /* lab: poke 1 for draws as before */
+volatile u32 gNdsFtrPrepareCount[2];    /* rehearsals, and their ticks */
+#endif
+
+void ndsFighterPrepareDraw(void)
+{
+    GObj *const saved_camera = gGCCurrentCamera;
+    const u32 swap = ndsPlatformPresentLeadSwap(0u);
+    u32 slot;
+
+    if ((ndsPlatformPresentLeadPending() == 0u) ||
+        (gNdsSceneManagerCurrIsBattle == 0u) || (gGMCameraGObj == NULL) ||
+        (CObjGetStruct(gGMCameraGObj) == NULL))
+    {
+        return;
+    }
+#if NDS_TICK_HUD
+    if (gNdsFtrPrepareOff != 0u)
+    {
+        return;
+    }
+#endif
+    for (slot = 0u; slot < GMCOMMON_PLAYERS_MAX; slot++)
+    {
+        const NDSFtrLeanInstance *inst = &sNdsFtrLeanInstances[slot];
+        GObj *fighter_gobj = ndsFighterManagerLiveGObj(slot);
+        FTStruct *fp = (fighter_gobj != NULL) ? ftGetStruct(fighter_gobj) :
+                                                NULL;
+
+        if ((fp == NULL) || ((u32)fp->nds_slot != slot) ||
+            (inst->valid == 0u) ||
+            (inst->heap_gen != gNdsTaskmanHeapGeneration) ||
+            ((inst->status_gen == sNdsFighterStatusGeneration[slot]) &&
+             (inst->texpart_serial == sNdsFtrLeanTexPartSerial[slot]) &&
+             (inst->rebind == 0u)) ||
+            (fp->is_invisible != FALSE) ||
+            (fp->camera_mode == nFTCameraModeEntry) ||
+            (fp->afterimage.drawstatus >= 2) ||
+            (ndsFtrHeadOnScreen(fp, CObjGetStruct(gGMCameraGObj)) == FALSE))
+        {
+            continue;
+        }
+        if (((s32)(ndsPlatformVBlankCount() - swap) >= 0) ||
+            (ndsPlatformTicksUntilVBlank(swap) < NDS_FTR_PREPARE_IDLE))
+        {
+            break;
+        }
+#if NDS_TICK_HUD
+        {
+            const u32 start = cpuGetTiming();
+#endif
+        gGCCurrentCamera = ndsBattleCompatMainCameraGObj();
+        sNdsFtrPreparing = 1u;
+        ndsFighterDisplayContractSubmit(fighter_gobj);
+        sNdsFtrPreparing = 0u;
+        gGCCurrentCamera = saved_camera;
+#if NDS_TICK_HUD
+            gNdsFtrPrepareCount[0]++;
+            gNdsFtrPrepareCount[1] += cpuGetTiming() - start;
+        }
+#endif
+    }
+}
+
 #if NDS_TICK_HUD
 /* Lab (poke 1): every fighter drawn by the submit, after the steady draw wrote
  * the list it would have sent. The submit writes the same list, so its words

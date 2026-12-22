@@ -2358,6 +2358,12 @@ ndsFtrLeanRun(u32 slot, FTStruct *fp)
     }
     inst->patch_serial = (sNdsFtrLeanMemoFromSlot != 0u) ?
         (sNdsFtrLeanMemoFill[slot] + 1u) : 0u;
+    if (sNdsFtrPreparing != 0u)
+    {
+        /* A rehearsal ends here: the list is ready for the draw. */
+        ndsFtrSteadyArm(slot, fp, inst, mv_sites, sites, owner_slot);
+        return TRUE;
+    }
     t1 = NDS_FTR_LEAN_CLOCK();
     NDS_FTR_LEAN_TCTR(gNdsFtrLean.patch_ticks += t1 - t0);
     NDS_FTR_LEAN_TCTR(gNdsFtrLean.k_patch_ticks[row] += t1 - t0);

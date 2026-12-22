@@ -776,6 +776,9 @@ static void ndsBattlePlayableRetireLed(void)
     }
 }
 
+/* renderer_fighter_steady.c */
+void ndsFighterPrepareDraw(void);
+
 static void ndsBattlePlayablePresentRealtimeFrame(void)
 {
     const u32 phase = ndsBattlePlayablePacingPhase();
@@ -784,6 +787,7 @@ static void ndsBattlePlayablePresentRealtimeFrame(void)
     u32 start;
     u32 shown;
 
+    ndsFighterPrepareDraw();
     ndsBattlePlayableRetireLed();
     start = cpuGetTiming();
     target = sNdsBattlePlayableLastPresentVBlank + vblanks;
