@@ -68,7 +68,7 @@ def run(args):
     with bench.emulator_slot() as place:
         t0 = time.time()
         port = 4960 + 4 * place
-        folder = bench.emulator(place, port, bench.PATCHED, '-calltree')
+        folder = bench.emulator(place, port, bench.PATCHED)
         env = dict(os.environ, MELONDS_ARM9_PROFILE_CSV=out + '.csv', MELONDS_ARM9_PROFILE_SYMS=out + '.syms')
         e = subprocess.Popen([folder + 'melonDS.exe', rom], cwd=folder, startupinfo=bench.HIDE, env=env,
                              creationflags=subprocess.BELOW_NORMAL_PRIORITY_CLASS,

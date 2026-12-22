@@ -106,11 +106,11 @@ def build_dir(name):
     sys.exit(f'no {TARGET}.nds in {name}')
 
 
-def emulator(place, port, exe=SLOT + 'melonDS.exe', kind=''):
+def emulator(place, port, exe=SLOT + 'melonDS.exe'):
     """The place's private melonDS folder: its own exe (it reads the settings beside
-    itself), settings, ports and SD image. Another build of the emulator is another
-    `kind` of folder."""
-    d = f'{MAIN}/builds/emulator-slots/{place}{kind}/'
+    itself), settings, ports and SD image (320 MB). One folder a place, whichever
+    build of the emulator the holder of the place asks for."""
+    d = f'{MAIN}/builds/emulator-slots/{place}/'
     os.makedirs(d + 'storage/saves', exist_ok=True)
     os.makedirs(d + 'storage/states', exist_ok=True)
     if not os.path.exists(d + 'melonDS.exe') or os.path.getmtime(d + 'melonDS.exe') != os.path.getmtime(exe):
@@ -410,7 +410,7 @@ def main():
                 with emulator_slot() as place:
                     t0 = time.time()
                     port = 4960 + 4 * place
-                    folder = emulator(place, port, PATCHED, '-calltree')
+                    folder = emulator(place, port, PATCHED)
                     try:
                         text = play(folder, port, rom, elf, run, args)
                     except subprocess.TimeoutExpired:
