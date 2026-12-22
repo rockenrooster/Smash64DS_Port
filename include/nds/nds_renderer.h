@@ -1571,6 +1571,24 @@ s32 ndsRendererSubmitParticleQuad(u32 atlas_name, const Vec3f *pos, f32 size,
  * NDS_RENDERER_PARTICLE_CENTER_SHIFT fraction bits (the conversion the float
  * entry above makes first). */
 #define NDS_RENDERER_PARTICLE_CENTER_SHIFT 8u
+/* A particle quad of a view-space pass: it faces the camera, so a centre and
+ * two half sizes place it. */
+typedef struct NDSParticleViewQuad
+{
+    s32 center_q8[3];           /* world units, Q8 */
+    s32 half_q8[2];             /* Q8; negative mirrors the axis */
+    u32 texture_name;
+    u32 color;                  /* the primitive colour, BGR555 */
+    u32 env_color;              /* RGB in the high bytes, for env_ramp */
+    u8 env_ramp;                /* the source blends to an environment colour */
+    u8 alpha;                   /* 1 to 255 */
+    u8 mirror;                  /* bit 0 S, bit 1 T: the cell is half the image */
+    u8 x;                       /* the cell, in texels */
+    u8 y;
+    u8 width;
+    u8 height;
+} NDSParticleViewQuad;
+s32 ndsRendererSubmitParticleViewQuad(const NDSParticleViewQuad *quad);
 s32 ndsRendererSubmitParticleQuadQ8(u32 atlas_name, const s32 center_q8[3],
                                     f32 size, u32 color, u8 alpha,
                                     u32 envcolor, u32 particle_flags,

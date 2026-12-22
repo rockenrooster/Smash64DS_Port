@@ -1812,6 +1812,33 @@ _Static_assert(NDS_RENDERER_PARTICLE_CENTER_SHIFT ==
                NDS_RENDERER_PARTICLE_COORD_SHIFT,
                "the fixed-centre entry takes the submitter's own Q8 centre");
 
+/* The palette an environment-ramp quad draws with (see the variant cache
+ * above), or 0 for the sheet's own: a failed bake draws the plain tint. */
+static u32 __attribute__((noinline))
+ndsRendererParticleEnvPalette(u32 atlas_name, u32 color, u32 envcolor)
+{
+    const u32 prim_key = color & 0x7FFFu;
+    const u32 env_key = envcolor & 0xFFFFFF00u;
+
+    if ((sNdsParticleEnvMemoGen != sNdsParticleMaterialGen) ||
+        (sNdsParticleEnvMemoAtlas != atlas_name) ||
+        (sNdsParticleEnvMemoPrim != prim_key) ||
+        (sNdsParticleEnvMemoEnv != env_key))
+    {
+        sNdsParticleEnvMemoName = ndsRendererParticleEnvVariant(
+            atlas_name, color, envcolor);
+        sNdsParticleEnvMemoGen = sNdsParticleMaterialGen;
+        sNdsParticleEnvMemoAtlas = atlas_name;
+        sNdsParticleEnvMemoPrim = prim_key;
+        sNdsParticleEnvMemoEnv = env_key;
+    }
+    if (sNdsParticleEnvMemoName == 0u)
+    {
+        gNdsParticleEnvVariantFallbackCount++;
+    }
+    return sNdsParticleEnvMemoName;
+}
+
 s32 ndsRendererSubmitParticleQuad(u32 atlas_name, const Vec3f *pos, f32 size,
                                   u32 color, u8 alpha,
                                   u32 envcolor, u32 particle_flags,
@@ -1998,30 +2025,8 @@ s32 ndsRendererSubmitParticleQuadQ8(u32 atlas_name, const s32 center[3],
     env_palette_name = 0u;
     if ((particle_flags & NDS_RENDERER_PARTICLE_QUAD_ENVCOLOR) != 0u)
     {
-        const u32 prim_key = color & 0x7FFFu;
-        const u32 env_key = envcolor & 0xFFFFFF00u;
-
-        if ((sNdsParticleEnvMemoGen == sNdsParticleMaterialGen) &&
-            (sNdsParticleEnvMemoAtlas == atlas_name) &&
-            (sNdsParticleEnvMemoPrim == prim_key) &&
-            (sNdsParticleEnvMemoEnv == env_key))
-        {
-            env_palette_name = sNdsParticleEnvMemoName;
-        }
-        else
-        {
-            env_palette_name = ndsRendererParticleEnvVariant(
-                atlas_name, color, envcolor);
-            sNdsParticleEnvMemoGen = sNdsParticleMaterialGen;
-            sNdsParticleEnvMemoAtlas = atlas_name;
-            sNdsParticleEnvMemoPrim = prim_key;
-            sNdsParticleEnvMemoEnv = env_key;
-            sNdsParticleEnvMemoName = env_palette_name;
-        }
-        if (env_palette_name == 0u)
-        {
-            gNdsParticleEnvVariantFallbackCount++;
-        }
+        env_palette_name =
+            ndsRendererParticleEnvPalette(atlas_name, color, envcolor);
     }
     return ndsRendererSubmitParticleQuadPacket(
         atlas_name, env_palette_name,
@@ -2843,5 +2848,190 @@ static s32 ndsRendererSubmitParticleQuadPacket(
             }
         }
     }
+    return TRUE;
+}
+
+/* A view quad's material, when the open batch does not already have it. */
+static s32 __attribute__((noinline))
+ndsRendererParticleViewMaterial(u32 atlas_name, u32 env_palette_name,
+                                u32 poly_alpha)
+{
+    NDSRendererWhispyNativeBinding binding;
+
+    NDS_FIGHTER_PACKET_DMA_WAIT();
+    if (ndsRendererParticlePacketBindingFor(
+            atlas_name, env_palette_name, &binding) == FALSE)
+    {
+        gNdsParticlePacketFallbacks++;
+        return FALSE;
+    }
+    if (sNdsRendererParticleQuadOpen == 0u)
+    {
+        ndsRendererPrepareWhispyQuadState(atlas_name, poly_alpha, 0u, 2u);
+        sNdsRendererParticlePacketStateDirty = TRUE;
+    }
+    return ndsRendererAppendParticlePacketStateRaw(
+        binding.texture_name, binding.texture_format,
+        binding.palette_format, binding.palette_name,
+        env_palette_name, poly_alpha, FALSE);
+}
+
+/* A particle quad of a view-space pass (2026-12-21): the general entry above
+ * for the one case a battle draws, whose words it writes.
+ *
+ * The quad faces the camera, so in view space its corners are its centre plus
+ * and minus two half sizes, and everything else is the material, which a burst
+ * shares. The general path worked each out again in 1,000 bytes of code a
+ * quad, on top of a caller as large: together more than the instruction cache
+ * holds, so every quad fetched all of it again (32 quads: 50,000 ticks, 32,000
+ * of them refill). What is rare here -- a quad past the batch's coordinate
+ * scale, a new material -- calls out. */
+s32 __attribute__((noinline, target("arm")))
+ndsRendererSubmitParticleViewQuad(const NDSParticleViewQuad *quad)
+{
+    NDSRendererWhispyPacket *const packet = &sNdsRendererWhispyPacket;
+    const u32 atlas_name = quad->texture_name;
+    const u32 columns = 1u + (quad->mirror & 1u);
+    const u32 rows = 1u + ((quad->mirror >> 1) & 1u);
+    const s32 half_x = quad->half_q8[0];
+    const s32 half_y = quad->half_q8[1];
+    u32 poly_alpha = (u32)quad->alpha >> 3;
+    u32 color = quad->color;
+    u32 env_palette_name = 0u;
+    s32 center[3] = {
+        quad->center_q8[0], quad->center_q8[1], quad->center_q8[2]
+    };
+    s32 edge_x[3];
+    s32 edge_y[3];
+    u32 edge_s[3];
+    u32 edge_t[3];
+    s32 z;
+    s32 round;
+    u32 drop;
+    u32 extent;
+    u32 row;
+    u32 column;
+    u32 *out;
+
+    if (ndsRendererParticleTransformCenter(
+            center, NDS_RENDERER_PARTICLE_COORD_SHIFT) == FALSE)
+    {
+        return FALSE;
+    }
+    if (poly_alpha == 0u)
+    {
+        poly_alpha = 1u;    /* 0 is wireframe on this hardware */
+    }
+    if (quad->env_ramp != 0u)
+    {
+        env_palette_name = ndsRendererParticleEnvPalette(
+            atlas_name, color, quad->env_color);
+    }
+    /* Under a power of two exactly when every part is. */
+    extent = (ndsRendererParticleAbsQ8(center[0]) +
+              ndsRendererParticleAbsQ8(half_x) +
+              NDS_RENDERER_PARTICLE_EXTENT_GUARD_Q8) |
+             (ndsRendererParticleAbsQ8(center[1]) +
+              ndsRendererParticleAbsQ8(half_y) +
+              NDS_RENDERER_PARTICLE_EXTENT_GUARD_Q8) |
+             (ndsRendererParticleAbsQ8(center[2]) +
+              NDS_RENDERER_PARTICLE_EXTENT_GUARD_Q8);
+    drop = (NDS_RENDERER_PARTICLE_COORD_SHIFT - 4u) +
+           sNdsRendererParticleScaleShift;
+    if ((extent >> (15u + drop)) != 0u)
+    {
+        const s32 right_leg[3] = { half_x, 0, 0 };
+        const s32 up_leg[3] = { 0, half_y, 0 };
+
+        NDS_FIGHTER_PACKET_DMA_WAIT();
+        return ndsRendererSubmitParticleQuadPacket(
+            atlas_name, env_palette_name, center, right_leg, up_leg, color,
+            poly_alpha, quad->mirror, quad->x, quad->y, quad->width,
+            quad->height);
+    }
+    if (((sNdsRendererParticleQuadOpen == 0u) ||
+         (sNdsRendererParticlePacketStateDirty != FALSE) ||
+         (sNdsRendererParticleQuadTexture != atlas_name) ||
+         (sNdsRendererParticleQuadPalette != env_palette_name) ||
+         (sNdsRendererParticleQuadAlpha != poly_alpha)) &&
+        (ndsRendererParticleViewMaterial(
+             atlas_name, env_palette_name, poly_alpha) == FALSE))
+    {
+        return FALSE;
+    }
+    if (env_palette_name != 0u)
+    {
+        color = NDS_PARTICLE_ENV_VARIANT_WHITE;
+    }
+
+    /* Toward zero, as the general path. */
+    round = (1 << drop) - 1;
+#define NDS_PARTICLE_VIEW_V16(value) \
+    ({ const s32 v_ = (value); (v_ + ((v_ >> 31) & round)) >> drop; })
+    edge_x[0] = NDS_PARTICLE_VIEW_V16(center[0] - half_x);
+    edge_x[1] = NDS_PARTICLE_VIEW_V16(center[0]);
+    edge_x[columns] = NDS_PARTICLE_VIEW_V16(center[0] + half_x);
+    edge_y[0] = NDS_PARTICLE_VIEW_V16(center[1] - half_y);
+    edge_y[1] = NDS_PARTICLE_VIEW_V16(center[1]);
+    edge_y[rows] = NDS_PARTICLE_VIEW_V16(center[1] + half_y);
+    z = NDS_PARTICLE_VIEW_V16(center[2]);
+#undef NDS_PARTICLE_VIEW_V16
+    /* A mirrored axis is two halves of the cell, back to back. */
+    edge_s[0] = (u32)quad->x << 4;
+    edge_s[1] = (((u32)quad->x + quad->width) << 4) - (columns - 1u);
+    edge_s[2] = edge_s[0];
+    edge_t[2] = (u32)quad->y << 4;
+    edge_t[1] = (((u32)quad->y + quad->height) << 4) - (rows - 1u);
+    edge_t[0] = edge_t[2];
+    if (rows == 1u)
+    {
+        edge_t[0] = edge_t[1];
+        edge_t[1] = edge_t[2];
+    }
+
+    out = ndsRendererWhispyPacketReserve(16u * columns * rows);
+    if (out == NULL)
+    {
+        gNdsParticlePacketFallbacks++;
+        return FALSE;
+    }
+    packet->generic_words += 16u * columns * rows;
+    for (row = 0u; row < rows; row++)
+    {
+        const u32 y0 = (u32)edge_y[row] << 16;
+        const u32 y1 = (u32)edge_y[row + 1u] << 16;
+        const u32 t0 = edge_t[row] << 16;
+        const u32 t1 = edge_t[row + 1u] << 16;
+
+        for (column = 0u; column < columns; column++)
+        {
+            const u32 x0 = (u32)edge_x[column] & 0xffffu;
+            const u32 x1 = (u32)edge_x[column + 1u] & 0xffffu;
+            const u32 s0 = edge_s[column] & 0xffffu;
+            const u32 s1 = edge_s[column + 1u] & 0xffffu;
+
+            out[0] = FIFO_COMMAND_PACK(
+                FIFO_COLOR, FIFO_TEX_COORD, FIFO_VERTEX16, FIFO_TEX_COORD);
+            out[1] = color;
+            out[2] = s0 | t0;
+            out[3] = x0 | y0;
+            out[4] = (u32)z;
+            out[5] = s1 | t0;
+            out[6] = FIFO_COMMAND_PACK(
+                FIFO_VERTEX16, FIFO_TEX_COORD, FIFO_VERTEX16, FIFO_TEX_COORD);
+            out[7] = x1 | y0;
+            out[8] = (u32)z;
+            out[9] = s1 | t1;
+            out[10] = x1 | y1;
+            out[11] = (u32)z;
+            out[12] = s0 | t1;
+            out[13] = FIFO_COMMAND_PACK(
+                FIFO_VERTEX16, FIFO_NOP, FIFO_NOP, FIFO_NOP);
+            out[14] = x0 | y1;
+            out[15] = (u32)z;
+            out += 16;
+        }
+    }
+    NDS_DIAG(gNdsParticlePacketQuads += columns * rows);
     return TRUE;
 }

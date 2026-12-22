@@ -195,7 +195,9 @@ int64_t __attribute__((target("arm"))) ndsUtilsAtan2Q30(int64_t y, int64_t x)
     return (y < 0) ? -a : a;
 }
 
-int32_t __attribute__((noinline, target("arm")))
+/* ITCM: 50 to 100 calls a frame from code spread over the draw. */
+#include <nds/nds_itcm_placement.h>
+int32_t NDS_ITCM_PACK2_CODE __attribute__((noinline, target("arm")))
 ndsF32ToFixed(float value, unsigned int frac_bits)
 {
     return ndsCollisionF32ToFixed(value, frac_bits);

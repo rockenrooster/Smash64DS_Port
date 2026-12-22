@@ -68,6 +68,7 @@
 #include <sys/audio.h>
 #include <lb/library.h>
 
+#include <nds/nds_arm_fixed.h>
 #include <nds/nds_particle_runtime.h>
 #include <nds/nds_firegrind.h>
 #include <nds/nds_effects.h>
@@ -3457,7 +3458,7 @@ static sb32 ndsParticleSetCurrentCamera(Vec3f *right, Vec3f *up)
  * the same Q16 rows through the math unit's square root. Render only: the
  * particle and its transform keep the source's state and contract. A
  * transform or position past the fixed range keeps the float products. */
-#define NDS_PARTICLE_XF_SCALE_SLOTS 16u
+#define NDS_PARTICLE_XF_SCALE_SLOTS 4u /* the general path's: few */
 typedef struct NDSParticleXfScale
 {
     const LBTransform *xf;
@@ -3730,6 +3731,29 @@ ndsParticleWorldF32(const LBTransform *xf, const Vec3f *pos, Vec3f *world_pos)
                    (xf->affine[2][2] * pos->z) + xf->affine[3][2];
 }
 
+/* The source's affine, once a pass while the transform is being set, once for
+ * good when it is ready. */
+static void __attribute__((noinline))
+ndsParticleTransformBuild(LBTransform *xf)
+{
+    if (xf->transform_id != dLBParticleCurrentTransformID)
+    {
+        if (xf->transform_status != nLBTransformStatusFinished)
+        {
+            ndsParticleTraRotRpyRScaQ(
+                &xf->affine,
+                xf->translate.x, xf->translate.y, xf->translate.z,
+                xf->rotate.x, xf->rotate.y, xf->rotate.z,
+                xf->scale.x, xf->scale.y, xf->scale.z);
+        }
+        if (xf->transform_status == nLBTransformStatusReady)
+        {
+            xf->transform_status = nLBTransformStatusFinished;
+        }
+        xf->transform_id = dLBParticleCurrentTransformID;
+    }
+}
+
 /* TRUE when the centre came out in fixed point (center_q8, for
  * ndsRendererSubmitParticleQuadQ8); FALSE leaves it in *world_pos. */
 static sb32 ndsParticleTransformForDraw(LBParticle *pc,
@@ -3750,22 +3774,7 @@ static sb32 ndsParticleTransformForDraw(LBParticle *pc,
     {
         return FALSE;
     }
-    if (xf->transform_id != dLBParticleCurrentTransformID)
-    {
-        if (xf->transform_status != nLBTransformStatusFinished)
-        {
-            ndsParticleTraRotRpyRScaQ(
-                &xf->affine,
-                xf->translate.x, xf->translate.y, xf->translate.z,
-                xf->rotate.x, xf->rotate.y, xf->rotate.z,
-                xf->scale.x, xf->scale.y, xf->scale.z);
-        }
-        if (xf->transform_status == nLBTransformStatusReady)
-        {
-            xf->transform_status = nLBTransformStatusFinished;
-        }
-        xf->transform_id = dLBParticleCurrentTransformID;
-    }
+    ndsParticleTransformBuild(xf);
     {
         /* The transform's two axis magnitudes (and their diagonal-sign
          * mirrors) and its fixed-point form are the same for every particle
@@ -3805,6 +3814,164 @@ static sb32 ndsParticleTransformForDraw(LBParticle *pc,
 }
 
 
+/* VIEW-SPACE PLACING (2026-12-21). The memo above serves a quad drawn by any
+ * basis: it takes the transform's float affine apart again, with a square root
+ * for each axis. A view-space quad faces the camera, so all it wants of a
+ * transform is where the particle goes and the size the scale gives it, and
+ * the scale is there to be read. A transform still being set each pass
+ * (nLBTransformStatusDefault) is worked out here from its own numbers, without
+ * the float affine, which nothing else reads. */
+#define NDS_PARTICLE_PLACE_SLOTS 16u
+typedef struct NDSParticlePlace
+{
+    const LBTransform *xf;
+    u32 pass;                   /* sNdsParticleDrawPass */
+    s32 r_q16[9];
+    s32 t_q8[3];
+    s32 scale_q13[2];           /* negative: the axis is mirrored */
+} NDSParticlePlace;
+_Static_assert(sizeof(NDSParticlePlace) == 64u, "two cache lines");
+static NDSParticlePlace sNdsParticlePlaces[NDS_PARTICLE_PLACE_SLOTS]
+    __attribute__((aligned(32)));
+
+/* A set transform (Ready, Finished): its affine is what later passes keep. */
+static s32 __attribute__((noinline))
+ndsParticlePlaceFromAffine(NDSParticlePlace *place, LBTransform *xf)
+{
+    NDSParticleXfScale memo;
+
+    ndsParticleTransformBuild(xf);
+    ndsParticleXfMemoFill(&memo, xf);
+    if (memo.fixed_ok == 0u)
+    {
+        return FALSE;
+    }
+    memcpy(place->r_q16, memo.r_q16, sizeof(place->r_q16));
+    memcpy(place->t_q8, memo.t_q8, sizeof(place->t_q8));
+    place->scale_q13[0] = ndsF32ToFixed(memo.scale_x, 13u);
+    place->scale_q13[1] = ndsF32ToFixed(memo.scale_y, 13u);
+    return TRUE;
+}
+
+/* FALSE when a number is past the fixed range: the particle goes the general
+ * way. */
+static s32 __attribute__((noinline, target("arm")))
+ndsParticlePlaceFill(NDSParticlePlace *place, LBTransform *xf)
+{
+    const u32 tx = ndsArmBits(xf->translate.x);
+    const u32 ty = ndsArmBits(xf->translate.y);
+    const u32 tz = ndsArmBits(xf->translate.z);
+    const u32 rx = ndsArmBits(xf->rotate.x);
+    const u32 ry = ndsArmBits(xf->rotate.y);
+    const u32 rz = ndsArmBits(xf->rotate.z);
+    const u32 sx = ndsArmBits(xf->scale.x);
+    const u32 sy = ndsArmBits(xf->scale.y);
+    const u32 sz = ndsArmBits(xf->scale.z);
+    s32 scale[3];
+    s32 *r = place->r_q16;
+    u32 row;
+
+    place->xf = NULL;           /* until it is whole */
+    if ((xf->transform_status == nLBTransformStatusReady) ||
+        (xf->transform_status == nLBTransformStatusFinished))
+    {
+        if (ndsParticlePlaceFromAffine(place, xf) == FALSE)
+        {
+            return FALSE;
+        }
+        place->xf = xf;
+        place->pass = sNdsParticleDrawPass;
+        return TRUE;
+    }
+    if ((ndsArmBelow(tx, 22u) & ndsArmBelow(ty, 22u) & ndsArmBelow(tz, 22u) &
+         ndsArmBelow(rx, 12u) & ndsArmBelow(ry, 12u) & ndsArmBelow(rz, 12u) &
+         ndsArmBelow(sx, 9u) & ndsArmBelow(sy, 9u) & ndsArmBelow(sz, 9u)) ==
+        0u)
+    {
+        return FALSE;
+    }
+    place->t_q8[0] = ndsArmFixed(tx, NDS_ARM_BIAS(8u));
+    place->t_q8[1] = ndsArmFixed(ty, NDS_ARM_BIAS(8u));
+    place->t_q8[2] = ndsArmFixed(tz, NDS_ARM_BIAS(8u));
+    scale[0] = ndsArmFixed(sx, NDS_ARM_BIAS(16u));
+    scale[1] = ndsArmFixed(sy, NDS_ARM_BIAS(16u));
+    scale[2] = ndsArmFixed(sz, NDS_ARM_BIAS(16u));
+    place->scale_q13[0] = ndsArmFixed(sx, NDS_ARM_BIAS(13u));
+    place->scale_q13[1] = ndsArmFixed(sy, NDS_ARM_BIAS(13u));
+    if (((rx | ry | rz) << 1) == 0u)
+    {
+        r[0] = scale[0];
+        r[1] = 0;
+        r[2] = 0;
+        r[3] = 0;
+        r[4] = scale[1];
+        r[5] = 0;
+        r[6] = 0;
+        r[7] = 0;
+        r[8] = scale[2];
+    }
+    else
+    {
+        const u16 *half = ndsFtrLeanSinTable();
+        s32 sinr;
+        s32 cosr;
+        s32 sinp;
+        s32 cosp;
+        s32 siny;
+        s32 cosy;
+        s32 cell[9];
+        s32 both;
+
+        /* sys/matrix.c syMatrixRotRpyRF at Q30. */
+        ndsArmSinCos(half, ndsArmAngleIndex(rx), FALSE, &sinr, &cosr);
+        ndsArmSinCos(half, ndsArmAngleIndex(ry), FALSE, &sinp, &cosp);
+        ndsArmSinCos(half, ndsArmAngleIndex(rz), FALSE, &siny, &cosy);
+        cell[0] = cosp * cosy;
+        cell[1] = cosp * siny;
+        cell[2] = -(sinp * 32768);
+        both = (sinr * sinp) >> 15;
+        cell[3] = (both * cosy) - (cosr * siny);
+        cell[4] = (both * siny) + (cosr * cosy);
+        cell[5] = sinr * cosp;
+        both = (cosr * sinp) >> 15;
+        cell[6] = (both * cosy) + (sinr * siny);
+        cell[7] = (both * siny) - (sinr * cosy);
+        cell[8] = cosr * cosp;
+        for (row = 0u; row < 9u; row += 3u)
+        {
+            const s32 s = scale[row / 3u];
+
+            r[row + 0u] = (s32)(((s64)cell[row + 0u] * s) >> 30);
+            r[row + 1u] = (s32)(((s64)cell[row + 1u] * s) >> 30);
+            r[row + 2u] = (s32)(((s64)cell[row + 2u] * s) >> 30);
+        }
+        /* The source mirrors an axis when the affine's diagonal is negative:
+         * a quarter turn leaves it zero, whatever the scale's sign. */
+        if ((cell[0] < 0) ||
+            ((cell[0] == 0) && (place->scale_q13[0] < 0)))
+        {
+            place->scale_q13[0] = -place->scale_q13[0];
+        }
+        if ((cell[4] < 0) ||
+            ((cell[4] == 0) && (place->scale_q13[1] < 0)))
+        {
+            place->scale_q13[1] = -place->scale_q13[1];
+        }
+    }
+    place->xf = xf;
+    place->pass = sNdsParticleDrawPass;
+    return TRUE;
+}
+
+/* A half size: a Q13 scale of a Q8 size, toward zero. */
+static inline __attribute__((always_inline, target("arm"))) s32
+ndsParticleHalfSizeQ8(s32 scale_q13, s32 size_q8)
+{
+    const s64 product = (s64)scale_q13 * size_q8;
+
+    return (s32)((product + ((product >> 63) & 8191)) >> 13);
+}
+
 #define NDS_WHISPY_AOT_XF_CACHE_COUNT 4u
 static LBTransform *sNdsWhispyAOTXfCache[NDS_WHISPY_AOT_XF_CACHE_COUNT];
 static u8 sNdsWhispyAOTXfMirror[NDS_WHISPY_AOT_XF_CACHE_COUNT];
@@ -3829,22 +3996,7 @@ static sb32 ndsWhispyAOTTier2TransformForDraw(LBParticle *pc,
         *mirror_mask = 0u;
         return TRUE;
     }
-    if (xf->transform_id != dLBParticleCurrentTransformID)
-    {
-        if (xf->transform_status != nLBTransformStatusFinished)
-        {
-            ndsParticleTraRotRpyRScaQ(
-                &xf->affine,
-                xf->translate.x, xf->translate.y, xf->translate.z,
-                xf->rotate.x, xf->rotate.y, xf->rotate.z,
-                xf->scale.x, xf->scale.y, xf->scale.z);
-        }
-        if (xf->transform_status == nLBTransformStatusReady)
-        {
-            xf->transform_status = nLBTransformStatusFinished;
-        }
-        xf->transform_id = dLBParticleCurrentTransformID;
-    }
+    ndsParticleTransformBuild(xf);
 
     if (sNdsWhispyAOTXfCacheTransformID != dLBParticleCurrentTransformID)
     {
@@ -4245,28 +4397,660 @@ static void ndsParticleHeavyLodDecide(void)
     }
 }
 
-static void ndsLbParticleDrawTexturesBody(GObj *gobj)
+/* What a pass's particles share, and what it counts. */
+typedef struct NDSParticlePass
 {
     Vec3f right;
     Vec3f up;
-    u32 visible = 0u;
-    u32 emitted = 0u;
+    u32 visible;
+    u32 emitted;
     u32 atlas_name;
     u32 link;
-    sb32 view_space = FALSE;
+    sb32 view_space;
+    u32 whispy_native_names[3];
+    u32 whispy_lean_source_frames;
+    u32 whispy_lean_use_mask;
+    u32 whispy_lean_texture_mask;
+    u32 whispy_lean_stride_count;
+    u32 whispy_lean_fixed_transforms;
+    u32 whispy_lean_fixed_submits;
+    u32 whispy_lean_fixed_fallbacks;
+    u32 whispy_lean_draws;
+    u32 whispy_lean_submit_ok;
+    u32 whispy_lean_submit_fail;
+    u8 whispy_lean_frame_max[3];
+} NDSParticlePass;
+
+/* A particle the general way: any bank, any basis, whichever quad it takes. */
+static void __attribute__((noinline))
+ndsParticleDrawOne(NDSParticlePass *pass, LBParticle *pc)
+{
+    const NDSParticleQuadFrame *row = NULL;
+    Vec3f world_pos;
+    Vec3f quad_right;
+    Vec3f quad_up;
+    u32 color;
+    u32 envcolor;
+    u32 particle_flags;
+    u32 texture_name;
+    u32 texture_x;
+    u32 texture_y;
+    u32 texture_width;
+    u32 texture_height;
+    sb32 whispy_native = FALSE;
+#if NDS_STAGE_HYRULE
+    sb32 hyrule_native = FALSE;
+#endif
+    u32 id;
+
+    if (NDS_FCMP_EQ0(pc->size))
+    {
+        return;
+    }
+    pass->visible++;
+    id = pc->texture_id;
+    /* Source score particles live on GENLINK(2), i.e. alloc link 3.
+     * Their coordinates are source-screen quarter pixels. Preserve
+     * the existing bytecode's position, frame, shrink and lifetime;
+     * only route these exact images to the lower hardware HUD. */
+    if ((pass->link == 3u) && (id == 32u) &&
+        ((u32)(pc->bank_id & 7u) < (u32)sEFParticleBanksNum) &&
+        (sEFParticleScriptBanks[pc->bank_id & 7u] == (uintptr_t)&lEFCommonParticleScriptBankLo))
+    {
+        f32 x = pc->pos.x, y = pc->pos.y;
+        if (pc->xf != NULL)
+        {
+            x = x * pc->xf->scale.x + pc->xf->translate.x;
+            y = y * pc->xf->scale.y + pc->xf->translate.y;
+        }
+        if (ndsBattleHudSubmitScoreParticle(pc->frame_id, x * 0.25F, y * 0.25F, pc->size))
+            pass->emitted++;
+        return;
+    }
+    if (id >= NDS_PARTICLE_TEXTURE_USE_IDS)
+    {
+        return;
+    }
+    if (pass->atlas_name == 0u)
+    {
+        return;
+    }
+    /* Texture 2 of Dream Land's bank is not texture 2 of the common
+     * one, so the atlas key carries the bank. The use mask above
+     * deliberately does NOT -- it is a source-id diagnostic and only
+     * has 64 bits.
+     *
+     * THE KEY IS THE SLOT'S SCRIPT POINTER, NOT A LATCHED BANK ID.
+     * This first shipped as `(pc->bank_id & 7) == gNdsParticleBankPupupuID`
+     * and a 2026-08-01 soak reported BOTH gNdsParticleBankEFCommonID and
+     * gNdsParticleBankPupupuID as 0 -- efParticleInitAll resets
+     * sEFParticleBanksNum, so two loads either side of a reset land on
+     * the same slot -- which strided 128,278 of 128,298 common
+     * particles into Dream Land's key space and left 126,621 misses
+     * against 1,677 quads. sEFParticleScriptBanks holds the pointer the
+     * slot was registered with, so comparing it is an exact identity
+     * test that cannot collide however the ids come out. */
+    {
+        u32 slot = (u32)pc->bank_id & 7u;
+
+        if ((slot < ARRAY_COUNT(sEFParticleScriptBanks)) &&
+            (sEFParticleScriptBanks[slot] ==
+             (uintptr_t)&lGRPupupuParticleScriptBankLo))
+        {
+            whispy_native = TRUE;
+            pass->whispy_lean_stride_count++;
+        }
+        /* Ness source textures 0/1 are their own bank, not EFCommon
+         * textures 0/1.  The generator reserves 160/161 for them; use
+         * the same immutable source-bank identity test as Pupupu. */
+        if ((slot < ARRAY_COUNT(sEFParticleScriptBanks)) &&
+            (sEFParticleScriptBanks[slot] ==
+             (uintptr_t)&particles_unk1_scb_ROM_START))
+        {
+            id += NDS_PARTICLE_QUAD_NESS_STRIDE;
+            gNdsParticleQuadStrideCount++;
+        }
+        if ((slot < ARRAY_COUNT(sEFParticleScriptBanks)) &&
+            (sEFParticleScriptBanks[slot] ==
+             (uintptr_t)&particles_unk2_scb_ROM_START))
+        {
+            id += NDS_PARTICLE_QUAD_YOSHI_STRIDE;
+            gNdsParticleQuadStrideCount++;
+        }
+        if ((slot < ARRAY_COUNT(sEFParticleScriptBanks)) &&
+            (sEFParticleScriptBanks[slot] ==
+             (uintptr_t)&particles_unk0_scb_ROM_START))
+        {
+            id += NDS_PARTICLE_QUAD_KIRBY_STRIDE;
+            gNdsParticleQuadStrideCount++;
+        }
+#if NDS_STAGE_YOSTER
+        /* The cloud vapor's texture 0 is Yoster's own (row 192), not
+         * common texture 0, which it drew until 2026-10-04. */
+        if ((slot < ARRAY_COUNT(sEFParticleScriptBanks)) &&
+            (sEFParticleScriptBanks[slot] ==
+             (uintptr_t)&lGRYosterParticleScriptBankLo))
+        {
+            id += NDS_PARTICLE_QUAD_YOSTER_STRIDE;
+            gNdsParticleQuadStrideCount++;
+        }
+#endif
+        /* Item textures 0/1 are not common textures 0/1: without the
+         * stride they hit the common rows and the aliasing this bank
+         * registration removes reappears one layer down. Same slot-
+         * pointer identity test as Pupupu's above. */
+        if ((slot < ARRAY_COUNT(sEFParticleScriptBanks)) &&
+            (sEFParticleScriptBanks[slot] ==
+             (uintptr_t)&lITManagerParticleScriptBankLo))
+        {
+            id += NDS_PARTICLE_QUAD_ITEM_STRIDE;
+            gNdsParticleQuadStrideCount++;
+        }
+    }
+    if (whispy_native != FALSE)
+    {
+        if ((u32)pc->texture_id < 3u)
+        {
+            u32 frame_max = (u32)pc->frame_id + 1u;
+
+            pass->whispy_lean_use_mask |= 1u << pc->texture_id;
+            if (frame_max >
+                pass->whispy_lean_frame_max[pc->texture_id])
+            {
+                pass->whispy_lean_frame_max[pc->texture_id] = (u8)frame_max;
+            }
+        }
+        if ((u32)pc->frame_id < 32u)
+        {
+            pass->whispy_lean_source_frames |= 1u << pc->frame_id;
+        }
+        texture_name = ((u32)pc->texture_id <
+                        ARRAY_COUNT(pass->whispy_native_names)) ?
+            pass->whispy_native_names[pc->texture_id] :
+            ndsRendererHardwareWhispyNativeName(pc->texture_id);
+        if (texture_name == 0u)
+        {
+            gNdsWhispyNativeTextureMissCount++;
+            return;
+        }
+        texture_x = 0u;
+        texture_y = 0u;
+        switch (pc->texture_id)
+        {
+        case 0u:
+            texture_width = NDS_WHISPY_NATIVE_TEXTURE_0_WIDTH;
+            texture_height = NDS_WHISPY_NATIVE_TEXTURE_0_HEIGHT;
+            break;
+        case 1u:
+            texture_width = NDS_WHISPY_NATIVE_TEXTURE_1_WIDTH;
+            texture_height = NDS_WHISPY_NATIVE_TEXTURE_1_HEIGHT;
+            break;
+        case 2u:
+            /* The leaf's four frames stacked in one strip (P8 loop
+             * V; it drew frame 0 until 2026-10-23): T starts at the
+             * frame the source has advanced to. */
+            texture_width = NDS_WHISPY_NATIVE_TEXTURE_2_FRAME_WIDTH;
+            texture_height = NDS_WHISPY_NATIVE_TEXTURE_2_FRAME_HEIGHT;
+            texture_y = NDS_WHISPY_NATIVE_TEXTURE_2_FRAME_HEIGHT *
+                (((u32)pc->frame_id < NDS_WHISPY_NATIVE_TEXTURE_2_FRAMES) ?
+                     (u32)pc->frame_id :
+                     (NDS_WHISPY_NATIVE_TEXTURE_2_FRAMES - 1u));
+            break;
+        default:
+            gNdsWhispyNativeTextureMissCount++;
+            return;
+        }
+    }
+    else
+    {
+        /* `id` has been STRIDED by now. The bound was checked at the
+         * top of this loop against the raw texture id, before the
+         * Pupupu and item strides were added, so a strided id lands
+         * outside both arrays: the item stride carries 224 and 225,
+         * which index gNdsParticleTextureUseMask[7] against a length
+         * of 2 and gNdsParticleTextureFrameMax[224] against 47.
+         * These two are a per-texture census of the UNSTRIDED ids,
+         * so re-check rather than widen them. */
+        if (id < NDS_PARTICLE_TEXTURE_USE_IDS)
+        {
+            NDS_DIAG(gNdsParticleTextureUseMask[id >> 5] |=
+                1u << (id & 31u));
+            if ((u32)pc->frame_id + 1u >
+                gNdsParticleTextureFrameMax[id])
+            {
+                gNdsParticleTextureFrameMax[id] =
+                    (u8)(pc->frame_id + 1u);
+            }
+        }
+#if NDS_STAGE_HYRULE
+        if (((u32)(pc->bank_id & 7) < (u32)sEFParticleBanksNum) &&
+            (sEFParticleScriptBanks[pc->bank_id & 7] ==
+             (uintptr_t)&lGRHyruleParticleScriptBankLo))
+        {
+            texture_name = ndsRendererHardwareHyruleTextureName(
+                (u32)pc->texture_id, (u32)pc->frame_id);
+            if (texture_name == 0u)
+            {
+                NDS_DIAG(gNdsHyruleNativeMissCount++);
+                return;
+            }
+            hyrule_native = TRUE;
+            texture_x = texture_y = 0u;
+            texture_width = gNdsHyruleNativeTextures[pc->texture_id].width;
+            texture_height = gNdsHyruleNativeTextures[pc->texture_id].height;
+        }
+        else
+#endif
+        row = ndsParticleQuadFrameFor(id, pc->frame_id);
+    }
+    if ((row == NULL)
+        && (whispy_native == FALSE)
+#if NDS_STAGE_HYRULE
+        && (hyrule_native == FALSE)
+#endif
+        )
+    {
+        /* Admitted set does not carry this one. Draw nothing rather
+         * than the neighbouring atlas cell.
+         *
+         * WHICH one, and at which frame. A bare count cannot separate
+         * the three ways this fires -- an unadmitted texture, a frame
+         * past the packed animation, or the bank stride landing on the
+         * wrong key -- and a 2026-08-01 soak spent two builds on that
+         * ambiguity with 128,295 misses against 1,677 emitted quads.
+         * Source id, pre-stride; the stride has its own counter. */
+        gNdsParticleQuadMissCount++;
+        gNdsParticleQuadMissMask[pc->texture_id >> 5] |=
+            1u << (pc->texture_id & 31u);
+        if ((u32)pc->frame_id < 32u)
+        {
+            gNdsParticleQuadMissFrameMask |= 1u << pc->frame_id;
+        }
+        return;
+    }
+    if (row != NULL)
+    {
+        texture_name =
+            ndsRendererHardwareParticleAtlasNameForSheet(row->sheet);
+        texture_x = row->x;
+        texture_y = row->y;
+        texture_width = row->width;
+        texture_height = row->height;
+    }
+    color = ((u32)(pc->primcolor.r >> 3) & 31u) |
+            (((u32)(pc->primcolor.g >> 3) & 31u) << 5) |
+            (((u32)(pc->primcolor.b >> 3) & 31u) << 10);
+    /* The source child scripts that set an environment colour draw
+     * (PRIM - ENV) * TEXEL + ENV (lbparticle.c:2053-2065); hand both
+     * live colours to the submitter, gated on the source ENVCOLOR
+     * write flag, so KO pillar scripts (efcommon 46/48/49/50/54) keep
+     * their ramp instead of collapsing to the prim tint. Alpha stays
+     * in primcolor.a, exactly as before. */
+    envcolor = ((u32)pc->envcolor.r << 24) |
+               ((u32)pc->envcolor.g << 16) |
+               ((u32)pc->envcolor.b << 8) |
+               (u32)pc->envcolor.a;
+    particle_flags = (u32)((u32)pc->flags &
+                           (u32)LBPARTICLE_FLAG_ENVCOLOR);
+    /* primcolor.a IS the particle's fade. lbparticle.c ramps the whole
+     * SYColorRGBA toward target_primcolor over primcolor_target_length
+     * frames, so dropping the alpha here -- which this did until
+     * 2026-08-02 -- leaves every particle fully opaque for its whole
+     * life. The owner saw that as "emitted objects turn flat at end of
+     * lifetime". BGR555 has no alpha channel on this hardware; it goes
+     * through POLYGON_ATTR instead. */
+    /* Generic particles bind the cell's sheet. Whispy binds one of
+     * three dedicated hardware-native textures prepared with the
+     * atlas, and always submits full-texture UVs. */
+    {
+        s32 submit_result = -1;
+        if (whispy_native != FALSE)
+        {
+            u32 mirror_mask;
+            sb32 transform_ok;
+
+            transform_ok = ndsWhispyAOTTier2TransformForDraw(
+                pc, &world_pos, &mirror_mask);
+            if (transform_ok != FALSE)
+            {
+                pass->whispy_lean_fixed_transforms++;
+                submit_result = ndsRendererSubmitWhispyNativeQuad(
+                    texture_name, (u32)pc->texture_id,
+                    &world_pos, pc->size, NULL, 0,
+                    color, pc->primcolor.a, mirror_mask,
+                    texture_width, texture_height, TRUE);
+                if (submit_result > 0)
+                {
+                    pass->whispy_lean_fixed_submits++;
+                }
+                else if (submit_result < 0)
+                {
+                    pass->whispy_lean_fixed_fallbacks++;
+                }
+            }
+            else
+            {
+                pass->whispy_lean_fixed_fallbacks++;
+            }
+        }
+        if (submit_result < 0)
+        {
+            u32 source_mirror_mask =
+                ((pc->flags & LBPARTICLE_FLAG_MASKS) ? 1u : 0u) |
+                ((pc->flags & LBPARTICLE_FLAG_MASKT) ? 2u : 0u);
+            s32 center_q8[3];
+            const sb32 center_fixed = ndsParticleTransformForDraw(
+                pc, &pass->right, &pass->up, &world_pos, center_q8,
+                &quad_right, &quad_up, pass->view_space);
+            if ((pc->xf != NULL) &&
+                (pc->xf->proc_dead == ndsParticleTransformTowardEye))
+            {
+                if (center_fixed != FALSE)
+                {
+                    ndsParticleBiasTowardEyeQ8(
+                        center_q8, NDS_PARTICLE_TOWARD_EYE_BIAS);
+                }
+                else
+                {
+                    ndsParticleBiasTowardEye(
+                        &world_pos, NDS_PARTICLE_TOWARD_EYE_BIAS,
+                        &world_pos);
+                }
+            }
+            /* The heavy-frame LOD skips the quad only: the transform
+             * above still ran, and its draw-time effects on the
+             * particle's LBTransform (the affine, Ready -> Finished)
+             * are the ones a drawn frame makes. */
+            if ((sNdsParticleLodHalve != 0u) &&
+                ((((uintptr_t)pc / sizeof(*pc)) & 1u) != 0u))
+            {
+                return;
+            }
+            if ((source_mirror_mask & 1u) != 0u)
+            {
+                NDS_DIAG(gNdsParticleMirrorSSubmitCount++);
+            }
+            if ((source_mirror_mask & 2u) != 0u)
+            {
+                NDS_DIAG(gNdsParticleMirrorTSubmitCount++);
+            }
+            if ((source_mirror_mask & 3u) == 3u)
+            {
+                NDS_DIAG(gNdsParticleMirrorSTSubmitCount++);
+            }
+            submit_result = (center_fixed != FALSE) ?
+                ndsRendererSubmitParticleQuadQ8(
+                    texture_name, center_q8, pc->size,
+                    color, pc->primcolor.a, envcolor, particle_flags,
+                    &quad_right, &quad_up,
+                    source_mirror_mask,
+                    texture_x, texture_y,
+                    texture_width, texture_height) :
+                ndsRendererSubmitParticleQuad(
+                    texture_name, &world_pos, pc->size,
+                    color, pc->primcolor.a, envcolor, particle_flags,
+                    &quad_right, &quad_up,
+                    source_mirror_mask,
+                    texture_x, texture_y,
+                    texture_width, texture_height);
+        }
+    if (submit_result != FALSE)
+    {
+        pass->emitted++;
+#if NDS_STAGE_HYRULE
+        if (hyrule_native != FALSE)
+        {
+            NDS_DIAG(gNdsHyruleNativeDrawCount++);
+            gNdsHyruleNativeFrameMask |= 1u <<
+                ((pc->texture_id < 2) ? pc->texture_id : 2 + pc->frame_id);
+        }
+#endif
+        if (whispy_native != FALSE)
+        {
+            pass->whispy_lean_draws++;
+            pass->whispy_lean_texture_mask |= 1u << pc->texture_id;
+        }
+        /* KO particles draw on link 2, so the Whispy counters below
+         * -- which are link 1 by construction, and are read by name in
+         * probe-vfx-contracts.ps1 -- could never see them. Count every
+         * link in the pair beside them instead of widening theirs,
+         * which would silently have turned a Whispy instrument into an
+         * all-particle one. */
+        NDS_DIAG(gNdsParticleSubmitOkCount++);
+        if (pass->link == 1u)
+        {
+            pass->whispy_lean_submit_ok++;
+        }
+    }
+    /* Same split as the ok counter above. */
+    else
+    {
+        gNdsParticleSubmitFailCount++;
+        if (pass->link == 1u)
+        {
+            pass->whispy_lean_submit_fail++;
+        }
+    }
+    }
+}
+
+/* What each bank slot adds to a texture id in the atlas's key, or
+ * NDS_PARTICLE_BANK_GENERAL for a bank whose particles have textures of their
+ * own (Whispy's, Hyrule's): the pointers the slots were registered with, as
+ * ndsParticleDrawOne reads them. Kept until a slot's pointer changes. */
+#define NDS_PARTICLE_BANK_GENERAL 0xffffu
+#define NDS_PARTICLE_BANK_SLOTS 8u
+static uintptr_t sNdsParticleStrideBanks[NDS_PARTICLE_BANK_SLOTS];
+static u16 sNdsParticleStrides[NDS_PARTICLE_BANK_SLOTS];
+
+static u32 ndsParticleBankStride(uintptr_t bank)
+{
+    if (bank == (uintptr_t)&lGRPupupuParticleScriptBankLo)
+    {
+        return NDS_PARTICLE_BANK_GENERAL;
+    }
+#if NDS_STAGE_HYRULE
+    if (bank == (uintptr_t)&lGRHyruleParticleScriptBankLo)
+    {
+        return NDS_PARTICLE_BANK_GENERAL;
+    }
+#endif
+    if (bank == (uintptr_t)&particles_unk1_scb_ROM_START)
+    {
+        return NDS_PARTICLE_QUAD_NESS_STRIDE;
+    }
+    if (bank == (uintptr_t)&particles_unk2_scb_ROM_START)
+    {
+        return NDS_PARTICLE_QUAD_YOSHI_STRIDE;
+    }
+    if (bank == (uintptr_t)&particles_unk0_scb_ROM_START)
+    {
+        return NDS_PARTICLE_QUAD_KIRBY_STRIDE;
+    }
+#if NDS_STAGE_YOSTER
+    if (bank == (uintptr_t)&lGRYosterParticleScriptBankLo)
+    {
+        return NDS_PARTICLE_QUAD_YOSTER_STRIDE;
+    }
+#endif
+    if (bank == (uintptr_t)&lITManagerParticleScriptBankLo)
+    {
+        return NDS_PARTICLE_QUAD_ITEM_STRIDE;
+    }
+    return 0u;
+}
+
+static void ndsParticleBankStridesRefresh(void)
+{
+    u32 slot;
+
+    for (slot = 0u; slot < NDS_PARTICLE_BANK_SLOTS; slot++)
+    {
+        const uintptr_t bank = (slot < ARRAY_COUNT(sEFParticleScriptBanks)) ?
+            sEFParticleScriptBanks[slot] : 0u;
+
+        if ((bank != sNdsParticleStrideBanks[slot]) || (bank == 0u))
+        {
+            sNdsParticleStrideBanks[slot] = bank;
+            sNdsParticleStrides[slot] = (u16)ndsParticleBankStride(bank);
+        }
+    }
+}
+
+/* One link's particles. An ordinary one -- an atlas cell on a quad that faces
+ * the camera -- is placed and written here; anything else is
+ * ndsParticleDrawOne's. The two paths used to be one, larger with what it
+ * called than the instruction cache, so each particle fetched it all again:
+ * 32 of Charmander's flames were 113,000 ticks a frame (2026-12-21). */
+static void __attribute__((noinline, target("arm")))
+ndsParticleDrawLink(NDSParticlePass *pass, LBParticle *pc)
+{
+    const u32 plain =
+        ((pass->view_space != FALSE) && (pass->atlas_name != 0u)) ? 1u : 0u;
+
+    for (; pc != NULL; pc = pc->next)
+    {
+        const u32 size = ndsArmBits(pc->size);
+        const u32 stride = sNdsParticleStrides[pc->bank_id & 7u];
+        const u32 px = ndsArmBits(pc->pos.x);
+        const u32 py = ndsArmBits(pc->pos.y);
+        const u32 pz = ndsArmBits(pc->pos.z);
+        LBTransform *xf = pc->xf;
+        const NDSParticleQuadFrame *row;
+        NDSParticleViewQuad quad;
+        s32 scale_x = 1 << 13;
+        s32 scale_y = 1 << 13;
+        s32 size_q8;
+
+        if ((size << 1) == 0u)
+        {
+            continue;
+        }
+        if ((plain == 0u) || (stride == NDS_PARTICLE_BANK_GENERAL) ||
+            ((u32)pc->texture_id >= NDS_PARTICLE_TEXTURE_USE_IDS) ||
+            /* The score's digits (the HUD's), and a transform's first draw,
+             * which sets the affine it keeps. */
+            ((pass->link == 3u) && (pc->texture_id == 32u)) ||
+            ((xf != NULL) &&
+             (xf->transform_status == nLBTransformStatusReady)) ||
+            ((ndsArmBelow(size, 13u) & ndsArmBelow(px, 22u) &
+              ndsArmBelow(py, 22u) & ndsArmBelow(pz, 22u)) == 0u))
+        {
+            ndsParticleDrawOne(pass, pc);
+            continue;
+        }
+        /* The heavy-frame LOD, and a particle faded out: neither draws, and a
+         * transform past its first draw has nothing to keep from this one. */
+        if ((sNdsParticleLodHalve != 0u) &&
+            ((((uintptr_t)pc / sizeof(*pc)) & 1u) != 0u))
+        {
+            pass->visible++;
+            continue;
+        }
+        if (pc->primcolor.a == 0u)
+        {
+            pass->visible++;
+            gNdsParticleSubmitFailCount++;
+            if (pass->link == 1u)
+            {
+                pass->whispy_lean_submit_fail++;
+            }
+            continue;
+        }
+        row = ndsParticleQuadFrameFor((u32)pc->texture_id + stride,
+                                      pc->frame_id);
+        if (row == NULL)
+        {
+            ndsParticleDrawOne(pass, pc);       /* counts the miss */
+            continue;
+        }
+
+        quad.center_q8[0] = ndsArmFixed(px, NDS_ARM_BIAS(8u));
+        quad.center_q8[1] = ndsArmFixed(py, NDS_ARM_BIAS(8u));
+        quad.center_q8[2] = ndsArmFixed(pz, NDS_ARM_BIAS(8u));
+        if (xf != NULL)
+        {
+            NDSParticlePlace *place =
+                &sNdsParticlePlaces[((uintptr_t)xf >> 4) &
+                                    (NDS_PARTICLE_PLACE_SLOTS - 1u)];
+            const s32 x = quad.center_q8[0];
+            const s32 y = quad.center_q8[1];
+            const s32 w = quad.center_q8[2];
+            u32 axis;
+            u32 fits = 1u;
+
+            if (((place->xf != xf) || (place->pass != sNdsParticleDrawPass)) &&
+                (ndsParticlePlaceFill(place, xf) == FALSE))
+            {
+                ndsParticleDrawOne(pass, pc);
+                continue;
+            }
+            /* affine x pos, row vectors: world.x = a00 x + a10 y + a20 z + a30 */
+            for (axis = 0u; axis < 3u; axis++)
+            {
+                const s64 v = ((((s64)place->r_q16[axis] * x) +
+                                ((s64)place->r_q16[3u + axis] * y) +
+                                ((s64)place->r_q16[6u + axis] * w)) >> 16) +
+                              place->t_q8[axis];
+
+                quad.center_q8[axis] = (s32)v;
+                fits &= (v == (s64)(s32)v) ? 1u : 0u;
+            }
+            if (fits == 0u)
+            {
+                ndsParticleDrawOne(pass, pc);
+                continue;
+            }
+            scale_x = place->scale_q13[0];
+            scale_y = place->scale_q13[1];
+            if (xf->proc_dead == ndsParticleTransformTowardEye)
+            {
+                ndsParticleBiasTowardEyeQ8(quad.center_q8,
+                                           NDS_PARTICLE_TOWARD_EYE_BIAS);
+            }
+        }
+        pass->visible++;
+        size_q8 = ndsArmFixed(size, NDS_ARM_BIAS(8u));
+        quad.half_q8[0] = ndsParticleHalfSizeQ8(scale_x, size_q8);
+        quad.half_q8[1] = ndsParticleHalfSizeQ8(scale_y, size_q8);
+        quad.texture_name =
+            ndsRendererHardwareParticleAtlasNameForSheet(row->sheet);
+        quad.color = ((u32)pc->primcolor.r >> 3) |
+                     (((u32)pc->primcolor.g >> 3) << 5) |
+                     (((u32)pc->primcolor.b >> 3) << 10);
+        quad.env_color = ((u32)pc->envcolor.r << 24) |
+                         ((u32)pc->envcolor.g << 16) |
+                         ((u32)pc->envcolor.b << 8);
+        quad.env_ramp = ((pc->flags & LBPARTICLE_FLAG_ENVCOLOR) != 0) ? 1u : 0u;
+        quad.alpha = pc->primcolor.a;
+        quad.mirror = ((pc->flags & LBPARTICLE_FLAG_MASKS) ? 1u : 0u) |
+                      ((pc->flags & LBPARTICLE_FLAG_MASKT) ? 2u : 0u);
+        quad.x = row->x;
+        quad.y = row->y;
+        quad.width = row->width;
+        quad.height = row->height;
+        if ((quad.texture_name != 0u) &&
+            (ndsRendererSubmitParticleViewQuad(&quad) != FALSE))
+        {
+            pass->emitted++;
+        }
+        else
+        {
+            gNdsParticleSubmitFailCount++;
+            if (pass->link == 1u)
+            {
+                pass->whispy_lean_submit_fail++;
+            }
+        }
+    }
+}
+
+static void ndsLbParticleDrawTexturesBody(GObj *gobj)
+{
+    NDSParticlePass pass = { .atlas_name = 0u };
+    u32 link;
     u32 fox_blaster_glow_name = 0u;
-    u32 whispy_native_names[3] = { 0u, 0u, 0u };
-    u32 whispy_lean_source_frames = 0u;
-    u32 whispy_lean_use_mask = 0u;
-    u32 whispy_lean_texture_mask = 0u;
-    u32 whispy_lean_stride_count = 0u;
-    u32 whispy_lean_fixed_transforms = 0u;
-    u32 whispy_lean_fixed_submits = 0u;
-    u32 whispy_lean_fixed_fallbacks = 0u;
-    u32 whispy_lean_draws = 0u;
-    u32 whispy_lean_submit_ok = 0u;
-    u32 whispy_lean_submit_fail = 0u;
-    u8 whispy_lean_frame_max[3] = { 0u, 0u, 0u };
+    u32 pools = 0u;
 #if NDS_TICK_HUD
     /* R2-07 MISC split: the whole lbParticle quad pass, ticks not quads. The
      * emit COUNT already exists (gNdsParticleQuadEmitCount) and is exactly the
@@ -4301,9 +5085,13 @@ static void ndsLbParticleDrawTexturesBody(GObj *gobj)
      * frame (links {0, 2}, {1}, {3}, {4}), and each paid the atlas, camera
      * and Whispy setup below (~5K cycles) before finding its links empty.
      * A pass whose links hold no particle draws nothing; the link-0 pass also
-     * owns the Fox glow and FireGrind pools, so only the other passes return
-     * here. */
-    if ((gobj->camera_mask & (1u << 0u)) == 0u)
+     * owns the Fox glow and FireGrind pools, so it asks those too. */
+    if ((gobj->camera_mask & (1u << 0u)) != 0u)
+    {
+        (void)ndsFireGrindPool(&pools);
+        pools += sNdsFoxBlasterGlowAOTCount;
+    }
+    if (pools == 0u)
     {
         for (link = 0u; link < ARRAY_COUNT(sLBParticleStructsAllocLinks);
              link++)
@@ -4324,36 +5112,36 @@ static void ndsLbParticleDrawTexturesBody(GObj *gobj)
         }
     }
     ndsParticleHeavyLodDecide();
-    atlas_name = ndsRendererHardwareParticleAtlasName();
-    if ((atlas_name != 0u) &&
+    pass.atlas_name = ndsRendererHardwareParticleAtlasName();
+    if ((pass.atlas_name != 0u) &&
         (ndsRendererAdapterBeginParticleViewPass(gGCCurrentCamera) != FALSE))
     {
         /* LBTransform still supplies source world centres and signed X/Y
          * magnitudes. In the view-space pass those magnitudes scale two axes,
          * instead of reconstructing six world-space leg components. */
-        right.x = 1.0F; right.y = 0.0F; right.z = 0.0F;
-        up.x = 0.0F; up.y = 1.0F; up.z = 0.0F;
-        view_space = TRUE;
+        pass.right.x = 1.0F; pass.right.y = 0.0F; pass.right.z = 0.0F;
+        pass.up.x = 0.0F; pass.up.y = 1.0F; pass.up.z = 0.0F;
+        pass.view_space = TRUE;
     }
     else
-    if ((atlas_name != 0u) &&
-        (ndsParticleSetCurrentCamera(&right, &up) == FALSE))
+    if ((pass.atlas_name != 0u) &&
+        (ndsParticleSetCurrentCamera(&pass.right, &pass.up) == FALSE))
     {
-        atlas_name = 0u;
+        pass.atlas_name = 0u;
     }
-    if (atlas_name != 0u)
+    if (pass.atlas_name != 0u)
     {
         u32 texture;
 
-        ndsRendererSetWhispyNativeBasis(&right, &up);
-        for (texture = 0u; texture < ARRAY_COUNT(whispy_native_names);
+        ndsRendererSetWhispyNativeBasis(&pass.right, &pass.up);
+        for (texture = 0u; texture < ARRAY_COUNT(pass.whispy_native_names);
              texture++)
         {
-            whispy_native_names[texture] =
+            pass.whispy_native_names[texture] =
                 ndsRendererHardwareWhispyNativeName(texture);
         }
     }
-    if (atlas_name != 0u)
+    if (pass.atlas_name != 0u)
     {
         fox_blaster_glow_name =
             ndsRendererHardwareFoxBlasterGlowName();
@@ -4364,13 +5152,12 @@ static void ndsLbParticleDrawTexturesBody(GObj *gobj)
         ((gobj->proc_display == efDisplayZPerspCLDProcDisplay) ||
          (gobj->proc_display == efDisplayZPerspXLUProcDisplay)) ? 1u : 0u);
 
+    ndsParticleBankStridesRefresh();
     dLBParticleCurrentTransformID++;
     sNdsParticleDrawPass++;
 
     for (link = 0u; link < ARRAY_COUNT(sLBParticleStructsAllocLinks); link++)
     {
-        LBParticle *pc;
-
         if ((gobj->camera_mask & (1 << link)) == 0)
         {
             continue;
@@ -4378,420 +5165,12 @@ static void ndsLbParticleDrawTexturesBody(GObj *gobj)
         if ((link == 0u) && (fox_blaster_glow_name != 0u))
         {
             ndsParticleDrawFoxBlasterGlowAOT(
-                fox_blaster_glow_name, &right, &up, &visible, &emitted);
+                fox_blaster_glow_name, &pass.right, &pass.up, &pass.visible, &pass.emitted);
         }
-        for (pc = sLBParticleStructsAllocLinks[link]; pc != NULL; pc = pc->next)
-        {
-            const NDSParticleQuadFrame *row = NULL;
-            Vec3f world_pos;
-            Vec3f quad_right;
-            Vec3f quad_up;
-            u32 color;
-            u32 envcolor;
-            u32 particle_flags;
-            u32 texture_name;
-            u32 texture_x;
-            u32 texture_y;
-            u32 texture_width;
-            u32 texture_height;
-            sb32 whispy_native = FALSE;
-#if NDS_STAGE_HYRULE
-            sb32 hyrule_native = FALSE;
-#endif
-            u32 id;
-
-            if (NDS_FCMP_EQ0(pc->size))
-            {
-                continue;
-            }
-            visible++;
-            id = pc->texture_id;
-            /* Source score particles live on GENLINK(2), i.e. alloc link 3.
-             * Their coordinates are source-screen quarter pixels. Preserve
-             * the existing bytecode's position, frame, shrink and lifetime;
-             * only route these exact images to the lower hardware HUD. */
-            if ((link == 3u) && (id == 32u) &&
-                ((u32)(pc->bank_id & 7u) < (u32)sEFParticleBanksNum) &&
-                (sEFParticleScriptBanks[pc->bank_id & 7u] == (uintptr_t)&lEFCommonParticleScriptBankLo))
-            {
-                f32 x = pc->pos.x, y = pc->pos.y;
-                if (pc->xf != NULL)
-                {
-                    x = x * pc->xf->scale.x + pc->xf->translate.x;
-                    y = y * pc->xf->scale.y + pc->xf->translate.y;
-                }
-                if (ndsBattleHudSubmitScoreParticle(pc->frame_id, x * 0.25F, y * 0.25F, pc->size))
-                    emitted++;
-                continue;
-            }
-            if (id >= NDS_PARTICLE_TEXTURE_USE_IDS)
-            {
-                continue;
-            }
-            if (atlas_name == 0u)
-            {
-                continue;
-            }
-            /* Texture 2 of Dream Land's bank is not texture 2 of the common
-             * one, so the atlas key carries the bank. The use mask above
-             * deliberately does NOT -- it is a source-id diagnostic and only
-             * has 64 bits.
-             *
-             * THE KEY IS THE SLOT'S SCRIPT POINTER, NOT A LATCHED BANK ID.
-             * This first shipped as `(pc->bank_id & 7) == gNdsParticleBankPupupuID`
-             * and a 2026-08-01 soak reported BOTH gNdsParticleBankEFCommonID and
-             * gNdsParticleBankPupupuID as 0 -- efParticleInitAll resets
-             * sEFParticleBanksNum, so two loads either side of a reset land on
-             * the same slot -- which strided 128,278 of 128,298 common
-             * particles into Dream Land's key space and left 126,621 misses
-             * against 1,677 quads. sEFParticleScriptBanks holds the pointer the
-             * slot was registered with, so comparing it is an exact identity
-             * test that cannot collide however the ids come out. */
-            {
-                u32 slot = (u32)pc->bank_id & 7u;
-
-                if ((slot < ARRAY_COUNT(sEFParticleScriptBanks)) &&
-                    (sEFParticleScriptBanks[slot] ==
-                     (uintptr_t)&lGRPupupuParticleScriptBankLo))
-                {
-                    whispy_native = TRUE;
-                    whispy_lean_stride_count++;
-                }
-                /* Ness source textures 0/1 are their own bank, not EFCommon
-                 * textures 0/1.  The generator reserves 160/161 for them; use
-                 * the same immutable source-bank identity test as Pupupu. */
-                if ((slot < ARRAY_COUNT(sEFParticleScriptBanks)) &&
-                    (sEFParticleScriptBanks[slot] ==
-                     (uintptr_t)&particles_unk1_scb_ROM_START))
-                {
-                    id += NDS_PARTICLE_QUAD_NESS_STRIDE;
-                    gNdsParticleQuadStrideCount++;
-                }
-                if ((slot < ARRAY_COUNT(sEFParticleScriptBanks)) &&
-                    (sEFParticleScriptBanks[slot] ==
-                     (uintptr_t)&particles_unk2_scb_ROM_START))
-                {
-                    id += NDS_PARTICLE_QUAD_YOSHI_STRIDE;
-                    gNdsParticleQuadStrideCount++;
-                }
-                if ((slot < ARRAY_COUNT(sEFParticleScriptBanks)) &&
-                    (sEFParticleScriptBanks[slot] ==
-                     (uintptr_t)&particles_unk0_scb_ROM_START))
-                {
-                    id += NDS_PARTICLE_QUAD_KIRBY_STRIDE;
-                    gNdsParticleQuadStrideCount++;
-                }
-#if NDS_STAGE_YOSTER
-                /* The cloud vapor's texture 0 is Yoster's own (row 192), not
-                 * common texture 0, which it drew until 2026-10-04. */
-                if ((slot < ARRAY_COUNT(sEFParticleScriptBanks)) &&
-                    (sEFParticleScriptBanks[slot] ==
-                     (uintptr_t)&lGRYosterParticleScriptBankLo))
-                {
-                    id += NDS_PARTICLE_QUAD_YOSTER_STRIDE;
-                    gNdsParticleQuadStrideCount++;
-                }
-#endif
-                /* Item textures 0/1 are not common textures 0/1: without the
-                 * stride they hit the common rows and the aliasing this bank
-                 * registration removes reappears one layer down. Same slot-
-                 * pointer identity test as Pupupu's above. */
-                if ((slot < ARRAY_COUNT(sEFParticleScriptBanks)) &&
-                    (sEFParticleScriptBanks[slot] ==
-                     (uintptr_t)&lITManagerParticleScriptBankLo))
-                {
-                    id += NDS_PARTICLE_QUAD_ITEM_STRIDE;
-                    gNdsParticleQuadStrideCount++;
-                }
-            }
-            if (whispy_native != FALSE)
-            {
-                if ((u32)pc->texture_id < 3u)
-                {
-                    u32 frame_max = (u32)pc->frame_id + 1u;
-
-                    whispy_lean_use_mask |= 1u << pc->texture_id;
-                    if (frame_max >
-                        whispy_lean_frame_max[pc->texture_id])
-                    {
-                        whispy_lean_frame_max[pc->texture_id] = (u8)frame_max;
-                    }
-                }
-                if ((u32)pc->frame_id < 32u)
-                {
-                    whispy_lean_source_frames |= 1u << pc->frame_id;
-                }
-                texture_name = ((u32)pc->texture_id <
-                                ARRAY_COUNT(whispy_native_names)) ?
-                    whispy_native_names[pc->texture_id] :
-                    ndsRendererHardwareWhispyNativeName(pc->texture_id);
-                if (texture_name == 0u)
-                {
-                    gNdsWhispyNativeTextureMissCount++;
-                    continue;
-                }
-                texture_x = 0u;
-                texture_y = 0u;
-                switch (pc->texture_id)
-                {
-                case 0u:
-                    texture_width = NDS_WHISPY_NATIVE_TEXTURE_0_WIDTH;
-                    texture_height = NDS_WHISPY_NATIVE_TEXTURE_0_HEIGHT;
-                    break;
-                case 1u:
-                    texture_width = NDS_WHISPY_NATIVE_TEXTURE_1_WIDTH;
-                    texture_height = NDS_WHISPY_NATIVE_TEXTURE_1_HEIGHT;
-                    break;
-                case 2u:
-                    /* The leaf's four frames stacked in one strip (P8 loop
-                     * V; it drew frame 0 until 2026-10-23): T starts at the
-                     * frame the source has advanced to. */
-                    texture_width = NDS_WHISPY_NATIVE_TEXTURE_2_FRAME_WIDTH;
-                    texture_height = NDS_WHISPY_NATIVE_TEXTURE_2_FRAME_HEIGHT;
-                    texture_y = NDS_WHISPY_NATIVE_TEXTURE_2_FRAME_HEIGHT *
-                        (((u32)pc->frame_id < NDS_WHISPY_NATIVE_TEXTURE_2_FRAMES) ?
-                             (u32)pc->frame_id :
-                             (NDS_WHISPY_NATIVE_TEXTURE_2_FRAMES - 1u));
-                    break;
-                default:
-                    gNdsWhispyNativeTextureMissCount++;
-                    continue;
-                }
-            }
-            else
-            {
-                /* `id` has been STRIDED by now. The bound was checked at the
-                 * top of this loop against the raw texture id, before the
-                 * Pupupu and item strides were added, so a strided id lands
-                 * outside both arrays: the item stride carries 224 and 225,
-                 * which index gNdsParticleTextureUseMask[7] against a length
-                 * of 2 and gNdsParticleTextureFrameMax[224] against 47.
-                 * These two are a per-texture census of the UNSTRIDED ids,
-                 * so re-check rather than widen them. */
-                if (id < NDS_PARTICLE_TEXTURE_USE_IDS)
-                {
-                    NDS_DIAG(gNdsParticleTextureUseMask[id >> 5] |=
-                        1u << (id & 31u));
-                    if ((u32)pc->frame_id + 1u >
-                        gNdsParticleTextureFrameMax[id])
-                    {
-                        gNdsParticleTextureFrameMax[id] =
-                            (u8)(pc->frame_id + 1u);
-                    }
-                }
-#if NDS_STAGE_HYRULE
-                if (((u32)(pc->bank_id & 7) < (u32)sEFParticleBanksNum) &&
-                    (sEFParticleScriptBanks[pc->bank_id & 7] ==
-                     (uintptr_t)&lGRHyruleParticleScriptBankLo))
-                {
-                    texture_name = ndsRendererHardwareHyruleTextureName(
-                        (u32)pc->texture_id, (u32)pc->frame_id);
-                    if (texture_name == 0u)
-                    {
-                        NDS_DIAG(gNdsHyruleNativeMissCount++);
-                        continue;
-                    }
-                    hyrule_native = TRUE;
-                    texture_x = texture_y = 0u;
-                    texture_width = gNdsHyruleNativeTextures[pc->texture_id].width;
-                    texture_height = gNdsHyruleNativeTextures[pc->texture_id].height;
-                }
-                else
-#endif
-                row = ndsParticleQuadFrameFor(id, pc->frame_id);
-            }
-            if ((row == NULL)
-                && (whispy_native == FALSE)
-#if NDS_STAGE_HYRULE
-                && (hyrule_native == FALSE)
-#endif
-                )
-            {
-                /* Admitted set does not carry this one. Draw nothing rather
-                 * than the neighbouring atlas cell.
-                 *
-                 * WHICH one, and at which frame. A bare count cannot separate
-                 * the three ways this fires -- an unadmitted texture, a frame
-                 * past the packed animation, or the bank stride landing on the
-                 * wrong key -- and a 2026-08-01 soak spent two builds on that
-                 * ambiguity with 128,295 misses against 1,677 emitted quads.
-                 * Source id, pre-stride; the stride has its own counter. */
-                gNdsParticleQuadMissCount++;
-                gNdsParticleQuadMissMask[pc->texture_id >> 5] |=
-                    1u << (pc->texture_id & 31u);
-                if ((u32)pc->frame_id < 32u)
-                {
-                    gNdsParticleQuadMissFrameMask |= 1u << pc->frame_id;
-                }
-                continue;
-            }
-            if (row != NULL)
-            {
-                texture_name =
-                    ndsRendererHardwareParticleAtlasNameForSheet(row->sheet);
-                texture_x = row->x;
-                texture_y = row->y;
-                texture_width = row->width;
-                texture_height = row->height;
-            }
-            color = ((u32)(pc->primcolor.r >> 3) & 31u) |
-                    (((u32)(pc->primcolor.g >> 3) & 31u) << 5) |
-                    (((u32)(pc->primcolor.b >> 3) & 31u) << 10);
-            /* The source child scripts that set an environment colour draw
-             * (PRIM - ENV) * TEXEL + ENV (lbparticle.c:2053-2065); hand both
-             * live colours to the submitter, gated on the source ENVCOLOR
-             * write flag, so KO pillar scripts (efcommon 46/48/49/50/54) keep
-             * their ramp instead of collapsing to the prim tint. Alpha stays
-             * in primcolor.a, exactly as before. */
-            envcolor = ((u32)pc->envcolor.r << 24) |
-                       ((u32)pc->envcolor.g << 16) |
-                       ((u32)pc->envcolor.b << 8) |
-                       (u32)pc->envcolor.a;
-            particle_flags = (u32)((u32)pc->flags &
-                                   (u32)LBPARTICLE_FLAG_ENVCOLOR);
-            /* primcolor.a IS the particle's fade. lbparticle.c ramps the whole
-             * SYColorRGBA toward target_primcolor over primcolor_target_length
-             * frames, so dropping the alpha here -- which this did until
-             * 2026-08-02 -- leaves every particle fully opaque for its whole
-             * life. The owner saw that as "emitted objects turn flat at end of
-             * lifetime". BGR555 has no alpha channel on this hardware; it goes
-             * through POLYGON_ATTR instead. */
-            /* Generic particles bind the cell's sheet. Whispy binds one of
-             * three dedicated hardware-native textures prepared with the
-             * atlas, and always submits full-texture UVs. */
-            {
-                s32 submit_result = -1;
-                if (whispy_native != FALSE)
-                {
-                    u32 mirror_mask;
-                    sb32 transform_ok;
-
-                    transform_ok = ndsWhispyAOTTier2TransformForDraw(
-                        pc, &world_pos, &mirror_mask);
-                    if (transform_ok != FALSE)
-                    {
-                        whispy_lean_fixed_transforms++;
-                        submit_result = ndsRendererSubmitWhispyNativeQuad(
-                            texture_name, (u32)pc->texture_id,
-                            &world_pos, pc->size, NULL, 0,
-                            color, pc->primcolor.a, mirror_mask,
-                            texture_width, texture_height, TRUE);
-                        if (submit_result > 0)
-                        {
-                            whispy_lean_fixed_submits++;
-                        }
-                        else if (submit_result < 0)
-                        {
-                            whispy_lean_fixed_fallbacks++;
-                        }
-                    }
-                    else
-                    {
-                        whispy_lean_fixed_fallbacks++;
-                    }
-                }
-                if (submit_result < 0)
-                {
-                    u32 source_mirror_mask =
-                        ((pc->flags & LBPARTICLE_FLAG_MASKS) ? 1u : 0u) |
-                        ((pc->flags & LBPARTICLE_FLAG_MASKT) ? 2u : 0u);
-                    s32 center_q8[3];
-                    const sb32 center_fixed = ndsParticleTransformForDraw(
-                        pc, &right, &up, &world_pos, center_q8,
-                        &quad_right, &quad_up, view_space);
-                    if ((pc->xf != NULL) &&
-                        (pc->xf->proc_dead == ndsParticleTransformTowardEye))
-                    {
-                        if (center_fixed != FALSE)
-                        {
-                            ndsParticleBiasTowardEyeQ8(
-                                center_q8, NDS_PARTICLE_TOWARD_EYE_BIAS);
-                        }
-                        else
-                        {
-                            ndsParticleBiasTowardEye(
-                                &world_pos, NDS_PARTICLE_TOWARD_EYE_BIAS,
-                                &world_pos);
-                        }
-                    }
-                    /* The heavy-frame LOD skips the quad only: the transform
-                     * above still ran, and its draw-time effects on the
-                     * particle's LBTransform (the affine, Ready -> Finished)
-                     * are the ones a drawn frame makes. */
-                    if ((sNdsParticleLodHalve != 0u) &&
-                        ((((uintptr_t)pc / sizeof(*pc)) & 1u) != 0u))
-                    {
-                        continue;
-                    }
-                    if ((source_mirror_mask & 1u) != 0u)
-                    {
-                        NDS_DIAG(gNdsParticleMirrorSSubmitCount++);
-                    }
-                    if ((source_mirror_mask & 2u) != 0u)
-                    {
-                        NDS_DIAG(gNdsParticleMirrorTSubmitCount++);
-                    }
-                    if ((source_mirror_mask & 3u) == 3u)
-                    {
-                        NDS_DIAG(gNdsParticleMirrorSTSubmitCount++);
-                    }
-                    submit_result = (center_fixed != FALSE) ?
-                        ndsRendererSubmitParticleQuadQ8(
-                            texture_name, center_q8, pc->size,
-                            color, pc->primcolor.a, envcolor, particle_flags,
-                            &quad_right, &quad_up,
-                            source_mirror_mask,
-                            texture_x, texture_y,
-                            texture_width, texture_height) :
-                        ndsRendererSubmitParticleQuad(
-                            texture_name, &world_pos, pc->size,
-                            color, pc->primcolor.a, envcolor, particle_flags,
-                            &quad_right, &quad_up,
-                            source_mirror_mask,
-                            texture_x, texture_y,
-                            texture_width, texture_height);
-                }
-            if (submit_result != FALSE)
-            {
-                emitted++;
-#if NDS_STAGE_HYRULE
-                if (hyrule_native != FALSE)
-                {
-                    NDS_DIAG(gNdsHyruleNativeDrawCount++);
-                    gNdsHyruleNativeFrameMask |= 1u <<
-                        ((pc->texture_id < 2) ? pc->texture_id : 2 + pc->frame_id);
-                }
-#endif
-                if (whispy_native != FALSE)
-                {
-                    whispy_lean_draws++;
-                    whispy_lean_texture_mask |= 1u << pc->texture_id;
-                }
-                /* KO particles draw on link 2, so the Whispy counters below
-                 * -- which are link 1 by construction, and are read by name in
-                 * probe-vfx-contracts.ps1 -- could never see them. Count every
-                 * link in the pair beside them instead of widening theirs,
-                 * which would silently have turned a Whispy instrument into an
-                 * all-particle one. */
-                NDS_DIAG(gNdsParticleSubmitOkCount++);
-                if (link == 1u)
-                {
-                    whispy_lean_submit_ok++;
-                }
-            }
-            /* Same split as the ok counter above. */
-            else
-            {
-                gNdsParticleSubmitFailCount++;
-                if (link == 1u)
-                {
-                    whispy_lean_submit_fail++;
-                }
-            }
-            }
-        }
+        pass.link = link;
+        ndsParticleDrawLink(&pass, sLBParticleStructsAllocLinks[link]);
     }
-    if (atlas_name != 0u)
+    if (pass.atlas_name != 0u)
     {
         /* Draw the native FireGrind pool into the SAME open batch. Source
          * FireGrind is created on particle GENLINK(0), so only submit from the
@@ -4841,14 +5220,14 @@ static void ndsLbParticleDrawTexturesBody(GObj *gobj)
                             ndsFireGrindColor(fg[fg_i].variant,
                                               fg[fg_i].age),
                             255u, 0u, 0u,
-                            &right, &up,
+                            &pass.right, &pass.up,
                             0u,
                             fg_row->x,
                             fg_row->y,
                             fg_row->width,
                             fg_row->height) != FALSE)
                     {
-                        emitted++;
+                        pass.emitted++;
                     }
                 }
             }
@@ -4859,51 +5238,51 @@ static void ndsLbParticleDrawTexturesBody(GObj *gobj)
     {
         u32 texture;
 
-        if (whispy_lean_use_mask != 0u)
+        if (pass.whispy_lean_use_mask != 0u)
         {
-            gNdsParticleTextureUseMask[0] |= whispy_lean_use_mask;
+            gNdsParticleTextureUseMask[0] |= pass.whispy_lean_use_mask;
         }
         for (texture = 0u; texture < 3u; texture++)
         {
-            if (whispy_lean_frame_max[texture] >
+            if (pass.whispy_lean_frame_max[texture] >
                 gNdsParticleTextureFrameMax[texture])
             {
                 gNdsParticleTextureFrameMax[texture] =
-                    whispy_lean_frame_max[texture];
+                    pass.whispy_lean_frame_max[texture];
             }
         }
-        if (whispy_lean_source_frames != 0u)
+        if (pass.whispy_lean_source_frames != 0u)
         {
-            gNdsWhispyNativeSourceFrameMask |= whispy_lean_source_frames;
+            gNdsWhispyNativeSourceFrameMask |= pass.whispy_lean_source_frames;
         }
-        if (whispy_lean_texture_mask != 0u)
+        if (pass.whispy_lean_texture_mask != 0u)
         {
-            gNdsWhispyNativeTextureMask |= whispy_lean_texture_mask;
+            gNdsWhispyNativeTextureMask |= pass.whispy_lean_texture_mask;
         }
-        NDS_DIAG(gNdsParticleQuadStrideCount += whispy_lean_stride_count);
-        NDS_DIAG(gNdsWhispyAOTTier2FixedTransforms += whispy_lean_fixed_transforms);
-        NDS_DIAG(gNdsWhispyAOTTier2FixedSubmits += whispy_lean_fixed_submits);
-        NDS_DIAG(gNdsWhispyNativeTextureDrawCount += whispy_lean_draws);
-        NDS_DIAG(gNdsWhispySubmitOk += whispy_lean_submit_ok);
-        if (whispy_lean_fixed_fallbacks != 0u)
+        NDS_DIAG(gNdsParticleQuadStrideCount += pass.whispy_lean_stride_count);
+        NDS_DIAG(gNdsWhispyAOTTier2FixedTransforms += pass.whispy_lean_fixed_transforms);
+        NDS_DIAG(gNdsWhispyAOTTier2FixedSubmits += pass.whispy_lean_fixed_submits);
+        NDS_DIAG(gNdsWhispyNativeTextureDrawCount += pass.whispy_lean_draws);
+        NDS_DIAG(gNdsWhispySubmitOk += pass.whispy_lean_submit_ok);
+        if (pass.whispy_lean_fixed_fallbacks != 0u)
         {
             gNdsWhispyAOTTier2FixedFallbacks +=
-                whispy_lean_fixed_fallbacks;
+                pass.whispy_lean_fixed_fallbacks;
         }
-        if (whispy_lean_submit_fail != 0u)
+        if (pass.whispy_lean_submit_fail != 0u)
         {
-            gNdsWhispySubmitFail += whispy_lean_submit_fail;
+            gNdsWhispySubmitFail += pass.whispy_lean_submit_fail;
         }
     }
-    gNdsParticleDrawVisibleCount += visible;
-    if (visible > gNdsParticleDrawVisibleMax)
+    gNdsParticleDrawVisibleCount += pass.visible;
+    if (pass.visible > gNdsParticleDrawVisibleMax)
     {
-        gNdsParticleDrawVisibleMax = visible;
+        gNdsParticleDrawVisibleMax = pass.visible;
     }
-    gNdsParticleQuadEmitCount += emitted;
-    if (emitted > gNdsParticleQuadEmitMax)
+    gNdsParticleQuadEmitCount += pass.emitted;
+    if (pass.emitted > gNdsParticleQuadEmitMax)
     {
-        gNdsParticleQuadEmitMax = emitted;
+        gNdsParticleQuadEmitMax = pass.emitted;
     }
     ndsParticleRuntimePublishTallies();
 #if NDS_TICK_HUD

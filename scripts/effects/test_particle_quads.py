@@ -1,0 +1,306 @@
+"""The compact particle path against the general one, on the host.
+
+ndsParticleDrawLink places and writes an ordinary particle; ndsParticleDrawOne
+is the general code it took over from. Both are compiled here from the source
+itself, with everything they call down to the geometry FIFO's words, and given
+the same particles: every mirror, negative and zero scales, set and unset
+transforms, sizes past the batch's coordinate scale. The words must be the
+same, and the corners within what the source's sine table owes: its sines and
+cosines do not square to 1, so the size the general path takes back out of a
+turned matrix is up to 0.2% off the scale that went in, which the compact one
+reads. Quads large enough to move the coordinate scale are not turned here, so
+that both must move it at the same one."""
+import random
+import re
+import struct
+import subprocess
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+GAME = ROOT / 'src/import/battleship_lbparticle.c'
+DRAW = ROOT / 'src/nds/nds_renderer_particles.c'
+SINE = ROOT / 'decomp/BattleShip-main/decomp/src/sys/sintable.c'
+
+STUB = r'''
+#include <stdint.h>
+#include <stddef.h>
+#include <string.h>
+#include <limits.h>
+#include <math.h>
+#include <stdio.h>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
+typedef uint8_t u8; typedef uint16_t u16; typedef int16_t s16; typedef uint32_t u32; typedef int32_t s32;
+typedef int64_t s64; typedef uint64_t u64; typedef float f32; typedef int sb32; typedef int8_t s8;
+typedef s16 v16; typedef s16 t16;
+#define TRUE 1
+#define FALSE 0
+#define ARRAY_COUNT(a) (sizeof(a) / sizeof((a)[0]))
+#define SQUARE(x) ((x) * (x))
+#define NDS_DIAG(x) ((void)0)
+#define NDS_RENDERER_FAST_RUN_CODE
+#define NDS_FIGHTER_PACKET_DMA_WAIT() ((void)0)
+#define NDS_FCMP_EQ0(v) ((v) == 0.0f)
+#define NDS_FCMP_LT0(v) ((v) < 0.0f)
+#define NDS_COLLISION_F32_OVERFLOW INT32_MIN
+#define NDS_STAGE_HYRULE 0
+#define NDS_STAGE_YOSTER 0
+#define NDS_RENDERER_HW_WORLD_UNIT_SHIFT 8u
+#define FIFO_COMMAND_PACK(a, b, c, d) ((u32)(a) | ((u32)(b) << 8) | ((u32)(c) << 16) | ((u32)(d) << 24))
+enum { FIFO_NOP, FIFO_COLOR = 0x20, FIFO_TEX_COORD = 0x22, FIFO_VERTEX16 = 0x23, FIFO_POLY_FORMAT = 0x29,
+       FIFO_TEX_FORMAT = 0x2a, FIFO_PAL_FORMAT = 0x2b, FIFO_BEGIN = 0x40, MATRIX_POP = 0x12, MATRIX_PUSH = 0x11,
+       MATRIX_SCALE = 0x1b };
+#define REG2ID(x) (x)
+#define inttof32(n) ((n) << 12)
+#define GL_QUAD 1
+#define POLY_ALPHA(n) ((u32)(n) << 16)
+#define POLY_CULL_NONE 0xc0u
+#define POLY_ID(n) ((u32)(n) << 24)
+#define TEXTURE_PACK(u, v) (((u32)(u) & 0xffffu) | ((u32)(v) << 16))
+typedef struct { f32 x, y, z; } Vec3f;
+typedef f32 Mtx44f[4][4];
+typedef struct { u8 r, g, b, a; } SYColorRGBA;
+typedef struct LBTransform LBTransform;
+struct LBTransform { LBTransform *next; Vec3f translate, rotate, scale; u8 transform_status, transform_id; u16 users_num;
+    Mtx44f affine; void (*proc_dead)(LBTransform *); };
+typedef struct LBParticle LBParticle;
+struct LBParticle { LBParticle *next; u16 flags; u8 bank_id, texture_id, frame_id; Vec3f pos; f32 size;
+    SYColorRGBA primcolor, envcolor; LBTransform *xf; };
+enum { nLBTransformStatusDefault, nLBTransformStatusReady, nLBTransformStatusFinished };
+#define LBPARTICLE_FLAG_MASKS 0x10
+#define LBPARTICLE_FLAG_MASKT 0x20
+#define LBPARTICLE_FLAG_ENVCOLOR 0x40
+#define NDS_RENDERER_PARTICLE_QUAD_ENVCOLOR 0x40u
+#define NDS_PARTICLE_TEXTURE_USE_IDS 64u
+#define NDS_PARTICLE_QUAD_NESS_STRIDE 160u
+#define NDS_PARTICLE_QUAD_YOSHI_STRIDE 168u
+#define NDS_PARTICLE_QUAD_KIRBY_STRIDE 176u
+#define NDS_PARTICLE_QUAD_ITEM_STRIDE 224u
+enum { NDS_WHISPY_NATIVE_TEXTURE_0_WIDTH = 8, NDS_WHISPY_NATIVE_TEXTURE_0_HEIGHT = 8, NDS_WHISPY_NATIVE_TEXTURE_1_WIDTH = 8,
+       NDS_WHISPY_NATIVE_TEXTURE_1_HEIGHT = 8, NDS_WHISPY_NATIVE_TEXTURE_2_FRAME_WIDTH = 8,
+       NDS_WHISPY_NATIVE_TEXTURE_2_FRAME_HEIGHT = 8, NDS_WHISPY_NATIVE_TEXTURE_2_FRAMES = 4 };
+static intptr_t lGRPupupuParticleScriptBankLo, particles_unk0_scb_ROM_START, particles_unk1_scb_ROM_START,
+    particles_unk2_scb_ROM_START, lITManagerParticleScriptBankLo, lEFCommonParticleScriptBankLo;
+static uintptr_t sEFParticleScriptBanks[8];
+static u32 sEFParticleBanksNum = 8, sNdsParticleLodHalve;
+static u8 dLBParticleCurrentTransformID;
+typedef struct { u8 texture_id, frame, sheet, x, y, width, height; } NDSParticleQuadFrame;
+static NDSParticleQuadFrame sRow;
+static const NDSParticleQuadFrame *ndsParticleQuadFrameFor(u32 id, u32 frame) { (void)id; (void)frame; return &sRow; }
+static u32 ndsRendererHardwareParticleAtlasNameForSheet(u32 sheet) { return 100u + sheet; }
+static u32 ndsRendererHardwareWhispyNativeName(u32 t) { return 200u + t; }
+static s32 ndsRendererSubmitWhispyNativeQuad() { return 1; }
+static sb32 ndsBattleHudSubmitScoreParticle(u32 f, f32 x, f32 y, f32 s) { (void)f; (void)x; (void)y; (void)s; return 1; }
+static u32 gNdsParticleSubmitFailCount, gNdsParticleQuadStrideCount, gNdsWhispyNativeTextureMissCount,
+    gNdsParticleQuadMissCount, gNdsParticleQuadMissMask[2], gNdsParticleQuadMissFrameMask, gNdsParticleQuadSheetBreaks,
+    gNdsParticleQuadAlphaBreaks, gNdsParticlePacketFallbacks, gNdsParticleEnvVariantFallbackCount,
+    gNdsWhispyAOTTier4PacketFallbacks, gNdsWhispyAOTTier4PacketStateGroups, gNdsParticleViewRejects,
+    gNdsParticleScaleShiftMax;
+static u8 gNdsParticleTextureFrameMax[64];
+static void ndsRendererProfileRecordTextureBind(void) {}
+static sb32 ndsWhispyAOTTier2TransformForDraw(LBParticle *p, Vec3f *w, u32 *m) { (void)p; (void)w; (void)m; return FALSE; }
+static void ndsParticleBiasTowardEye(const Vec3f *p, f32 b, Vec3f *o) { (void)b; *o = *p; }
+static void ndsParticleBiasTowardEyeQ8(s32 c[3], f32 b) { (void)b; c[2] += 150 << 8; }
+#define NDS_PARTICLE_TOWARD_EYE_BIAS 150.0F
+void ndsParticleTransformTowardEye(LBTransform *xf) { (void)xf; }
+static s32 ndsF32ToFixed(f32 v, u32 q) { double d = ldexp((double)v, (int)q); return (d >= 2147483648.0 || d <= -2147483648.0) ? NDS_COLLISION_F32_OVERFLOW : (s32)d; }
+#define ndsCollisionF32ToFixed ndsF32ToFixed
+static f32 ndsFixedToF32(s32 v, u32 q) { return (f32)ldexp((double)v, -(int)q); }
+static f32 ndsFixed64ToF32(s64 v, u32 q) { return (f32)ldexp((double)v, -(int)q); }
+static u32 ndsHwMathSqrt64Fast(u64 v) { u32 r = (u32)sqrt((double)v); while ((u64)r * r > v) r--; while ((u64)(r + 1u) * (r + 1u) <= v) r++; return r; }
+static int ndsFighterMatrixAngleToIndexExact(f32 a, int32_t *o) { *o = (int32_t)(f32)(a * (f32)(4096.0 / 6.283185307179586)); return 1; }
+static void syMatrixTraRotRpyRScaF() {}
+typedef struct { s32 m[4][4]; } NDSRendererMatrix20p12;
+typedef struct { u32 texture_name, texture_format, palette_format; s32 palette_name; u32 valid; } NDSRendererWhispyNativeBinding;
+#define NDS_RENDERER_WHISPY_PACKET_WORDS 1024u
+typedef struct { u32 words[NDS_RENDERER_WHISPY_PACKET_WORDS]; u32 word_count, final_texture_name, final_texture_format,
+    final_palette_format; s32 final_palette_name; u32 final_poly_alpha, generic_words, lean_counters, lean_quads,
+    lean_state_groups, lean_sheet_breaks, lean_alpha_breaks; } NDSRendererWhispyPacket;
+static NDSRendererWhispyPacket sNdsRendererWhispyPacket;
+static u32 sNdsRendererParticleQuadTexture, sNdsRendererParticleQuadPalette, sNdsRendererParticleQuadAlpha,
+    sNdsRendererParticlePacketStateDirty, sNdsRendererParticleQuadOpen, sNdsRendererParticleScaleShift,
+    sNdsRendererParticleViewSpace = TRUE, sNdsParticleMaterialGen = 1, sNdsParticleEnvMemoGen, sNdsParticleEnvMemoAtlas,
+    sNdsParticleEnvMemoPrim, sNdsParticleEnvMemoEnv, sNdsParticleEnvMemoName, sNdsParticleBasisValid, sNdsParticleBasisBits[2];
+static s32 sNdsParticleBasisQ13[2];
+static NDSRendererMatrix20p12 sNdsRendererParticleModelview;
+static u32 ndsRendererParticleEnvVariant(u32 a, u32 c, u32 e) { return (e & 0x100u) ? 0u : 1000u + ((a ^ c ^ (e >> 8)) & 0xffu); }
+static sb32 ndsRendererParticlePacketBindingFor(u32 t, u32 e, NDSRendererWhispyNativeBinding *o)
+{ o->texture_name = t; o->texture_format = t * 3u; o->palette_format = e + 7u; o->palette_name = (s32)e; o->valid = 1; return TRUE; }
+static void ndsRendererPrepareWhispyQuadState(u32 t, u32 a, u32 s, u32 r) { (void)s; (void)r; sNdsRendererParticleQuadOpen = 1;
+    sNdsRendererParticleQuadTexture = t; sNdsRendererParticleQuadPalette = 0; sNdsRendererParticleQuadAlpha = a; }
+static void ndsRendererFlushWhispyNativePacket(void) { sNdsRendererWhispyPacket.word_count = 0; }
+'''
+MAIN = r'''
+static u32 draw(LBParticle *pc, int compact, u32 *out)
+{
+    NDSParticlePass pass = { .atlas_name = 1u, .view_space = TRUE, .link = 0u };
+    sNdsRendererWhispyPacket.word_count = 0; sNdsRendererParticleQuadOpen = 0; sNdsRendererParticleScaleShift = 0;
+    sNdsRendererParticlePacketStateDirty = 0;
+    pass.right.x = 1.0f; pass.up.y = 1.0f;
+    ndsParticleBankStridesRefresh(); dLBParticleCurrentTransformID++; sNdsParticleDrawPass++;
+    if (compact) ndsParticleDrawLink(&pass, pc);
+    else for (; pc != NULL; pc = pc->next) ndsParticleDrawOne(&pass, pc);
+    memcpy(out, sNdsRendererWhispyPacket.words, sNdsRendererWhispyPacket.word_count * 4u);
+    return sNdsRendererWhispyPacket.word_count | (pass.emitted << 16) | (pass.visible << 24);
+}
+int main(void)
+{
+    static LBParticle p[4]; static LBTransform x[4], keep[4]; static u32 a[1024], b[1024]; u32 view[12];
+#ifdef _WIN32
+    _setmode(_fileno(stdin), _O_BINARY); _setmode(_fileno(stdout), _O_BINARY);
+#endif
+    while (fread(view, 4, 12, stdin) == 12) {
+        for (int i = 0; i < 12; i++) sNdsRendererParticleModelview.m[i / 3][i % 3] = (s32)view[i];
+        fread(&sRow, 7, 1, stdin); fgetc(stdin);
+        for (int i = 0; i < 4; i++) {
+            u32 k[4]; f32 f[13];
+            fread(k, 4, 4, stdin); fread(f, 4, 13, stdin);
+            memset(&p[i], 0, sizeof(p[i])); memset(&x[i], 0, sizeof(x[i]));
+            p[i].next = (i < 3) ? &p[i + 1] : NULL; p[i].flags = (u16)k[0]; p[i].texture_id = 3;
+            memcpy(&p[i].primcolor, &k[1], 4); memcpy(&p[i].envcolor, &k[2], 4);
+            p[i].pos = (Vec3f){ f[0], f[1], f[2] }; p[i].size = f[3];
+            x[i].translate = (Vec3f){ f[4], f[5], f[6] }; x[i].rotate = (Vec3f){ f[7], f[8], f[9] };
+            x[i].scale = (Vec3f){ f[10], f[11], f[12] };
+            x[i].transform_status = (u8)(k[3] & 3u); x[i].proc_dead = (k[3] & 8u) ? ndsParticleTransformTowardEye : NULL;
+            p[i].xf = (k[3] & 4u) ? NULL : &x[i];
+        }
+        if (dLBParticleCurrentTransformID > 250) dLBParticleCurrentTransformID = 0;
+        for (int i = 0; i < 4; i++) x[i].transform_id = (u8)(dLBParticleCurrentTransformID - 5);
+        /* A set transform draws from the affine its first draw left. */
+        draw(p, 0, a); memcpy(keep, x, sizeof(x));
+        u32 na = draw(p, 0, a); memcpy(x, keep, sizeof(x)); u32 nb = draw(p, 1, b);
+        fwrite(&na, 4, 1, stdout); fwrite(&nb, 4, 1, stdout);
+        fwrite(a, 4, na & 0xffffu, stdout); fwrite(b, 4, nb & 0xffffu, stdout);
+    }
+    return 0;
+}
+'''
+
+
+def function(text, name):
+    """The definition of `name`, its attributes and leading comment left out."""
+    for m in re.finditer(r'\b' + re.escape(name) + r'\(', text):
+        depth, i = 0, m.end() - 1
+        while True:
+            depth += {'(': 1, ')': -1}.get(text[i], 0)
+            i += 1
+            if depth == 0:
+                break
+        if text[i:].lstrip()[:1] != '{':
+            continue
+        head = max(text.rfind(';\n', 0, m.start()) + 2, text.rfind('}\n', 0, m.start()) + 2,
+                   text.rfind('*/\n', 0, m.start()) + 3, text.rfind('#endif\n', 0, m.start()) + 7,
+                   text.rfind('\n\n', 0, m.start()) + 2)
+        i = text.index('{', i)
+        depth, j = 0, i
+        while True:
+            depth += {'{': 1, '}': -1}.get(text[j], 0)
+            j += 1
+            if depth == 0:
+                return re.sub(r'__attribute__\(\(.*?\)\)(?=\s)', '', text[head:j], flags=re.S) + '\n'
+    raise AssertionError(name)
+
+
+def between(text, a, b):
+    i = text.index(a)
+    return text[i:text.index(b, i)]
+
+
+def build(tmp_path):
+    game, draw = GAME.read_text(encoding='utf-8'), DRAW.read_text(encoding='utf-8')
+    renderer = (ROOT / 'include/nds/nds_renderer.h').read_text(encoding='utf-8')
+    fixed = (ROOT / 'include/nds/nds_arm_fixed.h').read_text(encoding='utf-8').replace('#include <PR/ultratypes.h>', '')
+    view = (ROOT / 'include/nds/nds_particle_view.h').read_text(encoding='utf-8')
+    sine = re.findall(r'0x[0-9A-Fa-f]{4}\b', SINE.read_text(encoding='utf-8'))
+    parts = [STUB, f'static const u16 gSYSinTable[0x800] = {{{",".join(sine)}}};',
+             'const u16 *ndsFtrLeanSinTable(void) { return gSYSinTable; }', fixed, view]
+    parts += re.findall(r'^#define NDS_RENDERER_PARTICLE_(?:COORD_SHIFT|BASIS_SHIFT|EXTENT_GUARD_Q8|MAX_SCALE_SHIFT) .*$', draw, re.M)
+    parts += ['#define NDS_RENDERER_PARTICLE_CENTER_SHIFT 8u', '#define NDS_PARTICLE_ENV_VARIANT_WHITE 0x7FFFu',
+              between(renderer, 'typedef struct NDSParticleViewQuad', 's32 ndsRendererSubmitParticleViewQuad(')]
+    parts += [function(draw, n) for n in (
+        'ndsRendererParticleFloatToFixed', 'ndsRendererParticleAbsQ8', 'ndsRendererParticleTruncShiftS32',
+        'ndsRendererParticleScaleBasisQ8', 'ndsRendererParticleQ8ToV16', 'ndsRendererParticleScaleShiftForQ8',
+        'ndsRendererParticleTransformCenter', 'ndsRendererWhispyPacketReserve', 'ndsRendererParticlePacketSetFinalBinding',
+        'ndsRendererAppendParticlePacketStateRaw', 'ndsRendererAppendWhispyPacketScale', 'ndsRendererAppendParticlePacketQuad',
+        'ndsRendererSubmitParticleQuadPacket', 'ndsRendererParticleEnvPalette', 'ndsRendererSubmitParticleQuadQ8',
+        'ndsRendererSubmitParticleQuad', 'ndsRendererParticleViewMaterial', 'ndsRendererSubmitParticleViewQuad')]
+    parts += [between(game, '#define NDS_PARTICLE_XF_SCALE_SLOTS', '/* |row| of the transform')]
+    parts += [function(game, n) for n in (
+        'ndsParticleXfAxisScale', 'ndsParticleXfMemoFill', 'ndsParticleCenterQ8', 'ndsParticleSinQ15', 'ndsParticleCellF32',
+        'ndsParticleTraRotRpyRScaQ', 'ndsParticleWorldF32', 'ndsParticleTransformBuild', 'ndsParticleTransformForDraw')]
+    parts += [between(game, '#define NDS_PARTICLE_PLACE_SLOTS', '/* A set transform (Ready, Finished)')]
+    parts += [function(game, n) for n in ('ndsParticlePlaceFromAffine', 'ndsParticlePlaceFill', 'ndsParticleHalfSizeQ8')]
+    parts += [between(game, 'typedef struct NDSParticlePass', '/* A particle the general way'), function(game, 'ndsParticleDrawOne'),
+              between(game, '#define NDS_PARTICLE_BANK_GENERAL', 'static u32 ndsParticleBankStride(')]
+    parts += [function(game, n) for n in ('ndsParticleBankStride', 'ndsParticleBankStridesRefresh', 'ndsParticleDrawLink')]
+    c = tmp_path / 'quads.c'
+    c.write_text('\n'.join(parts + [MAIN]).replace('_Static_assert(sizeof(NDSParticlePlace)', '_Static_assert(1 || sizeof(NDSParticlePlace)'), encoding='utf-8')
+    exe = tmp_path / 'quads.exe'
+    subprocess.run(['gcc', '-O1', '-fwrapv', '-fno-strict-aliasing', '-w', '-std=gnu11', str(c), '-lm', '-o', str(exe)], check=True)
+    return exe
+
+
+def test_compact_path_writes_the_general_paths_words(tmp_path):
+    exe = build(tmp_path)
+    rng = random.Random(20261221)
+    blob, cases = b'', 6000
+    for n in range(cases):
+        # A camera's rotation, near enough: rows of Q12 cells and a translation.
+        blob += struct.pack('<12i', *[rng.randint(-4096, 4096) for _ in range(9)],
+                            *[rng.randint(-3000, 3000) << 12 for _ in range(3)])
+        blob += struct.pack('<8B', 0, 0, rng.randint(0, 2), rng.randint(0, 200), rng.randint(0, 200),
+                            rng.choice([8, 16, 32]), rng.choice([8, 16, 32]), 0)
+        shared = [rng.getrandbits(32), rng.getrandbits(32)]
+        for _ in range(4):
+            # A particle's place within its effect; 60,000 is past every blast zone.
+            spread = 400.0
+            flags = rng.choice([0, 0, 0x10, 0x20, 0x30]) | rng.choice([0, 0, 0x40])
+            prim, env = shared if rng.random() < 0.6 else [rng.getrandbits(32), rng.getrandbits(32)]
+            if rng.random() < 0.05:
+                prim &= 0x00ffffff
+            status = rng.choice([0, 0, 1, 2]) | (4 if rng.random() < 0.15 else 0) | (8 if rng.random() < 0.1 else 0)
+            pos = [rng.choice([0.0, rng.uniform(-spread, spread)]) for _ in range(3)]
+            size = rng.choice([0.0, rng.uniform(1, 60), rng.uniform(1, 60), rng.uniform(60, 3000), -rng.uniform(1, 60)])
+            tra = [rng.uniform(-3000, 3000) for _ in range(3)]
+            rot = [0.0] * 3 if (abs(size) > 60) or (rng.random() < 0.4) else [rng.choice([0.0, rng.uniform(-7, 7)]) for _ in range(3)]
+            sca = [1.0] * 3 if rng.random() < 0.4 else [rng.choice([1.0, -1.0, 0.0, rng.uniform(-3, 3), rng.uniform(0, 20)]) for _ in range(3)]
+            blob += struct.pack('<4I13f', flags, prim, env, status, *pos, size, *tra, *rot, *sca)
+    out = subprocess.run([str(exe)], input=blob, capture_output=True, check=True).stdout
+    at, quads, worst, exact, corners = 0, 0, 0.0, 0, 0
+    for n in range(cases):
+        na, nb = struct.unpack_from('<2I', out, at)
+        assert na == nb, f'case {n}: {na:#x} words/drawn/seen against {nb:#x}'
+        count = na & 0xffff
+        a = struct.unpack_from(f'<{count}I', out, at + 8)
+        b = struct.unpack_from(f'<{count}I', out, at + 8 + count * 4)
+        at += 8 + count * 8
+        quads += (na >> 16) & 0xff
+        exact += a == b
+        i = 0
+        while i < count:
+            assert a[i] == b[i], f'case {n}: command {a[i]:#x} against {b[i]:#x} at word {i}'
+            if a[i] != 0x22232220:                              # material, scale: exact
+                size = {0x402a: 4, 0x40292b2a: 5, 0x4029: 3, 0x402b2a: 4, 0x1b1112: 5}[a[i]]
+                assert a[i:i + size] == b[i:i + size], (n, i)
+                i += size
+                continue
+            signed = [(v + 0x8000) % 0x10000 - 0x8000 for v in (a[i + 3], a[i + 7], a[i + 3] >> 16, a[i + 10] >> 16)]
+            # Half a mirrored quad is a quad: its extent is the half size itself.
+            half = max(abs(signed[1] - signed[0]), abs(signed[3] - signed[2]))
+            for k in range(16):
+                x, y = a[i + k], b[i + k]
+                if k in (3, 4, 7, 8, 10, 11, 14, 15):
+                    for s in (0, 16):
+                        d = ((x >> s) & 0xffff) - ((y >> s) & 0xffff)
+                        d = abs((d + 0x8000) % 0x10000 - 0x8000)
+                        corners += 1
+                        worst = max(worst, d - half * 0.002)
+                else:
+                    assert x == y, f'case {n}: word {k} of a quad, {x:#x} against {y:#x}'
+            i += 16
+    assert at == len(out)
+    print(f'{quads} particles in {cases} passes, {exact} of them word for word; '
+          f'of {corners} coordinates the furthest is {worst:.1f}/16 of a unit past 0.2% of its size')
+    assert worst <= 2

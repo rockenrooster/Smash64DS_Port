@@ -511,9 +511,10 @@ static u32 ndsFighterPacketTexgenBaseWord(u32 scale_s, u32 scale_t,
 /* A fighter packet sets TEXIMAGE_PARAM / PLTT_BASE behind libnds. Forget
  * libnds's active names too, or a later glBindTexture of the name it still
  * holds returns without writing the registers and draws with the packet's
- * texture (Yoshi's guard egg, invisible in the owner's r55 playtest). Out of
- * line because the lean submit runs from ITCM. */
-static void __attribute__((noinline)) ndsRendererForgetLibndsTexture(void)
+ * texture (Yoshi's guard egg, invisible in the owner's r55 playtest). In ITCM
+ * with the lean submit that calls it: 24 bytes, 180 ticks a call outside. */
+static void __attribute__((noinline)) NDS_ITCM_PACK2_CODE
+ndsRendererForgetLibndsTexture(void)
 {
     glGlobalData.activeTexture = 0;
     glGlobalData.activePalette = 0;
