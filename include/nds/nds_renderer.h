@@ -1019,6 +1019,63 @@ s32 ndsRendererSubmitNativeEntryEffect(
     const NDSRendererNativeMaterial *materials, u32 material_count,
     u32 live_texture_variant,
     const NDSRendererConfig *config, NDSRendererStats *stats);
+/* The short way of a root the battle has drawn before
+ * (nds_renderer_native_entry_parts.c): its state resolved once, keyed by its
+ * display list, and per draw only what the MObj, the display proc and the
+ * light change. */
+#define NDS_ENTRY_PART_MATERIALS 9u     /* the MObjs a list selects: Link's spin */
+#define NDS_ENTRY_PART_LIT 0x01u        /* reads the draw's light */
+#define NDS_ENTRY_PART_STARTUP 0x02u    /* holds images that retire at GO */
+#define NDS_ENTRY_PART_P4_ENTRY 0x04u   /* a content's entry prop */
+#define NDS_ENTRY_PART_PRIM 0x08u       /* its MObjs give the colour */
+#define NDS_ENTRY_PART_ENV 0x10u
+#define NDS_ENTRY_PART_TILE 0x20u       /* its image stands still on its tile */
+#define NDS_ENTRY_PART_PALETTE_0 0x40u  /* palette_id 0 */
+#define NDS_ENTRY_PART_PALETTE_ID 0x80u /* palette_id follows the TEXID */
+typedef struct NDSEntryPart {
+    u32 othermode_l, geometry_mode;     /* what it was resolved under */
+    u16 mobj_flags;             /* every MObj's */
+    u16 owner_kind;             /* the GObj id that draws it */
+    u16 triangle_count;
+    u8 root_index;
+    u8 first_group;
+    u8 group_count;             /* 0: a list that only loads state */
+    u8 material_count;
+    u8 variants;                /* the images its TEXID chooses from, or 0 */
+    u8 flags;                   /* NDS_ENTRY_PART_* */
+    u8 ko_part;                 /* which part of a KO's star, 3 for none */
+    u8 changes;                 /* how often it was made anew */
+} NDSEntryPart;
+/* What a part is resolved from. */
+typedef struct NDSEntryPartSource {
+    u32 othermode_l, geometry_mode;
+    u32 othermode_h;            /* the maker's: every list starts at the reset */
+    u32 material_effects;       /* NDS_RENDERER_NATIVE_MATERIAL_*, every MObj's */
+    u32 light_dir_valid;
+    u16 mobj_flags, owner_kind;
+    u8 material_count, variants, flags;
+} NDSEntryPartSource;
+typedef struct NDSEntryPartMaterial {
+    u32 prim_color, env_color, light1, light2;
+} NDSEntryPartMaterial;
+/* What one draw brings. */
+typedef struct NDSEntryPartDraw {
+    const NDSRendererMatrix20p12 *projection;   /* NULL: in the modelview */
+    const NDSRendererMatrix20p12 *modelview;
+    const NDSEntryPartMaterial *materials;      /* by segment-E slot */
+    const s8 *light;
+    u32 prim_color, env_color;  /* the display proc's */
+    u32 variant;                /* the MObj's TEXID */
+} NDSEntryPartDraw;
+const NDSEntryPart *ndsRendererEntryPartFind(const void *dl, u32 *known);
+u32 ndsRendererEntryPartVariants(u32 owner_asset_id, u32 root_offset);
+const NDSEntryPart *ndsRendererEntryPartMake(
+    const void *dl, u32 owner_asset_id, u32 root_offset,
+    const NDSEntryPartSource *source);
+s32 ndsRendererEntryPartReady(const NDSEntryPart *part, const NDSEntryPartDraw *draw);
+void ndsRendererEntryPartsBegin(void);
+void ndsRendererEntryPartDraw(const NDSEntryPart *part, const NDSEntryPartDraw *draw);
+void ndsRendererEntryPartsEnd(void);
 /* The executor's replay branch alone, for a FoxSpecial3 (asset 161) root with
  * no materials whose recorded packet is current (Sector Z's Arwing). FALSE
  * when the executor would take another branch; the caller then submits it
@@ -1167,12 +1224,11 @@ s32 ndsRendererSubmitNativeYamabukiMarumine(
 /* The port's own procedural hit/dust/sparkle/ring presentation, the seven
  * templates efmanager.c builds into the taskman arena. There is no asset id
  * and no bank offset, so the caller keys on the GObj and passes the resolved
- * template index. Geometry, colour, combine and blend state are all baked; the
- * DObj transform supplies every live value through config's matrices. Takes no
- * Gfx and scans none. */
-s32 ndsRendererSubmitNativeVisualEffect(
-    u32 template_index,
-    const NDSRendererConfig *config, NDSRendererStats *stats);
+ * template index. Geometry, colour and blend state are all baked; the DObj's
+ * transform is the one live value. `projection` NULL: the modelview holds it. */
+u32 ndsRendererVisualEffectDraw(u32 template_index,
+                                const NDSRendererMatrix20p12 *projection,
+                                const NDSRendererMatrix20p12 *modelview);
 s32 ndsRendererHardwarePrepareEntryEffectTextures(void);
 /* After the startup-only names retire: the gameplay images (P4 articles, KO
  * and its palettes, shield, catch...) the scene-start pass could not place. */

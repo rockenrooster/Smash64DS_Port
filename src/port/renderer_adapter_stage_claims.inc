@@ -3137,19 +3137,6 @@
             gNdsItemTomatoCandidateStep = tomato_step;
         }
     }
-    /* The procedural visual templates. Claimed here, before the loaded-file
-     * scan, because the owner needs nothing from `loaded`, from the material
-     * segment or from the callback context -- and because the template GObj
-     * carries exactly one DObj and exactly one list, so the per-GObj latch
-     * cannot mis-attribute across nodes. dobj->child == NULL is an assertion,
-     * not an assumption: this owner is baked for a single flat fan or ring and
-     * must decline loudly rather than draw a shape it was not baked for. */
-    if ((sNdsRendererAdapterVisualEffectNativeActive != FALSE) &&
-        (dobj->dl == dl) && (dobj->child == NULL))
-    {
-        visual_effect_native_candidate = TRUE;
-        visual_effect_template = sNdsRendererAdapterVisualEffectTemplate;
-    }
     if ((sNdsRendererAdapterRebirthHaloNativeActive != FALSE) &&
         (gEFManagerFiles[2] != NULL) &&
         ((const u8 *)dl >= (const u8 *)gEFManagerFiles[2]))

@@ -12,6 +12,7 @@
 #include "renderer_adapter_stage_live.c"
 #include "renderer_adapter_stage_packet.c"
 #include "renderer_adapter_stage_lanes.c"
+#include "renderer_adapter_entry_parts.c"
 #include "renderer_adapter_stage_submit.c"
 #include "renderer_adapter_legacy_raster_probes.c"
 #include "renderer_adapter_fighter.c"

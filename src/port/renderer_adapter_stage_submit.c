@@ -179,15 +179,6 @@ static void __attribute__((noinline)) ndsRendererAdapterSubmitStageDLBody(
     sb32 item_iwark_native_candidate = FALSE;
     sb32 item_iwark_native_handled = FALSE;
     sb32 item_baked_native_handled = FALSE;
-    u32 visual_effect_template = 0u;
-    sb32 visual_effect_native_candidate = FALSE;
-    sb32 visual_effect_native_handled = FALSE;
-    /* Wider than "handled" on purpose: TRUE when this owner either drew or
-     * recorded its own precise REJECTED_PROGRAM failure. A decline must not
-     * also trip the generic NO_PROGRAM guards below, or one object publishes
-     * two reasons for one event and the first-failure record names the
-     * wrong one. */
-    sb32 visual_effect_native_settled = FALSE;
     u32 effect_seed_before = 0u;
     u32 effect_matrix_cmd_before = 0u;
     u32 effect_xform_before = 0u;
@@ -424,14 +415,6 @@ static void __attribute__((noinline)) ndsRendererAdapterSubmitStageDLBody(
         /* The native owner consumes the typed live MObj snapshot directly at
          * the source segment-E position.  Building a Gfx material branch here
          * would reintroduce the generic N64 command path this owner removes. */
-    }
-    else
-    if (visual_effect_native_candidate != FALSE)
-    {
-        /* No MObj exists on a template DObj and none is wanted: the owner's
-         * combine, texture state and colours are all baked. Preparing a
-         * segment-E material here would manufacture Gfx for a list nothing
-         * executes. */
     }
     else
 #if NDS_STAGE_INISHIE
@@ -829,29 +812,41 @@ void ndsRendererAdapterSubmitEffectDObjTree(void *dobj_ptr, u32 kind,
                                             u32 initial_geometry_mode)
 {
     DObj *root = (DObj *)dobj_ptr;
+    u32 template_index = 0u;
+    sb32 drawn;
 
+    if (root == NULL)
+    {
+        return;
+    }
+    /* The port's own flat shapes: proc plus vars, by GObj. The DObj cannot
+     * answer this -- sNdsVisualTemplates is static to battleship_efmanager.c
+     * and the list has no asset id -- so the effect owner is asked. */
+    if ((root->parent_gobj != NULL) &&
+        (ndsEFManagerVisualTemplateIndex(root->parent_gobj, &template_index) != FALSE))
+    {
+        ndsRendererAdapterFxShape(root, kind, camera_gobj_ptr, template_index);
+        return;
+    }
+    sNdsRendererAdapterEffectSubmitActive = TRUE;
+    drawn = ndsRendererAdapterFxTree(root, kind, camera_gobj_ptr,
+                                     initial_geometry_mode);
+    sNdsRendererAdapterEffectSubmitActive = FALSE;
+    if (drawn != FALSE)
+    {
+        return;
+    }
 
-    /* The procedural visual templates: proc plus vars, resolved once per GObj,
-     * exactly as the impact wave's latch does. The DObj cannot answer this --
-     * sNdsVisualTemplates is static to battleship_efmanager.c and the list has
-     * no asset id -- so the effect owner is asked. */
-    sNdsRendererAdapterVisualEffectTemplate = 0u;
-    sNdsRendererAdapterVisualEffectNativeActive =
-        ((root != NULL) && (root->parent_gobj != NULL) &&
-         (ndsEFManagerVisualTemplateIndex(
-              root->parent_gobj,
-              &sNdsRendererAdapterVisualEffectTemplate) != FALSE)) ?
-            TRUE : FALSE;
-
+    ndsRendererAdapterBeginStageTraversal();
     sNdsRendererAdapterImpactWaveVariant = 0u;
     sNdsRendererAdapterImpactWaveNativeActive =
-        ((root != NULL) && (root->parent_gobj != NULL) &&
+        ((root->parent_gobj != NULL) &&
          (ndsEFManagerImpactWaveVariant(
               root->parent_gobj,
               &sNdsRendererAdapterImpactWaveVariant) != FALSE)) ?
             TRUE : FALSE;
     sNdsRendererAdapterRebirthHaloNativeActive =
-        ((root != NULL) && (root->xobjs_num != 0) &&
+        ((root->xobjs_num != 0) &&
          (root->xobjs[0] != NULL) &&
          (root->xobjs[0]->kind == NDS_RENDERER_ADAPTER_JOINT_ATTACH_TRA_MTX_KIND) &&
          (root->child != NULL) && (gEFManagerFiles[2] != NULL) &&
@@ -863,8 +858,7 @@ void ndsRendererAdapterSubmitEffectDObjTree(void *dobj_ptr, u32 kind,
     ndsRendererAdapterSubmitStageDObjTreeDepth(dobj_ptr, kind, camera_gobj_ptr,
                                                initial_geometry_mode, 0u);
     sNdsRendererAdapterEffectSubmitActive = FALSE;
-    sNdsRendererAdapterVisualEffectNativeActive = FALSE;
-    sNdsRendererAdapterVisualEffectTemplate = 0u;
+    ndsRendererAdapterEndStageTraversal();
     sNdsRendererAdapterImpactWaveNativeActive = FALSE;
     sNdsRendererAdapterImpactWaveVariant = 0u;
     sNdsRendererAdapterRebirthHaloNativeActive = FALSE;

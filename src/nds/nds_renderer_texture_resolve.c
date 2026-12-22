@@ -38,6 +38,7 @@ static s32 ndsRendererHardwareResolveOrBindTexture(
     u32 bytes;
     u32 value_lut_count = 0u;
     u32 filled = FALSE;
+    u32 pairs;                  /* two 4-bit images in one */
     u32 loaded_bytes;
     u32 source_extent_width;
     u32 source_extent_height;
@@ -1035,7 +1036,12 @@ static s32 ndsRendererHardwareResolveOrBindTexture(
             (size == NDS_RENDERER_HW_TEXTURE_SIZ_4B) ? 16u : 256u;
         ndsRendererHardwareFillValueTable(&table, value_lut_count);
     }
-    if ((value_lut_count != 0u) ||
+    pairs = ((use_texel1 != FALSE) &&
+             (size == NDS_RENDERER_HW_TEXTURE_SIZ_4B) &&
+             (texel1_source.size == NDS_RENDERER_HW_TEXTURE_SIZ_4B) &&
+             (texel1_source.render_tile != NULL) &&
+             (texel1_source.texels != NULL)) ? TRUE : FALSE;
+    if ((value_lut_count != 0u) || (pairs != FALSE) ||
         ((format == NDS_RENDERER_HW_TEXTURE_FMT_RGBA16) &&
          (size == NDS_RENDERER_HW_TEXTURE_SIZ_16B) && (use_texel1 == FALSE) &&
          (graded_coverage == FALSE) &&
@@ -1059,8 +1065,29 @@ static s32 ndsRendererHardwareResolveOrBindTexture(
             .opaque = (alpha_ignores_texels != FALSE) ? 1u : 0u,
         };
 
-        ndsRendererHardwareFillTexels(&fill,
-                                      sNdsRendererHardwareTextureScratch);
+        if (pairs != FALSE)
+        {
+            const NDSRendererPairFill pair_fill = {
+                .config = config,
+                .second = &texel1_source,
+                .tlut = tlut_src,
+                .tlut_count = tlut_count,
+                .format = format,
+                .palette_base = palette_base,
+                .delta_s = texel1_origin_delta_s,
+                .delta_t = texel1_origin_delta_t,
+                .fraction = stats->prim_lod_fraction,
+                .second_alpha = (texel1_alpha_from_texel1 != FALSE) ? 1u : 0u,
+            };
+
+            ndsRendererHardwareFillTexelPairs(&fill, &pair_fill,
+                                              sNdsRendererHardwareTextureScratch);
+        }
+        else
+        {
+            ndsRendererHardwareFillTexels(&fill,
+                                          sNdsRendererHardwareTextureScratch);
+        }
         filled = TRUE;
 #if NDS_TICK_HUD
         gNdsTexelFillVerified[0] += (gNdsTexelFillVerify != 0u) ? 1u : 0u;

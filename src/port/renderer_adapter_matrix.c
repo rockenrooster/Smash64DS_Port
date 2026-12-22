@@ -275,11 +275,6 @@ static const u8 sNdsImpactWaveTriangles[16 * 3] = {
 
 static sb32 sNdsRendererAdapterImpactWaveNativeActive;
 static u32 sNdsRendererAdapterImpactWaveVariant;
-/* The procedural visual templates. Unflagged and unconditional: there is no
- * second renderer behind this owner, so a selector would only choose between
- * drawing and recording a failure. */
-static sb32 sNdsRendererAdapterVisualEffectNativeActive;
-static u32 sNdsRendererAdapterVisualEffectTemplate;
 static sb32 sNdsRendererAdapterRebirthHaloNativeActive;
 static sb32 sNdsRendererAdapterRebirthHaloSkipSecondChildList;
 /* Kind 0x50 is 0x4F's NEIGHBOUR IN THE TABLE AND A DIFFERENT CALLBACK.
