@@ -1,0 +1,385 @@
+diff --git a/src/ARM9PerformanceProfiler.cpp b/src/ARM9PerformanceProfiler.cpp
+index 60cd09cd..22e78d57 100644
+--- a/src/ARM9PerformanceProfiler.cpp
++++ b/src/ARM9PerformanceProfiler.cpp
+@@ -12,6 +12,7 @@
+ #include "ARM9PerformanceProfiler.h"
+ 
+ #include <algorithm>
++#include <cstdio>
+ #include <cstdlib>
+ #include <fstream>
+ #include <iomanip>
+@@ -78,6 +79,12 @@ void ARM9PerformanceProfiler::ConfigureFromEnvironment()
+     {
+         OutputPath = path;
+         Enabled = true;
++        const char* symbols = std::getenv("MELONDS_ARM9_PROFILE_SYMS");
++        if (symbols && *symbols && LoadSymbols(symbols))
++        {
++            TreeEnabled = true;
++            Recording = false;
++        }
+         return;
+     }
+ 
+@@ -121,6 +128,26 @@ void ARM9PerformanceProfiler::FinalizeCurrent(u64 timestamp)
+         TimestampDiscontinuities++;
+     }
+ 
++    if (TreeEnabled)
++    {
++        if (!Recording)
++        {
++            RebaseClasses();
++            CurrentValid = false;
++            LastTimestamp = timestamp;
++            return;
++        }
++        Node& node = Nodes[CurrentNode];
++        node.Instructions++;
++        node.Cycles += cycles;
++        node.ICache += static_cast<u64>(
++            Accumulated[static_cast<std::size_t>(StallClass::ICacheFill)] -
++            ClassBase[static_cast<std::size_t>(StallClass::ICacheFill)]);
++        node.DCache += static_cast<u64>(
++            Accumulated[static_cast<std::size_t>(StallClass::DCacheFill)] -
++            ClassBase[static_cast<std::size_t>(StallClass::DCacheFill)]);
++    }
++
+     const Key key{CurrentPC, ActiveRegion, static_cast<u8>(CurrentThumb), 0};
+     Entry& entry = Entries[key];
+     if (entry.Instructions == 0)
+@@ -162,6 +189,12 @@ void ARM9PerformanceProfiler::ApplyPendingControls(u64 timestamp)
+ 
+     if (PendingReset)
+     {
++        Recording = true;
++        for (Node& node : Nodes)
++        {
++            node.Calls = node.Instructions = node.Cycles = 0;
++            node.ICache = node.DCache = 0;
++        }
+         Entries.clear();
+         RegionEntries.clear();
+         TimestampDiscontinuities = 0;
+@@ -192,6 +225,8 @@ void ARM9PerformanceProfiler::BeginInstruction(
+ 
+     FinalizeCurrent(timestamp);
+     ApplyPendingControls(timestamp);
++    if (TreeEnabled)
++        StepTree(pc);
+ 
+     CurrentPC = pc;
+     CurrentThumb = thumb;
+@@ -202,6 +237,228 @@ void ARM9PerformanceProfiler::BeginInstruction(
+     Finished = false;
+ }
+ 
++bool ARM9PerformanceProfiler::LoadSymbols(const char* path)
++{
++    std::ifstream file(path);
++    if (!file)
++        return false;
++    MainFunctions.assign(0x400000 / 2, FunctionUnknown);
++    ITCMFunctions.assign(0x8000 / 2, FunctionUnknown);
++    FunctionNames = {"?", "(exception)"};
++
++    std::string line;
++    while (std::getline(file, line))
++    {
++        unsigned address = 0, size = 0;
++        char name[512];
++        if (std::sscanf(line.c_str(), "%x %x %511s", &address, &size, name) != 3 || size == 0)
++            continue;
++        address &= ~1u;
++        std::vector<u16>* table;
++        u32 base;
++        if (address >= 0x02000000 && address < 0x02400000) { table = &MainFunctions; base = 0x02000000; }
++        else if (address >= 0x01FF8000 && address < 0x02000000) { table = &ITCMFunctions; base = 0x01FF8000; }
++        else continue;
++        if (FunctionNames.size() >= 0xFFFF)
++            break;
++        const u16 id = static_cast<u16>(FunctionNames.size());
++        FunctionNames.emplace_back(name);
++        const std::size_t end = std::min<std::size_t>((address + size + 1 - base) / 2, table->size());
++        for (std::size_t i = (address - base) / 2; i < end; i++)
++            (*table)[i] = id;
++    }
++    Nodes.push_back(Node{0, FunctionUnknown});
++    Stack.reserve(MaximumDepth);
++    return FunctionNames.size() > 2;
++}
++
++u16 ARM9PerformanceProfiler::FunctionOf(u32 pc) const noexcept
++{
++    if (pc >= 0x02000000 && pc < 0x02400000)
++        return MainFunctions[(pc - 0x02000000) >> 1];
++    if (pc >= 0x01FF8000 && pc < 0x02000000)
++        return ITCMFunctions[(pc - 0x01FF8000) >> 1];
++    return FunctionUnknown;
++}
++
++u32 ARM9PerformanceProfiler::ChildNode(u32 parent, u16 function)
++{
++    const u64 key = (static_cast<u64>(parent) << 16) | function;
++    const auto found = Children.find(key);
++    if (found != Children.end())
++        return found->second;
++    const u32 id = static_cast<u32>(Nodes.size());
++    Nodes.push_back(Node{parent, function});
++    Children.emplace(key, id);
++    return id;
++}
++
++void ARM9PerformanceProfiler::Push(u16 function, u32 returnAddress, bool tail)
++{
++    if (Stack.size() >= MaximumDepth)
++        Stack.clear();
++    const u32 parent = Stack.empty() ? 0 : Stack.back().Node;
++    const u32 node = ChildNode(parent, function);
++    Nodes[node].Calls++;
++    Stack.push_back(Frame{node, function, tail, returnAddress});
++}
++
++// The instruction at `pc` is about to run; CurrentPC/CurrentOpcode is the one
++// that ran before it.
++void ARM9PerformanceProfiler::StepTree(u32 pc)
++{
++    const u32 op = CurrentThumb ? (CurrentOpcode & 0xFFFF) : CurrentOpcode;
++    const u32 next = CurrentPC + (CurrentThumb ? 2 : 4);
++    const u16 function = FunctionOf(pc);
++
++    if (pc == next && function == CurrentFunction && !Stack.empty())
++        return;                                             // straight on
++
++    const auto settle = [&]() {
++        CurrentFunction = function;
++        CurrentNode = Stack.empty() ? 0 : Stack.back().Node;
++    };
++
++    if (pc >= 0xFFFF0000)
++    {
++        // The BIOS: an exception's vector. (Its own code stays in the frame.)
++        if (Stack.empty() || Stack.back().Function != FunctionException)
++            Push(FunctionException, 0, false);
++        settle();
++        return;
++    }
++
++    bool call;
++    if (CurrentThumb)
++        call = (op & 0xF800) == 0xF800 || (op & 0xF801) == 0xE800 || (op & 0xFF87) == 0x4780;
++    else
++        call = (op & 0x0F000000) == 0x0B000000 || (op & 0xFE000000) == 0xFA000000 ||
++               (op & 0x0FFFFFF0) == 0x012FFF30;
++    if (call && pc != next)
++    {
++        Push(function, next, false);
++        settle();
++        return;
++    }
++    if (function == CurrentFunction && !Stack.empty() && Stack.back().Function == function &&
++        Stack.back().Return != pc)
++        return;                                             // a branch inside it
++
++    // A return: the nearest frame waiting for this address leaves, with every
++    // frame above it.
++    for (std::size_t i = Stack.size(); i-- > 0;)
++    {
++        if (Stack[i].Return != pc)
++            continue;
++        // Tail frames share their caller's return address: leave them all.
++        while (i > 0 && Stack[i].Tail)
++            i--;
++        Stack.resize(i);
++        settle();
++        return;
++    }
++
++    // Out of an exception: back into the function it interrupted...
++    for (std::size_t i = Stack.size(); i-- > 0;)
++    {
++        if (Stack[i].Function != FunctionException)
++            continue;
++        if (i > 0 && Stack[i - 1].Function == function)
++        {
++            Stack.resize(i);
++            settle();
++            return;
++        }
++        break;
++    }
++
++    // ... or on another stack: the one with a frame that waits for this
++    // address, or that an exception interrupted in this function.
++    for (std::size_t k = Parked.size(); k-- > 0;)
++    {
++        std::vector<Frame>& other = Parked[k];
++        std::size_t keep = other.size() + 1;
++        for (std::size_t i = other.size(); i-- > 0;)
++        {
++            if (other[i].Return == pc)
++            {
++                while (i > 0 && other[i].Tail)
++                    i--;
++                keep = i;
++                break;
++            }
++            if (other[i].Function == FunctionException && i > 0 && other[i - 1].Function == function)
++            {
++                keep = i;
++                break;
++            }
++        }
++        if (keep > other.size())
++            continue;
++        std::vector<Frame> taken = std::move(other);
++        taken.resize(keep);
++        Parked[k] = std::move(Stack);
++        if (Parked[k].empty())
++            Parked.erase(Parked.begin() + static_cast<std::ptrdiff_t>(k));
++        Stack = std::move(taken);
++        Stack.reserve(MaximumDepth);
++        settle();
++        return;
++    }
++
++    // A jump into another function: a tail call. From an exception's frame or
++    // a switch it is a stack seen for the first time.
++    const bool switched = CurrentThumb
++        ? ((op & 0xFF00) == 0xBD00)                                                     // pop {.., pc}
++        : ((op & 0x0E108000) == 0x08108000 || (op & 0x0FFFFFFF) == 0x012FFF1E);         // ldm {.., pc}, bx lr
++    if (switched && function != FunctionUnknown)
++    {
++        if (!Stack.empty())
++        {
++            if (Parked.size() >= 64)
++                Parked.erase(Parked.begin());
++            Parked.push_back(std::move(Stack));
++            Stack = {};
++            Stack.reserve(MaximumDepth);
++        }
++        Push(function, 0xFFFFFFFF, false);
++    }
++    else
++    {
++        Push(function, Stack.empty() ? 0xFFFFFFFF : Stack.back().Return, !Stack.empty());
++    }
++    settle();
++}
++
++bool ARM9PerformanceProfiler::WriteTree() const
++{
++    const std::size_t dot = OutputPath.find_last_of('.');
++    std::ofstream file(OutputPath.substr(0, dot) + ".tree.csv", std::ios::trunc);
++    if (!file)
++        return false;
++    file << "node,parent,function,calls,instructions,cycles,icache_fill,dcache_fill\n";
++    // Every node with a cost under it: a parent's id is always below its
++    // children's, so one pass from the end marks them.
++    std::vector<bool> live(Nodes.size(), false);
++    for (std::size_t i = Nodes.size(); i-- > 0;)
++    {
++        if (Nodes[i].Instructions != 0)
++            live[i] = true;
++        if (live[i])
++            live[Nodes[i].Parent] = true;
++    }
++    for (std::size_t i = 0; i < Nodes.size(); i++)
++    {
++        if (!live[i])
++            continue;
++        const Node& node = Nodes[i];
++        file << i << ',' << node.Parent << ',' << FunctionNames[node.Function] << ','
++             << node.Calls << ',' << node.Instructions << ',' << node.Cycles << ','
++             << node.ICache << ',' << node.DCache << '\n';
++    }
++    return true;
++}
++
+ bool ARM9PerformanceProfiler::HandleMarker(u32 value, u64 timestamp)
+ {
+     if ((value & MarkerMask) != MarkerMagic)
+@@ -338,6 +595,8 @@ bool ARM9PerformanceProfiler::WriteReports() const
+ {
+     if (!Enabled || OutputPath.empty())
+         return false;
++    if (TreeEnabled && !WriteTree())
++        return false;
+ 
+     using PCRow = std::pair<Key, Entry>;
+     std::vector<PCRow> pcRows;
+diff --git a/src/ARM9PerformanceProfiler.h b/src/ARM9PerformanceProfiler.h
+index 7d0a54ce..eed40cd3 100644
+--- a/src/ARM9PerformanceProfiler.h
++++ b/src/ARM9PerformanceProfiler.h
+@@ -16,6 +16,7 @@
+ #include <cstddef>
+ #include <string>
+ #include <unordered_map>
++#include <vector>
+ 
+ #include "types.h"
+ 
+@@ -243,6 +244,60 @@ private:
+         std::array<s64, StallClassCount> Classes{};
+     };
+ 
++    // ---- call tree (MELONDS_ARM9_PROFILE_SYMS=<file>) ----------------------
++    //
++    // With a symbol file (one "address size name" line a function, hex), the
++    // profiler also keeps the guest's call stack and charges every instruction
++    // to a node of the calling-context tree, so a function's cost can be read
++    // with everything it called and by who called it. Calls are the BL/BLX
++    // instructions; a jump into another function without one is a tail call,
++    // which returns to the caller's own return address; an exception is a
++    // frame of its own. A jump back to a return address no frame of the
++    // current stack holds has switched stacks (a thread or a coroutine), and
++    // the stack that holds it is taken up again.
++    //
++    // The per-PC ledger then starts at the first reset marker instead of at
++    // power-on, which makes the run up to the window several times faster.
++    struct Frame
++    {
++        u32 Node;
++        u16 Function;
++        bool Tail;          // entered by a jump: leaves with the frame below
++        u32 Return;         // 0: an exception's (leaves by a jump of its own)
++    };
++    struct Node
++    {
++        u32 Parent;
++        u16 Function;
++        u64 Calls = 0;
++        u64 Instructions = 0;
++        u64 Cycles = 0;
++        u64 ICache = 0;
++        u64 DCache = 0;
++    };
++    static constexpr u16 FunctionUnknown = 0;
++    static constexpr u16 FunctionException = 1;
++    static constexpr std::size_t MaximumDepth = 512;
++
++    bool LoadSymbols(const char* path);
++    u16 FunctionOf(u32 pc) const noexcept;
++    u32 ChildNode(u32 parent, u16 function);
++    void Push(u16 function, u32 returnAddress, bool tail);
++    void StepTree(u32 pc);
++    bool WriteTree() const;
++
++    bool TreeEnabled = false;
++    bool Recording = true;      // false until the first reset marker in tree mode
++    std::vector<std::string> FunctionNames;
++    std::vector<u16> MainFunctions;     // 0x02000000-0x02400000, a halfword each
++    std::vector<u16> ITCMFunctions;     // 0x01FF8000-0x02000000
++    std::vector<Node> Nodes;
++    std::unordered_map<u64, u32> Children;
++    std::vector<Frame> Stack;
++    std::vector<std::vector<Frame>> Parked;
++    u32 CurrentNode = 0;
++    u16 CurrentFunction = 0;
++
+     void ConfigureFromEnvironment();
+     void FinalizeCurrent(u64 timestamp);
+     void ApplyPendingControls(u64 timestamp);

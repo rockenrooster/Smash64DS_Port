@@ -50,6 +50,13 @@ void __attribute__((noinline, used)) ndsLabCensusFrameHook(void)
 /* nds_renderer_texture_scene.c (NDS_VRAM_CENSUS_LIVE follows the counters). */
 void ndsVramCensusContent(void);
 #endif
+#if NDS_CPU_PROFILE
+/* The census window (include/nds/nds_cpu_profile.h). */
+volatile unsigned int gNdsCpuProfileStart
+    __attribute__((used, section(".data"))) = NDS_CPU_PROFILE_START;
+volatile unsigned int gNdsCpuProfileFrames
+    __attribute__((used, section(".data"))) = NDS_CPU_PROFILE_FRAMES;
+#endif
 static u32 sNdsBattlePlayablePacingStartTick;
 static u32 sNdsBattlePlayableLastPresentVBlank;
 static u32 sNdsBattlePlayableLastDeadFrames;

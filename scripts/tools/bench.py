@@ -97,13 +97,15 @@ def build_dir(name):
     sys.exit(f'no {TARGET}.nds in {name}')
 
 
-def emulator(place, port):
-    """The place's private melonDS folder: its own exe, settings, ports and SD image."""
-    d = f'{MAIN}/builds/emulator-slots/{place}/'
+def emulator(place, port, exe=SLOT + 'melonDS.exe', kind=''):
+    """The place's private melonDS folder: its own exe (it reads the settings beside
+    itself), settings, ports and SD image. Another build of the emulator is another
+    `kind` of folder."""
+    d = f'{MAIN}/builds/emulator-slots/{place}{kind}/'
     os.makedirs(d + 'storage/saves', exist_ok=True)
     os.makedirs(d + 'storage/states', exist_ok=True)
-    if not os.path.exists(d + 'melonDS.exe'):
-        shutil.copy2(SLOT + 'melonDS.exe', d)
+    if not os.path.exists(d + 'melonDS.exe') or os.path.getmtime(d + 'melonDS.exe') < os.path.getmtime(exe):
+        shutil.copy2(exe, d + 'melonDS.exe')
     for f in ('dldi.bin', 'dldi.bin.idx'):
         if not os.path.exists(d + 'storage/' + f):
             shutil.copy2(SLOT + 'storage/' + f, d + 'storage/')

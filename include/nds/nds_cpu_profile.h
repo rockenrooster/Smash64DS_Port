@@ -21,10 +21,12 @@
  * configuration should be paying for them: NDS_CPU_PROFILE stays 0 in every
  * published target and compiles to nothing at all.
  *
- * Window: reset the profiler at NDS_CPU_PROFILE_START presented frames --
+ * Window: reset the profiler at gNdsCpuProfileStart presented frames --
  * far enough in that the scene has settled -- and dump the CSV
- * NDS_CPU_PROFILE_FRAMES later. The dump is applied at the next instruction
- * boundary and does not stop the run.
+ * gNdsCpuProfileFrames later. The dump is applied at the next instruction
+ * boundary and does not stop the run. Both words start at the build's
+ * NDS_CPU_PROFILE_START / _FRAMES and can be poked at boot, so one profiling
+ * ROM serves any window (scripts/tools/calltree.py).
  */
 
 #ifndef NDS_CPU_PROFILE
@@ -44,6 +46,10 @@
 #define NDS_CPU_PROFILE_MARKER_MAGIC 0x4D500000u
 #define NDS_CPU_PROFILE_MARKER_DUMP  0x4D50FFFDu
 #define NDS_CPU_PROFILE_MARKER_RESET 0x4D50FFFEu
+
+/* src/port/taskman_seam_battle_host.c */
+extern volatile unsigned int gNdsCpuProfileStart;
+extern volatile unsigned int gNdsCpuProfileFrames;
 
 /* MCR is an ARM-mode instruction; the battle seam compiles to Thumb, so this
  * one function is forced to ARM and kept out of line. The interworking call is
@@ -91,21 +97,19 @@ static void ndsCpuProfileWriteMarker(unsigned int value)
  * iteration START+r-1 means iteration START+r is what accumulates into r. */
 static inline void ndsCpuProfileFrameTick(unsigned int presented_frames)
 {
-    if (presented_frames == (unsigned int)NDS_CPU_PROFILE_START) {
+    const unsigned int start = gNdsCpuProfileStart;
+    const unsigned int frames = gNdsCpuProfileFrames;
+
+    if (presented_frames == start) {
         ndsCpuProfileWriteMarker(NDS_CPU_PROFILE_MARKER_RESET);
-    } else if (presented_frames ==
-               ((unsigned int)NDS_CPU_PROFILE_START +
-                (unsigned int)NDS_CPU_PROFILE_FRAMES)) {
+    } else if (presented_frames == (start + frames)) {
         ndsCpuProfileWriteMarker(NDS_CPU_PROFILE_MARKER_DUMP);
         return;
     }
 #if NDS_CPU_PROFILE_PER_FRAME_REGION
-    if ((presented_frames >= (unsigned int)NDS_CPU_PROFILE_START) &&
-        (presented_frames < ((unsigned int)NDS_CPU_PROFILE_START +
-                             (unsigned int)NDS_CPU_PROFILE_FRAMES))) {
+    if ((presented_frames >= start) && (presented_frames < (start + frames))) {
         ndsCpuProfileWriteMarker(
-            NDS_CPU_PROFILE_MARKER_MAGIC +
-            (presented_frames - (unsigned int)NDS_CPU_PROFILE_START) + 1u);
+            NDS_CPU_PROFILE_MARKER_MAGIC + (presented_frames - start) + 1u);
     }
 #endif
 }
