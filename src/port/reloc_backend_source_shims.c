@@ -2555,8 +2555,6 @@ _Static_assert((NDS_FTPARTS_FLAT_SLOTS & (NDS_FTPARTS_FLAT_SLOTS - 1u)) == 0u,
 
 typedef struct NDSFtPartsFlatWalk
 {
-    const DObj *root;
-    u32 heap_generation;
     u32 count;
     /* gNdsFtPartsLatchWrites when this subtree's latch words, and its update
      * modes, were last cleared (valid bits below). */
@@ -2605,6 +2603,14 @@ volatile u32 gNdsFtPartsCleanSkip __attribute__((used, section(".data"))) = 0u;
  * artifacts/performance/2026-09-16_p2-2p8-dtcm-falsifier/. */
 static NDSFtPartsFlatWalk sNdsFtPartsFlat[NDS_FTPARTS_FLAT_SLOTS];
 
+/* Whose they are, apart from them (2026-12-21): the search for a root read
+ * the head of each list on its way, a cache line apiece. */
+static struct
+{
+    const DObj *root[NDS_FTPARTS_FLAT_SLOTS];
+    u32 heap_generation[NDS_FTPARTS_FLAT_SLOTS];
+} sNdsFtPartsFlatKeys;
+
 /* ftMainSetStatus can materialize/eject/re-parent hidden fighter DObjs without
  * changing either the fighter root pointer or the taskman heap generation. The
  * flattened transform-invalidation walk is keyed on exactly those two values,
@@ -2624,20 +2630,17 @@ void ndsFTParamsInvalidateFlatWalkCacheForFighter(GObj *fighter_gobj)
     }
     for (i = 0u; i < NDS_FTPARTS_FLAT_SLOTS; i++)
     {
-        NDSFtPartsFlatWalk *flat = &sNdsFtPartsFlat[i];
+        const DObj **root = &sNdsFtPartsFlatKeys.root[i];
 
-        if (flat->root == NULL)
+        if (*root == NULL)
         {
             continue;
         }
-        if (flat->heap_generation != gNdsTaskmanHeapGeneration)
+        if ((sNdsFtPartsFlatKeys.heap_generation[i] !=
+             gNdsTaskmanHeapGeneration) ||
+            ((*root)->parent_gobj == fighter_gobj))
         {
-            flat->root = NULL;
-            continue;
-        }
-        if (flat->root->parent_gobj == fighter_gobj)
-        {
-            flat->root = NULL;
+            *root = NULL;
         }
     }
 }
@@ -2719,45 +2722,43 @@ static u32 sNdsFtPartsFlatNext;
 
 static const NDSFtPartsFlatWalk *ndsFTParamsFlatWalkFor(DObj *root)
 {
-    NDSFtPartsFlatWalk *flat = NULL;
+    NDSFtPartsFlatWalk *flat;
+    u32 slot = NDS_FTPARTS_FLAT_SLOTS;
     u32 count;
     u32 i;
 
     for (i = 0u; i < NDS_FTPARTS_FLAT_SLOTS; i++)
     {
-        NDSFtPartsFlatWalk *slot = &sNdsFtPartsFlat[i];
+        const DObj *held = sNdsFtPartsFlatKeys.root[i];
 
-        if (slot->heap_generation != gNdsTaskmanHeapGeneration)
+        if (sNdsFtPartsFlatKeys.heap_generation[i] !=
+            gNdsTaskmanHeapGeneration)
         {
-            if (flat == NULL)
-            {
-                flat = slot;
-            }
-            continue;
+            held = NULL;
         }
-        if (slot->root == root)
+        else if (held == root)
         {
-            return slot;
+            return &sNdsFtPartsFlat[i];
         }
-        if ((slot->root == NULL) && (flat == NULL))
+        if ((held == NULL) && (slot == NDS_FTPARTS_FLAT_SLOTS))
         {
-            flat = slot;
+            slot = i;
         }
     }
-    if (flat == NULL)
+    if (slot == NDS_FTPARTS_FLAT_SLOTS)
     {
-        flat = &sNdsFtPartsFlat[sNdsFtPartsFlatNext++ &
-                                (NDS_FTPARTS_FLAT_SLOTS - 1u)];
+        slot = sNdsFtPartsFlatNext++ & (NDS_FTPARTS_FLAT_SLOTS - 1u);
     }
+    flat = &sNdsFtPartsFlat[slot];
     count = ndsFTParamsFlattenDescendants(
         root, flat->parts, NDS_FTPARTS_FLAT_MAX);
     if (count > NDS_FTPARTS_FLAT_MAX)
     {
-        flat->root = NULL;
+        sNdsFtPartsFlatKeys.root[slot] = NULL;
         return NULL;
     }
-    flat->root = root;
-    flat->heap_generation = gNdsTaskmanHeapGeneration;
+    sNdsFtPartsFlatKeys.root[slot] = root;
+    sNdsFtPartsFlatKeys.heap_generation[slot] = gNdsTaskmanHeapGeneration;
     flat->count = count;
     flat->clean_valid = 0u;
     return flat;

@@ -1115,6 +1115,42 @@ typedef struct NDSWhispyAOTLeanStats
     u32 direct_updates;
 } NDSWhispyAOTLeanStats;
 
+/* Many of an effect's particles only drift: no script line falls due, nothing
+ * blends, and neither the end nor a vortex nor a joint is near. That leaves
+ * lbParticleUpdateStruct's two counts and its motion (lb/lbparticle.c), here
+ * without the 4 KB around them (2026-12-21). FALSE, having written nothing,
+ * for any other particle. */
+static inline NDS_WHISPY_AOT_INLINE_CODE sb32 ndsLbParticleDrift(LBParticle *pc)
+{
+    if (((pc->flags & (LBPARTICLE_FLAG_PAUSE | LBPARTICLE_FLAG_VORTEX |
+                       LBPARTICLE_FLAG_ATTACH)) != 0u) ||
+        (pc->bytecode_timer == 1u) || (pc->lifetime == 1u) ||
+        ((pc->size_target_length | pc->primcolor_target_length |
+          pc->envcolor_target_length) != 0u))
+    {
+        return FALSE;
+    }
+    if (pc->bytecode_timer != 0u)
+    {
+        pc->bytecode_timer--;
+    }
+    pc->lifetime--;
+    if ((pc->flags & LBPARTICLE_FLAG_GRAVITY) != 0u)
+    {
+        pc->vel.y -= pc->gravity;
+    }
+    if ((pc->flags & LBPARTICLE_FLAG_FRICTION) != 0u)
+    {
+        pc->vel.x *= pc->friction;
+        pc->vel.y *= pc->friction;
+        pc->vel.z *= pc->friction;
+    }
+    pc->pos.x += pc->vel.x;
+    pc->pos.y += pc->vel.y;
+    pc->pos.z += pc->vel.z;
+    return TRUE;
+}
+
 /* Closed ownership of exact Whispy scripts 2/3/4; its proof values live in the ARM
  * runner's locals until the end of the once-per-frame pass. This removes three
  * to four volatile global read/modify/writes from every live particle update. */
@@ -1131,7 +1167,8 @@ ndsWhispyAOTUpdateStructLean(LBParticle *pc, LBParticle *previous,
 
     if (desc == NULL)
     {
-        return lbParticleUpdateStruct(pc, previous, link);
+        return (ndsLbParticleDrift(pc) != FALSE) ? pc->next :
+            lbParticleUpdateStruct(pc, previous, link);
     }
     stats->visits++;
     if ((pc->flags & LBPARTICLE_FLAG_PAUSE) != 0u)

@@ -549,6 +549,9 @@ ndsFtPoseKeys:
 	add     r1, r4, r1, lsl #2
 	mov     lr, #0x80000000
 	mov     lr, lr, lsr r3
+	ldr     r0, [r1, r2]
+	tst     r0, lr
+	bne     .Lkey_placed                    /* there, so in no other */
 	ldmia   r1, {r0, r3, r12}
 	bic     r0, r0, lr
 	bic     r3, r3, lr
@@ -557,6 +560,7 @@ ndsFtPoseKeys:
 	ldr     r0, [r1, r2]
 	orr     r0, r0, lr
 	str     r0, [r1, r2]
+.Lkey_placed:
 	cmp     r7, #0
 	bne     .Lkey
 .Lkeys_done:
@@ -571,8 +575,28 @@ ndsFtPoseKeys:
 	streq   r10, [r2, #TRACK_INVERT]
 	beq     .Lkey_store
 	mov     r3, #KIND_LINEAR
-	cmp     r9, #0
-	beq     .Lkey_store
+	cmp     r9, #1
+	blo     .Lkey_store
+	bhi     .Lkey_divide
+	/* A key a frame, as the contents' clips have: the rate is the step,
+	 * Q16, by the track's class (ndsFtPoseLinearRate). */
+	mov     lr, r12, lsl #16
+	mov     r3, r12, asr #16
+	sub     r3, r3, lr, asr #16
+	cmp     r0, #TRAI
+	movlo   r3, r3, lsl #7
+	blo     .Lkey_line_rate
+	sub     lr, r0, #4
+	cmp     lr, #3
+	movlo   r3, r3, lsl #14
+	movhs   r3, r3, lsl #4
+.Lkey_line_rate:
+	add     lr, r4, r1, lsl #2
+	str     r3, [lr, #TRACKS_RATE]
+	mov     lr, #0
+	mov     r3, #KIND_LINEAR
+	b       .Lkey_store
+.Lkey_divide:
 	push    {r0-r2, r12}
 	mov     r3, r0
 	mov     r0, r12, lsl #16
@@ -582,11 +606,7 @@ ndsFtPoseKeys:
 	bl      ndsFtPoseLinearRate
 	mov     r3, r0
 	pop     {r0-r2, r12}
-	add     lr, r4, r1, lsl #2
-	str     r3, [lr, #TRACKS_RATE]
-	mov     lr, #0
-	mov     r3, #KIND_LINEAR
-	b       .Lkey_store
+	b       .Lkey_line_rate
 
 	/* SetTargetRate and Event1611: the kind and the values stay. */
 .Lkey_no_value:

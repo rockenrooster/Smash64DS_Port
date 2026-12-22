@@ -2175,8 +2175,8 @@ static void ndsAnimCacheStore(u32 asset_id, const void *data, u32 size,
  * into the ring as a template, registered the heap as a loaded file and
  * returned the heap -- and the next fetch of the clip was a zero-copy hit on
  * the ring's copy. This reads the clip's whole sectors into the ring in one
- * storage command (ndsRelocAssetReadFighterStreamClipSpan), moves the clip to
- * the start of its slot, gives back the tail sector's spare bytes, and makes
+ * storage command (ndsRelocAssetReadFighterStreamClipSpan), leaves the clip
+ * where it landed, gives back the tail sector's spare bytes, and makes
  * the entry the READY_STREAM template the store would have made; the caller
  * then pins it exactly as it pins a hit. The heap copy, its registration and
  * the second storage request go; the bytes the parser reads are the pack's
@@ -2250,10 +2250,15 @@ static const NDSAnimCacheEntry *ndsAnimDirectReadEntry(u32 asset_id)
         NDS_DIAG(gNdsAnimDirectRefusals++);
         return NULL;
     }
-    if (head != 0u)
+    /* The clip stays where its sector put it (2026-12-21): sliding it down to
+     * the slot's start gave back ~250 of its 2-6 KB, and cost ~1.6 ticks a
+     * byte in the tick that changes the action. */
+    if ((head & 15u) != 0u)
     {
         memmove(slot, slot + head, size);
+        head = 0u;
     }
+    slot += head;
     sNdsAnimCacheArenaUsed = (u32)(slot - sNdsAnimCacheArena) + size;
     gNdsAnimCacheArenaUsedBytes = sNdsAnimCacheArenaUsed;
     return ndsAnimCacheAddStreamEntry(asset_id, slot, size);

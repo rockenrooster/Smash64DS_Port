@@ -1798,9 +1798,11 @@ static int ndsHbRejectPoints(const Vec3f *pos_curr, const Vec3f *pos_prev,
 __attribute__((used)) volatile u32 gNdsHbNarrowDecided;
 __attribute__((used)) volatile u32 gNdsHbNarrowDeclined;
 
-static int ndsHbDecidePoints(const Vec3f *pos_curr, const Vec3f *pos_prev,
-                               f32 attack_size, s32 attack_state,
-                               const FTDamageColl *damage)
+/* `boxed` is ndsHbVictimMiss's answer, not a miss. Out of line: nearly every
+ * attack ends at that answer. */
+static int __attribute__((noinline))
+ndsHbDecideNear(const Vec3f *pos_curr, const Vec3f *pos_prev, f32 attack_size,
+                s32 attack_state, const FTDamageColl *damage, int boxed)
 {
     const NDSHbAttackMemo *am;
     const NDSHbDamageMemo *dm;
@@ -1812,12 +1814,9 @@ static int ndsHbDecidePoints(const Vec3f *pos_curr, const Vec3f *pos_prev,
     NDSCfxFrame frame;
     int result;
 
-    am = ndsHbAttackPoints(pos_curr, pos_prev, attack_size);
-    result = (am != NULL) ? ndsHbVictimMiss(am, pos_curr, damage) : -1;
-    /* The reject below is for a hurtbox the batch could not place. */
-    if ((result > 0) ||
-        ((result < 0) &&
-         (ndsHbRejectPoints(pos_curr, pos_prev, attack_size, damage) != 0)))
+    /* The reject is for a hurtbox the batch could not place. */
+    if ((boxed < 0) &&
+        (ndsHbRejectPoints(pos_curr, pos_prev, attack_size, damage) != 0))
     {
         return 0;
     }
@@ -1912,6 +1911,20 @@ static int ndsHbDecidePoints(const Vec3f *pos_curr, const Vec3f *pos_prev,
     }
     NDS_DIAG(gNdsHbNarrowDecided++);
     return result;
+}
+
+static int ndsHbDecidePoints(const Vec3f *pos_curr, const Vec3f *pos_prev,
+                               f32 attack_size, s32 attack_state,
+                               const FTDamageColl *damage)
+{
+    const NDSHbAttackMemo *am =
+        ndsHbAttackPoints(pos_curr, pos_prev, attack_size);
+    const int boxed = (am != NULL) ? ndsHbVictimMiss(am, pos_curr, damage) :
+                                     -1;
+
+    return (boxed > 0) ? 0 :
+        ndsHbDecideNear(pos_curr, pos_prev, attack_size, attack_state, damage,
+                        boxed);
 }
 
 int ndsHurtboxDecideTest(const FTAttackColl *attack,
