@@ -63,18 +63,29 @@ $S64ContentParent = @{ 1 = 1; 2 = 7; 3 = 1; 4 = 6; 5 = 7; 6 = 7; 7 = 0; 8 = 1; 9
     11 = 7; 13 = 1; 14 = 7; 15 = 0; 16 = 10; 17 = 0; 18 = 7; 19 = 7; 20 = 1 }
 
 # One build at a time: the lab linker script and the UI-kit outputs are shared.
+# Below normal priority, which make and its compilers inherit: the PC is in use.
 function Invoke-S64Serialized([scriptblock]$Body) {
     $mutex = [System.Threading.Mutex]::new($false, 'Global\smash64ds_build_lab')
     try { [void]$mutex.WaitOne() } catch [System.Threading.AbandonedMutexException] { }
-    try { & $Body } finally { $mutex.ReleaseMutex() }
+    $self = [System.Diagnostics.Process]::GetCurrentProcess()
+    $before = $self.PriorityClass
+    $self.PriorityClass = 'BelowNormal'
+    try { & $Body } finally { $self.PriorityClass = $before; $mutex.ReleaseMutex() }
 }
 
 # Seed a new build directory from an earlier one (mtimes preserved, so the
 # first build is incremental; memory copied-build-dir-needs-preserved-mtimes).
+# Under the build lock (thousands of files each), and by way of another name: a
+# copy cut short is never taken for a build directory.
 function Copy-S64BuildSeed([string]$Build, [string]$Seed, [string[]]$DropRoms = @()) {
     if (($Seed -eq '') -or (Test-Path (Join-Path $S64Repo "builds\$Build"))) { return }
     if (-not (Test-Path (Join-Path $S64Repo "builds\$Seed"))) { return }
-    & $S64Cp -rp "builds/$Seed" "builds/$Build"
+    Invoke-S64Serialized {
+        Remove-Item -Recurse -Force (Join-Path $S64Repo "builds\$Build.seeding") -ErrorAction SilentlyContinue
+        & $S64Cp -rp "builds/$Seed" "builds/$Build.seeding"
+        if ($LASTEXITCODE -ne 0) { throw "seed copy failed ($Build)" }
+        Rename-Item -LiteralPath (Join-Path $S64Repo "builds\$Build.seeding") $Build
+    }
     foreach ($rom in $DropRoms) {
         Remove-Item (Join-Path $S64Repo "builds\$Build\$rom") -ErrorAction SilentlyContinue
     }
