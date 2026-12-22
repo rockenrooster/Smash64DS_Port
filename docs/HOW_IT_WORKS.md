@@ -72,6 +72,10 @@ frame uses up the lead its neighbours built. The price is a longer way from a bu
 the game does not run as far ahead as it could: it reads the buttons only a set reserve before the frame has to be
 ready.
 
+The recording takes 32 KB of the heap. Four fighters with large files leave no room for that (Ike and Palutena in one
+match, for example). Such a match draws its entrances the old way and starts to queue once GO! has gone from the screen:
+the sprite tiles of its letters, and those of TIME UP and GAME SET until they are needed, then hold the recording.
+
 Costs are counted in ticks of the DS's 33.5 MHz timer, two ARM9 cycles each. A 60 FPS frame has 0.56 million, a 30 FPS
 frame 1.12 million. On the accurate emulator, frames after GO, one-on-one matches measured 59.2 to 59.7 FPS on the four
 stages tried, and four CPU players on Dream Land 36 (2026-12-21). Neither has been measured on a real DS yet.
@@ -104,7 +108,7 @@ works very differently, so **no N64 graphics commands are interpreted on the DS*
 | Memory | Size | What the port uses it for |
 | --- | --- | --- |
 | Main RAM | 4 MB | The program: about 2.9 MB including its data. The rest is the heaps for the current screen. In the heaviest wireless test matches the free heap went down to about 30 KB. |
-| ITCM (fast code memory) | 32 KB | The hottest code: the float and memory-copy routines, parts of the renderer and collision, and hot game functions. Full: 32,728 of 32,768 bytes. |
+| ITCM (fast code memory) | 32 KB | The hottest code: the float and memory-copy routines, parts of the renderer and collision, and hot game functions, chosen by replaying recorded matches through the instruction cache's rules (`scripts/tools/itcm_select.py`). 32,328 of 32,768 bytes used. |
 | DTCM (fast data memory) | 16 KB | The main stack and hot data. 12,244 bytes used. |
 | Shared WRAM | 32 KB | All of it given to the ARM9, for the battle fighters' structures, their pose data and their objects. |
 | VRAM | 656 KB | Textures, palettes and 2D graphics, assigned per screen. |

@@ -18,6 +18,9 @@ s32 ndsIFCommonNativeOamPrepareGameStatus(void *file_data,
                                            size_t file_size);
 /* Prepare the source-selected ending in its own bank; GO can still be live. */
 s32 ndsIFCommonNativeOamPrepareAnnouncement(u32 game_set);
+/* GO's and the end letters' tiles for the frame queue, NULL while GO may still
+ * show; the end letters' are taken back by ndsPlatformQueueShrink. */
+u32 *ndsIFCommonNativeOamLendBanks(u32 *bytes);
 /* Bake one IA8 player-tag glyph (1P/2P/3P/4P/CP) into a 4bpp 32x32 OBJ cell.
  * Called at interface-make time and as a backstop on first draw; TRUE means
  * the glyph is resident. FALSE leaves an explicit native-render failure. */

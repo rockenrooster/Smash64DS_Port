@@ -119,6 +119,14 @@ static s32 ndsIFCommonEmitSObj(const SObj *sobj, u32 asset_index)
             return FALSE;
         }
     }
+    else if (asset_index <= nNDSIFCommonAssetGoExclaim)
+    {
+        if (sNdsIFCommonGoLent != FALSE)
+        {
+            return FALSE;
+        }
+        sNdsIFCommonGoShownAt = ndsPlatformVBlankCount() | 1u;
+    }
     for (tile_index = 0u; tile_index < asset->tile_count; tile_index++)
     {
         if ((asset->tiles[tile_index].color_format !=

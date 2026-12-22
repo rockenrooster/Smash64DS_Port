@@ -254,6 +254,8 @@ u32 ndsPlatformQueueBegin(void);
 void ndsPlatformIdleUntil(u32 vblank, u32 ticks);
 u32 ndsPlatformQueueCount(void);
 void ndsPlatformQueueRelease(void);
+/* The same, and the recording keeps to the first `words` of its memory. */
+void ndsPlatformQueueShrink(u32 words);
 void ndsPlatformQueueAwaitShown(void);
 u32 ndsPlatformQueueShownAt(u32 number, u32 *vblank);
 u32 ndsPlatformQueueLastSwap(void);

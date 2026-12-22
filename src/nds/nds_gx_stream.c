@@ -40,6 +40,7 @@ static struct
     volatile uint32_t sending;
     uint32_t seen;              /* `next` at the last retrace, and for how many */
     uint32_t stuck;
+    uint32_t looked;            /* that retrace */
     uint32_t started;
     volatile uint32_t ticks;
     uint32_t serial;
@@ -102,6 +103,18 @@ void ndsGxsSetBuffer(uint32_t *words, uint32_t count)
         sGxs.irq_ready = 1u;
     }
     irqEnable(IRQ_DMA0);
+}
+
+void ndsGxsShrinkBuffer(uint32_t count)
+{
+    if (count < sGxs.words)
+    {
+        sGxs.words = count;
+        if (gNdsGxs.step != 0u)
+        {
+            gNdsGxs.limit = sGxs.base + count - NDS_GXS_SLACK;
+        }
+    }
 }
 
 uint32_t ndsGxsHasBuffer(void)
@@ -225,7 +238,15 @@ uint32_t ndsGxsSendTicks(void)
 void ndsGxsOverdue(void)
 {
     const uint32_t next = sGxs.next;
+    const uint32_t vblank = ndsPlatformVBlankCount();
 
+    /* (The present thread asks, and so does a thread that waits: a retrace
+     * counts once.) */
+    if (vblank == sGxs.looked)
+    {
+        return;
+    }
+    sGxs.looked = vblank;
     if (next != sGxs.seen)
     {
         sGxs.seen = next;

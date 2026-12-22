@@ -201,8 +201,10 @@ void ndsGxsSetAlphaRef(uint32_t reference);
 
 /* ---- the recorder's owner (nds_platform.c) ------------------------------- */
 
-/* The buffer, NULL for none; the battle's heap lends it. */
+/* The buffer, NULL for none; the battle's heap lends it, or bank E. */
 void ndsGxsSetBuffer(uint32_t *words, uint32_t count);
+/* Its first `count` words from now on; the rest holds nothing any more. */
+void ndsGxsShrinkBuffer(uint32_t count);
 uint32_t ndsGxsHasBuffer(void);
 /* Record from here, once the last chain has been sent. `behind`: the frame
  * recorded last is still to be shown, so the engine's control word is the one it
