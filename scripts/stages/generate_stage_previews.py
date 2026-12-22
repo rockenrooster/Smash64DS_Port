@@ -49,7 +49,8 @@ ROW = struct.Struct('<i5I7i')       # gkind, offset, texture bytes, texture plac
 HEAD_MAX = 1024                     # header, rows and palettes: the runtime's one read (NDS_STAGE_PREVIEW_HEAD_BYTES)
 ROWS_MAX = 16                       # NDS_STAGE_PREVIEW_ROWS
 ALIGN = 32
-VRAM_BYTES = 256 * 1024
+BANK_BYTES = 128 * 1024
+VRAM_BYTES = 2 * BANK_BYTES
 # The camera (mnMapsSetPreviewCameraPosition, mnmaps.c:1288): the eye, and each
 # ground's target; Remix gives every stage past the nine Peach's Castle's
 # (Stages.asm random_fix_2_).
@@ -205,7 +206,13 @@ class Memory:
 
     def place(self, preview):
         """(the stage's texture bytes, their place, {image: (its part of
-        TEXIMAGE_PARAM, PLTT_BASE)})."""
+        TEXIMAGE_PARAM, PLTT_BASE)}). A stage stays within one bank: the
+        other is free for the picture of the last frame, which is held while
+        the next scene loads (nds_platform.c, the transition snapshot)."""
+        images = {id(i): i for _, i, _, _ in preview.runs if i is not None}.values()
+        size = sum(len(i.texels) * (1 if i.ramp else 2) for i in images)
+        if self.texels // BANK_BYTES != (self.texels + size - 1) // BANK_BYTES:
+            self.texels += -self.texels % BANK_BYTES
         out, words, first = bytearray(), {}, self.texels
         for _, image, _, _ in preview.runs:
             if image is None or id(image) in words:
@@ -225,7 +232,7 @@ class Memory:
             words[id(image)] = word, palette
         out += bytes(-len(out) % ALIGN)
         self.texels += len(out)
-        if self.texels > VRAM_BYTES:
+        if self.texels > VRAM_BYTES or len(out) > BANK_BYTES:
             raise material.PreviewError('the previews do not fit the texture memory')
         return bytes(out), first, words
 

@@ -99,6 +99,10 @@ void ndsAudioReleaseDeferredBGM(void);
 void ndsPlatformTransitionThawIf3DShown(void);
 /* Ends the transition snapshot early, under the black cover. */
 void ndsPlatformTransitionSnapshotAbort(void);
+/* The banks (bit 0 A, bit 1 B) with textures libnds knows nothing of that the
+ * frame drawn last reads, 0 for none: the hold's picture of that frame is
+ * taken into the other one. */
+void ndsPlatformSetForeignTextureBanks(u32 banks);
 /* TRUE while the transition snapshot occupies bank C, BG2's bitmap: a BG2
  * write ends it under the black cover, so a writer that redraws every frame
  * may wait for the frame that will be presented. */

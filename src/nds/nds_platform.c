@@ -1651,8 +1651,15 @@ static void ndsPlatformTransitionCover(s32 retire_list)
     ndsSource2DExit();
 }
 
-/* Whether libnds's texture allocator holds any live block inside bank
- * `bank` (0 = A, 1 = B; LCD addresses). */
+static u32 sNdsForeignTextureBanks;
+
+void ndsPlatformSetForeignTextureBanks(u32 banks)
+{
+    sNdsForeignTextureBanks = banks;
+}
+
+/* Whether bank `bank` (0 = A, 1 = B; LCD addresses) holds a texture: any live
+ * block of libnds's allocator, or one the shown frame brought itself. */
 static u32 ndsPlatformTextureBankInUse(u32 bank)
 {
     const s_vramBlock *mb = glGlob->vramBlocks[0];
@@ -1661,7 +1668,7 @@ static u32 ndsPlatformTextureBankInUse(u32 bank)
     u32 hi = lo + 0x20000u;
     u32 guard = 0u;
 
-    if (mb == NULL)
+    if ((mb == NULL) || (((sNdsForeignTextureBanks >> bank) & 1u) != 0u))
     {
         return TRUE;
     }
@@ -1677,6 +1684,24 @@ static u32 ndsPlatformTextureBankInUse(u32 bank)
         }
     }
     return (guard >= 4096u) ? TRUE : FALSE;
+}
+
+/* The texture bank free for a snapshot, 2 for none. B first: slot 1 fills only
+ * after slot 0. */
+static u32 ndsPlatformTransitionSnapshotFreeBank(void)
+{
+    const vu8 *cr = (const vu8 *)0x04000240u;
+    u32 bank;
+
+    for (bank = 2u; bank-- > 0u;)
+    {
+        if (((cr[bank] & 0x87u) == 0x83u) &&
+            (ndsPlatformTextureBankInUse(bank) == FALSE))
+        {
+            return bank;
+        }
+    }
+    return 2u;
 }
 
 /* Back to the live layers: display mode 1, the bank to its texture slot (A,
@@ -1948,15 +1973,7 @@ static void ndsPlatformTransitionSnapshotBegin(void)
         NDS_DIAG(gNdsTransitionSnapshotDeclineCount++);
         return;
     }
-    /* B first: slot 1 fills only after slot 0. */
-    for (bank = 2u; bank-- > 0u;)
-    {
-        if (((cr[bank] & 0x87u) == 0x83u) &&
-            (ndsPlatformTextureBankInUse(bank) == FALSE))
-        {
-            break;
-        }
-    }
+    bank = ndsPlatformTransitionSnapshotFreeBank();
     if (bank > 1u)
     {
         if (ndsPlatformTransitionSnapshotOverWallpaper() != FALSE)
