@@ -419,8 +419,11 @@ NDS_RENDERER_COLD const NDSEntryPart *ndsRendererEntryPartMake(
             }
         }
     }
+    /* The executor keeps this root's matrix for a later list with corners
+     * under it (Mario's pipe, Kirby's trail): both stay with it. */
     if ((root->group_count != 0u) &&
-        ((ndsRendererEntryEffectCornersSelect(part->root_index) == FALSE) ||
+        ((ndsRendererEntryEffectIsOverrideSource(part->root_index) != 0u) ||
+         (ndsRendererEntryEffectCornersSelect(part->root_index) == FALSE) ||
          (ndsRendererEntryEffectProve(root, part->root_index) == FALSE) ||
          ((sNdsEntryEffectRootCoordsFit[part->root_index >> 5] &
            (1u << (part->root_index & 31u))) == 0u)))
