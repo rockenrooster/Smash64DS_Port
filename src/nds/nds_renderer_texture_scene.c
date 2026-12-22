@@ -620,7 +620,6 @@ NDS_RENDERER_COLD s32 ndsRendererHardwarePrepareRebirthHaloTextures(void)
         {
             return FALSE;
         }
-        NDS_DIAG(gNdsRebirthHaloNativeTexturePrepareCount++);
     }
     return TRUE;
 }

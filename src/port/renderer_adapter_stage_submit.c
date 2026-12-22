@@ -21,9 +21,6 @@ static void __attribute__((noinline)) ndsRendererAdapterSubmitStageDLBody(
     NDSRendererNativeMaterial impact_wave_material;
     sb32 impact_wave_native_candidate = FALSE;
     sb32 impact_wave_native_handled = FALSE;
-    u32 rebirth_halo_root_offset = 0u;
-    sb32 rebirth_halo_native_candidate = FALSE;
-    sb32 rebirth_halo_native_handled = FALSE;
 #if NDS_STAGE_INISHIE
     NDSRendererNativeMaterial inishie_pakkun_material;
     NDSRelocLoadedFile *inishie_pakkun_palette_file = NULL;
@@ -198,134 +195,6 @@ static void __attribute__((noinline)) ndsRendererAdapterSubmitStageDLBody(
     /* Entry models execute their generated native owners (admitted by the
      * caller). Unhandled required roots below report a native failure; no
      * interpreter is available. */
-
-    /* RebirthHalo is already identified by the effect-tree owner before any
-     * child list reaches here. Its six generated groups contain every source
-     * state/texture/vertex dependency, so do not pay the generic adapter's
-     * loaded-file scan, segment-E material preparation, callback context and
-     * command-interpreter setup merely to arrive at the native submitter.
-     *
-     * Keep this per-DObj for the experiment: it preserves the exact world
-     * matrix of the child and rotating grandchild while isolating the cost of
-     * generic adapter ceremony. A later all-tree owner can merge the duplicate
-     * child matrix/load once this gate has a visual/tick verdict. */
-    if ((gNdsStageDLHaloFirst == 0u) &&
-        (sNdsRendererAdapterRebirthHaloNativeActive != FALSE) &&
-        (gEFManagerFiles[2] != NULL) &&
-        ((const u8 *)dl >= (const u8 *)gEFManagerFiles[2]))
-    {
-        uintptr_t rebirth_offset = (uintptr_t)((const u8 *)dl -
-                                               (const u8 *)gEFManagerFiles[2]);
-
-        if ((rebirth_offset == 0x2378u) || (rebirth_offset == 0x2a88u) ||
-            (rebirth_offset == 0x27e8u))
-        {
-            NDSRendererConfig rebirth_config = {0};
-            NDSRendererStats rebirth_stats;
-            NDSRendererStats *rebirth_render_stats;
-            NDSRendererMatrix20p12 rebirth_projection;
-            NDSRendererMatrix20p12 rebirth_modelview;
-            const NDSRendererMatrix20p12 *rebirth_projection_ptr;
-            const NDSRendererMatrix20p12 *rebirth_modelview_ptr;
-            void *rebirth_saved_graphics_heap_ptr = gSYTaskmanGraphicsHeap.ptr;
-
-            /* 0x2378 and 0x2a88 are the two DL links on the SAME child DObj.
-             * Once the first one has emitted both native roots with one matrix
-             * setup, the tree walker will immediately offer 0x2a88 again. */
-            if ((rebirth_offset == 0x2a88u) &&
-                (sNdsRendererAdapterRebirthHaloSkipSecondChildList != FALSE))
-            {
-                sNdsRendererAdapterRebirthHaloSkipSecondChildList = FALSE;
-                return;
-            }
-
-            ndsRendererAdapterPrepareInitialMatrices(
-                dobj,
-                (camera_gobj != NULL) ? CObjGetStruct(camera_gobj) :
-                    ((gGCCurrentCamera != NULL) ? CObjGetStruct(gGCCurrentCamera) : NULL),
-                &rebirth_projection,
-                &rebirth_projection_ptr,
-                &rebirth_modelview,
-                &rebirth_modelview_ptr);
-
-            if (sNdsRendererAdapterStagePersistentActive != FALSE)
-            {
-                rebirth_render_stats = &sNdsRendererAdapterStagePersistentStats;
-                ndsFighterDLDrawResetRuntimeRendererStats(rebirth_render_stats);
-            }
-            else
-            {
-                rebirth_render_stats = &rebirth_stats;
-                ndsRendererInitStats(rebirth_render_stats);
-            }
-            if ((sNdsRendererAdapterEffectColorMask & 1u) != 0u)
-            {
-                rebirth_render_stats->prim_color = sNdsRendererAdapterEffectPrimColor;
-            }
-            if ((sNdsRendererAdapterEffectColorMask & 2u) != 0u)
-            {
-                rebirth_render_stats->env_color = sNdsRendererAdapterEffectEnvColor;
-            }
-            if (sNdsRendererAdapterEffectOtherModeValid != 0u)
-            {
-                rebirth_render_stats->othermode_l = sNdsRendererAdapterEffectOtherModeL;
-            }
-
-            rebirth_config.max_depth = 8u;
-            rebirth_config.max_commands = 8192u;
-            rebirth_config.max_list_commands = 512u;
-            rebirth_config.initial_projection = rebirth_projection_ptr;
-            rebirth_config.initial_modelview = rebirth_modelview_ptr;
-            rebirth_config.initial_geometry_mode = initial_geometry_mode;
-            rebirth_config.texture_data_layout = NDS_RENDERER_TEXTURE_DATA_O2R_WORD_SWAPPED;
-
-            if (ndsRendererSubmitNativeRebirthHalo(
-                    (u32)rebirth_offset, &rebirth_config,
-                    rebirth_render_stats) != FALSE)
-            {
-                NDS_DIAG(gNdsRebirthHaloNativeDrawCount++);
-                if (rebirth_offset == 0x2378u)
-                {
-                    /* Same DObj, same source matrix, adjacent source order.
-                     * Keep the live renderer state produced by 0x2378 and emit
-                     * its second linked list without rebuilding the adapter. */
-                    if (ndsRendererSubmitNativeRebirthHalo(
-                            0x2a88u, &rebirth_config,
-                            rebirth_render_stats) != FALSE)
-                    {
-                        NDS_DIAG(gNdsRebirthHaloNativeDrawCount++);
-                        sNdsRendererAdapterRebirthHaloSkipSecondChildList = TRUE;
-                    }
-                    else
-                    {
-                        NDS_DIAG(gNdsRebirthHaloNativeFallbackCount++);
-                    }
-                }
-                gNdsStageGCDrawAllLoopHardwareTriangleCount +=
-                    rebirth_render_stats->hardware_triangle_count;
-                gNdsStageGCDrawAllLoopHardwareZBufferTriangleCount +=
-                    rebirth_render_stats->hardware_zbuffer_triangle_count;
-                gNdsStageGCDrawAllLoopHardwareProjectedDepthTriangleCount +=
-                    rebirth_render_stats->hardware_projected_depth_triangle_count;
-                gNdsStageGCDrawAllLoopHardwareDecalDepthTriangleCount +=
-                    rebirth_render_stats->hardware_decal_depth_triangle_count;
-                gNdsStageGCDrawAllLoopHardwareTextureBindCount +=
-                    rebirth_render_stats->hardware_texture_bind_count;
-                gNdsStageGCDrawAllLoopHardwareTextureUploadCount +=
-                    rebirth_render_stats->hardware_texture_upload_count;
-                gNdsStageGCDrawAllLoopHardwareTextureReadyCount +=
-                    rebirth_render_stats->hardware_texture_ready_count;
-                gNdsStageGCDrawAllLoopHardwareTextureRejectCount +=
-                    rebirth_render_stats->hardware_texture_reject_count;
-                ndsTaskmanSampleGraphicsHeap();
-                gSYTaskmanGraphicsHeap.ptr = rebirth_saved_graphics_heap_ptr;
-                return;
-            }
-            NDS_DIAG(gNdsRebirthHaloNativeFallbackCount++);
-            ndsTaskmanSampleGraphicsHeap();
-            gSYTaskmanGraphicsHeap.ptr = rebirth_saved_graphics_heap_ptr;
-        }
-    }
 
     loaded = ndsRelocFindLoadedFileContaining(dl, sizeof(*dl));
     /* A list in a range the battle lent out (a stage layer's, or a content
@@ -845,15 +714,6 @@ void ndsRendererAdapterSubmitEffectDObjTree(void *dobj_ptr, u32 kind,
               root->parent_gobj,
               &sNdsRendererAdapterImpactWaveVariant) != FALSE)) ?
             TRUE : FALSE;
-    sNdsRendererAdapterRebirthHaloNativeActive =
-        ((root->xobjs_num != 0) &&
-         (root->xobjs[0] != NULL) &&
-         (root->xobjs[0]->kind == NDS_RENDERER_ADAPTER_JOINT_ATTACH_TRA_MTX_KIND) &&
-         (root->child != NULL) && (gEFManagerFiles[2] != NULL) &&
-         (root->child->dl_link ==
-              (DObjDLLink *)((u8 *)gEFManagerFiles[2] + 0x2a98u))) ?
-            TRUE : FALSE;
-    sNdsRendererAdapterRebirthHaloSkipSecondChildList = FALSE;
     sNdsRendererAdapterEffectSubmitActive = TRUE;
     ndsRendererAdapterSubmitStageDObjTreeDepth(dobj_ptr, kind, camera_gobj_ptr,
                                                initial_geometry_mode, 0u);
@@ -861,8 +721,6 @@ void ndsRendererAdapterSubmitEffectDObjTree(void *dobj_ptr, u32 kind,
     ndsRendererAdapterEndStageTraversal();
     sNdsRendererAdapterImpactWaveNativeActive = FALSE;
     sNdsRendererAdapterImpactWaveVariant = 0u;
-    sNdsRendererAdapterRebirthHaloNativeActive = FALSE;
-    sNdsRendererAdapterRebirthHaloSkipSecondChildList = FALSE;
 }
 
 /* P2-6 (2026-10-03): the Race's rolling barrel bombs and the stage bumpers

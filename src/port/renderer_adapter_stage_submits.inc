@@ -7,19 +7,6 @@
  * (renderer_adapter_stage_submit.c): its text reads and writes that
  * function's locals, so it is not a file of its own. */
 
-    if (rebirth_halo_native_candidate != FALSE)
-    {
-        rebirth_halo_native_handled = ndsRendererSubmitNativeRebirthHalo(
-            rebirth_halo_root_offset, &config, render_stats);
-        if (rebirth_halo_native_handled != FALSE)
-        {
-            NDS_DIAG(gNdsRebirthHaloNativeDrawCount++);
-        }
-        else
-        {
-            NDS_DIAG(gNdsRebirthHaloNativeFallbackCount++);
-        }
-    }
 #if NDS_STAGE_INISHIE
     if (inishie_pakkun_native_candidate != FALSE)
     {
@@ -1624,7 +1611,6 @@
         (inishie_pakkun_native_handled == FALSE) &&
         (inishie_powblock_native_handled == FALSE) &&
 #endif
-        (rebirth_halo_native_handled == FALSE) &&
         (charge_shot_native_handled == FALSE) &&
         (thunder_jolt_native_handled == FALSE) &&
         (thunder_ground_native_handled == FALSE) &&
@@ -1697,7 +1683,6 @@
             render_stats);
     }
     if (
-        (rebirth_halo_native_handled == FALSE) &&
 #if NDS_STAGE_INISHIE
         /* The Pakkun owner is checked here as well as in the impact-wave
          * OFF arm below. Without this term the item drew natively 600

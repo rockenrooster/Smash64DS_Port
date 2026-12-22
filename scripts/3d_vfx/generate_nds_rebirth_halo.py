@@ -260,14 +260,39 @@ def c_bytes(name: str, values: bytes, per_line: int = 16) -> list[str]:
     return lines
 
 
-def group_bounds(vertices: list[tuple[int, ...]]) -> tuple[int, int, int, int, int, int]:
-    """Return the immutable integer-space AABB for one native draw group."""
-    if not vertices:
-        raise SystemExit("cannot bound an empty RebirthHalo group")
-    xs = [vertex[0] for vertex in vertices]
-    ys = [vertex[1] for vertex in vertices]
-    zs = [vertex[2] for vertex in vertices]
-    return min(xs), min(ys), min(zs), max(xs), max(ys), max(zs)
+# What each group is drawn with: POLYGON_ATTR (the ids count the combiners of
+# the lists drawn in a row), TEXIMAGE_PARAM's transform and wrap bits, the image
+# and how a corner is shaded.
+SHADE_WHITE, SHADE_ENGINE, SHADE_CPU = range(3)
+GROUP_STATE = (
+    (0x011F0081, 0x00000000, 0xFF, SHADE_ENGINE),
+    (0x021F0081, 0x40000000, TEXTURE_E58, SHADE_ENGINE),
+    (0x031F00C0, 0x40010000, TEXTURE_DD0, SHADE_CPU),
+    (0x041F00C0, 0x40000000, TEXTURE_BC8, SHADE_WHITE),
+    (0x051F00C0, 0x40000000, TEXTURE_BEAM, SHADE_WHITE),
+    (0x011F00C0, 0x40000000, TEXTURE_A40, SHADE_WHITE),
+)
+
+
+def texcoord(value: int) -> int:
+    """S10.5 at G_TEXTURE's 0xFFFF scale to the DS's 1/16 texel, half a texel
+    on for the bilinear filter's centre."""
+    return (((value * 0xFFFF) >> 16) >> 1) + 16
+
+
+def signed8(value: int) -> int:
+    return value - 256 if value > 127 else value
+
+
+def normal_word(normal: tuple[int, int, int], shade: int) -> int:
+    """GFX_NORMAL's word, or the source's three bytes for the CPU's shade."""
+    if shade != SHADE_ENGINE:
+        return normal[0] | (normal[1] << 8) | (normal[2] << 16)
+    word = 0
+    for axis, value in enumerate(normal):
+        scaled = int(signed8(value) * 0x1FF / 127)      # toward zero, as C
+        word |= (max(-512, min(511, scaled)) & 0x3FF) << (10 * axis)
+    return word
 
 
 def main() -> None:
@@ -294,32 +319,33 @@ def main() -> None:
         "",
     ]
 
-    flat: list[tuple[int, ...]] = []
-    descriptors: list[tuple[int, int]] = []
+    corners: list[tuple[int, int, int]] = []
+    normals: list[int] = []
+    rows: list[str] = []
     for group in range(6):
-        descriptors.append((len(flat), len(groups[group]) // 3))
-        flat.extend(groups[group])
-    out.append(f"static const NDSRendererInputVertex sNdsRebirthHaloVertices[{len(flat)}] = {{")
-    for vertex in flat:
-        x, y, z, s, t, r, g, b, a = vertex
-        out.append(
-            f"    {{ {x:6d}, {y:6d}, {z:6d}, {s:6d}, {t:6d}, "
-            f"{r:3d}, {g:3d}, {b:3d}, {a:3d} }},"
-        )
+        poly, params, texture, shade = GROUP_STATE[group]
+        first, first_normal = len(corners), len(normals)
+        for x, y, z, s, t, r, g, b, _a in groups[group]:
+            word = normal_word((r, g, b), shade) if shade != SHADE_WHITE else 0
+            if word not in normals[first_normal:]:
+                normals.append(word)
+            index = normals.index(word, first_normal) - first_normal
+            u, v = (0, 0) if texture == 0xFF else (texcoord(s), texcoord(t))
+            corners.append((
+                ((x << 4) & 0xFFFF) | (((y << 4) & 0xFFFF) << 16),
+                ((z << 4) & 0xFFFF) | (index << 16),
+                (u & 0xFFFF) | ((v & 0xFFFF) << 16),
+            ))
+        rows.append(f"    {{ 0x{poly:08x}u, 0x{params:08x}u, {first}u, {len(corners) - first}u, "
+                    f"0x{texture:02x}u, {shade}u, {first_normal}u, {len(normals) - first_normal}u }},")
+    out.append(f"static const NDSRebirthHaloCorner sNdsRebirthHaloCorners[{len(corners)}] = {{")
+    out.extend(f"    {{ 0x{a:08x}u, 0x{b:08x}u, 0x{c:08x}u }}," for a, b, c in corners)
     out.append("};")
-    out.append("")
+    out.append(f"static const u32 sNdsRebirthHaloNormals[{len(normals)}] = {{")
+    out.extend(f"    0x{word:08x}u," for word in normals)
+    out.append("};")
     out.append("static const NDSRebirthHaloGroup sNdsRebirthHaloGroups[NDS_REBIRTH_HALO_GROUP_COUNT] = {")
-    for first, count in descriptors:
-        out.append(f"    {{ {first}u, {count}u, 0u }},")
-    out.append("};")
-    out.append("")
-
-    out.append("static const NDSRebirthHaloBounds sNdsRebirthHaloBounds[NDS_REBIRTH_HALO_GROUP_COUNT] = {")
-    for group in range(6):
-        lo_x, lo_y, lo_z, hi_x, hi_y, hi_z = group_bounds(groups[group])
-        out.append(
-            f"    {{ {lo_x}, {lo_y}, {lo_z}, {hi_x}, {hi_y}, {hi_z} }},"
-        )
+    out.extend(rows)
     out.append("};")
     out.append("")
 
@@ -345,7 +371,7 @@ def main() -> None:
 
     output.write_text("\n".join(out) + "\n", encoding="ascii", newline="\n")
     print(
-        f"wrote {output}: {len(flat)//3} triangles, "
+        f"wrote {output}: {len(corners)//3} triangles, "
         f"{sum(len(v[0]) for v in textures.values()) + len(beam)} DS texel bytes"
     )
 

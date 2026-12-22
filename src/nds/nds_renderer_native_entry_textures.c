@@ -468,6 +468,8 @@ ndsRendererPrepareEntryEffectTextureSet(u32 skip_startup, u32 first, u32 limit,
     return ok;
 }
 
+static void ndsRendererEntryEffectPrepareFirstSights(void);
+
 NDS_RENDERER_COLD s32 ndsRendererHardwarePrepareEntryEffectTextures(void)
 {
     u32 next;
@@ -475,6 +477,7 @@ NDS_RENDERER_COLD s32 ndsRendererHardwarePrepareEntryEffectTextures(void)
 #ifdef NDS_ENTRY_EFFECT_P4_CORNER_BLOCKS
     ndsRendererEntryP4CornersLoad();
 #endif
+    ndsRendererEntryEffectPrepareFirstSights();
 
     return ndsRendererPrepareEntryEffectTextureSet(0u, 0u, 0xffffffffu, &next);
 }
