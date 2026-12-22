@@ -823,6 +823,8 @@ sb32 ndsP4StaticPart(const FTStruct *fp, s32 joint_id);
  * part no track (StaticPart.asm skip_static_parts_: its anim desc installs no
  * hidden part rooted at it). */
 sb32 ndsP4StaticPartSkipsAnim(const FTStruct *fp, s32 joint_id);
+/* FALSE when the fighter has none, so no joint need be asked. */
+sb32 ndsP4HasStaticParts(const FTStruct *fp);
 /* ftManagerMakeFighter: the setup_parts words with the static parts added
  * (always_create_static_parts_), or setup_parts. */
 u32 *ndsP4SetupParts(const FTStruct *fp, u32 *setup_parts);

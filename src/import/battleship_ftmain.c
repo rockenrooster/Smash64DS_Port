@@ -439,6 +439,10 @@ void ndsP4FTMainUpdateAbsorbStatWeapon(WPStruct *wp, WPAttackColl *wp_attack_col
  * function above. */
 #define gmCollisionGetFighterPartsWorldPosition(joint_, pos_) \
     ndsP4AttackCollWorldPosition(fp, (joint_), (pos_))
+/* The source's own accessor (ft/fighter.h). The port's function of that name
+ * also answers for GObjs that hold no fighter, and none gets here; it was
+ * called ~150 times a tick from this file and ftcomputer.c, four fighters. */
+#define ftGetStruct(fighter_gobj) ((FTStruct *)(fighter_gobj)->user_data.p)
 #include "../../decomp/BattleShip-main/decomp/src/ft/ftmain.c"
 #undef gmCollisionGetFighterPartsWorldPosition
 #if NDS_P5

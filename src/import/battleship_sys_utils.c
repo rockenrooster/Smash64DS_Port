@@ -17,6 +17,7 @@
 #define syUtilsArcSin ndsBaseSyUtilsArcSin
 #define syUtilsArcCos ndsBaseSyUtilsArcCos
 #include <nds/nds_fixed_convert.h>
+#include <nds/nds_fcmp.h>
 #include "../../decomp/BattleShip-main/decomp/src/sys/utils.c"
 #undef syUtilsArcTan
 #undef syUtilsArcTan2
@@ -193,6 +194,29 @@ int64_t __attribute__((target("arm"))) ndsUtilsAtan2Q30(int64_t y, int64_t x)
         a = NDS_ATAN_PI_Q30 - a;
     }
     return (y < 0) ? -a : a;
+}
+
+int32_t __attribute__((noinline, target("arm")))
+ndsF32Truncs(const float *v, int32_t *out, unsigned int count)
+{
+    uint32_t past = 0u;
+
+    do
+    {
+        const uint32_t b = ndsFcmpBits(*v++);
+        const uint32_t e = (b << 1) >> 24;
+        /* A shift of 32 and up leaves 0: every magnitude below one. */
+        int32_t t = 0;
+
+        if (e >= 127u)
+        {
+            t = (int32_t)(((b << 8) | 0x80000000u) >> ((158u - e) & 31u));
+            past |= (e >= 147u) ? 1u : 0u;
+        }
+        *out++ = ((b & 0x80000000u) != 0u) ? -t : t;
+    }
+    while (--count != 0u);
+    return (past == 0u) ? 1 : 0;
 }
 
 /* ITCM: 50 to 100 calls a frame from code spread over the draw. */

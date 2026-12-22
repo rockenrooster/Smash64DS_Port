@@ -3021,6 +3021,14 @@ sb32 ndsP4StaticPart(const FTStruct *fp, s32 joint_id)
     return (o->static_parts[bit >> 5] & (0x80000000u >> (bit & 31u))) ? TRUE : FALSE;
 }
 
+sb32 ndsP4HasStaticParts(const FTStruct *fp)
+{
+    const NDSP4Overrides *o = ndsP4StaticOverrides(fp);
+
+    return ((o != NULL) &&
+            ((o->static_parts[0] | o->static_parts[1]) != 0u)) ? TRUE : FALSE;
+}
+
 sb32 ndsP4StaticPartSkipsAnim(const FTStruct *fp, s32 joint_id)
 {
     u32 word;

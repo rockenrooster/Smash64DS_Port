@@ -50,7 +50,7 @@ volatile u32 gNdsObjAnimBitCompare __attribute__((used, section(".data"))) = 1u;
 
 /* Campaign 01 re-knapsack, 2026-08-17, gave ndsBaseGcPlayAnimAll 80 ITCM bytes
  * for 1,070 I-cache-fill tk/fr. P2-2p8 N04.08 removed its last call site --
- * gcPlayAnimAll now runs ndsGcPlayAnimAllStableSkip, which needs to reach
+ * gcPlayAnimAll now runs ndsGcPlayAnimAllBody, which needs to reach
  * between the parser and the player -- and the linker does not drop it, so the
  * attribute is gone and the dead decomp body sits in main RAM. That is 80 bytes
  * back into an ITCM region with 16 free at the measured route build. The type
@@ -3218,37 +3218,6 @@ void ndsGcPlayMObjMatAnimNow(MObj *mobj)
     }
 }
 
-/* Every MObj of the tree whose animation is live, in tree order. Stores the
- * first `capacity` and returns the total, so a caller whose buffer was large
- * enough walks the tree once (P2-2p8, 2026-10-04: the count-then-collect pair
- * walked every DObj and MObj twice per gcPlayAnimAll, ~14K cycles a frame). */
-static u32 ndsAObjEvent32CollectActiveMObjs(GObj *gobj, MObj **active_mobjs,
-                                            u32 capacity)
-{
-    DObj *dobj;
-    u32 count = 0u;
-
-    for (dobj = (gobj != NULL) ? DObjGetStruct(gobj) : NULL;
-         dobj != NULL;
-         dobj = gcGetTreeDObjNext(dobj))
-    {
-        MObj *mobj;
-
-        for (mobj = dobj->mobj; mobj != NULL; mobj = mobj->next)
-        {
-            if (mobj->anim_wait != AOBJ_ANIM_NULL)
-            {
-                if (count < capacity)
-                {
-                    active_mobjs[count] = mobj;
-                }
-                count++;
-            }
-        }
-    }
-    return count;
-}
-
 /* P2-2p8 N04.08. A zero-speed MObj whose anim_wait was already positive before
  * gcParseMObjMatAnimJoint is stable for this call: the parser still runs, so its
  * exact float and state effects are preserved, but it returns before consuming
@@ -3258,10 +3227,10 @@ static u32 ndsAObjEvent32CollectActiveMObjs(GObj *gobj, MObj **active_mobjs,
  *
  * TWO INVARIANTS CARRY THAT CLAIM, and breaking either one makes this unsafe:
  *
- *   1. gcPlayAnimAll's unconditional ndsAObjEvent32CorrectMObjColors(mobj,
- *      FALSE) pass below must keep running over every MObj. The player and that
- *      pass are the only writers of the five colour tracks in the whole tree,
- *      and the pass re-derives all five from the live AObj chain, so it -- not
+ *   1. ndsGcPlayMObjs' ndsAObjEvent32CorrectMObjColors call below must keep
+ *      running for every live MObj, skipped or played. The player and that
+ *      call are the only writers of the five colour tracks in the whole tree,
+ *      and the call re-derives all five from the live AObj chain, so it -- not
  *      this skip's own reasoning -- is what makes colour safe. Narrowing it
  *      narrows this.
  *   2. The ten scalar material tracks (13..22) have no such restore pass, so
@@ -3329,134 +3298,72 @@ static inline sb32 ndsMObjMatAnimWasStableZero(const MObj *mobj)
         TRUE : FALSE;
 }
 
-/* `fixed_cubic` is a compile-time constant at every caller, so the ITCM
- * gcPlayAnimAll (FALSE) folds the arm away; only ndsGcPlayAnimAllFixedCubic
- * below, in main RAM, carries it. */
+/* One joint's materials, `mul` ticks' worth. One at rest is passed by: the
+ * source's parser and player both return at that test. A live one's colours are
+ * corrected right after its own play: they are its own AObjs' values, the last
+ * frame's too when the play ended it (END to NULL). */
 static inline __attribute__((always_inline)) void
-ndsGcPlayAnimAllStableSkip(GObj *gobj, sb32 fixed_cubic, u32 mul)
+ndsGcPlayMObjs(MObj *mobj, u32 mul)
 {
-    DObj *dobj = (gobj != NULL) ? DObjGetStruct(gobj) : NULL;
-
-    (void)fixed_cubic;
-    while (dobj != NULL)
+    for (; mobj != NULL; mobj = mobj->next)
     {
-        MObj *mobj;
+        sb32 was_stable_zero;
 
-        gcParseDObjAnimJoint(dobj);
-        if (fixed_cubic != FALSE)
+        if (NDS_FCMP_EQ_C(mobj->anim_wait, AOBJ_ANIM_NULL))
         {
-            gcPlayDObjAnimJoint(dobj);
+            continue;
+        }
+        was_stable_zero = ndsMObjMatAnimWasStableZero(mobj);
+
+        if (mul == 1u)
+        {
+            ndsBaseGcParseMObjMatAnimJoint(mobj);
         }
         else
         {
-            ndsBaseGcPlayDObjAnimJoint(dobj);
+            ndsMObjStepScaled(mobj, mul, FALSE);
         }
+        if (was_stable_zero != FALSE)
+        {
+            NDS_DIAG(gNdsMObjMatAnimStableSkipCount++);
+        }
+        else if (mul == 1u)
+        {
+            ndsBaseGcPlayMObjMatAnim(mobj);
+        }
+        else
+        {
+            ndsMObjStepScaled(mobj, mul, TRUE);
+        }
+        ndsAObjEvent32CorrectMObjColors(mobj, TRUE);
+    }
+}
 
+/* sys/objanim.c's gcPlayAnimAll in one walk (2026-12-21; it made three: to
+ * list the live MObjs, to play, and to correct the colours). A joint that plays
+ * nothing is passed by, as a material is; most of a stage's or an effect's
+ * do. */
+static inline __attribute__((always_inline)) void
+ndsGcPlayAnimAllBody(GObj *gobj, u32 mul)
+{
+    DObj *dobj = (gobj != NULL) ? DObjGetStruct(gobj) : NULL;
+
+    while (dobj != NULL)
+    {
+        if (NDS_FCMP_NE_C(dobj->anim_wait, AOBJ_ANIM_NULL))
+        {
+            gcParseDObjAnimJoint(dobj);
+            gcPlayDObjAnimJoint(dobj);
+        }
         /* mul 0: a batch's earlier tick, no material work (see
          * gNdsMObjTickMul). */
-        for (mobj = (mul != 0u) ? dobj->mobj : NULL; mobj != NULL;
-             mobj = mobj->next)
+        if (mul != 0u)
         {
-            sb32 was_stable_zero = ndsMObjMatAnimWasStableZero(mobj);
-
-            if (mul == 1u)
-            {
-                ndsBaseGcParseMObjMatAnimJoint(mobj);
-            }
-            else
-            {
-                ndsMObjStepScaled(mobj, mul, FALSE);
-            }
-            if (was_stable_zero != FALSE)
-            {
-                NDS_DIAG(gNdsMObjMatAnimStableSkipCount++);
-            }
-            else if (mul == 1u)
-            {
-                ndsBaseGcPlayMObjMatAnim(mobj);
-            }
-            else
-            {
-                ndsMObjStepScaled(mobj, mul, TRUE);
-            }
+            ndsGcPlayMObjs(dobj->mobj, mul);
         }
-        dobj = gcGetTreeDObjNext(dobj);
-    }
-}
-
-/* The MObjs live before the play, collected in one walk into this many slots
- * on the stack; a tree with more takes ndsGcPlayAnimAllLarge. */
-#define NDS_AOBJ_ACTIVE_LOCAL 24u
-
-static inline __attribute__((always_inline)) void
-ndsGcPlayAnimAllFinish(GObj *gobj, MObj **active_mobjs, u32 active_count);
-
-/* More live MObjs than the stack slots hold: collect them again into a buffer
- * of the exact size (the walk the old count-then-collect pair always made). */
-static void __attribute__((noinline, cold))
-ndsGcPlayAnimAllLarge(GObj *gobj, sb32 fixed_cubic, u32 active_count,
-                      u32 mul)
-{
-    MObj *active_mobjs[active_count];
-
-    (void)ndsAObjEvent32CollectActiveMObjs(gobj, active_mobjs, active_count);
-    ndsGcPlayAnimAllStableSkip(gobj, fixed_cubic, mul);
-    ndsGcPlayAnimAllFinish(gobj, active_mobjs, active_count);
-}
-
-static inline __attribute__((always_inline)) void
-ndsGcPlayAnimAllBody(GObj *gobj, sb32 fixed_cubic, u32 mul)
-{
-    MObj *active_mobjs[NDS_AOBJ_ACTIVE_LOCAL];
-    u32 active_count;
-
-    if (mul == 0u)
-    {
-        /* The DObjs only: no MObj collect, play or colour pass. */
-        ndsGcPlayAnimAllStableSkip(gobj, fixed_cubic, 0u);
-        return;
-    }
-    active_count = ndsAObjEvent32CollectActiveMObjs(
-        gobj, active_mobjs, NDS_AOBJ_ACTIVE_LOCAL);
-    if (active_count > NDS_AOBJ_ACTIVE_LOCAL)
-    {
-        ndsGcPlayAnimAllLarge(gobj, fixed_cubic, active_count, mul);
-        return;
-    }
-    ndsGcPlayAnimAllStableSkip(gobj, fixed_cubic, mul);
-    ndsGcPlayAnimAllFinish(gobj, active_mobjs, active_count);
-}
-
-/* After the play: the unconditional colour pass over every MObj, then the
- * objects whose animation crossed END this call. */
-static inline __attribute__((always_inline)) void
-ndsGcPlayAnimAllFinish(GObj *gobj, MObj **active_mobjs, u32 active_count)
-{
-    DObj *dobj;
-    u32 i;
-
-    for (dobj = (gobj != NULL) ? DObjGetStruct(gobj) : NULL;
-         dobj != NULL;
-         dobj = gcGetTreeDObjNext(dobj))
-    {
-        MObj *mobj;
-
-        for (mobj = dobj->mobj; mobj != NULL; mobj = mobj->next)
-        {
-            ndsAObjEvent32CorrectMObjColors(mobj, FALSE);
-        }
-    }
-
-    /* The original player changes END to NULL after writing the last frame.
-     * Correct only objects that crossed that edge during this call. */
-    for (i = 0u; i < active_count; i++)
-    {
-        MObj *mobj = active_mobjs[i];
-
-        if (mobj->anim_wait == AOBJ_ANIM_NULL)
-        {
-            ndsAObjEvent32CorrectMObjColors(mobj, TRUE);
-        }
+        dobj = (dobj->child != NULL) ? dobj->child :
+            ((dobj->sib_next != NULL) ? dobj->sib_next :
+                                        gcGetTreeDObjNext(dobj));
     }
 }
 
@@ -3469,7 +3376,7 @@ ndsGcPlayAnimAllFinish(GObj *gobj, MObj **active_mobjs, u32 active_count)
 void gcPlayAnimAll(GObj *gobj) __attribute__((section(".itcm")));
 void gcPlayAnimAll(GObj *gobj)
 {
-    ndsGcPlayAnimAllBody(gobj, TRUE, gNdsMObjTickMul);
+    ndsGcPlayAnimAllBody(gobj, gNdsMObjTickMul);
 }
 
 #if NDS_STAGE_YOSTER
@@ -3491,26 +3398,7 @@ void ndsGRYosterCloudPlayAnimAll(GObj *gobj)
     for (dobj = (gobj != NULL) ? DObjGetStruct(gobj) : NULL; dobj != NULL;
          dobj = gcGetTreeDObjNext(dobj))
     {
-        MObj *mobj;
-
-        for (mobj = dobj->mobj; mobj != NULL; mobj = mobj->next)
-        {
-            sb32 was_stable_zero;
-
-            if (mobj->anim_wait == AOBJ_ANIM_NULL)
-            {
-                continue;
-            }
-            was_stable_zero = ndsMObjMatAnimWasStableZero(mobj);
-            ndsBaseGcParseMObjMatAnimJoint(mobj);
-            if (was_stable_zero == FALSE)
-            {
-                ndsBaseGcPlayMObjMatAnim(mobj);
-            }
-            /* ndsGcPlayAnimAllFinish: forced on the call that crosses END. */
-            ndsAObjEvent32CorrectMObjColors(
-                mobj, (mobj->anim_wait == AOBJ_ANIM_NULL) ? TRUE : FALSE);
-        }
+        ndsGcPlayMObjs(dobj->mobj, 1u);
     }
 }
 #endif
@@ -3527,7 +3415,7 @@ void ndsGRYosterCloudPlayAnimAll(GObj *gobj)
  * either way; only the drawn values round differently. */
 void ndsGcPlayAnimAllFixedCubic(GObj *gobj)
 {
-    ndsGcPlayAnimAllBody(gobj, TRUE, gNdsMObjTickMul);
+    ndsGcPlayAnimAllBody(gobj, gNdsMObjTickMul);
 }
 
 static sb32 ndsAObjEvent32NormalizeDObjTable(GObj *gobj,
@@ -3583,6 +3471,9 @@ static sb32 ndsAObjEvent32NormalizeMObjTable(
 }
 
 
+void ndsFtPoseNoteKinds(DObj *dobj);
+void ndsMPPlatformsNoteScript(const DObj *dobj);
+
 /* Scripts attached to a joint or a material, by anyone: until it moves, none
  * that stood still has started (ndsFtStepMovingJoints). */
 __attribute__((used)) volatile u32 gNdsAnimAttachCount;
@@ -3591,6 +3482,8 @@ void gcAddDObjAnimJoint(DObj *dobj, AObjEvent32 *anim_joint,
                         f32 anim_frame)
 {
     gNdsAnimAttachCount++;
+    ndsFtPoseNoteKinds(dobj);
+    ndsMPPlatformsNoteScript(dobj);
     if ((anim_joint == NULL) ||
         (ndsRelocPointerIsFighterAObj16(anim_joint) != FALSE) ||
         (ndsAObjEvent32NormalizeScript(

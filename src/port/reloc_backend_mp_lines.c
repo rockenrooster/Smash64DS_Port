@@ -200,24 +200,71 @@ static inline u32 ndsMPLinePointSegmentStart(MPVertexArray *ids,
                                        vertex_count, object_x);
 }
 
+/* The vertices that can bracket x: one at or left of it is at most *lo, one at
+ * or right of it at least *hi. FALSE when none can (past the s16 range, or not
+ * a number). */
+static inline __attribute__((always_inline)) sb32
+ndsMPBracketUnits(f32 x, s32 *lo, s32 *hi)
+{
+    const u32 bits = ndsFcmpBits(x);
+    const u32 e = (bits << 1) >> 24;
+    s32 whole = 0;
+    s32 past = ((bits << 1) != 0u) ? 1 : 0;
+
+    if (e >= (127u + 16u))
+    {
+        return FALSE;
+    }
+    if (e >= 127u)
+    {
+        const u32 mantissa = (bits << 8) | 0x80000000u;
+
+        whole = (s32)(mantissa >> (158u - e));
+        past = ((mantissa << (e - 126u)) != 0u) ? 1 : 0;
+    }
+    if ((bits & 0x80000000u) != 0u)
+    {
+        *lo = -whole - past;
+        *hi = -whole;
+    }
+    else
+    {
+        *lo = whole;
+        *hi = whole + past;
+    }
+    return TRUE;
+}
+
 /* ITCM (2026-09-27): second in the four-CPU census admission table after
- * the wall sweep (~7.1K ticks/frame non-memory stall at 1,484 B). */
-sb32 NDS_ITCM_PACK2_CODE mpCollisionGetFCCommonFloor(s32 line_id, Vec3f *object_pos,
-                                 f32 *floor_dist, u32 *floor_flags,
-                                 Vec3f *angle)
+ * the wall sweep (~7.1K ticks/frame non-memory stall at 1,484 B). ARM state
+ * and whole-number brackets (2026-12-21): the vertices are the map's s16s, so
+ * "x1 <= x" is "x1 <= the whole number below x", and a segment beside the
+ * point costs its one vertex read (it was four float compares, a quarter of a
+ * CPU player's tick on Saffron City's many-sided roofs). */
+sb32 __attribute__((section(".itcm"), target("arm"), optimize("O2")))
+mpCollisionGetFCCommonFloor(s32 line_id, Vec3f *object_pos, f32 *floor_dist,
+                            u32 *floor_flags, Vec3f *angle)
 {
     MPGeometryData *geometry = gMPCollisionGeometry;
-    MPVertexLinks *links;
     MPVertexArray *ids;
     MPVertexPosContainer *verts;
     u32 vertex_first;
     u32 vertex_count;
-    u32 segment_count;
     u32 yakumono_id = 0u;
     DObj *yakumono_dobj = NULL;
     f32 object_x;
     f32 object_y;
-    u32 j;
+    f32 floor_y;
+    s32 x_lo;
+    s32 x_hi;
+    s32 x1;
+    s32 x2;
+    s32 y1;
+    s32 y2;
+    u32 v1_id;
+    u32 v2_id;
+    u32 v;
+    u32 v_last;
 
     if (floor_dist != NULL)
     {
@@ -239,7 +286,6 @@ sb32 NDS_ITCM_PACK2_CODE mpCollisionGetFCCommonFloor(s32 line_id, Vec3f *object_
     {
         return FALSE;
     }
-    links = geometry->vertex_links;
     ids = geometry->vertex_id;
     verts = geometry->vertex_data;
     object_x = object_pos->x;
@@ -261,76 +307,64 @@ sb32 NDS_ITCM_PACK2_CODE mpCollisionGetFCCommonFloor(s32 line_id, Vec3f *object_
         object_x -= yakumono_dobj->translate.vec.f.x;
         object_y -= yakumono_dobj->translate.vec.f.y;
     }
-    vertex_first = ndsMPVertexLinkFirst(links, (u32)line_id);
-    vertex_count = ndsMPVertexLinkCount(links, (u32)line_id);
-    if ((vertex_count < 2u) || (vertex_count > 128u))
+    vertex_first = NDS_MP_HALF(geometry->vertex_links, (u32)line_id * 2u);
+    vertex_count =
+        NDS_MP_HALF(geometry->vertex_links, ((u32)line_id * 2u) + 1u);
+    if ((vertex_count < 2u) || (vertex_count > 128u) ||
+        (ndsMPBracketUnits(object_x, &x_lo, &x_hi) == FALSE))
     {
         return FALSE;
     }
-    segment_count = vertex_count - 1u;
-    /* Cycle 109: same memo as the floor sweep. The gate below converted x1 and
-     * x2 to f32 twice each per segment -- part of this function's 56,567
-     * `__aeabi_i2f` calls (950,326 cycles) -- on static stage vertices. The s32
-     * values are still read for `x1 == x2`, `ndsMPLineDistanceFC` and
-     * `ndsMPGetFCAngle`, which want integers anyway. */
-    ndsMPVertexF32Bind(geometry);
-    if (ndsMPLineExtentRejects(ids, verts, (u32)line_id, vertex_first,
-                               vertex_count, object_x) != 0)
+    v = vertex_first;
+    v_last = vertex_first + vertex_count - 1u;
+    if (vertex_count >= NDS_MP_SEGMENT_WINDOW_MIN)
     {
-        return FALSE;
-    }
-    for (j = ndsMPLinePointSegmentStart(ids, verts, line_id, vertex_first,
+        ndsMPVertexF32Bind(geometry);
+        if (ndsMPLineExtentRejects(ids, verts, (u32)line_id, vertex_first,
+                                   vertex_count, object_x) != 0)
+        {
+            return FALSE;
+        }
+        v += ndsMPLinePointSegmentStart(ids, verts, line_id, vertex_first,
                                         vertex_count, object_x);
-         j < segment_count; j++)
-    {
-        u32 v1_index = vertex_first + j;
-        u32 v2_index = v1_index + 1u;
-        u32 v1_id = ndsMPVertexID(ids, v1_index);
-        u32 v2_id = ndsMPVertexID(ids, v2_index);
-        f32 fx1;
-        f32 fx2;
-        f32 fy1;
-        f32 fy2;
-        f32 floor_y;
-
-        ndsMPVertexF32Get(verts, v1_id, &fx1, &fy1);
-        ndsMPVertexF32Get(verts, v2_id, &fx2, &fy2);
-        if (!((NDS_FCMP_LE(fx1, object_x) && NDS_FCMP_GE(fx2, object_x)) ||
-              (NDS_FCMP_LE(fx2, object_x) && NDS_FCMP_GE(fx1, object_x))))
-        {
-            continue;
-        }
-        /* 2026-09-27: the accepted segment works on the cached floats (exact
-         * conversions of the s16 vertices, so x1 == x2 iff fx1 == fx2 and
-         * every operand below is the integer form's) instead of four O2R
-         * reads and six __aeabi_i2f calls. Exact conversions are equal
-         * exactly when their bits are. */
-        if (ndsFcmpBits(fx1) == ndsFcmpBits(fx2))
-        {
-            continue;
-        }
-        /* A flat segment's height is fy1 exactly (ndsMPFlatSegmentExact):
-         * the source's one subtract is the whole answer. A slope takes the
-         * Q12 height. */
-        floor_y = (ndsFcmpBits(fy1) == ndsFcmpBits(fy2)) ?
-            (fy1 - object_y) :
-            ndsMPFloorDistQ12(object_x, object_y,
-                              ndsMPVertexX(verts, v1_id),
-                              ndsMPVertexY(verts, v1_id),
-                              ndsMPVertexX(verts, v2_id),
-                              ndsMPVertexY(verts, v2_id));
-        if (floor_dist != NULL)
-        {
-            *floor_dist = floor_y;
-        }
-        if (floor_flags != NULL)
-        {
-            *floor_flags = ndsMPVertexFlags(verts, v1_id);
-        }
-        ndsMPGetFCAnglef(angle, fx1, fy1, fx2, fy2, +1);
-        return TRUE;
     }
-    return FALSE;
+    v2_id = NDS_MP_HALF(ids, v);
+    x2 = (s16)NDS_MP_HALF(verts, v2_id * 3u);
+    do
+    {
+        if (v >= v_last)
+        {
+            return FALSE;
+        }
+        v++;
+        v1_id = v2_id;
+        x1 = x2;
+        v2_id = NDS_MP_HALF(ids, v);
+        x2 = (s16)NDS_MP_HALF(verts, v2_id * 3u);
+    }
+    while (((((x1 > x_lo) || (x2 < x_hi)) && ((x2 > x_lo) || (x1 < x_hi)))) ||
+           (x1 == x2));
+
+    y1 = (s16)NDS_MP_HALF(verts, (v1_id * 3u) + 1u);
+    y2 = (s16)NDS_MP_HALF(verts, (v2_id * 3u) + 1u);
+    /* A flat segment's height is its vertices' (ndsMPFlatSegmentExact): the
+     * source's one subtract is the whole answer. A slope takes the Q12
+     * height. */
+    floor_y = (y1 == y2) ? ((f32)y1 - object_y) :
+        ndsMPFloorDistQ12(object_x, object_y, x1, y1, x2, y2);
+    if (floor_dist != NULL)
+    {
+        *floor_dist = floor_y;
+    }
+    if (floor_flags != NULL)
+    {
+        *floor_flags = NDS_MP_HALF(verts, (v1_id * 3u) + 2u);
+    }
+    if (angle != NULL)
+    {
+        ndsMPGetFCAngle(angle, x1, y1, x2, y2, +1);
+    }
+    return TRUE;
 }
 
 sb32 mpCollisionGetFCCommonCeil(s32 line_id, Vec3f *object_pos,
@@ -571,6 +605,7 @@ static sb32 ndsMPBuildTopologyCache(void)
     sNdsMPTopologyGeometry = NULL;
     sNdsMPKindGroupGeometry = NULL;
     sNdsMPNearGeometry = NULL;
+    sNdsMPPlatformStamp++;
     ndsMPCollisionClearTopologySnapshot();
     if ((geometry == NULL) || (line_count <= 0) ||
         (line_count > 4096))
@@ -760,7 +795,7 @@ static sb32 ndsMPBuildTopologyCache(void)
                 }
                 groups->first = (u16)ndsMPLineInfoGroupID(info, kind);
                 groups->count = (u16)((count > 4096) ? 4096 : count);
-                groups->yakumono_id = ndsMPLineInfoYakumonoID(info);
+                groups->yakumono_id = (u16)ndsMPLineInfoYakumonoID(info);
                 if (((u32)groups->first + groups->count) > (u32)line_count)
                 {
                     sNdsMPLineBoxes = NULL;

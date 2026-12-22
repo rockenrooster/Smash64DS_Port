@@ -32,6 +32,7 @@ volatile u32 gNdsBattlePlayableFoxCpuEnabled = 1u;
 #pragma weak ftComputerCheckFindTarget
 #pragma weak ftComputerCheckEvadeDistance
 #pragma weak ftComputerCheckDetectTarget
+void ndsFTComputerForgetTarget(void);
 
 /* P4: Remix hooks the recover objective after its walk (AI.asm
  * custom_recovery_logic). The definition `(FTStruct *fp)` pastes to the
@@ -96,6 +97,10 @@ static void ndsP4FTComputerFollowObjectiveCounterAttack(FTStruct *fp);
 #define ftComputerSetFighterDamageDetectSize \
     ndsBaseFTComputerSetFighterDamageDetectSize
 
+/* The source's own accessor (ft/fighter.h). The port's function of that name
+ * also answers for GObjs that hold no fighter, and none gets here; it was
+ * called ~150 times a tick from this file and ftmain.c, four fighters. */
+#define ftGetStruct(fighter_gobj) ((FTStruct *)(fighter_gobj)->user_data.p)
 #include "../../decomp/BattleShip-main/decomp/src/ft/ftcomputer.c"
 
 #undef ftComputerFollowObjectiveWalk
@@ -774,6 +779,7 @@ void ftComputerProcessAll(GObj *fighter_gobj)
         {
             fp->passive_vars.kirby.copy_id = nFTKindEnumCount;
         }
+        ndsFTComputerForgetTarget();
         ndsBaseFTComputerProcessAll(fighter_gobj);
         if (is_kirby_power != FALSE)
         {

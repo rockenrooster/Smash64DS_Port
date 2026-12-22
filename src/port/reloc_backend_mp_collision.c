@@ -30,8 +30,20 @@ typedef struct NDSMPKindGroup
 {
     u16 first;
     u16 count;
-    u32 yakumono_id;
+    u16 yakumono_id;
+    /* Its platform as ndsMPPlatformsRefresh last found it: NDS_MP_GROUP_*,
+     * its place and its last step in whole units (the step's x without its
+     * sign). */
+    u16 state;
+    s32 edge[2];
+    s32 speed[2];
 } NDSMPKindGroup;
+#define NDS_MP_GROUP_OFF 1u         /* switched off */
+#define NDS_MP_GROUP_NONE 2u        /* no DObj */
+#define NDS_MP_GROUP_FAR 4u         /* too far out for a box */
+#define NDS_MP_GROUP_OWN 8u         /* its lines are in its own frame */
+#define NDS_MP_GROUP_STEPS 16u      /* it moved up or down */
+#define NDS_MP_GROUP_STEPS_FAR 32u  /* too far for a box */
 /* A line's vertex box, a word a corner: x in the low half and y in the high,
  * each halved into 15 bits toward the box's outside, `hi` with the two spare
  * bits set. One subtract then compares both axes at once (ndsMPNearLine). */
@@ -225,6 +237,8 @@ NDS_COLD void ndsMPCollisionInvalidateTopology(void)
 
     sNdsMPEnsureFastGeometry = NULL;
     sNdsMPNearGeometry = NULL;
+    sNdsMPPlatformStamp++;
+    sNdsMPPlatformGObj = NULL;
     sNdsMPLineGroupGeometry = NULL;
     sNdsMPTopologyGeometry = NULL;
     sNdsMPLineGroupFailedGeometry = NULL;
@@ -367,6 +381,12 @@ void ndsMPCollisionEnsureLineGroups(void)
     sNdsMPLineGroupsReady = TRUE;
     (void)ndsMPBuildTopologyCache();
 }
+
+/* ndsMPO2RReadU16 for ARM-state code, which cannot inline it: the map's
+ * halfwords lie swapped in their words. */
+#define NDS_MP_HALF(base, index)                                         \
+    ((u32)((const NDSMPHalf *)(const void *)(base))[(index) ^ 1u])
+typedef u16 __attribute__((may_alias)) NDSMPHalf;
 
 static u32 ndsMPVertexLinkFirst(MPVertexLinks *links, u32 line_id)
 {

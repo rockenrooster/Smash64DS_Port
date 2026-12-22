@@ -179,6 +179,8 @@ typedef struct NdsFtPose
                                          * evaluated */
     s32 held_q;                         /* their speeds' sum, Q12 (the whole
                                          * clock's are `held` ones) */
+    u32 stale_kinds[2];                 /* joint IDs whose AObjs may have
+                                         * kinds (ndsFtPoseNoteKinds) */
 } NdsFtPose;
 
 /* Published by the battle update loop: 1 on the last source tick of a
@@ -203,23 +205,20 @@ extern volatile u32 gNdsFtPoseSlotLiveMax;
 extern volatile u32 gNdsFtPoseTrackOverflow;
 extern volatile u32 gNdsFtPoseAObjLiveMax;
 
-/* Open an attach for the fighter owning `walk_root` (TopN->child): `count`
- * is the number of DObjs the caller's walk will visit. Returns TRUE when the
- * engine takes this attach (state carved from the arena on the fighter's
- * first attach, capacity count + 3 for the source's materialised hidden
- * parts); FALSE hands the attach to the generic path. */
-sb32 ndsFtPoseBindBegin(DObj *walk_root, u32 count);
+/* lbCommonAddFighterPartsFigatree's walk over root's subtree (TopN->child),
+ * an entry of `figatree` a joint, with gcAddDObjAnimJoint's setup
+ * (sys/objanim.c:137) of each joint that gets a script; the port wrapper's
+ * admission test is left out, a fighter's figatree being what this is. The
+ * entries are offsets into the `size` bytes at `base`; any that is not one is
+ * resolved the long way. `anim_frame` is ftMainSetStatus's frame_begin. FALSE,
+ * with the engine off, when no slot holds the tree: the caller binds every
+ * joint generically. */
+sb32 ndsFtPoseBindTree(DObj *root, void **figatree, const u8 *base, u32 size,
+                       f32 anim_frame);
 
-/* Bind entry `entry` (walk order) to `script`, the resolved AObjEvent16
- * script, or NULL for a NULL figatree entry. `anim_frame` is
- * ftMainSetStatus's frame_begin. Performs gcAddDObjAnimJoint's DObj setup
- * itself (kinds reset, cursor, CHANGED, frame) -- the admission test that
- * wrapper runs is what the caller already knows: this is a fighter figatree. */
-void ndsFtPoseBindEntry(u32 entry, DObj *dobj, AObjEvent16 *script,
-                        f32 anim_frame);
-
-/* The figatree attach is complete: `entry_count` entries were bound. */
-void ndsFtPoseBindEnd(u32 entry_count);
+/* A generic script was attached to this joint, a fighter's or not: its AObjs
+ * may have kinds until the next figatree bind clears them. */
+void ndsFtPoseNoteKinds(DObj *dobj);
 
 /* Something other than a figatree attach re-targeted this fighter's joint
  * animation (the event32 shield/guard pose); the engine steps aside until the
