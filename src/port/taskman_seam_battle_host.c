@@ -1945,6 +1945,25 @@ u32 ndsHostBattleFitFrame(void)
     return gNdsBattleFrameTicks;
 }
 
+u32 ndsHostBattleTickOverdue(void)
+{
+    const u32 live = sNdsBattleQueueLive;
+    const u32 send = (live != 0u) ? ndsBattleQueueSend() : 0u;
+    const u32 shown = (live != 0u) ? ndsPlatformQueueLastSwap() :
+        ndsPlatformPresentLeadSwap(sNdsBattlePlayableLastPresentVBlank);
+    u32 begin = sNdsBattlePace.tick;
+
+    if (live != 0u)
+    {
+        /* The draw waits for the last frame's transfer, if the tick does not. */
+        const u32 busy = ndsPlatformQueueTicksToFree(send);
+
+        begin = (busy > begin) ? busy : begin;
+    }
+    return (ndsPlatformTicksUntilVBlank(shown + gNdsBattleFrameTicks) <
+            (begin + sNdsBattlePace.draw + send)) ? 1u : 0u;
+}
+
 u32 ndsHostBattleUpdateOnce(u32 update_index)
 {
     /* The last tick of the frame as planned: the one its draw will show. */

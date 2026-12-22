@@ -49,6 +49,9 @@ void ndsHostBattleFinish(void);
 u32 ndsHostBattleNaturalMotionPassed(void);
 u32 ndsHostBattlePlanFrame(void);   /* -> the frame's logic ticks */
 u32 ndsHostBattleFitFrame(void);    /* after them: the same, or one more */
+/* 1: the frame will be late even if its tick begins now (what a wait for a
+ * peer's record costs). */
+u32 ndsHostBattleTickOverdue(void);
 u32 ndsHostBattleSpareTicks(void);  /* what the frame could give to work that may wait */
 u32 ndsHostBattleUpdateMax(void);
 
