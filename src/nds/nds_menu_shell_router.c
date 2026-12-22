@@ -292,8 +292,12 @@ static void ndsMenuShellUpdate(u32 screen, u32 held, u32 taps)
     }
     case NDS_MENU_SHELL_SCREEN_SSS:
         ndsMenuShellUpdateSss(held, taps);
-        /* The stage's 3D preview (battleship_mnmaps.c). */
-        ndsMNMapsPreviewFrame();
+        /* The stage's 3D preview (battleship_mnmaps.c), which loads where a
+         * held direction is let go; a guest's cursor is the host's. */
+        ndsMNMapsPreviewFrame(
+            ((ndsNetRole() != NDS_NET_ROLE_GUEST) &&
+             ((held & (NDS_INPUT_UP | NDS_INPUT_DOWN | NDS_INPUT_LEFT |
+                       NDS_INPUT_RIGHT)) != 0u)) ? TRUE : FALSE);
         break;
     case NDS_MENU_SHELL_SCREEN_ITEMSWITCH:
         ndsMenuShellUpdateItems(held, taps);

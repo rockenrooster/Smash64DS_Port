@@ -2,11 +2,10 @@
 
 The repaired path replaces one blocking closure -- ~8.6 frame budgets of
 synchronous fighter-file setup wrapped in a BGM suspend/resume, eight times per
-CSS visit -- with a resumable transaction that advances one bounded span per
-screen update while the shell loop keeps servicing the stream.
+CSS visit -- with a resumable transaction whose steps share each update's time.
 
-Three properties have to hold or the repair is worse than the bug, and all
-three are state-machine properties that a host can execute directly:
+Four properties have to hold or the repair is worse than the bug, and all
+four are state-machine properties that a host can execute directly:
 
   1. CANCELLATION IS SHARED-AWARE.  One in-flight closure can satisfy several
      slots that picked the same fighter.  A slot moving its cursor is only a
@@ -14,26 +13,33 @@ three are state-machine properties that a host can execute directly:
      service pass re-checks before it actually retires anything.
   2. A STALE COMPLETION IS REJECTED.  A transaction opened against one taskman
      resource generation must never publish into the next one.
-  3. THE PER-UPDATE BUDGET IS A BOUND ON EACH UNIT, NOT A CHECK AFTER ONE HUGE
-     READ.  Every loader step is handed at most NDS_PLAYERS_VS_LOAD_STEP_BYTES,
-     every update spends at most NDS_PLAYERS_VS_PREVIEW_SERVICE_BYTES across
-     ALL FOUR SLOTS, and the reader never asks the filesystem for more than the
-     span it was handed.
+  3. THE STEPS OF AN UPDATE FIT ITS VBLANK, ALL FOUR SLOTS TOGETHER.  Every
+     loader step is handed at most NDS_PLAYERS_VS_LOAD_STEP_BYTES, no step
+     starts that would leave less than the previews' own frame needs, steps
+     that fit share an update, and a screen that never has the time still
+     loads, one step at a time.  The reader never asks the filesystem for more
+     than the span it was handed.
+  4. A CLOSURE MAKES ROOM IN ORDER OF ITS LAST USE, and never while a slot
+     waits for it.
 
 These tests EXTRACT the production bodies verbatim (source_test_helpers) and
 run them on a host harness:
 
   * extracted, unmodified, from src/import/battleship_mnplayersvs.c:
-    ndsMNPlayersVSPreviewRequestLoadCancel, ndsMNPlayersVSPreviewServiceLoadCancel,
-    ndsMNPlayersVSPreviewServiceCompactLoad.
+    ndsMNPlayersVSPreviewStepBegin, ndsMNPlayersVSPreviewStepEnd,
+    ndsMNPlayersVSPreviewStepUpdate, ndsMNPlayersVSPreviewRequestLoadCancel,
+    ndsMNPlayersVSPreviewServiceLoadCancel, ndsMNPlayersVSPreviewServiceCompactLoad,
+    ndsMNPlayersVSPreviewKindIsAwaited, ndsMNPlayersVSPreviewRetireForRoom,
+    ndsMNPlayersVSPreviewAcquireResidentKind.
   * extracted, unmodified, from src/port/reloc_preview_pack.c:
     ndsPreviewHash, ndsPreviewRange, ndsPreviewSectionContains,
     ndsPreviewPackLoadRelease, ndsRelocPreviewFighterLoadStep, plus the
     NDSPreviewPackLoad record and its state enum.
-  * stubbed (explicit fixture seams): the resident-block cancel/retire helpers,
-    the malloc-region swap, ftManagerSetupFilesAllKind, the preparation stages,
-    the owner-image capacity test and copy, and -- for the loader -- the reloc register
-    and normalize seams.  `fread` is redirected through a recording wrapper so
+  * stubbed (explicit fixture seams): the clock and the VBlank it runs to, which
+    each stubbed step moves on by what that step costs; the resident-block
+    cancel/retire helpers, the malloc-region swap, ftManagerSetupFilesAllKind,
+    the preparation stages, the owner-image capacity test and copy, and -- for
+    the loader -- the reloc register and normalize seams.  `fread` is redirected through a recording wrapper so
     the LARGEST SINGLE FILESYSTEM REQUEST is measurable; the file itself is a
     real synthetic FPC2 payload built by the harness, so the reader's chunking,
     running hash and byte-lane pass are the production ones.
@@ -42,10 +48,8 @@ Every test has a negative control that patches ONE line of the extracted
 production body and must fail.  The mutations are listed on each control.
 
 LIMITATIONS (deliberate): this proves the transaction's ownership, staleness
-and budget arithmetic.  It cannot prove wall-clock audio continuity, the cost
-of one native owner-image read, or that a step's budget corresponds to any
-particular number of DS cycles -- those need the runtime capture named in
-docs/VERIFYING.md.
+and time arithmetic.  It cannot prove wall-clock audio continuity or what a step
+costs on a DS -- those need the runtime capture named in docs/VERIFYING.md.
 """
 import re
 import shutil
@@ -77,17 +81,8 @@ def pin_plain(source, name):
     return int(hit.group(1))
 
 
-SERVICE_BYTES = pin_kib(VS, "NDS_PLAYERS_VS_PREVIEW_SERVICE_BYTES")
 STEP_BYTES = pin_kib(VS, "NDS_PLAYERS_VS_LOAD_STEP_BYTES")
-DWELL_COLD = pin_plain(VS, "NDS_PLAYERS_VS_PREVIEW_DWELL_TICKS")
-DWELL_WARM = pin_plain(VS, "NDS_PLAYERS_VS_PREVIEW_DWELL_WARM_TICKS")
-
-# The repair is pointless if a unit can be as large as the whole update, and
-# M04 is pointless if the warm case still pays the cold interval.
-assert STEP_BYTES < SERVICE_BYTES, (STEP_BYTES, SERVICE_BYTES)
-assert 0 < DWELL_WARM <= DWELL_COLD, (DWELL_WARM, DWELL_COLD)
-# The 13-tic dwell M04 names as the defect must be gone.
-assert DWELL_COLD < 13, DWELL_COLD
+FRAME_REST = pin_plain(VS, "NDS_PLAYERS_VS_PREVIEW_FRAME_REST")
 
 # Largest shipped preview pack (Link, 05.fpc): its data span is what the
 # reader has to chunk.  Held here as the fixture size, not read from the build.
@@ -151,14 +146,6 @@ VS_FIXTURE = r'''
 typedef struct SYMallocRegion { int tag; } SYMallocRegion;
 typedef struct FTData { void **p_file_main; void **p_file_model; } FTData;
 
-enum {
-    NDS_PLAYERS_VS_PREPARE_COMMIT = 0,
-    NDS_PLAYERS_VS_PREPARE_ANIM_IDLE,
-    NDS_PLAYERS_VS_PREPARE_ANIM_SELECTED,
-    NDS_PLAYERS_VS_PREPARE_OWNER_HIGH,
-    NDS_PLAYERS_VS_PREPARE_OWNER_LOW,
-    NDS_PLAYERS_VS_PREPARE_READY
-};
 typedef enum NDSPlayersVSResidentAcquireResult {
     nNDSPlayersVSResidentAcquireFail = 0,
     nNDSPlayersVSResidentAcquireReady = 1,
@@ -178,11 +165,11 @@ typedef struct NDSPlayersVSResidentBlock {
     sb32 cancel_requested;
     u32 load_stage;
     u32 load_generation;
+    u32 last_use;
 } NDSPlayersVSResidentBlock;
 
 typedef struct NDSPlayersVSPreviewPending {
     s32 fkind;
-    u32 stable_tics;
     sb32 seen_request;
     sb32 acquire_pending;
     u32 request_updates;
@@ -191,8 +178,16 @@ typedef struct NDSPlayersVSPreviewPending {
 
 static NDSPlayersVSResidentBlock sNdsPlayersVSResidentBlocks[4];
 static NDSPlayersVSPreviewPending sNdsPlayersVSPreviewPending[4];
-static u32 sNdsPlayersVSPreviewResidencyActionBudget;
-static u32 sNdsPlayersVSPreviewServiceByteBudget;
+static u32 sNdsPlayersVSPreviewStepStart;
+static u32 sNdsPlayersVSPreviewStepVBlank;
+static u32 sNdsPlayersVSPreviewSteps;
+static sb32 sNdsPlayersVSPreviewStepRefused;
+static u32 sNdsPlayersVSPreviewStepStarved;
+static u32 sNdsPlayersVSPreviewFrameCost[2];
+static u32 sNdsPlayersVSPreviewUseClock;
+static u32 sNdsPlayersVSPreviewDrawPhase;
+static u32 sNdsPlayersVSPreviewServiceUpdateBytes;
+static sb32 sNdsPlayersVSResidentPoolsReady = TRUE;
 static sb32 sNdsPlayersVSPreviewEntryDrain;
 static u32 gNdsTaskmanHeapGeneration = 7u;
 static u32 gNdsRelocAssetPayloadReadCount;
@@ -215,16 +210,39 @@ static u32 gNdsPlayersVSPreviewStaleCommitRejectCount;
 static u32 gNdsPlayersVSPreviewPrepareStageCount;
 static u32 gNdsPlayersVSPreviewResidentCapacityFailCount;
 
+static u32 gNdsPlayersVSPreviewAcquireCount;
+static u32 gNdsPlayersVSPreviewAcquireHitCount;
+static u32 gNdsPlayersVSPreviewAcquireCachedHitCount;
+static u32 gNdsPlayersVSPreviewWarmCommitCount;
+
+/* ---- the clock ----------------------------------------------------------
+ * A step's cost is what the DS measured for it (docs/BUG_NOTES.md, C1). */
+#define VBLANK_TICKS 560190u
+#define COST_RETIRE 45000u
+#define COST_OPEN 215000u
+#define COST_READ_KIB 24000u
+#define COST_COMMIT 30000u
+#define COST_CLIPS 90000u
+#define COST_OWNER 180000u
+static u32 sNow;
+static u32 cpuGetTiming(void) { return sNow; }
+static u32 ndsPlatformVBlankCount(void) { return sNow / VBLANK_TICKS; }
+static u32 ndsPlatformTicksUntilVBlank(u32 vblank)
+{
+    u32 at = vblank * VBLANK_TICKS;
+
+    return (at > sNow) ? (at - sNow) : 0u;
+}
+
 /* ---- fixture seams ------------------------------------------------------ */
 static u32 sCancelCalls;
 static s32 sCancelledKind;
 static u32 sStepCalls;
 static u32 sStepBudgetMax;       /* largest span any step was HANDED */
 static u32 sStepMovedMax;        /* largest span any step actually moved */
-static u32 sUpdateMoved;         /* bytes moved so far this update */
-static u32 sUpdateMovedMax;
-static u32 sUpdateStages;        /* preparation stages run this update */
-static u32 sUpdateStagesMax;
+static u32 sRetiredKinds[8];     /* closures that made room, in order */
+static u32 sRetiredCount;
+static sb32 sRegionFull;         /* the region has no gap for a new block */
 static u32 sRemainingBytes;      /* payload the fake pack still owes */
 static u32 sPrepareStagesRun;
 static sb32 sPrepareFails;
@@ -242,8 +260,7 @@ static s32 ndsRelocPreviewFighterLoadStepStub(void *handle, u32 byte_budget,
     if (moved > sRemainingBytes) { moved = sRemainingBytes; }
     sRemainingBytes -= moved;
     if (moved > sStepMovedMax) { sStepMovedMax = moved; }
-    sUpdateMoved += moved;
-    if (sUpdateMoved > sUpdateMovedMax) { sUpdateMovedMax = sUpdateMoved; }
+    sNow += (moved * COST_READ_KIB) / 1024u;
     if (out_bytes != NULL) { *out_bytes = moved; }
     return (sRemainingBytes == 0u) ? 2 : 1;
 }
@@ -256,6 +273,7 @@ static void *ndsRelocPreviewFighterLoadBegin(s32 fkind)
 {
     (void)fkind;
     sRemainingBytes = LINK_DATA_BYTES;
+    sNow += COST_OPEN;
     return (void *)(uptr)0xf0c1u;
 }
 static void ndsRelocPreviewFighterLoadCancel(void *h, s32 fkind)
@@ -295,6 +313,7 @@ static sb32 ndsMNPlayersVSPreviewCancelResidentLoad(
 {
     if ((block == NULL) || (block->load_cursor == NULL)) { return FALSE; }
     sCancelCalls++;
+    sNow += COST_RETIRE;
     sCancelledKind = block->loading_fkind;
     ndsMNPlayersVSPreviewResetResidentLoadState(block);
     return TRUE;
@@ -311,6 +330,7 @@ static void ftManagerSetupFilesAllKind(s32 fkind)
      * pointers become non-NULL, exactly as production publishes them. */
     sFighterMain[fkind] = (void *)(uptr)0x1000u;
     sFighterModel[fkind] = (void *)(uptr)0x2000u;
+    sNow += COST_COMMIT;
 }
 static sb32 ndsMNPlayersVSPreviewOwnerImagesFit(
     const NDSPlayersVSResidentBlock *block, s32 fkind)
@@ -363,9 +383,44 @@ static sb32 ndsMNPlayersVSPreviewPrepareResidentStage(
      * the animation region; a stage that saw the block arena here would put
      * scene-lifetime cache bytes in a resettable block. */
     CHECK(anim_region == &sScene, "stage %u got the wrong anim region", stage);
+    sNow += (stage == NDS_PLAYERS_VS_PREPARE_OWNER) ? COST_OWNER : COST_CLIPS;
     sPrepareStagesRun++;
     return (sPrepareFails != FALSE) ? FALSE : TRUE;
 }
+/* ---- the cache's seams --------------------------------------------------- */
+typedef enum NDSPlayersVSResidentRetireReason {
+    nNDSPlayersVSResidentRetireReuse = 0,
+    nNDSPlayersVSResidentRetireExit = 1
+} NDSPlayersVSResidentRetireReason;
+static sb32 ndsCssPreviewKindValid(s32 kind)
+{
+    return ((kind >= 0) && (kind < 12)) ? TRUE : FALSE;
+}
+static sb32 ndsMNPlayersVSPreviewIsPermanentFailure(s32 kind)
+{
+    (void)kind;
+    return FALSE;
+}
+static u32 ndsMNPlayersVSPreviewBlockBytes(s32 kind) { (void)kind; return 1u; }
+static void *ndsMNPlayersVSRegionTake(u32 bytes)
+{
+    (void)bytes;
+    return (sRegionFull != FALSE) ? NULL : (void *)(uptr)0x100000u;
+}
+static sb32 ndsMNPlayersVSPreviewRetireResidentBlock(
+    NDSPlayersVSResidentBlock *block, NDSPlayersVSResidentRetireReason reason)
+{
+    (void)reason;
+    if ((block->refs != 0u) || (block->fkind == nFTKindNull)) { return FALSE; }
+    sRetiredKinds[sRetiredCount++ & 7u] = (u32)block->fkind;
+    block->fkind = nFTKindNull;
+    block->base = NULL;
+    sRegionFull = FALSE;
+    sNow += COST_RETIRE;
+    return TRUE;
+}
+
+/*@@ALLOWANCE@@*/
 
 static void fixture_reset(void)
 {
@@ -393,10 +448,8 @@ static void fixture_reset(void)
     sStepCalls = 0u;
     sStepBudgetMax = 0u;
     sStepMovedMax = 0u;
-    sUpdateMoved = 0u;
-    sUpdateMovedMax = 0u;
-    sUpdateStages = 0u;
-    sUpdateStagesMax = 0u;
+    sRetiredCount = 0u;
+    sRegionFull = FALSE;
     sPrepareStagesRun = 0u;
     sPrepareFails = FALSE;
     sRemainingBytes = 0u;
@@ -405,17 +458,48 @@ static void fixture_reset(void)
     gNdsTaskmanHeapGeneration = 7u;
     gNdsPlayersVSPreviewStaleCommitRejectCount = 0u;
     gNdsPlayersVSPreviewPrepareStageCount = 0u;
+    sNdsPlayersVSPreviewSteps = 0u;
+    sNdsPlayersVSPreviewStepRefused = FALSE;
+    sNdsPlayersVSPreviewStepStarved = 0u;
+    sNdsPlayersVSPreviewUseClock = 0u;
+    sNdsPlayersVSPreviewDrawPhase = 0u;
+    sNow = 0u;
 }
 
-/* One CSS update: refresh the aggregate budgets exactly as SyncRules does. */
+/* What a frame of the previews costs the update that is about to load: a
+ * quiet screen's, and one that never leaves room for a step. */
+static void frame_cost(u32 ticks)
+{
+    sNdsPlayersVSPreviewFrameCost[0] = ticks;
+    sNdsPlayersVSPreviewFrameCost[1] = ticks;
+}
+#define FRAME_QUIET 200000u
+#define FRAME_BUSY 540000u
+
+/* One CSS update, as SyncRules opens it: from the next VBlank, the shell's own
+ * work before the previews' sync done. */
 static void update_begin(void)
 {
-    if (sUpdateMoved > sUpdateMovedMax) { sUpdateMovedMax = sUpdateMoved; }
-    if (sUpdateStages > sUpdateStagesMax) { sUpdateStagesMax = sUpdateStages; }
-    sUpdateMoved = 0u;
-    sUpdateStages = 0u;
-    sNdsPlayersVSPreviewResidencyActionBudget = 1u;
-    sNdsPlayersVSPreviewServiceByteBudget = SERVICE_BYTES_PIN;
+    sNow = ((sNow / VBLANK_TICKS) + 1u) * VBLANK_TICKS + 20000u;
+    ndsMNPlayersVSPreviewStepUpdate();
+}
+
+/* What this update's loading may leave the frame: its own cost and the rest,
+ * unless one step ran because none had fitted. */
+static void update_check(const char *what)
+{
+    u32 left = ndsPlatformTicksUntilVBlank(sNdsPlayersVSPreviewStepVBlank);
+
+    if ((sNdsPlayersVSPreviewSteps == 1u) &&
+        (sNdsPlayersVSPreviewStepStarved >= 2u))
+    {
+        return;
+    }
+    CHECK((sNdsPlayersVSPreviewSteps == 0u) ||
+              (left >= (sNdsPlayersVSPreviewFrameCost[0] +
+                        NDS_PLAYERS_VS_PREVIEW_FRAME_REST)),
+          "%s: %u steps left the frame %u ticks", what,
+          sNdsPlayersVSPreviewSteps, left);
 }
 '''
 
@@ -443,7 +527,8 @@ int main(void)
 
     /* Even if something DID mark it, the service pass re-checks live demand. */
     sNdsPlayersVSResidentBlocks[1].cancel_requested = TRUE;
-    sNdsPlayersVSPreviewResidencyActionBudget = 1u;
+    frame_cost(FRAME_QUIET);
+    update_begin();
     ndsMNPlayersVSPreviewServiceLoadCancel();
     CHECK(sCancelCalls == 0u,
           "service retired a block slot 2 is still waiting on (%u calls)",
@@ -451,33 +536,40 @@ int main(void)
     CHECK(sNdsPlayersVSResidentBlocks[1].load_cursor != NULL,
           "a referenced in-flight block lost its cursor");
 
-    /* Now the last claimant leaves.  Exactly one retirement, one action. */
+    /* Now the last claimant leaves.  Exactly one retirement, one step. */
     sNdsPlayersVSPreviewPending[2].acquire_pending = FALSE;
     ndsMNPlayersVSPreviewRequestLoadCancel(5, 2u);
     CHECK(sNdsPlayersVSResidentBlocks[1].cancel_requested != FALSE,
           "an unwanted in-flight kind was never marked for cancellation");
-    sNdsPlayersVSPreviewResidencyActionBudget = 1u;
+    update_begin();
     ndsMNPlayersVSPreviewServiceLoadCancel();
     CHECK(sCancelCalls == 1u, "expected one retirement, saw %u", sCancelCalls);
     CHECK(sCancelledKind == 5, "retired the wrong kind: %d", sCancelledKind);
-    CHECK(sNdsPlayersVSPreviewResidencyActionBudget == 0u,
-          "a retirement did not spend the screen's action budget");
+    CHECK(sNdsPlayersVSPreviewSteps == 1u,
+          "a retirement did not count as a step of its update");
 
     /* A second pass must find nothing left to do and spend nothing. */
-    sNdsPlayersVSPreviewResidencyActionBudget = 1u;
+    update_begin();
     ndsMNPlayersVSPreviewServiceLoadCancel();
     CHECK(sCancelCalls == 1u, "service retired twice (%u)", sCancelCalls);
-    CHECK(sNdsPlayersVSPreviewResidencyActionBudget == 1u,
-          "an idle service pass spent budget");
+    CHECK(sNdsPlayersVSPreviewSteps == 0u, "an idle service pass ran a step");
 
-    /* A zero budget must defer, never retire. */
+    /* An update without the time must defer, and one step runs after two of
+     * them: a busy screen may slow the previews, never stop them. */
     fixture_reset();
     sNdsPlayersVSResidentBlocks[2].load_cursor = (void *)(uptr)0xbeefu;
     sNdsPlayersVSResidentBlocks[2].loading_fkind = 9;
     sNdsPlayersVSResidentBlocks[2].cancel_requested = TRUE;
-    sNdsPlayersVSPreviewResidencyActionBudget = 0u;
-    for (pass = 0u; pass < 3u; pass++) { ndsMNPlayersVSPreviewServiceLoadCancel(); }
-    CHECK(sCancelCalls == 0u, "service ignored an exhausted action budget");
+    frame_cost(FRAME_BUSY);
+    for (pass = 0u; pass < 2u; pass++)
+    {
+        update_begin();
+        ndsMNPlayersVSPreviewServiceLoadCancel();
+    }
+    CHECK(sCancelCalls == 0u, "service retired without the time for it");
+    update_begin();
+    ndsMNPlayersVSPreviewServiceLoadCancel();
+    CHECK(sCancelCalls == 1u, "a starved retirement never ran");
 
     printf(gFailures ? "CANCEL FAIL\n" : "CANCEL OK\n");
     return gFailures ? 1 : 0;
@@ -491,8 +583,10 @@ int main(void)
     NDSPlayersVSResidentAcquireResult result;
     u32 updates = 0u;
     u32 ready_update = 0u;
+    u32 last_step_update = 0u;
 
     fixture_reset();
+    frame_cost(FRAME_QUIET);
 
     /* Cold miss on Link, the largest shipped pack.  Drive whole updates until
      * the transaction reaches READY, exactly as the screen would. */
@@ -500,11 +594,7 @@ int main(void)
     {
         update_begin();
         result = ndsMNPlayersVSPreviewServiceCompactLoad(block, 5);
-        if (block->load_stage != NDS_PLAYERS_VS_PREPARE_COMMIT)
-        {
-            /* One preparation stage per update, at most. */
-            sUpdateStages = gNdsPlayersVSPreviewPrepareStageCount - sUpdateStages;
-        }
+        update_check("a quiet screen");
         CHECK(result != nNDSPlayersVSResidentAcquireFail,
               "the cold transaction failed at update %u", updates);
         if (result == nNDSPlayersVSResidentAcquireReady)
@@ -517,21 +607,19 @@ int main(void)
               block->fkind, updates);
     }
     CHECK(ready_update != 0u, "the cold transaction never completed");
+    /* 1.27M ticks of steps at 0.29M an update; one step an update took 21. */
+    CHECK(ready_update <= 8u, "the steps do not share updates: %u of them",
+          ready_update);
 
     /* THE BOUND.  Not "a time check after one huge read": every unit the
      * loader was HANDED, and every unit it actually moved, is at or under the
-     * per-unit span, and no single update spent more than the screen's one
-     * aggregate budget. */
+     * per-unit span. */
     CHECK(sStepBudgetMax <= STEP_BYTES_PIN,
           "a loader step was handed %u bytes, over the %u-byte unit bound",
           sStepBudgetMax, (u32)STEP_BYTES_PIN);
     CHECK(sStepMovedMax <= STEP_BYTES_PIN,
           "a loader step moved %u bytes, over the %u-byte unit bound",
           sStepMovedMax, (u32)STEP_BYTES_PIN);
-    if (sUpdateMoved > sUpdateMovedMax) { sUpdateMovedMax = sUpdateMoved; }
-    CHECK(sUpdateMovedMax <= SERVICE_BYTES_PIN,
-          "one update spent %u bytes, over the %u-byte aggregate budget",
-          sUpdateMovedMax, (u32)SERVICE_BYTES_PIN);
     CHECK(gNdsPlayersVSPreviewPrepareStageCount ==
               (u32)NDS_PLAYERS_VS_PREPARE_READY,
           "expected %d preparation stages, ran %u",
@@ -543,9 +631,33 @@ int main(void)
     CHECK(sFighterMain[5] != NULL,
           "READY published a slot whose closure was never committed");
 
-    /* FOUR SLOTS SHARE ONE BUDGET.  Four cold transactions on one update must
-     * not each get a full budget: the bound is a property of the update. */
+    /* A SCREEN THAT NEVER HAS THE TIME: one step every third update, to the
+     * end. */
     fixture_reset();
+    frame_cost(FRAME_BUSY);
+    block = &sNdsPlayersVSResidentBlocks[3];
+    result = nNDSPlayersVSResidentAcquireRetry;
+    for (updates = 1u; (updates <= 400u) &&
+         (result == nNDSPlayersVSResidentAcquireRetry); updates++)
+    {
+        update_begin();
+        result = ndsMNPlayersVSPreviewServiceCompactLoad(block, 5);
+        CHECK(sNdsPlayersVSPreviewSteps <= 1u,
+              "a busy update ran %u steps", sNdsPlayersVSPreviewSteps);
+        if (sNdsPlayersVSPreviewSteps != 0u)
+        {
+            CHECK((updates - last_step_update) == 3u,
+                  "steps at updates %u and %u", last_step_update, updates);
+            last_step_update = updates;
+        }
+    }
+    CHECK(result == nNDSPlayersVSResidentAcquireReady,
+          "a busy screen never got its preview (%d)", (int)result);
+
+    /* FOUR SLOTS SHARE ONE UPDATE.  Four cold transactions must not each get
+     * the time: the bound is a property of the update. */
+    fixture_reset();
+    frame_cost(FRAME_QUIET);
     update_begin();
     {
         u32 i;
@@ -563,17 +675,14 @@ int main(void)
                 &sNdsPlayersVSResidentBlocks[i], (s32)i);
         }
     }
-    CHECK(sUpdateMoved <= SERVICE_BYTES_PIN,
-          "four slots spent %u bytes on one update, over the %u-byte "
-          "aggregate budget", sUpdateMoved, (u32)SERVICE_BYTES_PIN);
+    CHECK(sNdsPlayersVSPreviewSteps > 1u, "four loads shared no update");
+    update_check("four loads");
 
     /* The entry load frame is the declared exception and runs before BGM. */
     fixture_reset();
+    frame_cost(FRAME_BUSY);
     sNdsPlayersVSPreviewEntryDrain = TRUE;
-    sNdsPlayersVSPreviewResidencyActionBudget = 4u;
-    sNdsPlayersVSPreviewServiceByteBudget = 0u;
     block = &sNdsPlayersVSResidentBlocks[1];
-    (void)ndsMNPlayersVSPreviewServiceCompactLoad(block, 3);
     result = ndsMNPlayersVSPreviewServiceCompactLoad(block, 3);
     CHECK(result == nNDSPlayersVSResidentAcquireReady,
           "the entry load frame did not complete in one update (%d)",
@@ -591,20 +700,23 @@ int main(void)
     NDSPlayersVSResidentAcquireResult result;
     u32 i;
 
+    /* A busy screen runs one step at a time, so the fixture can stop at any. */
     fixture_reset();
+    frame_cost(FRAME_BUSY);
 
     /* Open the transaction, advance it partway, then rewind the scene under
      * it -- Results returning to CSS is exactly this. */
-    update_begin();
-    result = ndsMNPlayersVSPreviewServiceCompactLoad(block, 5);
-    CHECK(result == nNDSPlayersVSResidentAcquireRetry,
-          "REQUEST should stage a cursor and retry, got %d", (int)result);
-    CHECK(block->load_generation == gNdsTaskmanHeapGeneration,
-          "the transaction did not record its resource generation");
-    for (i = 0u; i < 2u; i++)
+    for (i = 0u; (i < 32u) && (sStepCalls < 3u); i++)
     {
         update_begin();
-        (void)ndsMNPlayersVSPreviewServiceCompactLoad(block, 5);
+        result = ndsMNPlayersVSPreviewServiceCompactLoad(block, 5);
+        CHECK(result == nNDSPlayersVSResidentAcquireRetry,
+              "a transaction under way answered %d", (int)result);
+        if (block->load_cursor != NULL)
+        {
+            CHECK(block->load_generation == gNdsTaskmanHeapGeneration,
+                  "the transaction did not record its resource generation");
+        }
     }
     CHECK(block->load_tree_done == FALSE, "the fixture pack finished too early");
 
@@ -626,16 +738,14 @@ int main(void)
     /* A transaction that reaches the preparation stages is just as stale. */
     fixture_reset();
     block = &sNdsPlayersVSResidentBlocks[2];
-    update_begin();
-    (void)ndsMNPlayersVSPreviewServiceCompactLoad(block, 4);
-    for (i = 0u; i < 64u; i++)
+    for (i = 0u; i < 128u; i++)
     {
         update_begin();
         if (ndsMNPlayersVSPreviewServiceCompactLoad(block, 4) !=
             nNDSPlayersVSResidentAcquireRetry) { break; }
-        if (block->load_stage == NDS_PLAYERS_VS_PREPARE_ANIM_SELECTED) { break; }
+        if (block->load_stage == NDS_PLAYERS_VS_PREPARE_OWNER) { break; }
     }
-    CHECK(block->load_stage == NDS_PLAYERS_VS_PREPARE_ANIM_SELECTED,
+    CHECK(block->load_stage == NDS_PLAYERS_VS_PREPARE_OWNER,
           "could not park the fixture mid-preparation (stage %u)",
           block->load_stage);
     gNdsTaskmanHeapGeneration++;
@@ -648,6 +758,76 @@ int main(void)
           "a mid-preparation stale transaction published kind %d", block->fkind);
 
     printf(gFailures ? "STALE FAIL\n" : "STALE OK\n");
+    return gFailures ? 1 : 0;
+}
+'''
+
+CACHE_MAIN = r'''
+/* Four cached closures, 0..3, each used after the one before it. */
+static void cache_fill(void)
+{
+    u32 i;
+
+    fixture_reset();
+    frame_cost(FRAME_QUIET);
+    for (i = 0u; i < 4u; i++)
+    {
+        sNdsPlayersVSResidentBlocks[i].fkind = (s32)i;
+        sNdsPlayersVSResidentBlocks[i].last_use = ++sNdsPlayersVSPreviewUseClock;
+    }
+}
+
+int main(void)
+{
+    NDSPlayersVSResidentAcquireResult result;
+
+    /* A step back to the kind just left is a hit; the next miss retires the
+     * one left alone longest, and goes on in the same update. */
+    cache_fill();
+    update_begin();
+    result = ndsMNPlayersVSPreviewAcquireResidentKind(0);
+    CHECK(result == nNDSPlayersVSResidentAcquireReady, "a cached kind missed");
+    sNdsPlayersVSResidentBlocks[0].refs = 0u;
+    result = ndsMNPlayersVSPreviewAcquireResidentKind(5);
+    CHECK(result == nNDSPlayersVSResidentAcquireRetry,
+          "a load began and answered %d", (int)result);
+    CHECK((sRetiredCount == 1u) && (sRetiredKinds[0] == 1u),
+          "%u closures retired, kind %u first", sRetiredCount,
+          sRetiredKinds[0]);
+    CHECK(sNdsPlayersVSResidentBlocks[1].load_cursor != NULL,
+          "the room was made and not used in the same update");
+
+    /* A closure a slot waits for makes no room, however old. */
+    cache_fill();
+    sNdsPlayersVSPreviewPending[2].acquire_pending = TRUE;
+    sNdsPlayersVSPreviewPending[2].fkind = 0;
+    update_begin();
+    (void)ndsMNPlayersVSPreviewAcquireResidentKind(5);
+    CHECK((sRetiredCount == 1u) && (sRetiredKinds[0] == 1u),
+          "an awaited closure made room (%u retired, kind %u)", sRetiredCount,
+          sRetiredKinds[0]);
+
+    /* All referenced: the slot waits, and nothing is taken from another. */
+    cache_fill();
+    for (u32 i = 0u; i < 4u; i++) { sNdsPlayersVSResidentBlocks[i].refs = 1u; }
+    update_begin();
+    result = ndsMNPlayersVSPreviewAcquireResidentKind(5);
+    CHECK((result == nNDSPlayersVSResidentAcquireRetry) &&
+              (sRetiredCount == 0u), "a live closure was taken (%d, %u)",
+          (int)result, sRetiredCount);
+
+    /* A free block, but no gap in the region: the same order makes one. */
+    cache_fill();
+    sNdsPlayersVSResidentBlocks[3].fkind = nFTKindNull;
+    sNdsPlayersVSResidentBlocks[3].base = NULL;
+    sRegionFull = TRUE;
+    update_begin();
+    (void)ndsMNPlayersVSPreviewAcquireResidentKind(5);
+    CHECK((sRetiredCount == 1u) && (sRetiredKinds[0] == 0u),
+          "no room was made in a full region (%u retired, kind %u)",
+          sRetiredCount, sRetiredKinds[0]);
+
+    printf(gFailures ? "CACHE FAIL\n" : "CACHE OK\n");
     return gFailures ? 1 : 0;
 }
 '''
@@ -665,6 +845,32 @@ def vs_sources():
     return request, service
 
 
+def allowance_sources():
+    """What an update may spend: the stage and step enums, the costs a step
+    starts with and the three functions, as they stand."""
+    stages = braced(VS, r"^enum \{\s*\n\s*NDS_PLAYERS_VS_PREPARE_COMMIT = 0", True)
+    steps = braced(VS, r"^enum \{\s*\n\s*NDS_PLAYERS_VS_STEP_RETIRE = 0", True)
+    seeds = braced(VS, r"^static u32 sNdsPlayersVSPreviewStepCost\[", True)
+    return stages + "\n" + steps + "\n" + seeds, "\n".join(
+        function(VS, name) for name in ("ndsMNPlayersVSPreviewStepBegin",
+                                        "ndsMNPlayersVSPreviewStepEnd",
+                                        "ndsMNPlayersVSPreviewStepUpdate"))
+
+
+def cache_source(mutation=None):
+    body = "\n".join(
+        [function(VS, "ndsMNPlayersVSPreviewRetireForRoom"),
+         function(VS, "ndsMNPlayersVSPreviewKindIsAwaited"),
+         "static NDSPlayersVSResidentAcquireResult\n" +
+         braced(VS, r"^ndsMNPlayersVSPreviewAcquireResidentKind\(")])
+    if mutation is not None:
+        anchor, patched = mutation
+        if body.count(anchor) != 1:
+            raise AssertionError(f"negative-control anchor not unique: {anchor!r}")
+        body = body.replace(anchor, patched)
+    return body
+
+
 def compact_source(mutation=None):
     body = "static NDSPlayersVSResidentAcquireResult\n" + COMPACT_BODY
     if mutation is not None:
@@ -675,7 +881,8 @@ def compact_source(mutation=None):
     return body
 
 
-def build_vs(main_text, mutation=None, with_compact=True, cancel_mutation=None):
+def build_vs(main_text, mutation=None, with_compact=True, cancel_mutation=None,
+             cache=False, cache_mutation=None):
     request, service = vs_sources()
     if cancel_mutation is not None:
         anchor, patched = cancel_mutation
@@ -684,13 +891,20 @@ def build_vs(main_text, mutation=None, with_compact=True, cancel_mutation=None):
         request = request.replace(anchor, patched)
         service = service.replace(anchor, patched)
     pins = (f"#define LINK_DATA_BYTES {LINK_DATA_BYTES}u\n"
-            f"#define SERVICE_BYTES_PIN {SERVICE_BYTES}u\n"
             f"#define STEP_BYTES_PIN {STEP_BYTES}u\n"
-            f"#define NDS_PLAYERS_VS_PREVIEW_SERVICE_BYTES {SERVICE_BYTES}u\n"
-            f"#define NDS_PLAYERS_VS_LOAD_STEP_BYTES {STEP_BYTES}u\n")
-    parts = [HEAD, pins, VS_FIXTURE, request, service]
+            f"#define NDS_PLAYERS_VS_LOAD_STEP_BYTES {STEP_BYTES}u\n"
+            + "".join(f"#define {name} {pin_plain(VS, name)}u\n" for name in (
+                "NDS_PLAYERS_VS_PREVIEW_STEP_COST_MAX",
+                "NDS_PLAYERS_VS_PREVIEW_FRAME_REST")))
+    allowance_state, allowance = allowance_sources()
+    # The production functions stand between the fixture's state and the
+    # programs' own update_begin, which opens an update with one of them.
+    fixture = VS_FIXTURE.replace("/*@@ALLOWANCE@@*/", allowance)
+    parts = [HEAD, pins, allowance_state, fixture, request, service]
     if with_compact:
         parts.append(compact_source(mutation))
+    if cache:
+        parts.append(cache_source(cache_mutation))
     parts.append(main_text)
     return "\n".join(parts)
 
@@ -1042,23 +1256,36 @@ class CssPreviewTransactionTest(unittest.TestCase):
             "cancel_ctl", expect_success=False)
         self.assertNotEqual(code, 0, f"negative control passed:\n{bounded(out)}")
 
-    # -- 2. budget ---------------------------------------------------------
-    def test_service_budget_bounds_every_unit(self):
+    # -- 2. an update's time -----------------------------------------------
+    def test_steps_share_an_update_and_fit_it(self):
         self.run_host(build_vs(BUDGET_MAIN), "budget")
 
-    def test_control_unbounded_unit_breaks_the_budget(self):
+    def test_control_unbounded_unit_breaks_the_bound(self):
         """MUTATION: hand the loader the whole pack instead of one unit.
 
-        `budget = NDS_PLAYERS_VS_LOAD_STEP_BYTES;` becomes a 64 KiB span, i.e.
-        a time check after one huge blocking read.  The unit and aggregate
+        The step's NDS_PLAYERS_VS_LOAD_STEP_BYTES becomes a 64 KiB span, i.e.
+        a time check after one huge blocking read.  The unit and the update
         assertions must both fire.
         """
         code, out = self.run_host(
             build_vs(BUDGET_MAIN,
-                     mutation=("        budget = NDS_PLAYERS_VS_LOAD_STEP_BYTES;",
-                               "        budget = 64u * 1024u;")),
+                     mutation=("(drain != FALSE) ? 0u : NDS_PLAYERS_VS_LOAD_STEP_BYTES,",
+                               "(drain != FALSE) ? 0u : 64u * 1024u,")),
             "budget_ctl", expect_success=False)
         self.assertNotEqual(code, 0, f"negative control passed:\n{bounded(out)}")
+        self.assertIn("unit bound", out)
+        self.assertIn("steps left the frame", out)
+
+    def test_control_without_the_time_check(self):
+        """MUTATION: read on without asking whether the unit still fits."""
+        code, out = self.run_host(
+            build_vs(BUDGET_MAIN,
+                     mutation=("        if (ndsMNPlayersVSPreviewStepBegin("
+                               "NDS_PLAYERS_VS_STEP_READ) == FALSE)",
+                               "        if (0)")),
+            "time_ctl", expect_success=False)
+        self.assertNotEqual(code, 0, f"negative control passed:\n{bounded(out)}")
+        self.assertIn("steps left the frame", out)
 
     # -- 3. staleness ------------------------------------------------------
     def test_stale_completion_is_rejected(self):
@@ -1078,7 +1305,28 @@ class CssPreviewTransactionTest(unittest.TestCase):
             "stale_ctl", expect_success=False)
         self.assertNotEqual(code, 0, f"negative control passed:\n{bounded(out)}")
 
-    # -- 4. the reader itself ----------------------------------------------
+    # -- 4. the cache ------------------------------------------------------
+    def test_room_is_made_in_order_of_last_use(self):
+        self.run_host(build_vs(CACHE_MAIN, cache=True), "cache")
+
+    def test_control_first_closure_found_makes_room(self):
+        """MUTATION: take the first cached closure instead of the oldest."""
+        code, out = self.run_host(
+            build_vs(CACHE_MAIN, cache=True, cache_mutation=(
+                "((s32)(candidate->last_use - victim->last_use) < 0)", "(0)")),
+            "cache_ctl", expect_success=False)
+        self.assertNotEqual(code, 0, f"negative control passed:\n{bounded(out)}")
+
+    def test_control_awaited_closure_makes_room(self):
+        """MUTATION: forget that a slot waits for a loaded closure."""
+        code, out = self.run_host(
+            build_vs(CACHE_MAIN, cache=True, cache_mutation=(
+                "(ndsMNPlayersVSPreviewKindIsAwaited(candidate->fkind) ==\n"
+                "                  FALSE)", "(1)")),
+            "await_ctl", expect_success=False)
+        self.assertNotEqual(code, 0, f"negative control passed:\n{bounded(out)}")
+
+    # -- 5. the reader itself ----------------------------------------------
     def test_reader_chunks_every_span(self):
         self.run_host(build_pack(), "reader")
 

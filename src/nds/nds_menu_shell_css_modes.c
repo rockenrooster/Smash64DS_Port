@@ -321,12 +321,9 @@ static void ndsMenuShellCssWalkRestoreGate(void)
  * to select all nine. That is both the faster pace and better coverage, and it
  * makes a per-rung probe cheap enough to bisect the roster with.
  *
- * 24 tics is the floor plus margin, not a guess: NDS_PLAYERS_VS_PREVIEW_DWELL_TICKS
- * is 13 before a closure load may begin, the residency budget then spends ONE
- * action a tic through retire/load/prepare (measured retry=3 per acquire), and
- * a few frames after that actually submit triangles. Raise it if CSSTOUR ever
- * shows a kind bit set with no triangles for a fighter that is known good --
- * the counter says which, so this number never has to be guessed at again. */
+ * 24 tics outlast a load and a few drawn frames after it. Raise it if CSSTOUR
+ * ever shows a kind bit set with no triangles for a fighter that is known good
+ * -- the counter says which, so this number never has to be guessed at. */
 #define NDS_CSS_WALK_TOUR_HOLD_TICS 24u
 
 /* Canonical declaration is include/nds/nds_startup.h:2401. This file is
@@ -1580,6 +1577,32 @@ static void ndsMenuShellCssPublishLoaderWitness(void)
     gNdsMenuShellCssLoaderWitness[9] = gNdsPreviewPackStageCancelCount;
 }
 
+/* The tics each slot's token has lain still, for its preview: this console's
+ * own is at rest the tic it does not move; another console's comes a packet
+ * at a time. */
+#define NDS_CSS_NET_REST_TICS 4u
+static s16 sCssRestX[NDS_CSS_SLOTS];
+static s16 sCssRestY[NDS_CSS_SLOTS];
+static u8 sCssRestTics[NDS_CSS_SLOTS];
+
+static sb32 ndsMenuShellCssTokenTravelling(u32 slot)
+{
+    if ((sCssRestX[slot] != sCssPuckX[slot]) ||
+        (sCssRestY[slot] != sCssPuckY[slot]))
+    {
+        sCssRestX[slot] = sCssPuckX[slot];
+        sCssRestY[slot] = sCssPuckY[slot];
+        sCssRestTics[slot] = 0u;
+    }
+    else if (sCssRestTics[slot] < (u8)NDS_CSS_NET_REST_TICS)
+    {
+        sCssRestTics[slot]++;
+    }
+    return ((u32)sCssRestTics[slot] <
+            ((ndsMenuShellCssNetHumanOther(slot) != FALSE) ?
+                 NDS_CSS_NET_REST_TICS : 1u)) ? TRUE : FALSE;
+}
+
 static void ndsMenuShellCssSyncPreviews(void)
 {
     u32 slot;
@@ -1598,6 +1621,8 @@ static void ndsMenuShellCssSyncPreviews(void)
     {
         ndsMNPlayersVSPreviewSetContent(
             slot, ndsMenuShellCssSelContent((u32)sCssFkind[slot]));
+        ndsMNPlayersVSPreviewSetTravelling(
+            slot, ndsMenuShellCssTokenTravelling(slot));
         ndsMNPlayersVSPreviewSync(
             slot, (s32)sCssPkind[slot],
             (s32)((sCssFkind[slot] == (u8)nFTKindNull) ?
