@@ -924,6 +924,13 @@ s32 ndsStageGCDrawAllLoopSubmitNdlItem(void *camera_gobj_ptr,
     {
         return FALSE;
     }
+    /* Mushroom Kingdom's plants: the stage's GX program carries them
+     * (renderer_adapter_stage_live.c). */
+    if (((gNdsStageHookBits & NDS_STAGE_SEGMENT_BLOOM_BIT(gobj)) != 0u) &&
+        (ndsRendererAdapterCommitLiveStageDisplay(gobj) != FALSE))
+    {
+        return TRUE;
+    }
     if (itDisplayCheckItemVisible(ip) == FALSE)
     {
         return TRUE;
