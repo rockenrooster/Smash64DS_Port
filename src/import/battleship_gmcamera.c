@@ -80,8 +80,15 @@ void mpCollisionGetPlayerMapObjPosition(s32 player, Vec3f *pos);
 /* 2026-10-06: the exact integer-compare form is in battleship_gmcamera_fixed.c. */
 #pragma weak gmCameraCheckTargetInBounds
 
+/* 2026-12-21: gmCameraDefaultProcDisplay chains the four N64 lists after each
+ * of its six captures, for the RDP to run them in order. No list runs here: a
+ * display that writes colours is read back from its own mark
+ * (ndsRendererAdapterMarkDisplayProcHeads), and a battle frame rewinds the
+ * heads at its start. The chaining was 2,900 ticks a frame. */
+#define syTaskmanUpdateDLBuffers() ((void)0)
 #include "../../decomp/BattleShip-main/decomp/src/gm/gmcamera.c"
 
+#undef syTaskmanUpdateDLBuffers
 #undef gmCameraMakeBattleCamera
 #undef gmCameraLookAtFuncMatrix
 
@@ -381,7 +388,7 @@ NDS_CAM_LEAF s32 ndsCamFrac8(s32 value)
     return scaled & 0xff;
 }
 
-NDS_CAM_ARM_FN void ndsCameraLookAtReflect20p12(
+static NDS_CAM_ARM_FN void ndsCameraLookAtReflectBuild(
     NDSRendererMatrix20p12 *out, LookAt *l,
     f32 eye_x, f32 eye_y, f32 eye_z,
     f32 at_x, f32 at_y, f32 at_z,
@@ -440,10 +447,6 @@ NDS_CAM_ARM_FN void ndsCameraLookAtReflect20p12(
     uy = ndsCamDivQ(uy, mag);
     uz = ndsCamDivQ(uz, mag);
 
-    /* NULL is the renderer adapter's three sites, whose LookAt is a stack local
-     * that nothing reads -- so the six conversions and sixteen constant bytes
-     * are skipped there rather than computed and dropped. */
-    if (l != NULL)
     {
         l->l[0].l.dir[0] = (s8)ndsCamFrac8(rx);
         l->l[0].l.dir[1] = (s8)ndsCamFrac8(ry);
@@ -493,7 +496,56 @@ NDS_CAM_ARM_FN void ndsCameraLookAtReflect20p12(
     out->m[3][3] = NDS_CAM_ONE;
 }
 
-NDS_CAM_ARM_FN void ndsCameraPerspFast20p12(
+/* A battle frame asks for its camera's look-at twice (the source's matrix, the
+ * renderer's) and its perspective three times (the particles' as well), from
+ * the same numbers. Each is a function of its arguments alone, so the last one
+ * built is kept with the words it was built from. */
+static u32 ndsCameraSameWords(u32 *kept, const f32 *now, u32 count)
+{
+    const u32 *words = (const u32 *)(const void *)now;
+    u32 same = TRUE;
+    u32 i;
+
+    for (i = 0u; i < count; i++)
+    {
+        if (kept[i] != words[i])
+        {
+            kept[i] = words[i];
+            same = FALSE;
+        }
+    }
+    return same;
+}
+
+/* `l` is NULL at the renderer adapter's three sites, which read no LookAt. */
+NDS_CAM_ARM_FN void ndsCameraLookAtReflect20p12(
+    NDSRendererMatrix20p12 *out, LookAt *l,
+    f32 eye_x, f32 eye_y, f32 eye_z,
+    f32 at_x, f32 at_y, f32 at_z,
+    f32 up_x, f32 up_y, f32 up_z)
+{
+    static NDSRendererMatrix20p12 kept;
+    static LookAt kept_look_at;
+    static u32 words[9];
+    static u32 valid;
+    const f32 now[9] = {
+        eye_x, eye_y, eye_z, at_x, at_y, at_z, up_x, up_y, up_z
+    };
+
+    if ((ndsCameraSameWords(words, now, 9u) == FALSE) || (valid == FALSE))
+    {
+        ndsCameraLookAtReflectBuild(&kept, &kept_look_at, eye_x, eye_y, eye_z,
+                                    at_x, at_y, at_z, up_x, up_y, up_z);
+        valid = TRUE;
+    }
+    *out = kept;
+    if (l != NULL)
+    {
+        *l = kept_look_at;
+    }
+}
+
+static NDS_CAM_ARM_FN void ndsCameraPerspFastBuild(
     NDSRendererMatrix20p12 *out, u16 *persp_norm,
     f32 fovy, f32 aspect, f32 near, f32 far,
     f32 scale)
@@ -580,6 +632,30 @@ NDS_CAM_ARM_FN void ndsCameraPerspFast20p12(
             }
             *persp_norm = norm;
         }
+    }
+}
+
+NDS_CAM_ARM_FN void ndsCameraPerspFast20p12(
+    NDSRendererMatrix20p12 *out, u16 *persp_norm,
+    f32 fovy, f32 aspect, f32 near, f32 far,
+    f32 scale)
+{
+    static NDSRendererMatrix20p12 kept;
+    static u16 kept_norm;
+    static u32 words[5];
+    static u32 valid;
+    const f32 now[5] = { fovy, aspect, near, far, scale };
+
+    if ((ndsCameraSameWords(words, now, 5u) == FALSE) || (valid == FALSE))
+    {
+        ndsCameraPerspFastBuild(&kept, &kept_norm, fovy, aspect, near, far,
+                                scale);
+        valid = TRUE;
+    }
+    *out = kept;
+    if (persp_norm != NULL)
+    {
+        *persp_norm = kept_norm;
     }
 }
 
@@ -671,6 +747,9 @@ static void ndsCameraCatQ(const NDSRendererMatrix20p12 *look_at,
     }
 }
 
+/* Counts the rebuilds of gGMCameraMatrix, which only this function writes. */
+u32 gNdsCameraMatrixSerial;
+
 sb32 gmCameraLookAtFuncMatrix(Mtx *mtx, CObj *cobj, Gfx **dls)
 {
     NDSRendererMatrix20p12 look_at_q;
@@ -682,6 +761,7 @@ sb32 gmCameraLookAtFuncMatrix(Mtx *mtx, CObj *cobj, Gfx **dls)
     u32 j;
 
     NDS_DIAG(gNdsCameraFixedGameCalls++);
+    gNdsCameraMatrixSerial++;
 
     (void)dls;
     syMatrixAdvanceW(temp_mtx, gSYTaskmanGraphicsHeap);

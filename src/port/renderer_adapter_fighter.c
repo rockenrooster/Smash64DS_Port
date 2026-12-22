@@ -306,15 +306,11 @@ ndsProjectRatioQ22(int64_t num, int64_t den)
     return ndsHwMathDivideFast(num * (INT64_C(1) << 22), den);
 }
 
-/* The projection's two results before they leave as floats: Q22 units of
- * the source's dist_x / dist_y, from a Q12 point (saturated like the float
- * entry's). For integer consumers (the HUD's OAM anchors). */
-void __attribute__((target("arm")))
-ndsProjectToViewportQ22(CObj *cobj, Mtx44f matrix, const int32_t p_q12[3],
-                        int64_t *dist_x_q22, int64_t *dist_y_q22)
+/* A Q12 point in the camera's clip space: x, y and w at Q40, not yet
+ * divided. */
+static void __attribute__((noinline, target("arm")))
+ndsProjectToClipQ40(Mtx44f matrix, const int32_t p_q12[3], int64_t acc[3])
 {
-    const int64_t clamp = INT64_C(109951162778); /* 0.1 at Q40 */
-    int64_t acc[3];
     int32_t p[3];
     u32 row;
     u32 col;
@@ -369,15 +365,39 @@ ndsProjectToViewportQ22(CObj *cobj, Mtx44f matrix, const int32_t p_q12[3],
                    ((int64_t)sNdsProjectQ[2][col] * p[2]) +
                    ((int64_t)sNdsProjectQ[3][col] << 28);
     }
+}
+
+/* x / w and y / w at Q22: the viewport's half extents as the unit. */
+void __attribute__((target("arm")))
+ndsProjectToNdcQ22(Mtx44f matrix, const int32_t p_q12[3], int64_t *x_q22,
+                   int64_t *y_q22)
+{
+    const int64_t clamp = INT64_C(109951162778); /* 0.1 at Q40 */
+    int64_t acc[3];
+
+    ndsProjectToClipQ40(matrix, p_q12, acc);
     /* acc[2] is w: |w| < 0.1 becomes +-0.1, a zero w +0.1. */
     if ((acc[2] < clamp) && (acc[2] > -clamp))
     {
         acc[2] = (acc[2] < 0) ? -clamp : clamp;
     }
-    *dist_x_q22 = (int64_t)(cobj->viewport.vp.vscale[0] / 4) *
-        ndsProjectRatioQ22(acc[0], acc[2]);
-    *dist_y_q22 = (int64_t)(cobj->viewport.vp.vscale[1] / 4) *
-        ndsProjectRatioQ22(acc[1], acc[2]);
+    *x_q22 = ndsProjectRatioQ22(acc[0], acc[2]);
+    *y_q22 = ndsProjectRatioQ22(acc[1], acc[2]);
+}
+
+/* The projection's two results before they leave as floats: Q22 units of
+ * the source's dist_x / dist_y, from a Q12 point (saturated like the float
+ * entry's). */
+static void __attribute__((target("arm")))
+ndsProjectToViewportQ22(CObj *cobj, Mtx44f matrix, const int32_t p_q12[3],
+                        int64_t *dist_x_q22, int64_t *dist_y_q22)
+{
+    int64_t x;
+    int64_t y;
+
+    ndsProjectToNdcQ22(matrix, p_q12, &x, &y);
+    *dist_x_q22 = (int64_t)(cobj->viewport.vp.vscale[0] / 4) * x;
+    *dist_y_q22 = (int64_t)(cobj->viewport.vp.vscale[1] / 4) * y;
 }
 
 void __attribute__((target("arm")))
@@ -979,6 +999,9 @@ const LookAt *ndsCameraCurrentLookAt(void);
 static const CObj *sNdsFtrLookAtCObj;
 static u32 sNdsFtrLookAtIn;
 static u32 sNdsFtrLookAtOut;
+extern u32 gNdsCameraMatrixSerial;
+static u32 sNdsFtrLookAtSerial;
+static u32 sNdsFtrLookAtFrame = 0xffffffffu;
 
 /* Out of line on purpose: every call site passes a constant count, and the
  * inlined, unrolled copies cost ~500 B of main RAM (shipping static RAM must
@@ -1023,12 +1046,304 @@ static u32 __attribute__((noinline)) ndsFtrLookAtOutputs(const CObj *cobj)
     return (h ^ (u32)cobj->projection.persp.norm) * 16777619u;
 }
 
+/* gGMCameraMatrix for this draw, rebuilt only when that could write something
+ * new (above). The hashes prove it once a frame: the camera moves in the
+ * update, and the rebuild serial says nobody else wrote the matrix since. */
+static void ndsFtrCameraRefresh(CObj *cobj)
+{
+    extern sb32 gmCameraLookAtFuncMatrix(Mtx *mtx, CObj *cobj, Gfx **dls);
+    const u32 slow =
+        NDS_FTR_LEAN_SLOW_WORD() & NDS_FTR_LEAN_SLOW_HEAD_LOOKAT;
+    s32 current = ((cobj == sNdsFtrLookAtCObj) && (slow == 0u) &&
+                   (sNdsFtrLookAtFrame == gNdsRendererProfileFrameCount) &&
+                   (sNdsFtrLookAtSerial == gNdsCameraMatrixSerial)) ?
+        TRUE : FALSE;
+
+    if (current == FALSE)
+    {
+        u32 look_in = ndsFtrLookAtInputs(cobj);
+
+        if ((cobj != sNdsFtrLookAtCObj) || (look_in != sNdsFtrLookAtIn) ||
+            (slow != 0u) || (ndsFtrLookAtOutputs(cobj) != sNdsFtrLookAtOut))
+        {
+            gmCameraLookAtFuncMatrix(NULL, cobj, gSYTaskmanDLHeads);
+            sNdsFtrLookAtCObj = cobj;
+            sNdsFtrLookAtIn = look_in;
+            sNdsFtrLookAtOut = ndsFtrLookAtOutputs(cobj);
+        }
+        else
+        {
+            current = TRUE;
+        }
+        sNdsFtrLookAtFrame = gNdsRendererProfileFrameCount;
+        sNdsFtrLookAtSerial = gNdsCameraMatrixSerial;
+    }
+    if (current != FALSE)
+    {
+        /* The call's graphics-heap footprint, kept: it takes one Mtx for its
+         * projection before anything the head allocates, so the head's own
+         * allocations (the scene Light the display contract copies whole,
+         * uninitialised colour bytes included, into the draw memo's key) land
+         * where they always did. The Mtx itself is not rewritten: nothing on
+         * this port reads sGCMatrixProjectL (battleship_gmcamera.c, W2b). */
+        sGCMatrixProjectL = (Mtx *)gSYTaskmanGraphicsHeap.ptr;
+        gSYTaskmanGraphicsHeap.ptr =
+            (void *)((Mtx *)gSYTaskmanGraphicsHeap.ptr + 1);
+    }
+}
+
+/* ===========================================================================
+ * The head's short way (2026-12-21).
+ *
+ * The memo above spares the walk, but its key is the head's output, so every
+ * draw still ran the source's head: ~8,300 ticks a fighter, most of it the
+ * float chain of the off-screen test, for a contract that is the last one's on
+ * 98.75% of draws. Here the head's INPUTS are compared instead. When they are
+ * those of the last capture the memo holds, and the fighter is on screen, the
+ * head would write what it wrote then: that is put back, and nothing runs.
+ *
+ * The inputs are every field ftDisplayMainProcDisplay reads on its way to the
+ * walk in a battle (ftdisplaymain.c:1079-1213) and the scene light it finds
+ * and leaves; what the walk reads is the memo's own business, invalidated by
+ * its writers. Anything else -- off screen, invisible, another camera, the
+ * magnifier's second draw, an entry, a sword trail -- takes the head.
+ * ========================================================================= */
+#define NDS_FTR_HEAD_INPUT_WORDS 14u
+
+typedef struct NDSFtrHeadMemo {
+    u32 in[NDS_FTR_HEAD_INPUT_WORDS];
+    /* What the head left: the contract's state after the draw, and the scene
+     * light, which is also the contract's. */
+    u32 geometry_mode;
+    u32 cycle_type;
+    u32 render_mode;
+    u32 prim_color;
+    u32 env_color;
+    u32 light_count;
+    Light light;
+    u32 light_valid;
+    u32 valid;
+} NDSFtrHeadMemo;
+
+static NDSFtrHeadMemo sNdsFtrHeadMemo[GMCOMMON_PLAYERS_MAX];
+
+static void ndsFtrHeadInputs(u32 *in, const FTStruct *fp, const void *root)
+{
+    extern f32 gMPCollisionLightAngleX;
+    extern f32 gMPCollisionLightAngleY;
+    const GMColAnim *anim = &fp->colanim;
+
+    _Static_assert(sizeof(Light) == 16u, "the scene light is four words");
+    in[0] = ((anim->is_use_color1 != FALSE) ? 1u : 0u) |
+            ((anim->is_use_color2 != FALSE) ? 2u : 0u) |
+            ((anim->is_use_light != FALSE) ? 4u : 0u) |
+            ((fp->is_use_fogcolor != FALSE) ? 8u : 0u) |
+            ((sNdsFighterDisplayCurrentLightValid != 0u) ? 16u : 0u) |
+            ((sNdsFighterDisplayCurrentLightCount & 7u) << 5) |
+            (((u32)(u8)anim->skeleton_id) << 8) |
+            (((u32)(u8)fp->shade) << 16) |
+            (((u32)(u8)fp->costume) << 24);
+    in[1] = ((u32)(u8)fp->detail_curr) |
+            (((u32)(u8)fp->is_modelpart_modify) << 8) |
+            (((u32)(u8)fp->lr) << 16) |
+            (((u32)(u8)fp->display_mode) << 24);
+    in[2] = (u32)fp->fkind;
+    in[3] = (u32)(uintptr_t)root;
+    in[4] = (u32)(uintptr_t)fp->attr;
+    /* The environment colour the head sets, by the same rule. */
+    in[5] = (anim->is_use_color2 != FALSE) ?
+        ndsFighterDisplayContractPackColor(anim->color2.r, anim->color2.g,
+                                           anim->color2.b, anim->color2.a) :
+        (fp->is_use_fogcolor != FALSE) ?
+        ndsFighterDisplayContractPackColor(fp->fog_color.r, fp->fog_color.g,
+                                           fp->fog_color.b, fp->fog_color.a) :
+        0xffffffffu;
+    in[6] = 0u;
+    in[7] = 0u;
+    if (anim->is_use_light != FALSE)
+    {
+        memcpy(&in[6], &anim->light_angle_x, sizeof(u32));
+        memcpy(&in[7], &anim->light_angle_y, sizeof(u32));
+    }
+    memcpy(&in[8], &sNdsFighterDisplayCurrentLight, sizeof(Light));
+    memcpy(&in[12], &gMPCollisionLightAngleX, sizeof(u32));
+    memcpy(&in[13], &gMPCollisionLightAngleY, sizeof(u32));
+}
+
+/* TRUE when the head's off-screen test (ftdisplaymain.c:1105-1131) is certain
+ * to pass; FALSE says nothing.
+ *
+ * The source tests a point: the fighter's origin raised by cam_offset_y, then
+ * moved the same distance towards the camera's target if it is farther than
+ * that. The target projects to the middle of the screen, and a segment in
+ * front of the camera projects to a segment, so moving towards it only moves
+ * the image towards the middle. The unmoved point inside the viewport is
+ * therefore enough, and takes no square root and no division. The margin, one
+ * part in 256, is far past what the float chain can round. */
+static s32 ndsFtrHeadOnScreen(const FTStruct *fp, const CObj *cobj)
+{
+    const Vec3f *pos = &fp->joints[nFTPartsJointTopN]->translate.vec.f;
+    const int32_t limit = INT32_C(1) << 28;
+    int32_t p[3];
+    int64_t acc[3];
+
+    if (((cobj->viewport.vp.vscale[0] / 4) !=
+         (gGMCameraStruct.viewport_width / 2)) ||
+        ((cobj->viewport.vp.vscale[1] / 4) !=
+         (gGMCameraStruct.viewport_height / 2)))
+    {
+        return FALSE;
+    }
+    p[0] = ndsProjectToFixed(pos->x, 12u, limit);
+    p[1] = ndsProjectToFixed(pos->y, 12u, limit) +
+           ndsProjectToFixed(fp->attr->cam_offset_y, 12u, limit);
+    p[2] = ndsProjectToFixed(pos->z, 12u, limit);
+    ndsProjectToClipQ40(gGMCameraMatrix, p, acc);
+    if (acc[2] < (INT64_C(1) << 40))
+    {
+        return FALSE;
+    }
+    acc[0] = (acc[0] < 0) ? -acc[0] : acc[0];
+    acc[1] = (acc[1] < 0) ? -acc[1] : acc[1];
+    acc[2] -= acc[2] >> 8;
+    return ((acc[0] <= acc[2]) && (acc[1] <= acc[2])) ? TRUE : FALSE;
+}
+
+static s32 ndsFtrHeadReplay(FTStruct *fp, const u32 *in, const CObj *cobj)
+{
+    extern Vec3f gLBCommonScale;
+    const u32 index = (u32)fp->nds_slot;
+    const NDSFtrDrawMemoSlot *slot = &sNdsFtrDrawMemo[index];
+    const NDSFtrHeadMemo *head = &sNdsFtrHeadMemo[index];
+    u32 i;
+
+    if ((slot->valid == 0u) || (head->valid == 0u) ||
+        (fp->is_invisible != FALSE) || (fp->afterimage.drawstatus >= 2) ||
+        (sNdsFighterMagnifyFp != NULL) || (gGCCurrentCamera == NULL) ||
+        (gGCCurrentCamera->id != nGCCommonKindMainCamera))
+    {
+        return FALSE;
+    }
+    for (i = 0u; i < NDS_FTR_HEAD_INPUT_WORDS; i++)
+    {
+        if (head->in[i] != in[i])
+        {
+            return FALSE;
+        }
+    }
+    /* A fighter thrown into the screen is drawn untested. */
+    if ((fp->status_id != nFTCommonStatusDeadUpStar) &&
+        (fp->status_id != nFTCommonStatusDeadUpFall) &&
+        (ndsFtrHeadOnScreen(fp, cobj) == FALSE))
+    {
+        return FALSE;
+    }
+    fp->is_magnify_show = FALSE;
+    gLBCommonScale.x = 1.0F;
+    gLBCommonScale.y = 1.0F;
+    gLBCommonScale.z = 1.0F;
+    sNdsFighterDisplayReplayEvents = slot->events;
+    sNdsFighterDisplayReplayPreambles = slot->preambles;
+    sNdsFighterDisplayContract.event_count = slot->event_count;
+    sNdsFighterDisplayContract.selected_overflow_count = 0u;
+    sNdsFighterDisplayContract.geometry_mode = head->geometry_mode;
+    sNdsFighterDisplayContract.cycle_type = head->cycle_type;
+    sNdsFighterDisplayContract.render_mode = head->render_mode;
+    sNdsFighterDisplayContract.prim_color = head->prim_color;
+    sNdsFighterDisplayContract.env_color = head->env_color;
+    sNdsFighterDisplayContract.light_count = head->light_count;
+    sNdsFighterDisplayContract.light = head->light;
+    sNdsFighterDisplayContract.light_valid = head->light_valid;
+    sNdsFighterDisplayCurrentLightCount = head->light_count;
+    sNdsFighterDisplayCurrentLight = head->light;
+    sNdsFighterDisplayCurrentLightValid = head->light_valid;
+    gNdsFighterDisplayContractSelectedCount += slot->event_count;
+    sNdsFtrLeanMemoFromSlot = 1u;
+    return TRUE;
+}
+
+/* After a capture that took the head: what it read and left, kept with the
+ * events the memo holds for it. */
+static void ndsFtrHeadRecord(u32 index, const u32 *in)
+{
+    NDSFtrHeadMemo *head = &sNdsFtrHeadMemo[index];
+
+    memcpy(head->in, in, sizeof(head->in));
+    head->geometry_mode = sNdsFighterDisplayContract.geometry_mode;
+    head->cycle_type = sNdsFighterDisplayContract.cycle_type;
+    head->render_mode = sNdsFighterDisplayContract.render_mode;
+    head->prim_color = sNdsFighterDisplayContract.prim_color;
+    head->env_color = sNdsFighterDisplayContract.env_color;
+    head->light_count = sNdsFighterDisplayContract.light_count;
+    head->light = sNdsFighterDisplayContract.light;
+    head->light_valid = sNdsFighterDisplayContract.light_valid;
+    head->valid = 1u;
+}
+
 static void ndsFighterDisplayContractCapture(GObj *fighter_gobj)
 {
     extern void ndsBaseFTDisplayMainProcDisplay(GObj *fighter_gobj);
-    extern sb32 gmCameraLookAtFuncMatrix(Mtx *mtx, CObj *cobj, Gfx **dls);
     FTStruct *fp = ftGetStruct(fighter_gobj);
+    /* ftdisplaymain.c:1093-1129 only needs the battle visibility matrix for
+     * player/CPU/game-key fighters. Results fighters are Demo fighters. */
+    const s32 battle = ((fp != NULL) &&
+                        ((fp->pkind == nFTPlayerKindMan) ||
+                         (fp->pkind == nFTPlayerKindCom) ||
+                         (fp->pkind == nFTPlayerKindGameKey)) &&
+                        (gGMCameraGObj != NULL) &&
+                        (CObjGetStruct(gGMCameraGObj) != NULL)) ?
+        TRUE : FALSE;
+    /* Do not memoise the source entry-camera walk.  Mario/Fox Appear motions
+     * deliberately mutate DOBJ_FLAG_HIDDEN inside the same status as their
+     * entry animation advances.  The old memo saw the first source-hidden pose
+     * (zero selected DLs), cached that empty contract, then kept substituting
+     * the hidden stub after the animation exposed the fighter -- exactly the
+     * "pipe/Arwing plays, fighter pops in at Wait" regression.
+     *
+     * This is the narrow ownership boundary: the short Entry window keeps the
+     * source DObj visibility walk live, while the resulting fighter display
+     * lists still execute through the DS-native production owner below.  Normal
+     * gameplay retains the memo and its measured hot-path saving.  A live GDB
+     * A/B on 2026-08-21 proved the discriminator: with the memo route enabled
+     * Appear stayed at 0 events; disabling only the memo produced 12 Mario
+     * events before Wait without changing is_invisible or camera bounds. */
+    const u32 memo = ((gNdsFtrDrawMemoRoute.route != 0u) && (fp != NULL) &&
+                      ((u32)fp->nds_slot < GMCOMMON_PLAYERS_MAX) &&
+                      (sNdsIntroTransientActive == FALSE) &&
+                      (fp->camera_mode != nFTCameraModeEntry)) ? 1u : 0u;
+    u32 inputs[NDS_FTR_HEAD_INPUT_WORDS];
+    void *saved_graphics_heap_ptr = gSYTaskmanGraphicsHeap.ptr;
     u32 i;
+
+    /* See the definitions above: the renderer's shade and light-matrix
+     * witnesses are unreadable without the facing that produced them. */
+    gNdsFighterFacingLr = (fp != NULL) ? fp->lr : 0;
+    gNdsFighterFacingSlot =
+        (fp != NULL) ? (u32)fp->nds_slot : 0xffffffffu;
+    NDS_DIAG(gNdsFighterFacingWrites++);
+    if (battle != FALSE)
+    {
+        /* BattleShip gmcamera.c:985-1015 prepares the visibility matrix.
+         * NULL, not a local Mtx: this call site wants only the side effects on
+         * gGCMatrixPerspF / sGCMatrixProjectL / gGMCameraMatrix that
+         * ftdisplaymain.c:1093-1129 reads. It passed `&camera_mtx` until
+         * 2026-08-09 and never read it back, so the function's closing
+         * syMatrixF2L -- a 4x4 float-to-fixed conversion, once per fighter per
+         * frame -- wrote into a dead local. The port wrapper in
+         * battleship_gmcamera.c skips that conversion for a NULL out-pointer
+         * and still gives decomp's kind-0x4C caller its matrix. */
+        ndsFtrCameraRefresh(CObjGetStruct(gGMCameraGObj));
+        if (memo != 0u)
+        {
+            ndsFtrHeadInputs(inputs, fp, (const void *)fighter_gobj->obj);
+            if (ndsFtrHeadReplay(fp, inputs, CObjGetStruct(gGMCameraGObj)) !=
+                FALSE)
+            {
+                gSYTaskmanGraphicsHeap.ptr = saved_graphics_heap_ptr;
+                return;
+            }
+        }
+    }
 
     /* A miss/bypass consumes this frame's fresh source capture. MemoFinish
      * changes the views only after proving a hit. */
@@ -1062,91 +1377,23 @@ static void ndsFighterDisplayContractCapture(GObj *fighter_gobj)
         sNdsFighterDisplayContract.light_valid = TRUE;
     }
     sNdsFighterDisplayContract.saved_graphics_heap_ptr =
-        gSYTaskmanGraphicsHeap.ptr;
+        saved_graphics_heap_ptr;
     for (i = 0u; i < 4u; i++)
     {
         sNdsFighterDisplayContract.saved_heads[i] = gSYTaskmanDLHeads[i];
         gSYTaskmanDLHeads[i] = sNdsFighterDisplayContract.scratch[i];
     }
     sNdsFighterDisplayContract.active = TRUE;
-    /* ftdisplaymain.c:1093-1129 only needs the battle visibility matrix for
-     * player/CPU/game-key fighters. Results fighters are Demo fighters. */
-    if ((fp != NULL) &&
-        ((fp->pkind == nFTPlayerKindMan) ||
-         (fp->pkind == nFTPlayerKindCom) ||
-         (fp->pkind == nFTPlayerKindGameKey)) &&
-        (gGMCameraGObj != NULL) &&
-        (CObjGetStruct(gGMCameraGObj) != NULL))
-    {
-        /* BattleShip gmcamera.c:985-1015 prepares the visibility matrix.
-         * NULL, not a local Mtx: this call site wants only the side effects on
-         * gGCMatrixPerspF / sGCMatrixProjectL / gGMCameraMatrix that
-         * ftdisplaymain.c:1093-1129 reads. It passed `&camera_mtx` until
-         * 2026-08-09 and never read it back, so the function's closing
-         * syMatrixF2L -- a 4x4 float-to-fixed conversion, once per fighter per
-         * frame -- wrote into a dead local. The port wrapper in
-         * battleship_gmcamera.c skips that conversion for a NULL out-pointer
-         * and still gives decomp's kind-0x4C caller its matrix. */
-        /* Slice 5: only when it could write something new (see
-         * ndsFtrLookAtInputs above). */
-        CObj *look_cobj = CObjGetStruct(gGMCameraGObj);
-        u32 look_in = ndsFtrLookAtInputs(look_cobj);
-
-        /* gmCameraLookAtFuncMatrix is a pure matrix writer (no GBI), so an
-         * unchanged camera may skip it. */
-        if ((look_cobj != sNdsFtrLookAtCObj) || (look_in != sNdsFtrLookAtIn) ||
-            ((NDS_FTR_LEAN_SLOW_WORD() & NDS_FTR_LEAN_SLOW_HEAD_LOOKAT) != 0u) ||
-            (ndsFtrLookAtOutputs(look_cobj) != sNdsFtrLookAtOut))
-        {
-            gmCameraLookAtFuncMatrix(NULL, look_cobj, gSYTaskmanDLHeads);
-            sNdsFtrLookAtCObj = look_cobj;
-            sNdsFtrLookAtIn = look_in;
-            sNdsFtrLookAtOut = ndsFtrLookAtOutputs(look_cobj);
-        }
-        else
-        {
-            /* The call's graphics-heap footprint, kept: it takes one Mtx for
-             * its projection before anything the head allocates, so the
-             * head's own allocations (the scene Light the display contract
-             * copies whole, uninitialised colour bytes included, into the
-             * draw memo's key) land where they always did. The Mtx itself is
-             * not rewritten: nothing on this port reads sGCMatrixProjectL
-             * (battleship_gmcamera.c, W2b). */
-            sGCMatrixProjectL = (Mtx *)gSYTaskmanGraphicsHeap.ptr;
-            gSYTaskmanGraphicsHeap.ptr =
-                (void *)((Mtx *)gSYTaskmanGraphicsHeap.ptr + 1);
-        }
-    }
     sNdsFtrDrawMemoFp = fp;
     sNdsFtrDrawMemoGObj = fighter_gobj;
     sNdsFtrDrawMemoHit = 0u;
-    /* See the definitions above: the renderer's shade and light-matrix
-     * witnesses are unreadable without the facing that produced them. */
-    gNdsFighterFacingLr = (fp != NULL) ? fp->lr : 0;
-    gNdsFighterFacingSlot =
-        (fp != NULL) ? (u32)fp->nds_slot : 0xffffffffu;
-    NDS_DIAG(gNdsFighterFacingWrites++);
-    /* Do not memoise the source entry-camera walk.  Mario/Fox Appear motions
-     * deliberately mutate DOBJ_FLAG_HIDDEN inside the same status as their
-     * entry animation advances.  The old memo saw the first source-hidden pose
-     * (zero selected DLs), cached that empty contract, then kept substituting
-     * the hidden stub after the animation exposed the fighter -- exactly the
-     * "pipe/Arwing plays, fighter pops in at Wait" regression.
-     *
-     * This is the narrow ownership boundary: the short Entry window keeps the
-     * source DObj visibility walk live, while the resulting fighter display
-     * lists still execute through the DS-native production owner below.  Normal
-     * gameplay retains the memo and its measured hot-path saving.  A live GDB
-     * A/B on 2026-08-21 proved the discriminator: with the memo route enabled
-     * Appear stayed at 0 events; disabling only the memo produced 12 Mario
-     * events before Wait without changing is_invisible or camera bounds. */
-    sNdsFtrDrawMemoState =
-        ((gNdsFtrDrawMemoRoute.route != 0u) && (fp != NULL) &&
-         ((u32)fp->nds_slot < GMCOMMON_PLAYERS_MAX) &&
-         (sNdsIntroTransientActive == FALSE) &&
-         (fp->camera_mode != nFTCameraModeEntry)) ? 1u : 0u;
+    sNdsFtrDrawMemoState = memo;
     sNdsFtrDrawMemoSlotIndex = (fp != NULL) ? (u32)fp->nds_slot : 0u;
     ndsBaseFTDisplayMainProcDisplay(fighter_gobj);
+    if ((sNdsFtrDrawMemoState == 2u) && (battle != FALSE))
+    {
+        ndsFtrHeadRecord(sNdsFtrDrawMemoSlotIndex, inputs);
+    }
     ndsFtrDrawMemoFinish();
     sNdsFighterDisplayContract.active = FALSE;
     for (i = 0u; i < 4u; i++)
