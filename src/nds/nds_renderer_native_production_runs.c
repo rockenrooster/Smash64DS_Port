@@ -1129,9 +1129,9 @@ static void __attribute__((noinline)) ndsRendererRunTextureMemoFill(
     u32 slot;
 
     /* Only bake an entry the resolver actually landed on. A run whose bind took
-     * the stage-site shortcut or the no-texture path leaves no active entry, and
-     * baking one from a neighbouring run's state is exactly the class of bug the
-     * revalidation above cannot catch. */
+     * the no-texture path leaves no active entry, and baking one from a
+     * neighbouring run's state is exactly the class of bug the revalidation
+     * above cannot catch. */
     if ((run_index > NDS_RUN_TEXMEMO_RUN_MAX) || (entry == NULL) ||
         (entry->ready == FALSE) || ((u32)entry->name != texture_name) ||
         (texture_name == 0u))

@@ -877,7 +877,6 @@ ndsRendererScanList(const Gfx *dl,
         w0 = dl->words.w0;
         w1 = dl->words.w1;
         op = w0 >> 24;
-        state->source_command_site = dl;
         /* Preserve the source-command boundary: only adjacent TRI1/TRI2
          * opcodes may share a GX triangle group. In particular, close before
          * VTX/MODIFYVTX mutate the cached vertices and before any matrix,
@@ -987,7 +986,6 @@ ndsRendererScanList(const Gfx *dl,
 
         case NDS_RENDERER_OP_TEXTURE:
             NDS_RENDERER_INVALIDATE_TEXTURE_PREPARE(state);
-            ndsRendererTextureSourceHashCommand(stats, w0, w1);
             ndsRendererRecordTextureState(stats, w0, w1);
             NDS_RENDERER_RECORD_PROOF_ONLY(stats->state_command_count++);
             break;
@@ -1005,7 +1003,6 @@ ndsRendererScanList(const Gfx *dl,
 
         case NDS_RENDERER_OP_GEOMETRYMODE:
             NDS_RENDERER_INVALIDATE_TEXTURE_PREPARE(state);
-            ndsRendererTextureSourceHashCommand(stats, w0, w1);
             stats->geometry_mode = (stats->geometry_mode & w0) | w1;
             stats->geometry_clear_mask = w0;
             stats->geometry_set_mask = w1;
@@ -1015,49 +1012,42 @@ ndsRendererScanList(const Gfx *dl,
 
         case NDS_RENDERER_OP_SETCOMBINE:
             NDS_RENDERER_INVALIDATE_TEXTURE_PREPARE(state);
-            ndsRendererTextureSourceHashCommand(stats, w0, w1);
             ndsRendererRecordSetCombine(stats, w0, w1);
             NDS_RENDERER_RECORD_PROOF_ONLY(stats->state_command_count++);
             break;
 
         case NDS_RENDERER_OP_SETTIMG:
             NDS_RENDERER_INVALIDATE_TEXTURE_PREPARE(state);
-            ndsRendererTextureSourceHashCommand(stats, w0, w1);
             ndsRendererRecordSetImage(stats, w0, w1);
             NDS_RENDERER_RECORD_PROOF_ONLY(stats->state_command_count++);
             break;
 
         case NDS_RENDERER_OP_SETTILE:
             NDS_RENDERER_INVALIDATE_TEXTURE_PREPARE(state);
-            ndsRendererTextureSourceHashCommand(stats, w0, w1);
             ndsRendererRecordSetTile(stats, w0, w1);
             NDS_RENDERER_RECORD_PROOF_ONLY(stats->state_command_count++);
             break;
 
         case NDS_RENDERER_OP_LOADTILE:
             NDS_RENDERER_INVALIDATE_TEXTURE_PREPARE(state);
-            ndsRendererTextureSourceHashCommand(stats, w0, w1);
             ndsRendererRecordLoadTile(stats, w0, w1);
             NDS_RENDERER_RECORD_PROOF_ONLY(stats->state_command_count++);
             break;
 
         case NDS_RENDERER_OP_LOADBLOCK:
             NDS_RENDERER_INVALIDATE_TEXTURE_PREPARE(state);
-            ndsRendererTextureSourceHashCommand(stats, w0, w1);
             ndsRendererRecordLoadBlock(stats, w0, w1);
             NDS_RENDERER_RECORD_PROOF_ONLY(stats->state_command_count++);
             break;
 
         case NDS_RENDERER_OP_LOADTLUT:
             NDS_RENDERER_INVALIDATE_TEXTURE_PREPARE(state);
-            ndsRendererTextureSourceHashCommand(stats, w0, w1);
             ndsRendererRecordLoadTlut(stats, w1);
             NDS_RENDERER_RECORD_PROOF_ONLY(stats->state_command_count++);
             break;
 
         case NDS_RENDERER_OP_SETTILESIZE:
             NDS_RENDERER_INVALIDATE_TEXTURE_PREPARE(state);
-            ndsRendererTextureSourceHashCommand(stats, w0, w1);
             ndsRendererRecordSetTileSize(stats, w0, w1);
             NDS_RENDERER_RECORD_PROOF_ONLY(stats->state_command_count++);
             break;
@@ -1105,7 +1095,6 @@ ndsRendererScanList(const Gfx *dl,
         case NDS_RENDERER_OP_SETOTHERMODE_L:
         case NDS_RENDERER_OP_RDPSETOTHERMODE:
             NDS_RENDERER_INVALIDATE_TEXTURE_PREPARE(state);
-            ndsRendererTextureSourceHashCommand(stats, w0, w1);
             ndsRendererRecordOtherMode(stats, op, w0, w1);
             break;
 

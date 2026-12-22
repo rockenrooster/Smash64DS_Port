@@ -24,7 +24,6 @@ typedef struct NDSRendererTraversalState
     NDSRendererMatrixSnapshot *matrix_snapshots;
     u8 *vertex_matrix_snapshot;
     u8 *vertex_clip_snapshot;
-    const Gfx *source_command_site;
     u32 modelview_valid_stack[NDS_RENDERER_MODELVIEW_STACK_SIZE];
     u32 modelview_stack_depth;
     u32 vertex_valid_mask;

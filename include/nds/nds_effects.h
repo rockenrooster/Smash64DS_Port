@@ -360,7 +360,6 @@ extern volatile u32 gNdsEffectDLMatrixCmd;
 extern volatile u32 gNdsEffectDLXformVertexCount;
 extern volatile u32 gNdsEffectDLHwVertexCount;
 extern volatile u32 gNdsEffectDLHwTriangleCount;
-extern volatile s32 gNdsEffectDLVtx0[4];
 /* The prim/env this effect's own proc_display emitted, recovered from the DL
  * head span it wrote. Mask bit 0 prim, bit 1 env; zero means the proc emitted
  * neither and the effect keeps the previous list's RDP colour. */

@@ -232,7 +232,6 @@ SECTIONS {
 		*(.text.ndsRendererParticleFloatToFixed)
 		*(.text.gmCameraCheckTargetInBounds)
 		*(.text.ndsRendererProfileSetOwner)
-		*(.text.ndsRendererInitVertexCache)
 		/* Fifth pack (2026-10-04): the 3,576 B ndsStageGxDraw left (every stage
 		 * program is head-ordered and takes the one-pass commit) go to the
 		 * fighter joint walk (src/port/nds_hurtbox_reject.c); since
@@ -487,7 +486,6 @@ SECTIONS {
 		*(.bss.gNdsSceneManagerCurrIsBattle)
 		*(.bss.sNdsRendererFastRunCount)
 		*(.bss.gNdsTickHudStageTicks)
-		*(.bss.gNdsG1SiteCacheRoute)
 		*(.bss.gNdsRendererBattleStaticTexturePinnedHitCount)
 		*(.bss.sNdsRendererAdapterStageWorldCache)
 		*(.bss.gNdsSceneHarnessMode)
@@ -523,7 +521,6 @@ SECTIONS {
 		*(.bss.gGRCommonLayerGObjs)
 		*(.bss.dLBParticleCurrentGeneratorID)
 		*(.bss.gGMCameraGObj)
-		*(.bss.gNdsNativeStageCastleRoofClipArm)
 		*(.bss.sGCAnimsActiveNum)
 		*(.bss.sNdsFighterDisplayCurrentLightCount)
 		*(.bss.sNdsRendererAdapterDisplayProcHeadMark)

@@ -875,7 +875,6 @@ NDS_COLD void ndsResetStartupDiagnostics(void)
     NDS_DIAG_RESET0(gNdsRendererProfileHudTicks);
     NDS_DIAG_RESET0(gNdsRendererProfileTextureUploads);
     NDS_DIAG_RESET0(gNdsRendererProfileTextureUploadBytes);
-    NDS_DIAG_RESET0(gNdsRendererProfileTextureCi4DirectPixels);
     NDS_DIAG_RESET0(gNdsRendererProfileTextureBinds);
     NDS_DIAG_RESET0(gNdsRendererProfileTextureCacheAliasAvoidCount);
     NDS_DIAG_RESET0(gNdsRendererProfileTextureLookupCallCount);
@@ -886,7 +885,6 @@ NDS_COLD void ndsResetStartupDiagnostics(void)
     NDS_DIAG_RESET0(gNdsRendererProfileTexel1CompositeCount);
     NDS_DIAG_RESET0(gNdsRendererProfileTexel1LoadMatchCount);
     NDS_DIAG_RESET0(gNdsRendererProfileTexel1RejectCount);
-    NDS_DIAG_RESET0(gNdsRendererProfileTexel1FractionRefreshCount);
     NDS_DIAG_RESET0(gNdsRendererProfileTextureCacheEvictCount);
     gNdsRendererProfileTextureCoordMinS = 32767;
     gNdsRendererProfileTextureCoordMaxS = -32768;
@@ -901,10 +899,6 @@ NDS_COLD void ndsResetStartupDiagnostics(void)
     NDS_DIAG_RESET0(gNdsRendererProfileHardwareBatchEndCount);
     NDS_DIAG_RESET0(gNdsRendererProfileTexturePrepareCount);
     NDS_DIAG_RESET0(gNdsRendererProfileTexturePrepareReuseCount);
-    NDS_DIAG_RESET0(gNdsRendererProfileCi4IndexCacheBuildCount);
-    NDS_DIAG_RESET0(gNdsRendererProfileCi4IndexCacheReuseCount);
-    NDS_DIAG_RESET0(gNdsRendererProfileCi4RepresentativePixelCount);
-    NDS_DIAG_RESET0(gNdsRendererProfileCi4ReusePixelCount);
     NDS_DIAG_RESET0(gNdsRendererProfileHardwareOverLimit);
     NDS_DIAG_RESET0(gNdsRendererProfileOracleSamples);
     NDS_DIAG_RESET0(gNdsRendererProfileOracleMismatches);

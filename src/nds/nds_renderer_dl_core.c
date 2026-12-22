@@ -1176,7 +1176,6 @@ static void ndsRendererInitTraversalState(NDSRendererTraversalState *state,
     state->vertex_clip_snapshot = (vertex_storage != NULL) ?
         vertex_storage->vertex_clip_snapshot : NULL;
     state->matrix_snapshots = snapshots;
-    state->source_command_site = NULL;
     state->matrix_snapshot_count =
         (snapshot_count <= NDS_RENDERER_MATRIX_SNAPSHOT_CAPACITY) ?
             snapshot_count : NDS_RENDERER_MATRIX_SNAPSHOT_CAPACITY;

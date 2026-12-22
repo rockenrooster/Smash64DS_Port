@@ -777,7 +777,7 @@ def parse_renderer_contract(repo_root: Path) -> dict[str, object]:
         "#define NDS_RENDERER_HW_TEXTURE_STATIC_COUNT 45u",
         "u32 key_hash;",
         "sNdsRendererHardwareTextureIdentPool[NDS_RENDERER_HW_TEXTURE_DYNAMIC_COUNT]",
-        "_Static_assert(sizeof(NDSRendererHardwareTextureIdent) == 28u",
+        "_Static_assert(sizeof(NDSRendererHardwareTextureIdent) == 20u",
     )
     for token in required_tokens:
         if token not in source:

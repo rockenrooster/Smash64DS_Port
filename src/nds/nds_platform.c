@@ -3361,7 +3361,6 @@ static void ndsPlatformPostSwapCommit(void)
      * commit; blackout precedence resolves inside the sole register owner. */
     ndsLBFadePushHardwareFrame();
     ndsPlatformCommitNativeWallpaperAffine();
-    ndsRendererHardwareCommitPendingTextureRefreshes();
     ndsIFCommonNativeOamCommit();
     ndsResultsOamCommit();
     ndsSource2DCommit();

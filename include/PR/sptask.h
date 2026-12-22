@@ -33,9 +33,9 @@ typedef u32 OSYieldResult;
 #define OS_TASK_DP_WAIT 0x0002u
 #define OS_TASK_LOADABLE 0x0004u
 
-/* Yield data buffer size. The N64 RSP yield buffer is this many bytes; the DS
- * has no RSP but the imported task manager sizes its yield-data allocation. */
-#define OS_YIELD_DATA_SIZE 0xC00
+/* The N64's RSP yields into a buffer of 0xC00 bytes that the imported task
+ * manager sizes by this; the DS has no RSP. */
+#define OS_YIELD_DATA_SIZE 0
 
 void osSpTaskLoad(OSTask *task);
 void osSpTaskStartGo(OSTask *task);

@@ -118,39 +118,7 @@ void ndsRendererInitStats(NDSRendererStats *stats)
         memset(stats, 0, sizeof(*stats));
         stats->geometry_mode = NDS_RENDERER_GEOM_RESET_MODE;
         stats->othermode_h = NDS_RENDERER_TP_PERSP | NDS_RENDERER_TF_BILERP;
-        stats->texture_source_hash1 = 2166136261u;
-        stats->texture_source_hash2 = 0x9e3779b9u;
     }
-}
-
-void ndsRendererInitVertexCache(NDSRendererVertexCache *vertex_cache)
-{
-    if (vertex_cache == NULL)
-    {
-        return;
-    }
-
-    vertex_cache->input_valid_mask = 0u;
-    vertex_cache->raw_vertex_fit_mask = 0u;
-    vertex_cache->transformed_valid_mask = 0u;
-    vertex_cache->vertex_color_valid_mask = 0u;
-    vertex_cache->matrix_snapshot_count = 0u;
-    memset(vertex_cache->vertex_matrix_snapshot, 0,
-           sizeof(vertex_cache->vertex_matrix_snapshot));
-    memset(vertex_cache->vertex_clip_snapshot, 0,
-           sizeof(vertex_cache->vertex_clip_snapshot));
-}
-
-
-
-NDS_RENDERER_COLD void ndsRendererHardwareResetSourceCaches(void)
-{
-    memset(sNdsRendererStageTextureSites, 0,
-           sizeof(sNdsRendererStageTextureSites));
-    sNdsRendererStageTextureSiteNext = 0u;
-    memset(sNdsRendererHardwareCi4IndexCache, 0,
-           sizeof(sNdsRendererHardwareCi4IndexCache));
-    sNdsRendererHardwareCi4IndexCacheNext = 0u;
 }
 
 void ndsRendererHardwareSetNoOracle(u32 enabled)
@@ -178,18 +146,6 @@ void ndsRendererProfileSetOwner(NDSRendererProfileOwner owner)
     sNdsRendererRuntimeOwner =
         ((u32)owner < (u32)NDS_RENDERER_PROFILE_OWNER_COUNT) ? owner :
         NDS_RENDERER_PROFILE_OWNER_NONE;
-    /* G1: mode 9 (NATIVE_COMPLETE_STAGE) was added after this list and never
-     * joined it, so the memo has never run in any measured ROM. Route 1 adds
-     * it; route 0 leaves the shipped condition untouched. */
-    sNdsRendererStageTextureSitesEnabled =
-        (((mode == NDS_RENDERER_FAST_RUN_STAGE_TEXTURE_SITES) ||
-          (mode == NDS_RENDERER_FAST_RUN_NATIVE_FIGHTERS) ||
-          (mode ==
-           NDS_RENDERER_FAST_RUN_NATIVE_FIGHTER_OWNER_PRODUCTION) ||
-          ((mode == NDS_RENDERER_FAST_RUN_NATIVE_COMPLETE_STAGE) &&
-           (gNdsG1SiteCacheRoute != 0u))) &&
-         (sNdsRendererRuntimeOwner == NDS_RENDERER_PROFILE_OWNER_STAGE)) ?
-            TRUE : FALSE;
     sNdsRendererFastOwnerEnabled =
         ((mode == NDS_RENDERER_FAST_RUN_MARIO_ONLY) &&
          (sNdsRendererRuntimeOwner == NDS_RENDERER_PROFILE_OWNER_MARIO)) ||
@@ -197,7 +153,6 @@ void ndsRendererProfileSetOwner(NDSRendererProfileOwner owner)
          ((sNdsRendererRuntimeOwner == NDS_RENDERER_PROFILE_OWNER_MARIO) ||
           (sNdsRendererRuntimeOwner == NDS_RENDERER_PROFILE_OWNER_FOX))) ||
         (((mode == NDS_RENDERER_FAST_RUN_ALL_RAW_CURRENT) ||
-          (mode == NDS_RENDERER_FAST_RUN_STAGE_TEXTURE_SITES) ||
           (mode == NDS_RENDERER_FAST_RUN_NATIVE_FIGHTERS) ||
           (mode ==
            NDS_RENDERER_FAST_RUN_NATIVE_FIGHTER_OWNER_PRODUCTION)) &&
@@ -241,13 +196,7 @@ void ndsRendererProfileFrameBegin(void)
            sizeof(sNdsRendererRuntimeFrameSummary)));
     if (gNdsRendererProfileFrameCount == 1u)
     {
-        sNdsRendererRuntimeTexel1FractionRefreshCount = 0u;
         sNdsRendererRuntimeTextureCacheEvictCount = 0u;
-        sNdsRendererRuntimeTextureCi4DirectPixels = 0u;
-        sNdsRendererRuntimeCi4IndexCacheBuildCount = 0u;
-        sNdsRendererRuntimeCi4IndexCacheReuseCount = 0u;
-        sNdsRendererRuntimeCi4RepresentativePixelCount = 0u;
-        sNdsRendererRuntimeCi4ReusePixelCount = 0u;
     }
 }
 
@@ -272,16 +221,6 @@ void ndsRendererProfileFramePublish(void)
         sNdsRendererRuntimeFrameSummary.texture_uploads);
     NDS_DIAG(gNdsRendererProfileTextureUploadBytes =
         sNdsRendererRuntimeFrameSummary.texture_upload_bytes);
-    gNdsRendererProfileTextureCi4DirectPixels =
-        sNdsRendererRuntimeTextureCi4DirectPixels;
-    gNdsRendererProfileCi4IndexCacheBuildCount =
-        sNdsRendererRuntimeCi4IndexCacheBuildCount;
-    gNdsRendererProfileCi4IndexCacheReuseCount =
-        sNdsRendererRuntimeCi4IndexCacheReuseCount;
-    gNdsRendererProfileCi4RepresentativePixelCount =
-        sNdsRendererRuntimeCi4RepresentativePixelCount;
-    gNdsRendererProfileCi4ReusePixelCount =
-        sNdsRendererRuntimeCi4ReusePixelCount;
     NDS_DIAG(gNdsRendererProfileTextureCacheAliasAvoidCount =
         sNdsRendererRuntimeFrameSummary.texture_cache_alias_avoid_count);
     NDS_DIAG(gNdsRendererProfileTextureLookupCallCount =
@@ -300,8 +239,6 @@ void ndsRendererProfileFramePublish(void)
         sNdsRendererRuntimeFrameSummary.texel1_load_match_count);
     NDS_DIAG(gNdsRendererProfileTexel1RejectCount =
         sNdsRendererRuntimeFrameSummary.texel1_reject_count);
-    gNdsRendererProfileTexel1FractionRefreshCount =
-        sNdsRendererRuntimeTexel1FractionRefreshCount;
     gNdsRendererProfileTextureCacheEvictCount =
         sNdsRendererRuntimeTextureCacheEvictCount;
     NDS_DIAG(gNdsRendererProfileProjectedSubmitFallbackCount =

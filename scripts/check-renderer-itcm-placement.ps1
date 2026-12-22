@@ -16,10 +16,6 @@ if ($LASTEXITCODE -ne 0 -or $forbiddenFunctions.Count -eq 0) {
     throw 'Could not load the native-only graphics boundary.'
 }
 
-# Task 82: ndsRendererHardwareConvertTexel01Ci4Direct was evicted from ITCM on
-# the owner's decision -- it measures zero cycles while Dream Land water is
-# frozen at source frame 0. Restore it here if a stage ships with live water.
-#
 # Campaign 01 re-knapsack, 2026-08-17. This guard used to pin the generic
 # display-list interpreter and its submit chain into ITCM. That set was measured
 # on a GX=1-era c200 capture; on the v4-c238 shipping census, masked by the

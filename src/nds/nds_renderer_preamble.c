@@ -79,18 +79,15 @@ const LookAt *ndsRendererAdapterCurrentLookAt(void);
  * a hard 32 KiB and was 32,596 bytes full, so admitting anything required
  * evicting something first.
  *
- * Exactly one eviction, on the owner's decision: the animated-CI4 texel path.
- * It measures zero cycles because PROJECT_GOAL.md freezes Dream Land water at
- * source frame 0, so this is a stage-specific specialisation with a named
- * reason -- not a general claim that the path is dead. A stage with live water
- * needs this re-packed, and the checkers were narrowed from six paths to five
- * rather than deleted so that stays visible. */
+ * Exactly one eviction, on the owner's decision: the animated-CI4 texel path,
+ * which measured zero cycles because PROJECT_GOAL.md freezes Dream Land water
+ * at source frame 0. It left the ROM on 2026-12-22 with the in-place refresh
+ * it fed (25 KB of tables): the water and Zebes' acid blend their two images
+ * once, in the resolver's own loop. */
 #if defined(__arm__)
 #define NDS_RENDERER_ITCM_CODE __attribute__((section(".itcm")))
-#define NDS_RENDERER_EVICTED_HOT_CODE     __attribute__((hot, optimize("O3"), target("arm")))
 #else
 #define NDS_RENDERER_ITCM_CODE
-#define NDS_RENDERER_EVICTED_HOT_CODE NDS_RENDERER_HOT_CODE
 #endif
 
 /* Campaign 01 re-knapsack, 2026-08-17. See include/nds/nds_itcm_placement.h for
@@ -134,8 +131,8 @@ const LookAt *ndsRendererAdapterCurrentLookAt(void);
  * everything that shares it. Size the bake from the counts; take ticks from an
  * unevicted arm.
  *
- * Placement only, in the spirit of Task 82: NDS_RENDERER_EVICTED_HOT_CODE drops
- * the section and keeps hot/O3/ARM, so no emitted instruction changes. */
+ * Placement only, in the spirit of Task 82: it drops the section and keeps
+ * hot/O3/ARM, so no emitted instruction changes. */
 /* 2026-08-17: the re-knapsack makes this eviction unconditional. The shipping
  * census measures ndsRendererScanList at 599 tk/fr on the gate's own rank-80
  * frames over 6,188 bytes -- 0.1 tk/byte, the second-cheapest rent in a table
@@ -569,7 +566,6 @@ static inline void ndsRendererHardwareWriteFighterVertex16Words(u32 xy, u32 z)
 #define NDS_RENDERER_HW_TEXTURE_MAX_HEIGHT 128u
 #define NDS_RENDERER_HW_TEXTURE_MAX_TEXELS \
     (NDS_RENDERER_HW_TEXTURE_MAX_WIDTH * NDS_RENDERER_HW_TEXTURE_MAX_HEIGHT)
-#define NDS_RENDERER_HW_TEXEL01_CI4_LUT_COUNT (16u * 16u)
 /* Sized from the measured working set, not chosen: Task 90 E0 traced 128
  * consecutive light-shade requests on the Boundary battle and found exactly 6
  * distinct (diffuse, ambient) pairs against 49 requests per frame. At 4 entries
@@ -581,11 +577,6 @@ static inline void ndsRendererHardwareWriteFighterVertex16Words(u32 xy, u32 z)
  * changes; a working set above 8 would put this back into steady-state thrash. */
 #define NDS_RENDERER_HW_LIGHT_SHADE_CACHE_COUNT 8u
 #define NDS_RENDERER_HW_LIGHT_SHADE_LUT_COUNT 128u
-#define NDS_RENDERER_HW_CI4_INDEX_CACHE_COUNT 2u
-#define NDS_RENDERER_HW_CI4_INDEX_CACHE_TEXELS 1024u
-#define NDS_RENDERER_HW_CI4_CLASS_TABLE_COUNT 256u
-#define NDS_RENDERER_HW_CI4_CLASS_KEY_MASK 0x7ffffu
-#define NDS_RENDERER_HW_CI4_CLASS_INDEX_SHIFT 19u
 #define NDS_RENDERER_HW_TEXEL01_RGB_MASK 0x7fffu
 #define NDS_RENDERER_HW_TEXEL01_COVERAGE_SHIFT 15u
 #define NDS_RENDERER_HW_TEXTURE_FMT_RGBA16 0u
@@ -832,7 +823,6 @@ volatile u32 gNdsRendererFastFallbackCount[3];
 static NDSRendererProfileOwner sNdsRendererRuntimeOwner =
     NDS_RENDERER_PROFILE_OWNER_NONE;
 static u32 sNdsRendererFastOwnerEnabled;
-static u32 sNdsRendererStageTextureSitesEnabled;
 static u32 sNdsRendererFastRunCount;
 static u32 sNdsRendererFastTriangleCount;
 static u32 sNdsRendererFastOwnerTriangleCount[
@@ -1484,13 +1474,7 @@ typedef struct NDSRendererRuntimeFrameSummary
  * depends on the crt's copy of its (zero) image. */
 static NDSRendererRuntimeFrameSummary sNdsRendererRuntimeFrameSummary
     __attribute__((section(".dtcm")));
-static u32 sNdsRendererRuntimeTexel1FractionRefreshCount;
 static u32 sNdsRendererRuntimeTextureCacheEvictCount;
-static u32 sNdsRendererRuntimeTextureCi4DirectPixels;
-static u32 sNdsRendererRuntimeCi4IndexCacheBuildCount;
-static u32 sNdsRendererRuntimeCi4IndexCacheReuseCount;
-static u32 sNdsRendererRuntimeCi4RepresentativePixelCount;
-static u32 sNdsRendererRuntimeCi4ReusePixelCount;
 
 volatile u32 gNdsRendererBattleStaticTextureEnabled =
     NDS_RENDERER_BATTLE_STATIC_TEXTURE_DEFAULT;
@@ -2271,28 +2255,6 @@ static inline void ndsRendererProfileRecordTextureUpload(u32 bytes)
 #endif
 }
 
-static inline void ndsRendererProfileRecordTextureCi4Direct(u32 pixels)
-{
-    sNdsRendererRuntimeTextureCi4DirectPixels += pixels;
-}
-
-static inline void ndsRendererProfileRecordCi4IndexCacheBuild(void)
-{
-    sNdsRendererRuntimeCi4IndexCacheBuildCount++;
-}
-
-static inline void ndsRendererProfileRecordCi4IndexCacheReuse(void)
-{
-    sNdsRendererRuntimeCi4IndexCacheReuseCount++;
-}
-
-static inline void ndsRendererProfileRecordCi4RepresentativeReuse(
-    u32 representative_pixels, u32 reused_pixels)
-{
-    sNdsRendererRuntimeCi4RepresentativePixelCount += representative_pixels;
-    sNdsRendererRuntimeCi4ReusePixelCount += reused_pixels;
-}
-
 static inline void ndsRendererProfileRecordTextureAliasAvoid(void)
 {
     NDS_DIAG(sNdsRendererRuntimeFrameSummary.texture_cache_alias_avoid_count++);
@@ -2319,11 +2281,6 @@ static inline void ndsRendererProfileRecordTexel1Reject(void)
 static inline void ndsRendererProfileRecordTexel1RejectReason(u32 reason)
 {
     (void)reason;
-}
-
-static inline void ndsRendererProfileRecordTexel1Refresh(void)
-{
-    sNdsRendererRuntimeTexel1FractionRefreshCount++;
 }
 
 /* The six per-call frame-summary recorders below (matrix loads, batch
@@ -2571,9 +2528,8 @@ typedef struct NDSRendererHardwareTextureKey
  * three resident pointer words; a dynamic slot keeps only its compact identity
  * (NDSRendererHardwareTextureIdent, slice 2c) -- see the
  * NDS_RENDERER_HW_TEXTURE_CACHE_COUNT note, and ndsRendererHardwareEntryKeyEqual
- * for the one place that has to know which. Read a pointer word or the texel1
- * fraction through ndsRendererHardwareEntryKeyWord; there is no `entry->key` to
- * reach for, and no copy of a dynamic slot's whole key anywhere.
+ * for the one place that has to know which. There is no `entry->key` to reach
+ * for, and no copy of a dynamic slot's whole key anywhere.
  *
  * The remaining fields are packed rather than one-u32-each because at 254
  * slots every four bytes spent here is 1,016 bytes. Widths are the source's
@@ -2620,9 +2576,7 @@ typedef struct NDSRendererHardwareTextureCacheEntry
  * image, TLUT and texel1 pointers are kept exactly. The lookup
  * (ndsRendererHardwareEntryKeyEqual) requires all five; the stage
  * source-frame search, which asks for "this key with another image",
- * requires all but the image. refresh is the texel1 refresh class (data
- * layout, format, size, dimensions, combine: Texel1RefreshCompatible's seven
- * words) and prim_lod_fraction the one other word the stage site plan reads. */
+ * requires all but the image. */
 typedef struct NDSRendererHardwareTextureIdent
 {
     u32 id_a;
@@ -2630,8 +2584,6 @@ typedef struct NDSRendererHardwareTextureIdent
     u32 image;
     u32 tlut_image;
     u32 texel1_image;
-    u32 refresh;
-    u32 prim_lod_fraction;
 } NDSRendererHardwareTextureIdent;
 
 typedef struct NDSRendererHardwareResolvedTexture
@@ -2670,15 +2622,6 @@ typedef struct NDSRendererHardwareLightDirection
     s32 y;
     s32 z;
 } NDSRendererHardwareLightDirection;
-
-typedef struct NDSRendererHardwareCi4IndexCacheEntry
-{
-    const u8 *source;
-    u32 source_texels;
-    u32 byte_lane_xor;
-    u32 valid;
-    u8 indices[NDS_RENDERER_HW_CI4_INDEX_CACHE_TEXELS];
-} NDSRendererHardwareCi4IndexCacheEntry;
 
 typedef struct NDSRendererHardwareLightShadeCacheEntry
 {
@@ -2761,15 +2704,15 @@ _Static_assert(NDS_RENDERER_HW_TEXTURE_CACHE_COUNT <
 /* The lookup stores slot + 1 in a u8, so 254 slots is its hard ceiling. */
 _Static_assert(NDS_RENDERER_HW_TEXTURE_CACHE_COUNT <= 254u,
                "texture lookup stores slot+1 in a u8");
-/* Slice 2c: 254 slots (45 static + 209 dynamic) at 32 B of entry and 28 B of
+/* Slice 2c: 254 slots (45 static + 209 dynamic) at 32 B of entry and 20 B of
  * identity, the 45 static pointer triples and the 512-byte lookup cost
- * 15,032 B -- under the 24,768 B the 124-slot 2b cache cost with its 236-byte
+ * 13,360 B -- under the 24,768 B the 124-slot 2b cache cost with its 236-byte
  * pool keys. The ceiling stays the old budget: the slot count is bounded by
  * the lookup's u8 above, not by this. */
 _Static_assert(sizeof(NDSRendererHardwareTextureCacheEntry) == 32u,
                "texture cache entry must stay 32 bytes");
-_Static_assert(sizeof(NDSRendererHardwareTextureIdent) == 28u,
-               "texture identity must stay 28 bytes");
+_Static_assert(sizeof(NDSRendererHardwareTextureIdent) == 20u,
+               "texture identity must stay 20 bytes");
 _Static_assert(sizeof(sNdsRendererHardwareTextureCache) +
                        sizeof(sNdsRendererHardwareTextureIdentPool) +
                        sizeof(sNdsRendererHardwareStaticKeyPointers) +
@@ -2796,10 +2739,6 @@ _Static_assert(__builtin_offsetof(NDSRendererHardwareTextureKey,
                    NDS_BATTLE_STATIC_TEXTURE_TEXEL1_WORD * sizeof(u32),
                "texel1 word index disagrees with the generated record");
 #endif
-
-#define NDS_RENDERER_HW_TEXTURE_KEY_WORD(field) \
-    ((u32)(__builtin_offsetof(NDSRendererHardwareTextureKey, field) / \
-           sizeof(u32)))
 
 static u32 ndsRendererHardwareEntrySlot(
     const NDSRendererHardwareTextureCacheEntry *entry)
@@ -2884,79 +2823,6 @@ static void ndsRendererHardwareTextureIdentOf(
     b ^= b >> 15;
     *out_a = a;
     *out_b = b;
-}
-
-/* ndsRendererHardwareTexel1RefreshCompatible's seven words, as one class. */
-static u32 ndsRendererHardwareTextureRefreshClass(
-    const NDSRendererHardwareTextureKey *key)
-{
-    u32 h = 0x9e3779b9u;
-
-    h = (h * 0x01000193u) + key->data_layout;
-    h = (h * 0x01000193u) + key->format;
-    h = (h * 0x01000193u) + key->size;
-    h = (h * 0x01000193u) + key->width;
-    h = (h * 0x01000193u) + key->height;
-    h = (h * 0x01000193u) + key->combine_w0;
-    h = (h * 0x01000193u) + key->combine_w1;
-    h ^= h >> 16;
-    h *= 0x7feb352du;
-    h ^= h >> 15;
-    return h;
-}
-
-
-
-static u32 ndsRendererHardwareEntryKeyWord(
-    const NDSRendererHardwareTextureCacheEntry *entry, u32 word)
-{
-    const NDSRendererHardwareTextureIdent *ident;
-    const NDSBattleStaticTextureRecord *record;
-
-    if (word >= NDS_BATTLE_STATIC_TEXTURE_KEY_WORD_COUNT)
-    {
-        return 0u;
-    }
-    ident = ndsRendererHardwareEntryIdent(entry);
-    if (ident != NULL)
-    {
-        /* The words a dynamic slot keeps. Every reader asks for one of
-         * these; anything else is only in the lab's shadow. */
-        switch (word)
-        {
-        case NDS_BATTLE_STATIC_TEXTURE_IMAGE_WORD:
-            return ident->image;
-        case NDS_BATTLE_STATIC_TEXTURE_TLUT_WORD:
-            return ident->tlut_image;
-        case NDS_BATTLE_STATIC_TEXTURE_TEXEL1_WORD:
-            return ident->texel1_image;
-        case NDS_RENDERER_HW_TEXTURE_KEY_WORD(prim_lod_fraction):
-            return ident->prim_lod_fraction;
-        default:
-            break;
-        }
-        return 0u;
-    }
-    record = ndsRendererHardwareEntryStaticRecord(entry);
-    if (record == NULL)
-    {
-        return 0u;
-    }
-    switch (word)
-    {
-    case NDS_BATTLE_STATIC_TEXTURE_IMAGE_WORD:
-        return sNdsRendererHardwareStaticKeyPointers[
-            ndsRendererHardwareEntrySlot(entry)][0];
-    case NDS_BATTLE_STATIC_TEXTURE_TLUT_WORD:
-        return sNdsRendererHardwareStaticKeyPointers[
-            ndsRendererHardwareEntrySlot(entry)][1];
-    case NDS_BATTLE_STATIC_TEXTURE_TEXEL1_WORD:
-        return sNdsRendererHardwareStaticKeyPointers[
-            ndsRendererHardwareEntrySlot(entry)][2];
-    default:
-        break;
-    }
-    return record->key_words[word];
 }
 
 /* A static slot's whole key: its record's words with the three runtime
@@ -3066,8 +2932,6 @@ static void ndsRendererHardwareEntrySetKey(
     ident->image = key->image;
     ident->tlut_image = key->tlut_image;
     ident->texel1_image = key->texel1_image;
-    ident->refresh = ndsRendererHardwareTextureRefreshClass(key);
-    ident->prim_lod_fraction = key->prim_lod_fraction;
 }
 
 /* A static slot keeps only the three pointer words; the rest is its record. */
@@ -3284,7 +3148,6 @@ volatile u32 gNdsRendererTextureScratchFoxGlowBytesHighWater;
 volatile u32 gNdsRendererTextureScratchParticleAtlasBytesHighWater;
 volatile u32 gNdsRendererTextureScratchDamageSlashBytesHighWater;
 volatile u32 gNdsRendererTextureScratchDynamicUploadBytesHighWater;
-volatile u32 gNdsRendererTextureRefreshCompactRequestBytesHighWater;
 #define NDS_RENDERER_CAPACITY_HIGH_WATER(name, value) \
     do \
     { \
@@ -3333,85 +3196,6 @@ static u32 ndsRendererStaticTextureSpanBytes(
     }
     return 0u;
 }
-#define NDS_RENDERER_HW_TEXTURE_REFRESH_QUEUE_COUNT 2u
-#define NDS_RENDERER_HW_TEXTURE_REFRESH_SMALL_TEXELS 2048u
-#define NDS_RENDERER_HW_TEXTURE_REFRESH_LARGE_ROWS 64u
-typedef struct NDSRendererHardwareTextureRefresh
-{
-    NDSRendererHardwareTextureCacheEntry *entry;
-    const u16 *pixels;
-    u32 staged_bytes;
-    u32 texture_bytes;
-    u32 row_bytes;
-    u32 row_count;
-    u8 row_map[NDS_RENDERER_HW_TEXTURE_MAX_HEIGHT];
-} NDSRendererHardwareTextureRefresh;
-static NDSRendererHardwareTextureRefresh
-    sNdsRendererHardwareTextureRefreshQueue[
-        NDS_RENDERER_HW_TEXTURE_REFRESH_QUEUE_COUNT];
-static u32 sNdsRendererHardwareTextureRefreshCount;
-static u16 sNdsRendererHardwareTextureRefreshSmall[
-    NDS_RENDERER_HW_TEXTURE_REFRESH_SMALL_TEXELS];
-static u16 sNdsRendererHardwareTextureRefreshLarge[
-    NDS_RENDERER_HW_TEXTURE_MAX_WIDTH *
-    NDS_RENDERER_HW_TEXTURE_REFRESH_LARGE_ROWS];
-#if NDS_TICK_HUD
-volatile u32 gNdsRendererTextureRefreshSmallBytesHighWater;
-volatile u32 gNdsRendererTextureRefreshLargeBytesHighWater;
-#endif
-static u8 sNdsRendererHardwareTexel01Ci4Source0S[
-    NDS_RENDERER_HW_TEXTURE_MAX_WIDTH];
-static u8 sNdsRendererHardwareTexel01Ci4Source1S[
-    NDS_RENDERER_HW_TEXTURE_MAX_WIDTH];
-static u8 sNdsRendererHardwareTexel01Ci4Source0T[
-    NDS_RENDERER_HW_TEXTURE_MAX_HEIGHT];
-static u8 sNdsRendererHardwareTexel01Ci4Source1T[
-    NDS_RENDERER_HW_TEXTURE_MAX_HEIGHT];
-static u8 sNdsRendererHardwareTexel01Ci4RepresentativeS[
-    NDS_RENDERER_HW_TEXTURE_MAX_WIDTH];
-static u8 sNdsRendererHardwareTexel01Ci4RepresentativeT[
-    NDS_RENDERER_HW_TEXTURE_MAX_HEIGHT];
-static u32 sNdsRendererHardwareTexel01Ci4RepresentativeRowsValid;
-static u32 sNdsRendererHardwareTexel01Ci4ClassTable[
-    NDS_RENDERER_HW_CI4_CLASS_TABLE_COUNT];
-#if defined(__arm__)
-_Static_assert(
-    sizeof(sNdsRendererHardwareTexel01Ci4Source0T) +
-    sizeof(sNdsRendererHardwareTexel01Ci4Source1T) +
-    sizeof(sNdsRendererHardwareTexel01Ci4RepresentativeS) +
-    sizeof(sNdsRendererHardwareTexel01Ci4RepresentativeT) == 512u,
-    "CI4 representative maps must stay within 512 bytes");
-_Static_assert(sizeof(sNdsRendererHardwareTexel01Ci4ClassTable) == 1024u,
-               "CI4 representative class table must stay within 1 KiB");
-_Static_assert(
-    (NDS_RENDERER_HW_CI4_CLASS_TABLE_COUNT &
-     (NDS_RENDERER_HW_CI4_CLASS_TABLE_COUNT - 1u)) == 0u,
-    "CI4 representative class table must remain a power of two");
-_Static_assert(
-    (NDS_RENDERER_HW_TEXTURE_MAX_WIDTH <=
-     (NDS_RENDERER_HW_CI4_CLASS_TABLE_COUNT / 2u)) &&
-    (NDS_RENDERER_HW_TEXTURE_MAX_HEIGHT <=
-     (NDS_RENDERER_HW_CI4_CLASS_TABLE_COUNT / 2u)),
-    "CI4 representative class table must remain at most half full");
-#endif
-static u32 sNdsRendererHardwareTexel01Ci4PairLut[
-    NDS_RENDERER_HW_TEXEL01_CI4_LUT_COUNT];
-#if defined(__arm__)
-_Static_assert(sizeof(sNdsRendererHardwareTexel01Ci4PairLut) == 1024u,
-               "phase-masked CI4 pair lookup must stay within 1 KiB");
-#endif
-static u16 sNdsRendererHardwareTexel01Ci4LutPalette0[16];
-static u16 sNdsRendererHardwareTexel01Ci4LutPalette1[16];
-static u32 sNdsRendererHardwareTexel01Ci4LutFraction;
-static u32 sNdsRendererHardwareTexel01Ci4LutKeyValid;
-static NDSRendererHardwareCi4IndexCacheEntry
-    sNdsRendererHardwareCi4IndexCache[
-        NDS_RENDERER_HW_CI4_INDEX_CACHE_COUNT];
-static u32 sNdsRendererHardwareCi4IndexCacheNext;
-#if defined(__arm__)
-_Static_assert(sizeof(sNdsRendererHardwareCi4IndexCache) == 2080u,
-               "CI4 index cache must stay within 2080 bytes");
-#endif
 static NDSRendererHardwareLightShadeCacheEntry
     sNdsRendererHardwareLightShadeCache[
         NDS_RENDERER_HW_LIGHT_SHADE_CACHE_COUNT];

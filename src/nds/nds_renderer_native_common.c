@@ -630,21 +630,14 @@ static void ndsRendererNativeApplyMaterial(
     if ((effects & NDS_RENDERER_NATIVE_MATERIAL_PALETTE_IMAGE) != 0u)
     {
         NDS_RENDERER_INVALIDATE_TEXTURE_PREPARE(state);
-        ndsRendererTextureSourceHashCommand(
-            stats, material->palette_image_w0, material->palette_image);
         ndsRendererRecordSetImage(
             stats, material->palette_image_w0, material->palette_image);
     }
     if ((effects & NDS_RENDERER_NATIVE_MATERIAL_PALETTE_TLUT) != 0u)
     {
         NDS_RENDERER_INVALIDATE_TEXTURE_PREPARE(state);
-        ndsRendererTextureSourceHashCommand(
-            stats, material->palette_tile_w0, material->palette_tile_w1);
         ndsRendererRecordSetTile(
             stats, material->palette_tile_w0, material->palette_tile_w1);
-        ndsRendererTextureSourceHashCommand(
-            stats, NDS_RENDERER_OP_LOADTLUT << 24,
-            material->palette_tlut_w1);
         ndsRendererRecordLoadTlut(stats, material->palette_tlut_w1);
     }
     if ((effects & NDS_RENDERER_NATIVE_MATERIAL_LIGHT1) != 0u)
@@ -679,33 +672,24 @@ static void ndsRendererNativeApplyMaterial(
     if ((effects & NDS_RENDERER_NATIVE_MATERIAL_BLOCK_IMAGE) != 0u)
     {
         NDS_RENDERER_INVALIDATE_TEXTURE_PREPARE(state);
-        ndsRendererTextureSourceHashCommand(
-            stats, material->block_image_w0, material->block_image);
         ndsRendererRecordSetImage(
             stats, material->block_image_w0, material->block_image);
     }
     if ((effects & NDS_RENDERER_NATIVE_MATERIAL_LOAD_BLOCK) != 0u)
     {
         NDS_RENDERER_INVALIDATE_TEXTURE_PREPARE(state);
-        ndsRendererTextureSourceHashCommand(
-            stats, material->load_block_w0, material->load_block_w1);
         ndsRendererRecordLoadBlock(
             stats, material->load_block_w0, material->load_block_w1);
     }
     if ((effects & NDS_RENDERER_NATIVE_MATERIAL_CURRENT_IMAGE) != 0u)
     {
         NDS_RENDERER_INVALIDATE_TEXTURE_PREPARE(state);
-        ndsRendererTextureSourceHashCommand(
-            stats, material->current_image_w0, material->current_image);
         ndsRendererRecordSetImage(
             stats, material->current_image_w0, material->current_image);
     }
     if ((effects & NDS_RENDERER_NATIVE_MATERIAL_RENDER_TILE_SIZE) != 0u)
     {
         NDS_RENDERER_INVALIDATE_TEXTURE_PREPARE(state);
-        ndsRendererTextureSourceHashCommand(
-            stats, material->render_tile_size_w0,
-            material->render_tile_size_w1);
         ndsRendererRecordSetTileSize(
             stats, material->render_tile_size_w0,
             material->render_tile_size_w1);
@@ -713,9 +697,6 @@ static void ndsRendererNativeApplyMaterial(
     if ((effects & NDS_RENDERER_NATIVE_MATERIAL_SCROLL_TILE_SIZE) != 0u)
     {
         NDS_RENDERER_INVALIDATE_TEXTURE_PREPARE(state);
-        ndsRendererTextureSourceHashCommand(
-            stats, material->scroll_tile_size_w0,
-            material->scroll_tile_size_w1);
         ndsRendererRecordSetTileSize(
             stats, material->scroll_tile_size_w0,
             material->scroll_tile_size_w1);
@@ -723,8 +704,6 @@ static void ndsRendererNativeApplyMaterial(
     if ((effects & NDS_RENDERER_NATIVE_MATERIAL_TEXTURE) != 0u)
     {
         NDS_RENDERER_INVALIDATE_TEXTURE_PREPARE(state);
-        ndsRendererTextureSourceHashCommand(
-            stats, material->texture_w0, material->texture_w1);
         ndsRendererRecordTextureState(
             stats, material->texture_w0, material->texture_w1);
     }
@@ -878,59 +857,45 @@ s32 ndsRendererSubmitNativeImpactWave(
     stats->command_count += 35u;
     stats->sync_command_count += 8u;
 
-#define NDS_IMPACT_HASH(index_) \
-    ndsRendererTextureSourceHashCommand( \
-        stats, source_setup[(index_)].words.w0, source_setup[(index_)].words.w1)
 #define NDS_IMPACT_INVALIDATE() NDS_RENDERER_INVALIDATE_TEXTURE_PREPARE(&state)
 
     NDS_IMPACT_INVALIDATE();
-    NDS_IMPACT_HASH(1u);
     ndsRendererRecordOtherMode(
         stats, source_setup[1].words.w0 >> 24,
         source_setup[1].words.w0, source_setup[1].words.w1);
     NDS_IMPACT_INVALIDATE();
-    NDS_IMPACT_HASH(2u);
     ndsRendererRecordOtherMode(
         stats, source_setup[2].words.w0 >> 24,
         source_setup[2].words.w0, source_setup[2].words.w1);
     NDS_IMPACT_INVALIDATE();
-    NDS_IMPACT_HASH(3u);
     ndsRendererRecordSetCombine(
         stats, source_setup[3].words.w0, source_setup[3].words.w1);
     stats->blend_color = source_setup[4].words.w1;
     stats->color_command_count++;
     NDS_IMPACT_INVALIDATE();
-    NDS_IMPACT_HASH(6u);
     ndsRendererRecordSetTile(
         stats, source_setup[6].words.w0, source_setup[6].words.w1);
     NDS_IMPACT_INVALIDATE();
-    NDS_IMPACT_HASH(7u);
     ndsRendererRecordSetTile(
         stats, source_setup[7].words.w0, source_setup[7].words.w1);
     NDS_IMPACT_INVALIDATE();
-    NDS_IMPACT_HASH(8u);
     ndsRendererRecordSetTileSize(
         stats, source_setup[8].words.w0, source_setup[8].words.w1);
     NDS_IMPACT_INVALIDATE();
-    NDS_IMPACT_HASH(9u);
     ndsRendererRecordSetImage(
         stats, source_setup[9].words.w0, source_setup[9].words.w1);
     NDS_IMPACT_INVALIDATE();
-    NDS_IMPACT_HASH(11u);
     ndsRendererRecordLoadTlut(stats, source_setup[11].words.w1);
     NDS_IMPACT_INVALIDATE();
-    NDS_IMPACT_HASH(13u);
     ndsRendererRecordSetImage(
         stats, source_setup[13].words.w0, source_setup[13].words.w1);
 
     ndsRendererNativeApplyMaterialPreflight(material, stats, &state);
 
     NDS_IMPACT_INVALIDATE();
-    NDS_IMPACT_HASH(16u);
     ndsRendererRecordLoadBlock(
         stats, source_setup[16].words.w0, source_setup[16].words.w1);
     NDS_IMPACT_INVALIDATE();
-    NDS_IMPACT_HASH(18u);
     stats->geometry_mode =
         (stats->geometry_mode & source_setup[18].words.w0) |
         source_setup[18].words.w1;
@@ -1064,7 +1029,6 @@ s32 ndsRendererSubmitNativeImpactWave(
     /* Source commands 28..34 restore the sticky state inherited by the next
      * effect list. Preserve them even though they draw no geometry. */
     NDS_IMPACT_INVALIDATE();
-    NDS_IMPACT_HASH(30u);
     stats->geometry_mode =
         (stats->geometry_mode & source_setup[30].words.w0) |
         source_setup[30].words.w1;
@@ -1072,24 +1036,20 @@ s32 ndsRendererSubmitNativeImpactWave(
     stats->geometry_set_mask = source_setup[30].words.w1;
     stats->geometry_command_count++;
     NDS_IMPACT_INVALIDATE();
-    NDS_IMPACT_HASH(31u);
     ndsRendererRecordOtherMode(
         stats, source_setup[31].words.w0 >> 24,
         source_setup[31].words.w0, source_setup[31].words.w1);
     NDS_IMPACT_INVALIDATE();
-    NDS_IMPACT_HASH(32u);
     ndsRendererRecordOtherMode(
         stats, source_setup[32].words.w0 >> 24,
         source_setup[32].words.w0, source_setup[32].words.w1);
     NDS_IMPACT_INVALIDATE();
-    NDS_IMPACT_HASH(33u);
     ndsRendererRecordOtherMode(
         stats, source_setup[33].words.w0 >> 24,
         source_setup[33].words.w0, source_setup[33].words.w1);
     stats->end_command_count++;
 
 #undef NDS_IMPACT_INVALIDATE
-#undef NDS_IMPACT_HASH
     return TRUE;
 }
 
