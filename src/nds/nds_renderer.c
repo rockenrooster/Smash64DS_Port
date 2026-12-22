@@ -19,6 +19,7 @@
 #include "nds_renderer_texture_convert.c"
 #include "nds_renderer_texture_resolve.c"
 #include "nds_renderer_submit.c"
+#include "nds_renderer_fx_memo.c"
 #include "nds_renderer_fighter_vram.c"
 #include "nds_renderer_native_common.c"
 #include "nds_renderer_native_rebirth_halo.c"

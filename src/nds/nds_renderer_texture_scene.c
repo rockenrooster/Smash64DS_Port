@@ -1022,13 +1022,15 @@ NDS_RENDERER_COLD static s32 ndsRendererEntryTextureIsFoxArwing(u32 texture_slot
     return FALSE;
 }
 
-/* Once a match, two frames into GO: compact, not fast. */
-NDS_RENDERER_COLD void __attribute__((cold, optimize("Os")))
-ndsRendererHardwareReleaseEntryStartupTextures(void)
+/* Once a match, from two frames into GO: compact, not fast, so it goes in
+ * steps. Releases at most `limit` names from slot `first` on and returns the
+ * slot to go on from, 0 when none is left. */
+NDS_RENDERER_COLD u32 __attribute__((cold, optimize("Os")))
+ndsRendererHardwareReleaseEntryStartupTextures(u32 first, u32 limit)
 {
     u32 i;
 
-    for (i = 0u; i < NDS_ENTRY_EFFECT_TEXTURE_COUNT; i++)
+    for (i = first; i < NDS_ENTRY_EFFECT_TEXTURE_COUNT; i++)
     {
         const NDSEntryEffectTexture *texture;
         u32 bytes;
@@ -1061,11 +1063,17 @@ ndsRendererHardwareReleaseEntryStartupTextures(void)
              * future format with the wrong byte width. */
             continue;
         }
+        if (limit == 0u)
+        {
+            return i;
+        }
+        limit--;
         ndsRendererHardwareReleaseIFCommonCloudAtlas(
             &sNdsRendererEntryEffectTextureName[i]);
         gNdsEntryEffectStartupTextureReleaseCount++;
         gNdsEntryEffectStartupTextureReleaseBytes += bytes;
     }
+    return 0u;
 }
 
 #if NDS_VRAM_CENSUS_LIVE

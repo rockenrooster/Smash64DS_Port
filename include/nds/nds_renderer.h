@@ -967,6 +967,14 @@ typedef struct NDSRendererStats
  * and the texture is a preconverted DS PAL16 asset selected by source variant.
  * source_setup remains only as the fixed state oracle for non-texture commands;
  * no N64 texture/TLUT decode is performed by the native draw. */
+/* The wave from what an earlier one of the same picture and colours came to
+ * (nds_renderer_fx_memo.c); FALSE, and nothing sent, when there is none.
+ * `stats` as the submit below would get it. */
+s32 ndsRendererReplayNativeImpactWave(
+    const NDSRendererInputVertex *vertices, u32 vertex_count,
+    const u8 *triangle_indices, u32 triangle_count,
+    const NDSRendererNativeMaterial *material, u32 variant,
+    const NDSRendererConfig *config, NDSRendererStats *stats);
 s32 ndsRendererSubmitNativeImpactWave(
     const NDSRendererInputVertex *vertices, u32 vertex_count,
     const u8 *triangle_indices, u32 triangle_count,
@@ -981,7 +989,9 @@ s32 ndsRendererSubmitNativeImpactWave(
  * allocation/upload only, never source conversion. */
 s32 ndsRendererHardwarePrepareImpactWaveTextures(void);
 s32 ndsRendererHardwarePrepareDamageSlashTextures(void);
-s32 ndsRendererHardwarePrepareDamageFlyMDustTextures(void);
+#define NDS_DAMAGE_FLY_MDUST_ALL_BANDS 28u
+/* TRUE once every band is resident; prepares at most `limit` of the rest. */
+s32 ndsRendererHardwarePrepareDamageFlyMDustTextures(u32 limit);
 
 /* AOT EFCommonEffects3 RebirthHalo owner. root_offset is one of the three
  * immutable source wrapper offsets (main, beam, leaves); live DObj matrices
@@ -1166,7 +1176,9 @@ s32 ndsRendererSubmitNativeVisualEffect(
 s32 ndsRendererHardwarePrepareEntryEffectTextures(void);
 /* After the startup-only names retire: the gameplay images (P4 articles, KO
  * and its palettes, shield, catch...) the scene-start pass could not place. */
-s32 ndsRendererHardwarePrepareEntryEffectGameplayTextures(void);
+/* At most `limit` of the images that found no room before, from `first` on
+ * (0: all over); where to go on, 0 when it is through. */
+u32 ndsRendererHardwarePrepareEntryEffectGameplayTextures(u32 first, u32 limit);
 extern volatile u32 gNdsEntryEffectNativeTexturePrepareFailCount;
 s32 ndsRendererHardwarePrepareFoxGunTexture(void);
 extern volatile u32 gNdsEntryEffectNativeDrawCount;

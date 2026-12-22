@@ -32,6 +32,8 @@ extern volatile u32 gNdsEffectPoolFreeMin;
  * below). Every reader of a presented frame's length reads this: the pose
  * engine's and the materials' drawn tick, the entry retirements, FireGrind. */
 volatile u32 gNdsBattleFrameTicks = 2u;
+/* The battle loop is not in a tick: it draws, presents or idles. */
+volatile u32 gNdsBattleBetweenTicks;
 
 /* P2-2p8 (2026-10-05): the cpuGetTiming of this presented frame's start (set
  * by ndsHostBattleIterationBegin, never 0 once set), for render-side
@@ -776,6 +778,9 @@ static void ndsBattlePlayableRetireLed(void)
     }
 }
 
+/* renderer_fighter_steady.c */
+void ndsFighterPrepareDraw(void);
+
 static void ndsBattlePlayablePresentRealtimeFrame(void)
 {
     const u32 phase = ndsBattlePlayablePacingPhase();
@@ -784,6 +789,7 @@ static void ndsBattlePlayablePresentRealtimeFrame(void)
     u32 start;
     u32 shown;
 
+    ndsFighterPrepareDraw();
     ndsBattlePlayableRetireLed();
     start = cpuGetTiming();
     target = sNdsBattlePlayableLastPresentVBlank + vblanks;
@@ -1684,6 +1690,8 @@ u32 ndsHostBattleUpdateOnce(u32 update_index)
     u32 battle_status_before = (gSCManagerBattleState != NULL) ?
         (u32)gSCManagerBattleState->game_status : 0xffffffffu;
 
+    gNdsBattleBetweenTicks = 0u;
+
     /* Slice 1 phase 7's gate, from a read this function already performs. One
      * logic update of lag at the countdown edge, which can only ADD to the
      * pre-GO side; every acquisition inside a GO update is counted. */
@@ -1754,7 +1762,8 @@ u32 ndsHostBattleUpdateOnce(u32 update_index)
             extern void ndsFtrLeanAdmitCloseHoles(void);
             const s32 holes = ndsFtrLeanAdmitOpenHoles();
 
-            (void)ndsRendererHardwarePrepareEntryEffectGameplayTextures();
+            (void)ndsRendererHardwarePrepareEntryEffectGameplayTextures(
+                0u, 0xffffffffu);
             if (holes != FALSE)
             {
                 ndsFtrLeanAdmitCloseHoles();
@@ -1783,6 +1792,7 @@ u32 ndsHostBattleUpdateOnce(u32 update_index)
     {
         ndsBattleCameraMatrixAtUndrawnTick();
     }
+    gNdsBattleBetweenTicks = 1u;
     /* BattleShip syTaskmanRunTask checks LoadScene immediately after
      * task_update and never draws the terminal update. */
     return (sSYTaskmanStatus == nSYTaskmanStatusLoadScene) ? 1u : 0u;
@@ -1799,6 +1809,7 @@ void ndsHostBattlePresent(void)
 
 NDS_COLD void ndsHostBattleFinish(void)
 {
+    gNdsBattleBetweenTicks = 0u;
     /* The last led frame swaps in before the scene moves on. */
     ndsBattlePlayableRetireLed();
     ndsPlatformPresentLeadEnable(FALSE);

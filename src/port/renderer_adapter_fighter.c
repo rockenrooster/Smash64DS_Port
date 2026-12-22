@@ -68,6 +68,9 @@ static u32 sNdsFighterDisplayContractLastFrame[GMCOMMON_PLAYERS_MAX] = {
 /* The off-screen magnifier's own submit (renderer_fighter_magnify.c): the
  * culled fighter it draws again, and that draw's projection. */
 static FTStruct *sNdsFighterMagnifyFp;
+/* The submit is a rehearsal: everything up to the list's transfer, in the idle
+ * before the draw (renderer_fighter_steady.c, ndsFighterPrepareDraw). */
+static u32 sNdsFtrPreparing;
 static NDSRendererMatrix20p12 sNdsFighterMagnifyProjection;
 /* 1P Intro transient-submit flag. Tentative definition here so the memo-arm
  * gate in the capture path (far above the transient block) can read it;
@@ -3923,13 +3926,16 @@ void ndsFighterDisplayContractSubmit(GObj *fighter_gobj)
 #endif
         return;
     }
-    if ((sNdsFighterDisplayContractLastFrame[(u32)fp->nds_slot] ==
-         gNdsRendererProfileFrameCount) && (fp != sNdsFighterMagnifyFp))
+    if (sNdsFtrPreparing == 0u)
     {
-        return;
+        if ((sNdsFighterDisplayContractLastFrame[(u32)fp->nds_slot] ==
+             gNdsRendererProfileFrameCount) && (fp != sNdsFighterMagnifyFp))
+        {
+            return;
+        }
+        sNdsFighterDisplayContractLastFrame[(u32)fp->nds_slot] =
+            gNdsRendererProfileFrameCount;
     }
-    sNdsFighterDisplayContractLastFrame[(u32)fp->nds_slot] =
-        gNdsRendererProfileFrameCount;
 #if NDS_TICK_HUD
     owner_id = ndsFighterNativeOwnerProfileId(owner_slot);
     owner_start = NDS_TICK_HUD_SPAN_CLOCK();
@@ -4022,7 +4028,8 @@ void ndsFighterDisplayContractSubmit(GObj *fighter_gobj)
     ndsRendererHardwareSetTexelAlphaGraded(FALSE);
     /* ftDisplayMainDrawAll's tail: the afterimage after the fighter (a world
      * strip: never inside the magnifier's bubble). */
-    if ((fp->afterimage.drawstatus >= 2) && (fp != sNdsFighterMagnifyFp))
+    if ((fp->afterimage.drawstatus >= 2) && (fp != sNdsFighterMagnifyFp) &&
+        (sNdsFtrPreparing == 0u))
     {
         ndsFighterDrawAfterImage(fp);
     }

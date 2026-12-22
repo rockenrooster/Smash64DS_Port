@@ -27,8 +27,14 @@ enum {
      * NDS_AUDIO_STORAGE_ASYNC_DONE set, into reserved[1] of the request line
      * when the read has landed. The ARM9 polls that line (invalidate, read) and
      * never waits; it must not write the line or the destination meanwhile. */
-    NDS_AUDIO_STORAGE_READ_CARD_ASYNC = 5
+    NDS_AUDIO_STORAGE_READ_CARD_ASYNC = 5,
+    /* READ_CARD_ASYNC whose bytes may be used as they land: after each part
+     * the ARM7 adds its size to reserved[0] of the request line. */
+    NDS_AUDIO_STORAGE_READ_CARD_LANDING = 6
 };
+/* A landing's parts, where they cost no more than the bytes do: on the card
+ * bus, and on an SD card that starts a read quickly (nds_audio_main.c). */
+#define NDS_AUDIO_STORAGE_LANDING_PART 1024u
 #define NDS_AUDIO_STORAGE_ASYNC_DONE 0x80000000u
 
 enum {
@@ -98,7 +104,8 @@ static inline int ndsAudioStorageValidate(
         request->reserved[0] || request->reserved[1])
         return 0;
     if ((request->operation == NDS_AUDIO_STORAGE_READ_CARD) ||
-        (request->operation == NDS_AUDIO_STORAGE_READ_CARD_ASYNC))
+        (request->operation == NDS_AUDIO_STORAGE_READ_CARD_ASYNC) ||
+        (request->operation == NDS_AUDIO_STORAGE_READ_CARD_LANDING))
     {
         if ((request->bytes == 0u) ||
             (request->bytes > NDS_AUDIO_STORAGE_MAX_READ) ||
@@ -138,6 +145,11 @@ int ndsAudioStorageReadAsync(NdsAudioStorageRequest *request,
                              uint32_t rom_offset, void *destination,
                              uint32_t bytes);
 int ndsAudioStorageReadAsyncPoll(NdsAudioStorageRequest *request);
+int ndsAudioStorageReadLanding(NdsAudioStorageRequest *request,
+                               uint32_t rom_offset, void *destination,
+                               uint32_t bytes);
+int32_t ndsAudioStorageLandingWait(NdsAudioStorageRequest *request,
+                                   uint32_t need, uint32_t sent);
 #endif
 
 #ifdef ARM7

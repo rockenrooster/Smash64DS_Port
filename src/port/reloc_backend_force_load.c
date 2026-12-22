@@ -14,6 +14,8 @@ NDS_COLD void ndsRelocFinishSceneSetup(void)
     }
 }
 
+/* `asset_id` is a fighter's clip (ndsRelocIsFighterAnimID) and `heap` is not
+ * NULL: the callers ask first. */
 static void *ndsRelocForceLoadFighterAObj16File(u32 token, u32 asset_id,
                                                 void *heap)
 {
@@ -22,11 +24,6 @@ static void *ndsRelocForceLoadFighterAObj16File(u32 token, u32 asset_id,
     size_t asset_size;
     void *packed;
 
-    if ((heap == NULL) ||
-        (ndsRelocIsFighterAnimID(asset_id) == FALSE))
-    {
-        return NULL;
-    }
     /* Slice 1 phase 7's denominator. Without it every K0 row could read zero
      * because nobody asked, which is indistinguishable from a deletion. */
     NDS_K0_MARK(gNdsK0AfterGoAcquisitions, asset_id);
@@ -77,21 +74,6 @@ static void *ndsRelocForceLoadFighterAObj16File(u32 token, u32 asset_id,
         gNdsBattlePackMisses++;
     }
 
-    /* Existence check without I/O. This used to be ndsRelocAssetAllocSize,
-     * which answers it by opening the file and parsing the header -- a full
-     * NitroFS directory walk for a question the asset table already answers,
-     * and for a size the load below reports anyway (Task 76).
-     * ndsRelocAssetGetPath is a table lookup -- but for a generated fighter
-     * clip it FORMATS the path string, on every status change. A clip the raw
-     * cache holds was loaded through that path, so it exists; only a clip the
-     * cache does not hold asks the table. */
-    if (
-        (ndsAnimCacheFind(asset_id) == NULL) &&
-        (ndsRelocAssetGetPath(asset_id) == NULL))
-    {
-        ndsRelocRecordExternalFixupFail(asset_id);
-        return NULL;
-    }
     asset_size = 0u;
 #if NDS_TICK_HUD && defined(NDS_LAB_FOURCPU_SWEEP) && NDS_LAB_FOURCPU_SWEEP
     /* Lab builds only: the destination scan below walks the whole loaded-file
@@ -158,6 +140,19 @@ static void *ndsRelocForceLoadFighterAObj16File(u32 token, u32 asset_id,
         {
             cached = ndsAnimDirectReadEntry(asset_id);
             direct = (cached != NULL) ? TRUE : FALSE;
+            /* Existence check without I/O. This used to be
+             * ndsRelocAssetAllocSize, which answers it by opening the file and
+             * parsing the header -- a full NitroFS directory walk for a
+             * question the asset table already answers, and for a size the load
+             * below reports anyway (Task 76). ndsRelocAssetGetPath is a table
+             * lookup -- but for a generated fighter clip it FORMATS the path
+             * string. A clip the raw cache or a stream pack holds exists; only
+             * another asks the table. */
+            if ((cached == NULL) && (ndsRelocAssetGetPath(asset_id) == NULL))
+            {
+                ndsRelocRecordExternalFixupFail(asset_id);
+                return NULL;
+            }
         }
         if (cached != NULL)
         {
@@ -195,6 +190,7 @@ static void *ndsRelocForceLoadFighterAObj16File(u32 token, u32 asset_id,
                     return (void *)(uintptr_t)payload;
                 }
             }
+            ndsAnimClipLandTo((const u8 *)cached->payload + cached->size);
             /* K0 line 6, "raw animation-file cache copies". */
             NDS_K0_MARK(gNdsK0AfterGoCacheCopies, asset_id);
             ndsRelocPrepareFighterAnimHeapOverwrite(asset_id, heap);
@@ -335,6 +331,19 @@ static void *ndsRelocForceLoadFighterAObj16File(u32 token, u32 asset_id,
         goto fail;
     }
     gNdsRelocForceFighterAnimFallbackStep = 4u;
+    {
+        const NDSAnimCacheEntry *baked = ndsAnimCacheFind(asset_id);
+
+        /* The store has just baked the script pass into its template: take it
+         * from there, as a hit does, not run it again (Samus's rolls, which
+         * the stream pack cannot hold: ~50K ticks of the tick that rolls). */
+        if ((baked != NULL) && (baked->size == asset_size) &&
+            (baked->aobj16_ready == NDS_ANIM_CACHE_READY_PREBAKE))
+        {
+            memcpy(heap, baked->payload, asset_size);
+            loaded->format_fixups_applied = TRUE;
+        }
+    }
     if (ndsRelocFinalizeLoadedFile(loaded) == FALSE)
     {
         goto fail;
@@ -529,6 +538,10 @@ void *lbRelocGetForceExternHeapFile(const void *file_id, void *heap)
         }
         file = (file != NULL) ? file : heap;
         ndsRelocRecordAuthoritativeForceFile(heap, file);
+        if ((gNdsAnimLandings != 0u) && (sNdsAnimLandingWanted == FALSE))
+        {
+            ndsAnimClipLandTo(ndsAnimClipLandingEnd(file));
+        }
         return file;
     }
 
@@ -546,6 +559,18 @@ void *lbRelocGetForceExternHeapFile(const void *file_id, void *heap)
 
     ndsRelocSetForceStatusBufferFile(token, file);
     ndsRelocRecordAuthoritativeForceFile(heap, file);
+    return file;
+}
+
+/* ftMainSetStatus's clip, which may still be landing: the bind that follows
+ * reads it, and knows (reloc_backend_motion_cache.c). */
+void *ndsRelocGetMotionClip(const void *file_id, void *heap)
+{
+    void *file;
+
+    sNdsAnimLandingWanted = TRUE;
+    file = lbRelocGetForceExternHeapFile(file_id, heap);
+    sNdsAnimLandingWanted = FALSE;
     return file;
 }
 

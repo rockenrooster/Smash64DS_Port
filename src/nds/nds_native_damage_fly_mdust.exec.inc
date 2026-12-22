@@ -41,7 +41,8 @@ NDS_RENDERER_COLD static s32 ndsDamageFlyMDustFill(u8 *pixels, u32 bytes, void *
     return TRUE;
 }
 
-NDS_RENDERER_COLD s32 ndsRendererHardwarePrepareDamageFlyMDustTextures(void)
+/* Prepares at most `limit` of the bands that are missing. */
+NDS_RENDERER_COLD s32 ndsRendererHardwarePrepareDamageFlyMDustTextures(u32 limit)
 {
     const void *asset_view = NULL;
     u32 asset_bytes = 0u;
@@ -76,6 +77,8 @@ NDS_RENDERER_COLD s32 ndsRendererHardwarePrepareDamageFlyMDustTextures(void)
             NDSDamageFlyMDustFill fill;
             if (((sNdsDamageFlyMDustBandMasks[frame] & (1u << band)) == 0u) ||
                 (sNdsDamageFlyMDustTextureNames[frame][band] != 0u)) { continue; }
+            if (limit == 0u) { return FALSE; }
+            limit--;
             for (index = 0u; index < 8u; index++)
             {
                 u32 intensity = band * 8u + index;

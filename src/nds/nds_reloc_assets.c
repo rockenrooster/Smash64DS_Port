@@ -34,6 +34,7 @@ void ndsFsUnlock(void)
 #include <nds/generated/nds_fighter_production.generated.h>
 #include <nds/nds_platform.h>
 #include <nds/nds_reloc_assets.h>
+#include <nds/nds_audio_storage.h>
 #include <nds/nds_frontend_overlay.h>
 
 /* The battle's general heap and its admission test (include/nds/nds_startup.h,
@@ -2511,6 +2512,35 @@ s32 ndsRelocAssetReadFighterStreamClipSpan(u32 asset_id, void *dst, u32 span)
         return FALSE;
     }
     NDS_DIAG(gNdsRelocAssetFighterStreamReadTicks64 += (u32)tickGetCount() - read_start);
+    gNdsRelocAssetFighterStreamReads++;
+    NDS_DIAG(gNdsRelocAssetFighterStreamReadBytes += size);
+#if (defined(NDS_LAB_FOURCPU_SWEEP) && NDS_LAB_FOURCPU_SWEEP) && NDS_TICK_HUD
+    /* LAB: motion reads per frame (SPHD), as the exact-range reader counts. */
+    {
+        extern volatile u32 gNdsTickHudSrcPhysicsDefaultTicks;
+
+        gNdsTickHudSrcPhysicsDefaultTicks++;
+    }
+#endif
+    return TRUE;
+}
+
+/* The same whole sectors as a landing (ndsAudioStorageReadLanding). FALSE:
+ * nothing was sent. */
+s32 ndsRelocAssetLandFighterStreamClipSpan(u32 asset_id,
+                                           NdsAudioStorageRequest *request,
+                                           void *dst, u32 span)
+{
+    u32 start;
+    u32 size;
+
+    if ((ndsRelocAssetFighterStreamClipStart(asset_id, &start, &size) ==
+         FALSE) ||
+        (span != (((start + size + 511u) & ~511u) - (start & ~511u))) ||
+        (ndsAudioStorageReadLanding(request, start & ~511u, dst, span) == 0))
+    {
+        return FALSE;
+    }
     gNdsRelocAssetFighterStreamReads++;
     NDS_DIAG(gNdsRelocAssetFighterStreamReadBytes += size);
 #if (defined(NDS_LAB_FOURCPU_SWEEP) && NDS_LAB_FOURCPU_SWEEP) && NDS_TICK_HUD

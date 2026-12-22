@@ -1,8 +1,10 @@
 /* The ARM9's card reads served by the ARM7 (nds_audio_main.c): synchronous
  * reads sent as asynchronous requests in rotating lines (a late answer to an
- * abandoned send lands where nobody polls), resends after a timeout, and
- * the asynchronous reads the FGM cache and the motion prefetch poll
- * (ndsAudioStorageReadAsync). ndsAudioStorageHealth feeds the freeze report. */
+ * abandoned send lands where nobody polls), resends after a timeout, the
+ * asynchronous reads the FGM cache and the motion prefetch poll
+ * (ndsAudioStorageReadAsync), and the clips used as they land
+ * (ndsAudioStorageReadLanding). ndsAudioStorageHealth feeds the freeze
+ * report. */
 
 #include <calico.h>
 #include <nds/arm9/cache.h>
@@ -456,13 +458,9 @@ static bool ndsAudioStorageReadCard(void *unused, uint32_t offset,
     return ok != 0;
 }
 
-/* Queue one read and return at once; the ARM7 writes its reply into the
- * request's own line (NDS_AUDIO_STORAGE_READ_CARD_ASYNC). The caller owns
- * `request` (one aligned line) and the destination lines until the poll says
- * done. `rom_offset` is ROM-absolute. -> 1 queued, 0 refused (nothing sent). */
-int ndsAudioStorageReadAsync(NdsAudioStorageRequest *request,
-                             uint32_t rom_offset, void *destination,
-                             uint32_t bytes)
+static int ndsAudioStorageReadQueue(NdsAudioStorageRequest *request,
+                                    uint32_t operation, uint32_t rom_offset,
+                                    void *destination, uint32_t bytes)
 {
     static uint32_t sequence;
     uintptr_t address = (uintptr_t)destination;
@@ -479,8 +477,7 @@ int ndsAudioStorageReadAsync(NdsAudioStorageRequest *request,
     sequence = (sequence + 1u) & 0xffffu;
     if (sequence == 0u) sequence = 1u;
     *request = (NdsAudioStorageRequest){
-        .abi = NDS_AUDIO_STORAGE_ABI,
-        .operation = NDS_AUDIO_STORAGE_READ_CARD_ASYNC,
+        .abi = NDS_AUDIO_STORAGE_ABI, .operation = operation,
         .sequence = sequence, .offset = rom_offset,
         .destination = (uint32_t)address, .bytes = bytes
     };
@@ -492,6 +489,114 @@ int ndsAudioStorageReadAsync(NdsAudioStorageRequest *request,
     pxiSend((PxiChannel)NDS_AUDIO_STORAGE_CHANNEL,
             (uint32_t)(uintptr_t)request >> 5);
     return 1;
+}
+
+/* Queue one read and return at once; the ARM7 writes its reply into the
+ * request's own line (NDS_AUDIO_STORAGE_READ_CARD_ASYNC). The caller owns
+ * `request` (one aligned line) and the destination lines until the poll says
+ * done. `rom_offset` is ROM-absolute. -> 1 queued, 0 refused (nothing sent). */
+int ndsAudioStorageReadAsync(NdsAudioStorageRequest *request,
+                             uint32_t rom_offset, void *destination,
+                             uint32_t bytes)
+{
+    return ndsAudioStorageReadQueue(request, NDS_AUDIO_STORAGE_READ_CARD_ASYNC,
+                                    rom_offset, destination, bytes);
+}
+
+/* ndsAudioStorageReadAsync, whose bytes may be used as they land. */
+int ndsAudioStorageReadLanding(NdsAudioStorageRequest *request,
+                               uint32_t rom_offset, void *destination,
+                               uint32_t bytes)
+{
+    return ndsAudioStorageReadQueue(request,
+                                    NDS_AUDIO_STORAGE_READ_CARD_LANDING,
+                                    rom_offset, destination, bytes);
+}
+
+#if defined(NDS_LAB_FOURCPU_WORDS) && NDS_LAB_FOURCPU_WORDS
+/* LAB: a landing is not let on before it could have landed evenly over this
+ * many cpuGetTiming ticks from its request (0: as it lands). The match must
+ * come out the same (bench.py --set, its digests). */
+__attribute__((used)) volatile uint32_t gNdsLabLandingTicks;
+#endif
+
+/* Wait until the first `need` bytes of a landing may be read (0: only look).
+ * -> how many may be, a multiple of 32; `bytes` only once the ARM7 has replied
+ * and is done with the request's line. -1 when the read failed, or was not
+ * answered within half a second of `sent` (its tickGetCount; see
+ * ndsAudioStorageReadSync). A synchronous read of the same bytes is safe then:
+ * the ARM7 answers in order, so nothing sent before it can land after it.
+ *
+ * WHY THE BYTES ARE READ RIGHT. The ARM7 counts a part once it is in main
+ * memory (ndsAudioStorageReadRomParts, nds_audio_main.c). On this side only
+ * the data cache can be in the way:
+ * - The request's DC_FlushRange wrote back and dropped every line of the
+ *   destination, and drained the write buffer, before the request was sent; no
+ *   line of it is dirty, so none is written back over the ARM7's bytes.
+ * - Nothing here reads or writes the destination until the count covers it.
+ *   The first load of a line is then a miss, and main memory has the bytes. No
+ *   line is filled unasked: this cache does not read ahead.
+ * - Destination, size and parts are multiples of 32, so a line has landed whole
+ *   or not at all, and shares no byte with a neighbour's data. The caller hands
+ *   out nothing below destination + bytes meanwhile.
+ * - The count is read from memory each time: its line is dropped first. */
+int32_t ndsAudioStorageLandingWait(NdsAudioStorageRequest *request,
+                                   uint32_t need, uint32_t sent)
+{
+    const uint32_t bytes = request->bytes;
+    const uint32_t start = (uint32_t)tickGetCount();
+    int32_t landed;
+
+    if (need > bytes) need = bytes;
+    for (;;)
+    {
+        const uint32_t age = (uint32_t)tickGetCount() - sent;
+        uint32_t done;
+        uint32_t count;
+        int over;
+
+        DC_InvalidateRange(request, sizeof(*request));
+        done = ((volatile NdsAudioStorageRequest *)request)->reserved[1];
+        count = ((volatile NdsAudioStorageRequest *)request)->reserved[0];
+        over = (done & NDS_AUDIO_STORAGE_ASYNC_DONE) != 0u;
+        if (over && (done != (NDS_AUDIO_STORAGE_ASYNC_DONE |
+                              ndsAudioStorageReply(request->sequence,
+                                                   NDS_AUDIO_STORAGE_OK))))
+        {
+            gNdsAudioStorageFailures++;
+            landed = -1;
+            break;
+        }
+#if defined(NDS_LAB_FOURCPU_WORDS) && NDS_LAB_FOURCPU_WORDS
+        if ((gNdsLabLandingTicks >> 6) > age)
+        {
+            const uint32_t even = (bytes * age) / (gNdsLabLandingTicks >> 6);
+
+            count = (count < even) ? count : even;
+            over = 0;
+        }
+#endif
+        /* Not all of them before the reply: until then the line is not ours. */
+        if (count > bytes - 32u) count = bytes - 32u;
+        landed = (int32_t)(over ? bytes : (count & ~31u));
+        if ((uint32_t)landed >= need)
+        {
+            break;
+        }
+        if (age >= NDS_STORAGE_RESEND_TICKS)
+        {
+            gNdsAudioStorageResends++;
+            landed = -1;
+            break;
+        }
+    }
+    gNdsAudioStorageWaitTicks64 += (uint32_t)tickGetCount() - start;
+    if (landed == (int32_t)bytes)
+    {
+        gNdsAudioStorageReads++;
+        gNdsAudioStorageBytes += bytes;
+    }
+    return landed;
 }
 
 /* -> 0 in flight, 1 landed (destination lines invalidated), -1 failed. */

@@ -115,6 +115,13 @@ def emulator(place, port, exe=SLOT + 'melonDS.exe', kind=''):
     os.makedirs(d + 'storage/states', exist_ok=True)
     if not os.path.exists(d + 'melonDS.exe') or os.path.getmtime(d + 'melonDS.exe') != os.path.getmtime(exe):
         shutil.copy2(exe, d + 'melonDS.exe')
+    # The ROM is copied onto the SD image at every start, and an emulator killed
+    # while it does that leaves its clusters taken for good. A sound image stays
+    # at 320 MB; one leaked ROM (128 MB) and it may soon be full (512 MB), the
+    # copy empty and the game halted at boot: begin again from the runner's.
+    card = d + 'storage/dldi.bin'
+    if os.path.exists(card) and os.path.getsize(card) >= 400 << 20:
+        os.remove(card)
     for f in ('dldi.bin', 'dldi.bin.idx'):
         if not os.path.exists(d + 'storage/' + f):
             shutil.copy2(SLOT + 'storage/' + f, d + 'storage/')

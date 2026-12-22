@@ -276,8 +276,57 @@ sb32 ndsLatchBaseItemAttackSpecialCollide(ITAttackColl *attack_coll,
 #undef gmCollisionCheckItemAttackShieldCollide
 #undef gmCollisionCheckItemAttackSpecialCollide
 
+/* A tick must compute the same whether or not a frame was drawn before it: in
+ * a lockstep match every console chooses for itself. The walk marks each joint
+ * it built a world for, and the fixed-point walks of the hit tests start from a
+ * marked joint where there is one, so a draw that used it (an effect or an item
+ * on a hand) decided which of two roundings the next tick's tests saw: replays
+ * of four one-on-one matches drifted by it, for a second or two (2026-12-22).
+ * Between two ticks the caller gets its world and the marks go back as they
+ * were. */
+extern volatile u32 gNdsBattleBetweenTicks;
+#define NDS_FTPARTS_WALK_MAX 18u        /* the source's own table */
+
+static void ndsLatchlessFuncOvl2800EDBA4(DObj *main_dobj)
+{
+    FTParts *parts[NDS_FTPARTS_WALK_MAX + 1u];
+    s32 modes[NDS_FTPARTS_WALK_MAX + 1u];
+    s32 words[NDS_FTPARTS_WALK_MAX + 1u];
+    DObj *dobj = main_dobj;
+    u32 count = 0u;
+
+    while (count <= NDS_FTPARTS_WALK_MAX)
+    {
+        FTParts *part = ftGetParts(dobj);
+
+        if (part->unk_dobjtrans_0x5 != 0)
+        {
+            break;
+        }
+        parts[count] = part;
+        modes[count] = part->transform_update_mode;
+        words[count++] = part->unk_dobjtrans_word;
+        if (dobj->parent == DOBJ_PARENT_NULL)
+        {
+            break;
+        }
+        dobj = dobj->parent;
+    }
+    ndsLatchBaseFuncOvl2800EDBA4(main_dobj);
+    while (count-- != 0u)
+    {
+        parts[count]->transform_update_mode = modes[count];
+        parts[count]->unk_dobjtrans_word = words[count];
+    }
+}
+
 void func_ovl2_800EDBA4(DObj *main_dobj)
 {
+    if (gNdsBattleBetweenTicks != 0u)
+    {
+        ndsLatchlessFuncOvl2800EDBA4(main_dobj);
+        return;
+    }
     NDS_FTPARTS_LATCH_MARK();
     ndsLatchBaseFuncOvl2800EDBA4(main_dobj);
 }
