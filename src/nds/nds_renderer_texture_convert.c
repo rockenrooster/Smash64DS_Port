@@ -1180,6 +1180,116 @@ static u16 ndsRendererHardwareBlendTexel01(u16 texel0, u16 texel1,
         x, y);
 }
 
+/* Two 4-bit images in one texture (Dream Land's water, Zebes' acid): every
+ * pair of their values is blended once and a texel looks its pair up. What
+ * stays each texel's is the coverage dither, one 4x4 mask for each pair of
+ * alphas. `f` is the first image, as ndsRendererHardwareFillTexels reads it. */
+typedef struct NDSRendererPairFill
+{
+    const NDSRendererConfig *config;
+    const NDSRendererHardwareTexel1Source *second;
+    const u16 *tlut;
+    u32 tlut_count;
+    u32 format;                 /* the first image's */
+    u32 palette_base;
+    s32 delta_s;                /* the second image's place under the first */
+    s32 delta_t;
+    u32 fraction;               /* the lerp's, of 256 */
+    u32 second_alpha;           /* the second image's alpha as it is */
+} NDSRendererPairFill;
+
+static void __attribute__((noinline, target("arm")))
+ndsRendererHardwareFillTexelPairs(const NDSRendererTexelFill *f,
+                                  const NDSRendererPairFill *p, u16 *out)
+{
+    const NDSRendererHardwareTexel1Source *const second = p->second;
+    const u8 *const texels_0 = f->texels;
+    const u8 *const texels_1 = second->texels;
+    const u32 swap = (f->swapped != 0u) ? 3u : 0u;
+    const u32 fraction = (p->fraction > 0xffu) ? 0xffu : p->fraction;
+    u16 column_0[NDS_RENDERER_HW_TEXTURE_MAX_WIDTH];
+    u16 column_1[NDS_RENDERER_HW_TEXTURE_MAX_WIDTH];
+    u16 color_1[16];
+    u32 solid[4] = { 0u, 0u, 0u, 0u };  /* by the alphas: which of 4x4 are */
+    u32 alpha_0 = 0u;                   /* a bit a value */
+    u32 alpha_1 = 0u;
+    u32 x;
+    u32 y;
+    u32 v;
+
+    for (v = 0u; v < 16u; v++)
+    {
+        color_1[v] = ndsRendererHardwareTextureValueColor(
+            p->config, second->format, second->size, p->tlut, p->tlut_count,
+            second->palette_base, v, TRUE);
+        alpha_1 |= ((u32)color_1[v] >> 15) << v;
+    }
+    for (v = 0u; v < 256u; v++)
+    {
+        const u16 color_0 = ndsRendererHardwareTextureValueColor(
+            p->config, p->format, NDS_RENDERER_HW_TEXTURE_SIZ_4B, p->tlut,
+            p->tlut_count, p->palette_base, v >> 4, TRUE);
+
+        alpha_0 |= ((u32)color_0 >> 15) << (v >> 4);
+        sNdsRendererHardwareTextureValueLut[v] = (u16)(
+            ndsRendererHardwareBlendTexel01Value(color_0, color_1[v & 0xfu],
+                                                 fraction) &
+            NDS_RENDERER_HW_TEXEL01_RGB_MASK);
+    }
+    for (v = 0u; v < 64u; v++)
+    {
+        const u32 pair = v >> 4;
+        const u32 coverage = ((pair >> 1) * (0x100u - fraction)) +
+                             ((pair & 1u) * fraction);
+        const u32 on = (f->opaque != 0u) ? 1u :
+            (p->second_alpha != 0u) ? (pair & 1u) :
+            (coverage > ndsRendererHardwareAlphaCoverageThreshold(
+                            v & 3u, (v >> 2) & 3u)) ? 1u : 0u;
+
+        solid[pair] |= on << (v & 0xfu);
+    }
+    for (x = 0u; x < f->width; x++)
+    {
+        column_0[x] = (u16)((f->materialize_s != FALSE) ?
+            ndsRendererHardwareTextureMaskedAddress(
+                x, f->tile->cms, f->tile->masks) : x);
+        column_1[x] = (u16)(second->source_origin_s +
+            ndsRendererHardwareTextureAddressCoord(
+                (s32)x + p->delta_s, second->render_tile->width,
+                second->source_extent_width, second->render_tile->cms,
+                second->render_tile->masks));
+    }
+    for (y = 0u; y < f->height; y++, out += f->upload_width)
+    {
+        const u32 row_0 = f->first + (f->source_width *
+            ((f->materialize_t != FALSE) ?
+                 ndsRendererHardwareTextureMaskedAddress(
+                     y, f->tile->cmt, f->tile->maskt) : y));
+        const u32 row_1 = second->source_width * (second->source_origin_t +
+            ndsRendererHardwareTextureAddressCoord(
+                (s32)y + p->delta_t, second->render_tile->height,
+                second->source_extent_height, second->render_tile->cmt,
+                second->render_tile->maskt));
+        const u32 dither = (y & 3u) << 2;
+
+        for (x = 0u; x < f->width; x++)
+        {
+            const u32 i_0 = row_0 + column_0[x];
+            const u32 i_1 = row_1 + column_1[x];
+            const u32 v_0 = ((u32)texels_0[(i_0 >> 1) ^ swap] >>
+                             ((~i_0 & 1u) << 2)) & 0xfu;
+            const u32 v_1 = ((u32)texels_1[(i_1 >> 1) ^ swap] >>
+                             ((~i_1 & 1u) << 2)) & 0xfu;
+            const u32 on = solid[(((alpha_0 >> v_0) & 1u) << 1) |
+                                 ((alpha_1 >> v_1) & 1u)] >>
+                           (dither + (x & 3u));
+
+            out[x] = (u16)(sNdsRendererHardwareTextureValueLut[(v_0 << 4) | v_1] |
+                           ((on & 1u) << 15));
+        }
+    }
+}
+
 static u16 ndsRendererHardwareBlendPrimEnvTexel0(u16 texel0,
                                                  u32 primitive,
                                                  u32 environment)
