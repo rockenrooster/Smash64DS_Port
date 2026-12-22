@@ -489,23 +489,24 @@ def orphan_spans(main: P.O2RFile, model: P.O2RFile, model_id: int,
 
 
 def half_res_frames(main: P.O2RFile, model: P.O2RFile, model_id: int, attr: int,
-                    trees, pruned, other_targets: set[int]) -> dict[int, tuple]:
+                    trees, pruned, other_targets: set[int]) -> tuple[dict[int, tuple], set[int]]:
     """The material frames a battle pack stores at half resolution (owner,
     2026-10-08: half-res textures for a content in a three- or four-fighter
     battle). A frame is an MObjSub sprite -- a texture-animation image, the
     bulk of a content's kept model bytes -- whose MObjSub gives its size
     (`unk0C` x `unk0E` texels at its block size); the frame's region must hold
     exactly that image. Returns image offset -> (width, height, block siz),
-    leaving out any image two MObjSubs size differently."""
+    leaving out any image two MObjSubs size differently, and the slots of the
+    sprite arrays."""
     lay = ft_layout.layout()
     targets = sorted({v[2] for v in model.slots.values() if v[0] == "intern"}
                      | {t for (k, f, t) in main.slots.values() if k == "extern" and f == model_id}
                      | set(other_targets) | {a for a, _ in pruned} | {b for _, b in pruned} | {0})
     ends = dict(zip(targets, targets[1:] + [len(model.data)]))
 
-    def model_list(off):
+    def model_list(off, end=None):
         found = []
-        for k in range(32):
+        for k in range(32 if end is None else min(32, (end - off) // 4)):
             ref = model.ptr(off + 4 * k)
             if ref is None or ref[0] != "intern":
                 break
@@ -544,6 +545,7 @@ def half_res_frames(main: P.O2RFile, model: P.O2RFile, model_id: int, attr: int,
 
     frames: dict[int, tuple] = {}
     conflicts: set[int] = set()
+    sprite_slots: set[int] = set()
     for sub in sorted(subs):
         if sub + 0x34 > len(model.data):
             continue
@@ -557,9 +559,14 @@ def half_res_frames(main: P.O2RFile, model: P.O2RFile, model_id: int, attr: int,
         sprites = model.ptr(sub + 4)
         if sprites is None or sprites[0] != "intern":
             continue
-        # The sprite array is followed by other pointers (the palettes): a
-        # frame is an entry whose region is exactly one image.
-        for t in model_list(sprites[2]):
+        # The array ends where the next thing named starts, the palettes as a
+        # rule, which are pointers too: read on into them, a 256-colour palette
+        # has the size of a 32x32 frame, and six of Lanky's were halved (a
+        # yellow patch on his strap until 2026-12-22). A frame is an entry
+        # whose region is exactly one image.
+        entries = model_list(sprites[2], ends[sprites[2]])
+        sprite_slots.update(range(sprites[2], sprites[2] + 4 * len(entries), 4))
+        for t in entries:
             if t not in ends or in_ranges(t, pruned) or not need <= ends[t] - t < need + 16:
                 break
             if t in frames and frames[t] != (w, h, bsiz):
@@ -567,7 +574,48 @@ def half_res_frames(main: P.O2RFile, model: P.O2RFile, model_id: int, attr: int,
             frames[t] = (w, h, bsiz)
     for t in conflicts:
         frames.pop(t, None)
-    return frames
+    return frames, sprite_slots
+
+
+def check_half_frames(main: P.O2RFile, model: P.O2RFile, model_id: int, dls, pruned, others,
+                      frames: dict[int, tuple], sprite_slots: set[int]) -> None:
+    """Everything that names a halved frame's bytes must read them as that
+    image: an MObjSub's sprite array, or a G_SETTIMG whose texels a display
+    list loads. A palette, a script or a structure of an image's size is
+    refused, whichever pointer led to it."""
+    use = {}
+    for a, b in dls:
+        image = None
+        for off in range(a, b - 7, 8):
+            op = model.data[off]
+            if op == 0xFD:              # G_SETTIMG
+                image = off + 4
+                use[image] = "texels"   # until it is seen to load another thing
+            elif op in (0xDE, 0xDF):    # G_DL, G_ENDDL: a material sets its own image
+                image = None
+                use[off + 4] = "a display list"
+            elif op == 0x01:            # G_VTX
+                use[off + 4] = "vertices"
+            elif op == 0xF0 and image is not None:  # G_LOADTLUT
+                use[image] = "a palette"
+    for t, (w, h, bsiz) in sorted(frames.items()):
+        end = t + (w * h * (4, 8, 16)[bsiz]) // 8
+        wrong = [f"file {fid:#x} slot {slot:#x}" for fid, slot, target in others if t <= target < end]
+        wrong += [f"main slot {slot:#x}" for slot, (kind_, fid, target) in main.slots.items()
+                  if kind_ == "extern" and fid == model_id and t <= target < end]
+        for slot, (kind_, _fid, target) in model.slots.items():
+            if t <= slot < end:
+                wrong.append(f"a pointer inside it at {slot:#x}")
+            if kind_ != "intern" or not t <= target < end or slot in sprite_slots:
+                continue
+            if slot in use:
+                if use[slot] != "texels":
+                    wrong.append(f"{use[slot]} at {slot:#x}")
+            elif not in_ranges(slot, pruned):
+                wrong.append(f"model slot {slot:#x}")
+        if wrong:
+            raise PackError(f"half-resolution frame {t:#x} ({w}x{h}) is not only an image: "
+                            + ", ".join(wrong))
 
 
 def half_image(data: bytes, w: int, h: int, bsiz: int) -> bytes:
@@ -628,8 +676,9 @@ def build(o2r_dir: Path, main_id: int, model_id: int, attr: int, kind: int,
     model_bytes = bytearray(model.data)
     half = {}
     if low_only:
-        half = half_res_frames(main, model, model_id, attr, tables["trees"], pruned,
-                               other_targets)
+        half, sprite_slots = half_res_frames(main, model, model_id, attr, tables["trees"],
+                                             pruned, other_targets)
+        check_half_frames(main, model, model_id, dls, pruned, others, half, sprite_slots)
         tails = []
         for t, (w, h, bsiz) in sorted(half.items()):
             end = t + (w * h * (4, 8, 16)[bsiz]) // 8
