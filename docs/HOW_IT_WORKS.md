@@ -59,9 +59,8 @@ carries two and is shown for two (30 FPS).
 
 The choice is made for every frame, after its first update, from the time left before the next refresh and the cost of
 the last few draws (`ndsHostBattleFitFrame` in `src/port/taskman_seam_battle_host.c`). A match too heavy for one update a
-frame stays at two until a run of frames shows room again, so it does not flip back and forth. Wireless matches always
-run two, because the consoles trade input in pairs of updates. `NDS_BATTLE_PACE` in `mk/config.mk` forces either for
-testing.
+frame stays at two until a run of frames shows room again, so it does not flip back and forth. In a wireless match every
+console chooses for itself. `NDS_BATTLE_PACE` in `mk/config.mk` forces either for testing.
 
 Costs are counted in ticks of the DS's 33.5 MHz timer, two ARM9 cycles each. A 60 FPS frame has 0.56 million, a 30 FPS
 frame 1.12 million. On the accurate emulator, frames after GO, one-on-one matches measured 59.2 to 59.7 FPS on the four
@@ -152,9 +151,10 @@ build option (`NDS_FAST_MATH`) but is never used for releases.
 ## Wireless play
 
 Wireless matches use **lockstep**: every DS runs the whole simulation, and only the players' button presses travel over
-the air, with an input delay of two drawn frames (about 67 ms). This only works if every console runs exactly the same
-program and data, so the build checks that the ROM is byte-identical to the reference, and the lobby compares a build
-id before a console can join. The design is in [P3_Multiplayer/P3_STATUS.md](P3_Multiplayer/P3_STATUS.md).
+the air, a few updates before they are played (the input delay). The consoles agree on the updates, not on the picture:
+one may draw 60 frames a second while another draws 30. This only works if every console runs exactly the same program
+and data, so the build checks that the ROM is byte-identical to the reference, and the lobby compares a build id before
+a console can join. The design is in [P3_Multiplayer/P3_STATUS.md](P3_Multiplayer/P3_STATUS.md).
 
 ## How it is tested
 

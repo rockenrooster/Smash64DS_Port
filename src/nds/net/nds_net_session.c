@@ -1,31 +1,40 @@
 /* P3 net session and deterministic input lockstep (include/nds/nds_net_session.h).
  *
- * WIRE FORMAT (protocol version 1, nds_net_internal.h). Every payload starts
+ * WIRE FORMAT (protocol version 2, nds_net_internal.h). Every payload starts
  * with an 8-byte header: 'S', '6', version, kind, then the session id
  * (little-endian u32). Fields are serialized byte by byte; no struct is ever
  * sent as-is. This file owns INPUT (and the lab's HELLO/START); the lobby's
  * messages are nds_net_lobby.c's.
  *
- *   INPUT      every batch: port, first tick, record count, the sender's
- *              receive horizon for every port, its newest batch digest, and
- *              up to NDS_NET_INPUT_MAX records from first tick on
+ *   INPUT      every tick: port, first tick, record count, the sender's
+ *              receive horizon for every port, its newest digest, and up to
+ *              NDS_NET_INPUT_MAX records from first tick on
  *
  * A record is one tick of one port's pad: buttons (u16, source button bits),
  * stick x, stick y. Records are produced once and never rewritten; a
  * different value for an accepted (port, tick) is counted as a conflict and
  * ignored.
  *
- * LOCKSTEP. Batch b is ticks 2b and 2b+1 on every console. At the gate of
- * batch b the console samples its pad once and records it for both ticks of
- * batch b + NDS_NET_DELAY_BATCHES (the first batches are neutral on every
- * console), broadcasts, then waits until it holds both ticks of b for every
- * human port. Waiting runs no gameplay: the last frame stays on screen and the
- * radio keeps being serviced. After the batch's second tick the net digest
- * (the replay digest plus the battle state's results fields, ndsNetDigest) is
- * folded and carried by the next INPUT packet; a different digest from a peer
- * for the same batch is a desync (gNdsNetDesyncBatch). When the battle ends,
- * every console compares its terminal tick's digest with every peer's before
- * Results publish a winner (ndsNetBattleEnd).
+ * LOCKSTEP. Ticks are what the consoles agree on. At the gate of tick t a
+ * console samples its pad for tick t + NDS_NET_DELAY_TICKS (the first ticks
+ * are neutral on every console), broadcasts, then waits until it holds tick t
+ * of every human port. How many ticks a console puts in a frame is its own
+ * affair: in a lockstep match a tick computes the same whether or not a draw
+ * follows it (gNdsBattleExactTicks, taskman_seam_battle_host.c), so one that
+ * is short of time may show 30 frames a second while the others show 60.
+ *
+ * Every packet repeats all records a peer has not acknowledged, and a record
+ * travels NDS_NET_DELAY_TICKS ticks before it is needed, so a match rides out
+ * that many lost packets less one. A wait runs no gameplay: the last frame
+ * stays on screen and the radio keeps being serviced. It ends the moment the
+ * record is in, not at the next retrace.
+ *
+ * After every second tick the net digest (the replay digest plus the battle
+ * state's results fields, ndsNetDigest) is folded and carried by the next
+ * INPUT packets; a different digest from a peer for the same tick is a desync
+ * (gNdsNetDesyncBatch). When the battle ends, every console compares its
+ * terminal tick's digest with every peer's before Results publish a winner
+ * (ndsNetBattleEnd).
  *
  * LEAVING. A guest leaves a running match by holding START (START is the
  * host's alone otherwise, plan section 10); its LEAVE, like the host closing
@@ -59,16 +68,20 @@
 
 #define NDS_NET_RING_TICKS        256u      /* per port, power of two */
 #define NDS_NET_INPUT_MAX         24u       /* records per INPUT packet */
-#define NDS_NET_DIGEST_RING       64u       /* batches, power of two */
+#define NDS_NET_DIGEST_RING       64u       /* tick pairs, power of two */
 /* A stall ends the match after 30 s without progress (owner, 2026-10-18:
  * recovering from a freeze or lag was unreliable; in the two-console harness
  * dropouts of 2-9 s and game freezes of 3-7 s all resumed in step, and the
  * old 10 s bound ended anything longer). Anyone waiting may leave sooner by
  * holding START (ndsNetHoldsLeave). */
 #define NDS_NET_STALL_ABORT_VBLANKS (60u * 30u)
-/* The first batch also absorbs the consoles' different battle load times. */
+/* The first tick also absorbs the consoles' different battle load times. */
 #define NDS_NET_STALL_ABORT_FIRST   (60u * 30u)
 #define NDS_NET_STALL_NOTICE        20u
+/* A record that is only a moment late costs that moment: for this many
+ * VBlanks a wait looks for it every few scanlines, then once a VBlank. */
+#define NDS_NET_STALL_FINE          3u
+#define NDS_NET_STALL_LOOK_TICKS    8000u     /* cpuGetTiming: 0.24 ms */
 /* A guest leaves a running match by holding START this long. */
 #define NDS_NET_LEAVE_HOLD_VBLANKS  (60u * 2u)
 /* Battle end: how long to wait for the peers' terminal digests, and how long
@@ -99,6 +112,10 @@ volatile u32 gNdsNetDigestCompares;
 volatile u32 gNdsNetDesyncs;
 volatile u32 gNdsNetDesyncBatch = 0xFFFFFFFFu;
 volatile u32 gNdsNetAborted;
+/* Ticks that found a record missing, and how long all of them waited
+ * (cpuGetTiming ticks): most waits are shorter than a VBlank. */
+volatile u32 gNdsNetWaits;
+volatile u32 gNdsNetWaitTicks;
 
 static u32 sNetSession;
 static u32 sNetHostPort;
@@ -109,14 +126,15 @@ static u32 sNetHave[NDS_NET_PORTS];
 /* Per port: the receive horizon its owner last reported for our records. */
 static u32 sNetPeerHaveMine[NDS_NET_PORTS];
 static u32 sNetDigests[NDS_NET_DIGEST_RING];
-static u32 sNetDigestValid[NDS_NET_DIGEST_RING];          /* batch + 1 */
+static u32 sNetDigestValid[NDS_NET_DIGEST_RING];          /* pair + 1 */
 static u32 sNetPeerDigests[NDS_NET_PORTS][NDS_NET_DIGEST_RING];
 static u32 sNetPeerDigestValid[NDS_NET_PORTS][NDS_NET_DIGEST_RING];
-static u32 sNetLastDigestBatch = 0xFFFFFFFFu;
-/* Per port: the last batch whose digest was compared with ours, + 1. */
+static u32 sNetLastDigestPair = 0xFFFFFFFFu;
+/* Digests are of tick pairs: pair n is folded after tick 2n + 1, or after the
+ * terminal tick if that is one of the two. */
+/* Per port: the last pair whose digest was compared with ours, + 1. */
 static u32 sNetCompared[NDS_NET_PORTS];
-static u32 sNetBatch;
-static u32 sNetProducedBatch;
+static u32 sNetTick;                    /* the next tick to run */
 /* VBlank count + 1 since a guest started holding START, 0 when released. */
 static u32 sNetLeaveHeldSince;
 
@@ -190,10 +208,10 @@ static void ndsNetSendInput(void)
         ndsNetPut32(buf + n, sNetHave[p]);
         n += 4u;
     }
-    ndsNetPut32(buf + n, sNetLastDigestBatch);
+    ndsNetPut32(buf + n, sNetLastDigestPair);
     n += 4u;
-    ndsNetPut32(buf + n, (sNetLastDigestBatch != 0xFFFFFFFFu) ?
-                sNetDigests[sNetLastDigestBatch & (NDS_NET_DIGEST_RING - 1u)] : 0u);
+    ndsNetPut32(buf + n, (sNetLastDigestPair != 0xFFFFFFFFu) ?
+                sNetDigests[sNetLastDigestPair & (NDS_NET_DIGEST_RING - 1u)] : 0u);
     n += 4u;
     for (p = 0u; p < count; p++)
     {
@@ -204,20 +222,20 @@ static void ndsNetSendInput(void)
         gNdsNetPacketsSent++;
 }
 
-static void ndsNetCompareDigest(u32 port, u32 batch)
+static void ndsNetCompareDigest(u32 port, u32 pair)
 {
-    const u32 slot = batch & (NDS_NET_DIGEST_RING - 1u);
+    const u32 slot = pair & (NDS_NET_DIGEST_RING - 1u);
 
-    if (sNetDigestValid[slot] != batch + 1u ||
-        sNetPeerDigestValid[port][slot] != batch + 1u)
+    if (sNetDigestValid[slot] != pair + 1u ||
+        sNetPeerDigestValid[port][slot] != pair + 1u)
         return;
     gNdsNetDigestCompares++;
-    sNetCompared[port] = batch + 1u;
+    sNetCompared[port] = pair + 1u;
     if (sNetDigests[slot] != sNetPeerDigests[port][slot])
     {
         gNdsNetDesyncs++;
         if (gNdsNetDesyncBatch == 0xFFFFFFFFu)
-            gNdsNetDesyncBatch = batch;
+            gNdsNetDesyncBatch = pair;
     }
     /* Compared once: retire the peer's copy. */
     sNetPeerDigestValid[port][slot] = 0u;
@@ -228,7 +246,7 @@ static void ndsNetHandleInput(const u8 *buf, u32 len)
     u32 port;
     u32 count;
     u32 first;
-    u32 digest_batch;
+    u32 digest_pair;
     u32 digest;
     u32 i;
     const u8 *rec;
@@ -249,20 +267,21 @@ static void ndsNetHandleInput(const u8 *buf, u32 len)
         return;
     }
     sNetPeerHaveMine[port] = ndsNetGet32(buf + 16 + gNdsNetLocalPort * 4u);
-    digest_batch = ndsNetGet32(buf + 32);
+    digest_pair = ndsNetGet32(buf + 32);
     digest = ndsNetGet32(buf + 36);
     rec = buf + 40;
     for (i = 0u; i < count; i++)
         ndsNetStoreRecord(port, first + i, ndsNetGet32(rec + i * 4u));
-    if (digest_batch != 0xFFFFFFFFu)
+    /* (Two packets or more carry each digest; one comparison is enough.) */
+    if ((digest_pair != 0xFFFFFFFFu) && (digest_pair + 1u > sNetCompared[port]))
     {
-        const u32 slot = digest_batch & (NDS_NET_DIGEST_RING - 1u);
+        const u32 slot = digest_pair & (NDS_NET_DIGEST_RING - 1u);
 
-        if (sNetPeerDigestValid[port][slot] != digest_batch + 1u)
+        if (sNetPeerDigestValid[port][slot] != digest_pair + 1u)
         {
             sNetPeerDigests[port][slot] = digest;
-            sNetPeerDigestValid[port][slot] = digest_batch + 1u;
-            ndsNetCompareDigest(port, digest_batch);
+            sNetPeerDigestValid[port][slot] = digest_pair + 1u;
+            ndsNetCompareDigest(port, digest_pair);
         }
     }
 }
@@ -319,8 +338,8 @@ static void ndsNetPump(void)
 
 #if NDS_NET_LAB_LOBBY && NDS_NET_LAB_INPUT
 /* Lab: a scripted pad per port, so an unattended two-console match exchanges
- * real, different input. A new action every six batches. */
-static u32 ndsNetLocalKeys(u32 batch)
+ * real, different input. A new action every twelve ticks. */
+static u32 ndsNetLocalKeys(u32 tick)
 {
     /* Every source control the pad maps: moves, jumps, attacks, specials in
      * all four directions, shield (R), grab and shield (L = Z), and the
@@ -334,7 +353,7 @@ static u32 ndsNetLocalKeys(u32 batch)
         KEY_L | KEY_LEFT, KEY_X | KEY_A, KEY_DOWN | KEY_R, KEY_L | KEY_DOWN,
         KEY_B, KEY_RIGHT | KEY_X, KEY_L | KEY_UP, KEY_A,
     };
-    u32 h = ((batch / 6u) * 2654435761u) ^ (gNdsNetLocalPort * 0x9E3779B9u);
+    u32 h = ((tick / 12u) * 2654435761u) ^ (gNdsNetLocalPort * 0x9E3779B9u);
     u32 keys;
 
     h ^= h >> 15;
@@ -344,9 +363,9 @@ static u32 ndsNetLocalKeys(u32 batch)
     return keys;
 }
 #else
-static u32 ndsNetLocalKeys(u32 batch)
+static u32 ndsNetLocalKeys(u32 tick)
 {
-    (void)batch;
+    (void)tick;
     return ndsPlatformHeldKeys();
 }
 #endif
@@ -396,7 +415,6 @@ void ndsNetLockstepConfigure(uint32_t session, uint32_t local_port,
 void ndsNetBattleBegin(void)
 {
     u32 p;
-    u32 t;
 
     if (gNdsNetSessionState != NDS_NET_SESSION_RUNNING)
         return;
@@ -405,48 +423,44 @@ void ndsNetBattleBegin(void)
     memset(sNetPeerDigestValid, 0, sizeof(sNetPeerDigestValid));
     memset(sNetCompared, 0, sizeof(sNetCompared));
     sNetLeaveHeldSince = 0u;
-    sNetLastDigestBatch = 0xFFFFFFFFu;
-    sNetBatch = 0u;
-    sNetProducedBatch = 0u;
+    sNetLastDigestPair = 0xFFFFFFFFu;
+    sNetTick = 0u;
     gNdsNetBatch = 0u;
-    /* The first NDS_NET_DELAY_BATCHES batches are neutral on every console. */
+    /* The first NDS_NET_DELAY_TICKS ticks are neutral on every console: their
+     * records are the zeros above. */
     for (p = 0u; p < NDS_NET_PORTS; p++)
     {
-        for (t = 0u; t < 2u * NDS_NET_DELAY_BATCHES; t++)
-            sNetRecords[p][t] = 0u;
         sNetHave[p] = (((gNdsNetHumanMask >> p) & 1u) != 0u) ?
-            2u * NDS_NET_DELAY_BATCHES : 0u;
-        sNetPeerHaveMine[p] = 2u * NDS_NET_DELAY_BATCHES;
+            NDS_NET_DELAY_TICKS : 0u;
+        sNetPeerHaveMine[p] = NDS_NET_DELAY_TICKS;
     }
     ndsControllerPlaybackReset();
     ndsControllerPlaybackSetEnabled(TRUE);
     ndsControllerPlaybackSetConnectedMask(gNdsNetHumanMask);
 }
 
-static u32 ndsNetBatchReady(u32 batch)
+static u32 ndsNetTickReady(u32 tick)
 {
-    const u32 need = 2u * batch + 2u;
     u32 p;
 
     for (p = 0u; p < NDS_NET_PORTS; p++)
     {
-        if (((gNdsNetHumanMask >> p) & 1u) != 0u && sNetHave[p] < need)
+        if (((gNdsNetHumanMask >> p) & 1u) != 0u && sNetHave[p] <= tick)
             return 0u;
     }
     return 1u;
 }
 
-/* The wait notice names the first player whose records for `batch` are
- * missing, as the leave notice names the player who left. */
-static void ndsNetWaitNotice(u32 batch)
+/* The wait notice names the first player whose record for `tick` is missing,
+ * as the leave notice names the player who left. */
+static void ndsNetWaitNotice(u32 tick)
 {
-    const u32 need = 2u * batch + 2u;
     u32 p;
 
     for (p = 0u; p < NDS_NET_PORTS; p++)
     {
         if ((p != gNdsNetLocalPort) && (((gNdsNetHumanMask >> p) & 1u) != 0u) &&
-            (sNetHave[p] < need))
+            (sNetHave[p] <= tick))
         {
             char name[NDS_NET_NAME_LEN + 1u];
 
@@ -528,79 +542,67 @@ static void ndsNetLeaveMatch(void)
     ndsNetSessionClose();
 }
 
-void ndsNetBattleGate(void)
+/* The pause between two looks for a missing record. */
+static void ndsNetWaitABit(u32 waited)
 {
-    const u32 me = gNdsNetLocalPort;
-    u32 waited = 0u;
-
-    if (gNdsNetSessionState != NDS_NET_SESSION_RUNNING)
-        return;
-    if (gNdsNetDesyncBatch != 0xFFFFFFFFu)
+    if (waited < NDS_NET_STALL_FINE)
     {
-        /* Plan 7.3: a divergence ends the match, naming the first tick whose
-         * digests differ; state is never copied to repair it. */
-        if (gNdsNetDesyncBatch == 0u)
-            ndsNetUiLine(21, " The consoles' setups differ.");
-        else
-            ndsNetUiLine(21, " Out of sync at tick %lu.",
-                         (unsigned long)(2u * gNdsNetDesyncBatch + 1u));
-        ndsNetLockstepAbort();
-        return;
+        const u32 from = cpuGetTiming();
+
+        while ((cpuGetTiming() - from) < NDS_NET_STALL_LOOK_TICKS)
+        {
+        }
     }
-    /* Produce this console's record for batch + delay, once. */
-    if (sNetProducedBatch <= sNetBatch)
+    else
     {
-        u16 button;
-        s8 sx;
-        s8 sy;
-        u32 value;
-        const u32 tick = 2u * (sNetBatch + NDS_NET_DELAY_BATCHES);
+        swiWaitForVBlank();
+    }
+}
 
+/* Tick sNetTick's records are not all here. Returns when they are, or when the
+ * match has ended. */
+static void __attribute__((noinline)) ndsNetWaitForTick(void)
+{
+    const u32 from = cpuGetTiming();
+    const u32 start = ndsPlatformVBlankCount();
+    u32 waited = 0u;            /* VBlanks */
+    u32 noticed = 0u;
+
+    gNdsNetWaits++;
+    while (ndsNetTickReady(sNetTick) == 0u)
+    {
+        u32 now;
+
+        ndsNetWaitABit(waited);
+        ndsNetPump();
+        if (gNdsNetSessionState != NDS_NET_SESSION_RUNNING)
+            return;
+        now = ndsPlatformVBlankCount() - start;
+        if (now == waited)
+            continue;
+        /* Once a VBlank from here on. */
+        waited = now;
+        NDS_FREEZE_DIAGNOSTICS_NET_WAIT();
+        /* A peer that waits as well may have missed ours. */
+        if ((waited < NDS_NET_STALL_NOTICE) || ((waited & 3u) == 0u))
+            ndsNetSendInput();
+        /* Anyone may leave while waiting. */
         (void)ndsPlatformReadInput();
-        ndsControllerMapKeys(ndsNetLocalKeys(sNetBatch + NDS_NET_DELAY_BATCHES),
-                             &button, &sx, &sy);
-        value = (u32)button | ((u32)(u8)sx << 16) | ((u32)(u8)sy << 24);
-        ndsNetStoreRecord(me, tick, value);
-        ndsNetStoreRecord(me, tick + 1u, value);
-        sNetProducedBatch = sNetBatch + 1u;
-        if (ndsNetHoldsLeave(0u) != 0u)
+        if (ndsNetHoldsLeave(1u) != 0u)
         {
             ndsNetLeaveMatch();
             return;
         }
-    }
-    ndsNetPump();
-    if (gNdsNetSessionState != NDS_NET_SESSION_RUNNING)
-        return; /* a player left */
-    ndsNetSendInput();
-    while (ndsNetBatchReady(sNetBatch) == 0u)
-    {
-        swiWaitForVBlank();
-        NDS_FREEZE_DIAGNOSTICS_NET_WAIT();
-        waited++;
-        ndsNetPump();
-        if (gNdsNetSessionState != NDS_NET_SESSION_RUNNING)
-            return;
-        if ((waited & 3u) == 0u)
+        if ((waited >= NDS_NET_STALL_NOTICE) && (noticed == 0u))
         {
-            ndsNetSendInput();
-            /* Anyone may leave while waiting. */
-            (void)ndsPlatformReadInput();
-            if (ndsNetHoldsLeave(1u) != 0u)
-            {
-                ndsNetLeaveMatch();
-                return;
-            }
-        }
-        if (waited == NDS_NET_STALL_NOTICE)
-        {
-            ndsNetWaitNotice(sNetBatch);
+            noticed = 1u;
+            ndsNetWaitNotice(sNetTick);
             if (sNetLeaveHeldSince == 0u)
                 ndsNetUiLine(22, " Hold START to leave.");
         }
 #if NDS_FREEZE_DIAGNOSTICS
         /* Diagnostic playtests: the radio's own counters (frames sent and
-         * received, TX buffer stalls, RX ring overflows) and the batch it
+         * received, TX buffer stalls, RX ring overflows) and the tick it
          * waits on, refreshed twice a second while it waits. */
         if (waited >= NDS_NET_STALL_NOTICE && ((waited - NDS_NET_STALL_NOTICE) % 30u) == 0u)
             ndsNetUiLine(20, " T%lu R%lu N%lu F%lu B%lu",
@@ -608,10 +610,10 @@ void ndsNetBattleGate(void)
                          (unsigned long)ndsNetLinkStat(NDS_NET_STAT_RX_FRAMES),
                          (unsigned long)ndsNetLinkStat(NDS_NET_STAT_TX_NO_BUFFER),
                          (unsigned long)ndsNetLinkStat(NDS_NET_STAT_RX_RING_FULL),
-                         (unsigned long)sNetBatch);
+                         (unsigned long)sNetTick);
 #endif
-        if (waited >= ((sNetBatch == 0u) ? NDS_NET_STALL_ABORT_FIRST :
-                                           NDS_NET_STALL_ABORT_VBLANKS))
+        if (waited >= ((sNetTick == 0u) ? NDS_NET_STALL_ABORT_FIRST :
+                                          NDS_NET_STALL_ABORT_VBLANKS))
         {
             /* No progress: end the match rather than invent input. The stall
              * still counts (it is the longest a match saw). */
@@ -626,7 +628,7 @@ void ndsNetBattleGate(void)
             return;
         }
     }
-    if (waited >= NDS_NET_STALL_NOTICE)
+    if (noticed != 0u)
     {
         ndsNetUiLine(21, "");
         if (sNetLeaveHeldSince == 0u)
@@ -642,6 +644,51 @@ void ndsNetBattleGate(void)
         if (waited > gNdsNetStallMaxVBlanks)
             gNdsNetStallMaxVBlanks = waited;
     }
+    gNdsNetWaitTicks += cpuGetTiming() - from;
+}
+
+void ndsNetBattleGate(void)
+{
+    const u32 me = gNdsNetLocalPort;
+
+    if (gNdsNetSessionState != NDS_NET_SESSION_RUNNING)
+        return;
+    if (gNdsNetDesyncBatch != 0xFFFFFFFFu)
+    {
+        /* Plan 7.3: a divergence ends the match, naming the first tick whose
+         * digests differ; state is never copied to repair it. */
+        if (gNdsNetDesyncBatch == 0u)
+            ndsNetUiLine(21, " The consoles' setups differ.");
+        else
+            ndsNetUiLine(21, " Out of sync at tick %lu.",
+                         (unsigned long)(2u * gNdsNetDesyncBatch + 1u));
+        ndsNetLockstepAbort();
+        return;
+    }
+    /* This console's record for the tick NDS_NET_DELAY_TICKS ahead, once. */
+    if (sNetHave[me] <= sNetTick + NDS_NET_DELAY_TICKS)
+    {
+        u16 button;
+        s8 sx;
+        s8 sy;
+
+        (void)ndsPlatformReadInput();
+        ndsControllerMapKeys(ndsNetLocalKeys(sNetHave[me]), &button, &sx, &sy);
+        ndsNetStoreRecord(me, sNetHave[me],
+                          (u32)button | ((u32)(u8)sx << 16) |
+                              ((u32)(u8)sy << 24));
+        if (ndsNetHoldsLeave(0u) != 0u)
+        {
+            ndsNetLeaveMatch();
+            return;
+        }
+    }
+    ndsNetPump();
+    if (gNdsNetSessionState != NDS_NET_SESSION_RUNNING)
+        return; /* a player left */
+    ndsNetSendInput();
+    if (ndsNetTickReady(sNetTick) == 0u)
+        ndsNetWaitForTick();
 }
 
 /* A KO'd fighter in a team Stock match takes a stock from a teammate with
@@ -664,9 +711,8 @@ static u32 ndsNetStartIsStockSteal(u32 p)
         TRUE : FALSE;
 }
 
-void ndsNetBattleInstallTick(uint32_t index)
+void ndsNetBattleInstallTick(void)
 {
-    const u32 tick = 2u * sNetBatch + index;
     u32 p;
 
     if (gNdsNetSessionState != NDS_NET_SESSION_RUNNING)
@@ -678,7 +724,7 @@ void ndsNetBattleInstallTick(uint32_t index)
 
         if (((gNdsNetHumanMask >> p) & 1u) == 0u)
             continue;
-        value = sNetRecords[p][tick & (NDS_NET_RING_TICKS - 1u)];
+        value = sNetRecords[p][sNetTick & (NDS_NET_RING_TICKS - 1u)];
         button = (u16)value;
         /* Host-only pause (plan section 10): START from any other port is
          * dropped identically on every console, except where the source's
@@ -693,7 +739,7 @@ void ndsNetBattleInstallTick(uint32_t index)
 /* Plan 7.1's setup check: the general heap's size and how much of it setup
  * used decide the source's GObj latch (ifCommonSetMaxNumGObj, 25 KiB free),
  * so consoles whose arenas differ must not play on. Folded into the first
- * batch's digest, a difference ends the match at once like any divergence.
+ * digest, a difference ends the match at once like any divergence.
  * The arena's address is not compared: it still varies with the boot
  * environment (plan 7.2 item 4). */
 static u32 ndsNetSetupDigest(void)
@@ -957,34 +1003,35 @@ static u32 ndsNetDigest(void)
     return hash;
 }
 
-void ndsNetBattleBatchDone(void)
+void ndsNetBattleTickDone(void)
 {
-    u32 slot;
-
     if (gNdsNetSessionState != NDS_NET_SESSION_RUNNING)
         return;
-    slot = sNetBatch & (NDS_NET_DIGEST_RING - 1u);
-    sNetDigests[slot] = ndsNetDigest();
-    if (sNetBatch == 0u)
-        sNetDigests[slot] ^= ndsNetSetupDigest();
-    sNetDigestValid[slot] = sNetBatch + 1u;
-    sNetLastDigestBatch = sNetBatch;
+    if ((sNetTick & 1u) != 0u)
     {
+        const u32 pair = sNetTick >> 1;
+        const u32 slot = pair & (NDS_NET_DIGEST_RING - 1u);
         u32 p;
 
+        sNetDigests[slot] = ndsNetDigest();
+        if (pair == 0u)
+            sNetDigests[slot] ^= ndsNetSetupDigest();
+        sNetDigestValid[slot] = pair + 1u;
+        sNetLastDigestPair = pair;
         for (p = 0u; p < NDS_NET_PORTS; p++)
         {
             if (p != gNdsNetLocalPort && ((gNdsNetHumanMask >> p) & 1u) != 0u)
-                ndsNetCompareDigest(p, sNetBatch);
+                ndsNetCompareDigest(p, pair);
         }
     }
-    sNetBatch++;
-    gNdsNetBatch = sNetBatch;
+    sNetTick++;
+    gNdsNetBatch = sNetTick >> 1;
 }
 
 void ndsNetBattleEnd(void)
 {
-    const u32 slot = sNetBatch & (NDS_NET_DIGEST_RING - 1u);
+    const u32 pair = sNetTick >> 1;
+    const u32 slot = pair & (NDS_NET_DIGEST_RING - 1u);
     u32 waited;
     u32 linger = 0u;
     u32 p;
@@ -993,14 +1040,15 @@ void ndsNetBattleEnd(void)
         return;
     /* Plan 7.3: Results come from the simulation every console ran, so the
      * terminal tick's digest is compared with every peer's before they
-     * publish a winner. The scene ended inside batch sNetBatch on every
-     * console alike (the loop leaves before that batch's BatchDone). Once
+     * publish a winner. The scene ended in tick sNetTick on every console
+     * alike (the loop leaves before that tick's TickDone, so its pair has no
+     * digest yet). Once
      * every peer's has been compared, this console keeps sending its own a
      * little longer for a peer still waiting. A difference, or a peer that
      * never sends one, ends the match as NO CONTEST like any divergence. */
     sNetDigests[slot] = ndsNetDigest();
-    sNetDigestValid[slot] = sNetBatch + 1u;
-    sNetLastDigestBatch = sNetBatch;
+    sNetDigestValid[slot] = pair + 1u;
+    sNetLastDigestPair = pair;
     for (waited = 0u; (waited < NDS_NET_TERMINAL_WAIT) &&
                       (linger < NDS_NET_TERMINAL_LINGER); waited++)
     {
@@ -1013,8 +1061,8 @@ void ndsNetBattleEnd(void)
         {
             if ((p == gNdsNetLocalPort) || (((gNdsNetHumanMask >> p) & 1u) == 0u))
                 continue;
-            ndsNetCompareDigest(p, sNetBatch);
-            if (sNetCompared[p] != sNetBatch + 1u)
+            ndsNetCompareDigest(p, pair);
+            if (sNetCompared[p] != pair + 1u)
                 pending++;
         }
         if ((waited & 1u) == 0u)

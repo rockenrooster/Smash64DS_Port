@@ -615,9 +615,11 @@ static void ndsBattlePlayablePresentFrame(void)
  * last three: a single frame that builds a fighter's list or uploads a
  * texture comes late once and says nothing about the next.
  *
- * A lockstep match always plans two: the consoles trade input in pairs of
- * ticks, and a tick's hit tests read the pose it evaluated, so the plan must
- * not come from one console's clock. */
+ * In a lockstep match every console plans for itself, by its own clock, so a
+ * tick must compute the same whether or not a draw follows it. The two things
+ * above that a planned pair's first tick skips are therefore done on every
+ * tick there ("exact ticks"): the body's joints, which the tick's hit tests
+ * read, and the material animations. A frame of one tick pays nothing for it. */
 #define NDS_BATTLE_VBLANK_TICKS 560190u     /* 263 lines of 2,130 */
 /* Free time a one-tick frame keeps before its retrace: the flush and the
  * geometry engine's last commands, more after each late frame. */
@@ -642,6 +644,9 @@ volatile u32 gNdsBattlePace __attribute__((used, section(".data"))) =
     NDS_BATTLE_PACE;
 /* Frames planned for one tick that took the second, and that came late. */
 volatile u32 gNdsBattlePaceExtended;
+/* Exact ticks outside a lockstep match too (lab: replay digests that do not
+ * depend on the plan). */
+volatile u32 gNdsBattleExactTicks __attribute__((used));
 volatile u32 gNdsBattlePaceLate;
 static struct
 {
@@ -1638,14 +1643,20 @@ static void ndsBattleCameraMatrixAtUndrawnTick(void)
     NDS_DIAG(gNdsCameraUndrawnTickRebuildCount++);
 }
 
+static inline u32 ndsHostBattleExactTicks(void)
+{
+    extern volatile u32 gNdsNetSessionState;
+
+    return ((gNdsNetSessionState == NDS_NET_SESSION_RUNNING) ||
+            (gNdsBattleExactTicks != 0u)) ? 1u : 0u;
+}
+
 /* The frame's logic ticks ("Frame pacing" above). */
 u32 ndsHostBattlePlanFrame(void)
 {
-    extern volatile u32 gNdsNetSessionState;
     u32 one = sNdsBattlePace.one;
 
-    if ((gNdsBattlePace == NDS_BATTLE_PACE_30) ||
-        (gNdsNetSessionState == NDS_NET_SESSION_RUNNING))
+    if (gNdsBattlePace == NDS_BATTLE_PACE_30)
     {
         one = 0u;
     }
@@ -1686,6 +1697,7 @@ u32 ndsHostBattleUpdateOnce(u32 update_index)
 {
     /* The last tick of the frame as planned: the one its draw will show. */
     const u32 drawn = ((update_index + 1u) >= gNdsBattleFrameTicks) ? 1u : 0u;
+    const u32 exact = ndsHostBattleExactTicks();
     const u32 tick_start = cpuGetTiming();
     u32 battle_status_before = (gSCManagerBattleState != NULL) ?
         (u32)gSCManagerBattleState->game_status : 0xffffffffu;
@@ -1711,7 +1723,7 @@ u32 ndsHostBattleUpdateOnce(u32 update_index)
     /* P2-2p6: the fighter pose engine evaluates body joints on the LAST source
      * tick of a presented frame -- the pose the present will draw -- and holds
      * them on the others. The Runtime 1 loop publishes the same word. */
-    gNdsFtPoseEvalTick = drawn;
+    gNdsFtPoseEvalTick = drawn | exact;
     /* Material animations step once a presented frame, on the drawn tick, by
      * the ticks it stands for (src/import/battleship_sys_objanim.c): the ones
      * since the last step, which a one-tick frame that took its second tick
@@ -1721,8 +1733,8 @@ u32 ndsHostBattleUpdateOnce(u32 update_index)
         static u32 s_pending;
 
         s_pending = (update_index == 0u) ? 1u : (s_pending + 1u);
-        gNdsMObjTickMul = (drawn != 0u) ? s_pending : 0u;
-        if (drawn != 0u)
+        gNdsMObjTickMul = ((drawn | exact) != 0u) ? s_pending : 0u;
+        if ((drawn | exact) != 0u)
         {
             s_pending = 0u;
         }

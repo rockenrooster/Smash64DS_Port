@@ -72,8 +72,8 @@ void ndsBattleRun(void)
     u32 i = 0u;
 
     ndsHostBattlePrepare();
-    /* P3: a lockstep match runs a batch only once every human's records for
-     * both of its ticks are here, and installs them tick by tick. */
+    /* P3: a lockstep match runs a tick only once every human's record for it
+     * is here, and installs them. */
     ndsNetBattleBegin();
 
     while (i < update_max)
@@ -84,7 +84,6 @@ void ndsBattleRun(void)
         u32 stop_after_iteration = 0u;
 
         ndsHostBattleIterationBegin();
-        ndsNetBattleGate();
 
         /* One or two unchanged 60 Hz source ticks a presented frame, each
          * shown for a VBlank ("Frame pacing", taskman_seam_battle_host.c).
@@ -95,7 +94,8 @@ void ndsBattleRun(void)
         ticks = ndsHostBattlePlanFrame();
         while (tick < ticks)
         {
-            ndsNetBattleInstallTick(tick);
+            ndsNetBattleGate();
+            ndsNetBattleInstallTick();
             if (ndsDtcmHotStackRun(ndsBattleUpdateOnHotStack,
                                    (void *)(uintptr_t)tick) != 0u)
             {
@@ -104,6 +104,7 @@ void ndsBattleRun(void)
                 terminal_update = 1u;
                 break;
             }
+            ndsNetBattleTickDone();
             i++;
             tick++;
             if ((ndsHostBattleNaturalMotionPassed() != 0u) &&
@@ -122,7 +123,6 @@ void ndsBattleRun(void)
         {
             break;
         }
-        ndsNetBattleBatchDone();
         ndsHostBattlePresent();
         if (stop_after_iteration != 0u)
         {

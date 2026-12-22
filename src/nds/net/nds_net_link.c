@@ -31,6 +31,37 @@ static u32 ndsNetLinkLabMuted(void)
 {
     return ((s32)(gNdsNetLabMuteUntil - ndsPlatformVBlankCount()) > 0) ? 1u : 0u;
 }
+
+/* Lab: of 1,000 packets received this many are lost, one at a time or, with
+ * gNdsNetLabLossRun, in runs of that many (interference comes in bursts). A
+ * probe pokes both at boot; the lobby's own packets are lost too. */
+volatile u32 gNdsNetLabLoss __attribute__((used));
+volatile u32 gNdsNetLabLossRun __attribute__((used)) = 1u;
+volatile u32 gNdsNetLabLost;
+
+static u32 ndsNetLinkLabLost(void)
+{
+    static u32 s_state = 0x2545F491u;
+    static u32 s_run;
+
+    if (gNdsNetLabLoss == 0u)
+        return 0u;
+    if (s_run != 0u)
+    {
+        s_run--;
+        gNdsNetLabLost++;
+        return 1u;
+    }
+    s_state ^= s_state << 13;
+    s_state ^= s_state >> 17;
+    s_state ^= s_state << 5;
+    s_state += gNdsNetShared->mac[5];
+    if ((s_state % 1000u) * gNdsNetLabLossRun >= gNdsNetLabLoss)
+        return 0u;
+    s_run = gNdsNetLabLossRun - 1u;
+    gNdsNetLabLost++;
+    return 1u;
+}
 #endif
 
 volatile u32 gNdsNetLinkLoadResult;
@@ -235,7 +266,7 @@ u32 ndsNetLinkRecvPacket(u8 src_mac[6], void *buffer, u32 capacity)
             continue;
         }
 #if NDS_NET_LAB_LOBBY
-        if (ndsNetLinkLabMuted() != 0u)
+        if ((ndsNetLinkLabMuted() != 0u) || (ndsNetLinkLabLost() != 0u))
         {
             tail += (NDS_NET_RX_HDR_BYTES + len + 3u) & ~3u;
             if (tail >= NDS_NET_RX_RING_SIZE)

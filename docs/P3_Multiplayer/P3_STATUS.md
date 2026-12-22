@@ -11,7 +11,7 @@ records what exists, how it is tested and what is still open. Started
 | Radio (transport T1) | `src/nds/arm7/nds_net7_module.c`, `nds_net_arm7.c`, `linker/nds_arm7_net7.ld`, `include/nds/nds_net_link.h` | Works in the two- and four-instance harness: 0 loss over 380 exchanged packets |
 | ARM9 link layer | `src/nds/net/nds_net_link.c` | Loads the radio module, starts/stops it, moves packets through the rings; no sleep while the radio is up |
 | Lockstep | `src/nds/net/nds_net_session.c`, seams in `src/nds/r2/nds_r2_battle.c` | Whole matches with 0 desyncs: 4 consoles (4 humans), 2 consoles with 2 CPUs and every item on all nine VS stages, and Team Battle in every layout (evidence below) |
-| Sync check | `src/nds/net/nds_net_session.c`, `src/port/nds_replay_digest.c` | Batch digests compared (the replay digest plus the battle state's results fields); the terminal tick's digest is compared before Results; a difference, a setup difference or 10 s without progress ends the match as NO CONTEST with a reason |
+| Sync check | `src/nds/net/nds_net_session.c`, `src/port/nds_replay_digest.c` | Digests of every second tick compared (the replay digest plus the battle state's results fields); the terminal tick's digest is compared before Results; a difference, a setup difference or 10 s without progress ends the match as NO CONTEST with a reason |
 | Build identity | `scripts/nds_net_build_id.py`, the ROM recipe in `Makefile`, `nds_net_lobby.c` | `net/build.id` (8 bytes of SHA-256 over the ARM9/ARM7 load images and NitroFS); rooms of another build are listed but refused |
 | Lobby protocol | `src/nds/net/nds_net_lobby.c`, `include/nds/nds_net_lobby.h` | Rooms, join, 30 Hz snapshots (slots, cursors, the host's unlock mask, rules and every player's name) and proposals, start handshake, rematch, leaving a room or a running match |
 | Lobby UI | VS Mode's VS START value (OFF/HOST/JOIN, `nds_menu_shell_mode_vs.c`), `src/nds/net/nds_net_ui.c` (lower screen), the character select (`nds_menu_shell_css.c`) and stage select (`nds_menu_shell_sss.c`) | Every human's cursor, token and 1P-4P art on every console; costumes and teams; every player's name and ready state and the host's rules on the lower screen; guests watch the stage select |
@@ -50,17 +50,32 @@ console that has used wireless cannot exit back to its loader menu.
 
 ### Lockstep
 
-Batch b is ticks 2b and 2b+1 on every console. At each batch gate a console
-samples its pad once, records it for both ticks of batch b+2 (input delay: 2
-batches, about 67 ms), broadcasts its recent records, and runs the batch only
-once it holds both ticks for every human port. While waiting nothing runs; the
-last frame stays on screen, and after 20 VBlanks the lower screen says so.
-Records travel in the existing controller playback pads, so the source's own
-input pipeline derives the edges. Only the host's START reaches the game, so
-only the host can pause. The seed is installed at the VS battle scene start,
-before its setup draws a random number.
+Ticks are what the consoles agree on (since 2026-12-22; until then pairs of
+ticks, which held every wireless match at 30 frames a second). At the gate of
+tick t a console samples its pad for tick t+3 (input delay: 50 ms, 67 before),
+broadcasts every record a peer has not acknowledged, and runs the tick only
+once it holds that tick's record for every human port. A wait looks for the
+missing record every 0.24 ms for three VBlanks, then once a VBlank; nothing
+runs meanwhile and the last frame stays on screen, and after 20 VBlanks the
+lower screen says so. Records travel in the existing controller playback pads,
+so the source's own input pipeline derives the edges. Only the host's START
+reaches the game, so only the host can pause. The seed is installed at the VS
+battle scene start, before its setup draws a random number.
 
-After every batch the net digest is folded and compared with each peer's: the
+How many ticks a console draws in one frame is its own affair, by its own
+clock (`docs/HOW_IT_WORKS.md`, Timing): one short of time shows 30 frames a
+second while the others show 60. For that a tick must compute the same whether
+or not a draw follows it, so in a wireless match every tick evaluates the
+fighters' joints and steps the material animations, which offline a frame's
+first tick of two leaves to the second (`ndsHostBattleExactTicks`,
+`src/port/taskman_seam_battle_host.c`). A frame of one tick pays nothing for
+it. A draw, in turn, must leave nothing behind that a tick reads. Proof: with
+the poke `gNdsBattleExactTicks` the replay digests of ten matches are the same
+tick by tick at one tick a frame, at two, and with automatic pacing (24,000
+ticks, none different).
+
+After every second tick the net digest is folded and compared with each peer's:
+the
 replay digest (`src/port/nds_replay_digest.c`, in every ROM) plus what the
 match's end and Results read from the battle state -- game status, the timer,
 and each player's stocks, place, KOs, falls, self-destructs, damage tallies,
@@ -83,12 +98,12 @@ the whole run, so the rest kept the previous scene's bytes -- which differ
 between two consoles whose last match ended on different ticks, as it does
 when a guest leaves. Only net matches fold the extra fields, so
 the replay digest every performance gate compares is unchanged. The first
-batch's digest also carries the general heap's size and how much of it setup
+digest also carries the general heap's size and how much of it setup
 used (they decide the source's GObj latch), so consoles whose arenas differ
-stop at once. A difference ends the match within a few batches, naming the
-first tick ("Out of sync at tick N" or "The consoles' setups differ"). Ten
-seconds without progress (thirty for the first batch, which absorbs load-time
-differences) ends it as "Connection lost". When the battle ends, every console
+stop at once. A difference ends the match within a few ticks, naming the
+first tick ("Out of sync at tick N" or "The consoles' setups differ"). Thirty
+seconds without progress end it as "Connection lost"; whoever waits may leave
+sooner by holding START. When the battle ends, every console
 compares its terminal tick's digest with every peer's before Results publish a
 winner (plan 7.3); a difference, or a peer that never sends one within three
 seconds, ends it the same way. Each ending is the source's reset: Results

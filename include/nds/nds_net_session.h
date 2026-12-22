@@ -1,17 +1,17 @@
 /* P3 net session and lockstep (src/nds/net/nds_net_session.c).
  *
  * Every console runs the whole match from the same descriptor, seed and
- * input stream. A console records its own player's pad once per batch for the
- * batch NDS_NET_DELAY_BATCHES ahead, broadcasts its recent records every
- * batch, and runs a batch only when it holds both ticks' records for every
- * human port (docs/P3_Multiplayer/Smash64DS_Multiplayer_Plan.md sections 5-8). */
+ * input stream. A console records its own player's pad once a tick for the
+ * tick NDS_NET_DELAY_TICKS ahead, broadcasts its recent records every tick,
+ * and runs a tick only when it holds that tick's record for every human port
+ * (docs/P3_Multiplayer/Smash64DS_Multiplayer_Plan.md sections 5-8). */
 #ifndef NDS_NET_SESSION_H
 #define NDS_NET_SESSION_H
 
 #include <stdint.h>
 
 #define NDS_NET_PORTS            4u
-#define NDS_NET_DELAY_BATCHES    2u   /* input delay: 2 batches = 4 ticks */
+#define NDS_NET_DELAY_TICKS      3u   /* input delay: 3 ticks = 50 ms */
 
 /* Session state (gNdsNetSessionState). */
 #define NDS_NET_SESSION_OFF      0u
@@ -33,9 +33,9 @@ void ndsNetBattleSceneStart(void);
 
 /* Battle loop seams (src/nds/nds_battle.c). */
 void ndsNetBattleBegin(void);
-void ndsNetBattleGate(void);                  /* blocks until the batch can run */
-void ndsNetBattleInstallTick(uint32_t index); /* index 0/1 within the batch */
-void ndsNetBattleBatchDone(void);
+void ndsNetBattleGate(void);                  /* blocks until the tick can run */
+void ndsNetBattleInstallTick(void);           /* its pads, before it runs */
+void ndsNetBattleTickDone(void);              /* it ran and the match goes on */
 void ndsNetBattleEnd(void);
 
 
