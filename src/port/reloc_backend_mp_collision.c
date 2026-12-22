@@ -31,32 +31,21 @@ typedef struct NDSMPKindGroup
     u16 first;
     u16 count;
     u32 yakumono_id;
-    /* min coll_pos_prev / max coll_pos_next over the group's lines */
-    s16 ext_lo;
-    s16 ext_hi;
-    /* The sweeps' group-reject backoff: checks that failed in a row, and
-     * visits left to pass without checking. Performance only. */
-    u8 reject_misses;
-    u8 reject_skip;
-    /* The group's lines' [coll_pos_prev, coll_pos_next], sorted by low end
-     * and merged: sNdsMPGroupSpans[span_first, span_first + span_count). */
-    u16 span_first;
-    u16 span_count;
-    u16 pad;
 } NDSMPKindGroup;
-typedef struct NDSMPGroupSpan
+/* A line's vertex box, a word a corner: x in the low half and y in the high,
+ * each halved into 15 bits toward the box's outside, `hi` with the two spare
+ * bits set. One subtract then compares both axes at once (ndsMPNearLine). */
+#define NDS_MP_LINE_BOX_GUARD 0x80008000u
+typedef struct NDSMPLineBox
 {
-    s16 lo;
-    s16 hi;
-} NDSMPGroupSpan;
+    u32 lo;
+    u32 hi;
+} NDSMPLineBox;
+/* By line id; NULL when a kind group names a line past the table. */
+static NDSMPLineBox *sNdsMPLineBoxes;
 static NDSMPKindGroup *sNdsMPKindGroups[nMPLineKindEnumCount];
 static u8 sNdsMPKindGroupCounts[nMPLineKindEnumCount];
-static NDSMPGroupSpan *sNdsMPGroupSpans;
 static MPGeometryData *sNdsMPKindGroupGeometry;
-/* The group rejects' slack, in coll_pos units (see ndsMPSweepGroupReject). */
-#define NDS_MP_WALL_SWEEP_SLACK 4
-/* A group with more lines keeps one span, its [ext_lo, ext_hi]. */
-#define NDS_MP_GROUP_SPAN_MAX_LINES 256
 
 _Static_assert(sizeof(MPVertexInfo) == 10u,
                "BattleShip MPVertexInfo ABI must remain 10 bytes");
@@ -206,10 +195,23 @@ static void ndsMPCollisionClearTopologySnapshot(void)
     gNdsCollisionRuntimeDiagnostics.topology_last_next = -1;
 }
 
-/* The geometry (and heap generation) ndsMPWallSweepStaticMiss last proved
- * ready; every topology reset or rebuild clears it. */
-static MPGeometryData *sNdsMPWallMissReadyGeometry;
-static u32 sNdsMPWallMissReadyGen;
+/* One coordinate as a line box holds it, rounded down or up; a coordinate
+ * past the s16 range takes the end every line reaches. */
+static inline __attribute__((always_inline)) u32 ndsMPBoxLo(s32 v)
+{
+    v += 0x8000;
+    return (v <= 0) ? 0u : ((v >= 0xffff) ? 0x7fffu : ((u32)v >> 1));
+}
+
+static inline __attribute__((always_inline)) u32 ndsMPBoxHi(s32 v)
+{
+    return ndsMPBoxLo(v + 1);
+}
+
+/* The geometry (and heap generation) ndsMPNearProve last found the boxes
+ * ready for; every topology reset or rebuild clears it. */
+static MPGeometryData *sNdsMPNearGeometry;
+static u32 sNdsMPNearGeneration;
 
 /* The geometry and ground data ndsMPCollisionEnsureLineGroups last found
  * complete (groups built, topology built or refused); every topology reset
@@ -222,7 +224,7 @@ NDS_COLD void ndsMPCollisionInvalidateTopology(void)
     u32 kind;
 
     sNdsMPEnsureFastGeometry = NULL;
-    sNdsMPWallMissReadyGeometry = NULL;
+    sNdsMPNearGeometry = NULL;
     sNdsMPLineGroupGeometry = NULL;
     sNdsMPTopologyGeometry = NULL;
     sNdsMPLineGroupFailedGeometry = NULL;

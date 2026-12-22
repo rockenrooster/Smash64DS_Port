@@ -10,6 +10,7 @@
 #include <ft/fighter.h>
 #include <gm/gmsound.h>
 #include <macros.h>
+#include <nds/nds_ft_pose.h>
 #include <nds/nds_shield_pose.h>
 #include <nds/nds_p4_contents.h>
 #include <sys/audio.h>
@@ -71,6 +72,9 @@ static void ndsGuardSourcePlayAnimEventsAll(GObj *fighter_gobj)
     {                                                                    \
         s32 nds_guard_pose_result =                                      \
             ndsShieldPoseTryApplySingle((dobj), (anim_frame));           \
+                                                                         \
+        /* GuardOn's figatree plays on; this joint is the shield's. */   \
+        ndsFtPoseJointTaken((dobj));                                     \
         if (nds_guard_pose_result == 0)                                  \
         {                                                                \
             ndsGuardSourceAddDObjAnimJoint((dobj), (anim_joint),         \

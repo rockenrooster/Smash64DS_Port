@@ -3014,7 +3014,155 @@ ndsFtUpdateJointMObjs(MObj *mobj)
     }
 }
 
-void NDS_ITCM_PACK2_CODE ftParamUpdateAnimKeys(GObj *fighter_gobj)
+/* One joint's own script, where it plays one the pose engine does not
+ * (ftparam.c:380), and its materials. */
+static void ndsFtStepJointSource(FTStruct *fp, DObj *joint,
+                                 Vec3f *translate_scale, sb32 is_pose_joint,
+                                 u32 mobj_mul)
+{
+    /* Slice 33 -- ask once instead of calling twice to find out.
+     *
+     * Every function reachable from the two calls below wraps its
+     * ENTIRE body in `anim_wait != AOBJ_ANIM_NULL`: both parse arms,
+     * both play arms, five bodies across the port and the reference.
+     * That is asserted by `scripts/check_anim_null_guard.py`, not read
+     * off the page -- a counter or a cache poke added above one of
+     * those guards later would make this skip drop real work, and the
+     * symptom (one joint's bookkeeping stops on the frames it is idle)
+     * is not something a screenshot would show.
+     *
+     * The MObj loop below runs regardless: an MObj carries its own
+     * `anim_wait` and animates while its joint is idle. */
+    if (is_pose_joint == FALSE)
+    {
+        if (!NDS_ANIM_CUT_ON(32u) ||
+            NDS_FCMP_NE_C(joint->anim_wait, AOBJ_ANIM_NULL))
+        {
+            if (fp->anim_desc.flags.is_anim_joint)
+            {
+                gcParseDObjAnimJoint(joint);
+            }
+            else
+            {
+                ftAnimParseDObjFigatree(joint);
+            }
+            if (translate_scale != NULL)
+            {
+                lbCommonPlayTranslateScaledDObjAnim(joint, translate_scale);
+            }
+            else
+            {
+                gcPlayDObjAnimJoint(joint);
+            }
+        }
+        else
+        {
+            NDS_DIAG(gNdsFtAnimNullSkips++);
+        }
+    }
+    /* A batch's earlier tick plays no material (gNdsMObjTickMul 0). */
+    if (mobj_mul != 0u)
+    {
+        ndsFtUpdateJointMObjs(joint->mobj);
+    }
+}
+
+/* What the pose engine leaves of a fighter's step (2026-12-21): a joint outside
+ * the motion that plays a script of its own, and a material that animates.
+ * Nearly always there is neither -- 106 of the heavy roster's 107 materials
+ * stand still -- and finding that out read every joint and every MObj of the
+ * fighter, ~70 cache lines, 1.7K ticks a tick. A still joint or material starts
+ * only when a script is attached (gNdsAnimAttachCount), and one that moves goes
+ * still by itself, so the joints one walk finds moving are all there are until
+ * the count or the motion's own joints change. The joints are read from
+ * fp->joints each tick: one ejected or replaced since brings nothing that
+ * moves without an attach. */
+extern volatile u32 gNdsAnimAttachCount;
+typedef struct NDSFtMovingJoints
+{
+    const FTStruct *fp;
+    u32 attach_count;
+    u32 pose_joints[2];
+    u32 moving[2];
+} NDSFtMovingJoints;
+static NDSFtMovingJoints sNdsFtMovingJoints[4];
+
+static sb32 ndsFtJointMoves(const DObj *joint, sb32 is_pose_joint)
+{
+    const MObj *mobj;
+
+    if ((is_pose_joint == FALSE) &&
+        NDS_FCMP_NE_C(joint->anim_wait, AOBJ_ANIM_NULL))
+    {
+        return TRUE;
+    }
+    for (mobj = joint->mobj; mobj != NULL; mobj = mobj->next)
+    {
+        if (NDS_FCMP_NE_C(mobj->anim_wait, AOBJ_ANIM_NULL))
+        {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+static void ndsFtStepMovingJoints(FTStruct *fp, Vec3f *translate_scales,
+                                  const u32 pose_joints[2], u32 mobj_mul)
+{
+    NDSFtMovingJoints *held = &sNdsFtMovingJoints[(u32)fp->player & 3u];
+    u32 word;
+
+    if ((held->fp != fp) || (held->attach_count != gNdsAnimAttachCount) ||
+        (held->pose_joints[0] != pose_joints[0]) ||
+        (held->pose_joints[1] != pose_joints[1]))
+    {
+        const u32 limit = (u32)ndsFTStructJointLoopLimit(fp);
+        u32 i;
+
+        held->fp = fp;
+        held->attach_count = gNdsAnimAttachCount;
+        held->moving[0] = 0u;
+        held->moving[1] = 0u;
+        for (word = 0u; word < 2u; word++)
+        {
+            held->pose_joints[word] = pose_joints[word];
+        }
+        for (i = 0u; i < limit; i++)
+        {
+            const u32 bit = 1u << (i & 31u);
+
+            if ((fp->joints[i] != NULL) &&
+                (ndsFtJointMoves(fp->joints[i],
+                     ((pose_joints[i >> 5] & bit) != 0u) ? TRUE : FALSE) !=
+                 FALSE))
+            {
+                held->moving[i >> 5] |= bit;
+            }
+        }
+    }
+    for (word = 0u; word < 2u; word++)
+    {
+        u32 left = held->moving[word];
+
+        while (left != 0u)
+        {
+            const u32 bit = left & (0u - left);
+            const u32 i = (word * 32u) + (u32)__builtin_ctz(left);
+
+            left ^= bit;
+            if (fp->joints[i] != NULL)
+            {
+                ndsFtStepJointSource(
+                    fp, fp->joints[i],
+                    (translate_scales != NULL) ? &translate_scales[i] : NULL,
+                    ((pose_joints[word] & bit) != 0u) ? TRUE : FALSE,
+                    mobj_mul);
+            }
+        }
+    }
+}
+
+void ftParamUpdateAnimKeys(GObj *fighter_gobj)
 {
     FTStruct *fp = (fighter_gobj != NULL) ? ftGetStruct(fighter_gobj) : NULL;
     DObj **p_joint;
@@ -3039,8 +3187,8 @@ void NDS_ITCM_PACK2_CODE ftParamUpdateAnimKeys(GObj *fighter_gobj)
             ((fp->is_have_translate_scale != FALSE) && (fp->attr != NULL))
                 ? fp->attr->translate_scales
                 : NULL;
-        u32 pose_mask_lo = 0u;
-        u32 pose_mask_hi = 0u;
+        u32 pose_joints[2] = { 0u, 0u };
+
         /* P2-2p6: a figatree-bound hierarchy animates through the pose engine
          * (parse + play over compact tracks, body joints at 30 Hz under
          * NDS_FT_POSE_HOLD). Ownership is PER JOINT, not per fighter:
@@ -3052,91 +3200,24 @@ void NDS_ITCM_PACK2_CODE ftParamUpdateAnimKeys(GObj *fighter_gobj)
          * animation must be played by the generic source path. The MObj
          * material animations below remain source-owned for every joint. The
          * event32 (`is_anim_joint`) statuses keep the generic path wholesale. */
-        const sb32 pose_owned =
-            ((NDS_FT_POSE != 0) && (!fp->anim_desc.flags.is_anim_joint)) ?
-                ndsFtPoseUpdate(fighter_gobj, fp, translate_scales,
-                                &pose_mask_lo, &pose_mask_hi) : FALSE;
-
+        if ((NDS_FT_POSE != 0) && (!fp->anim_desc.flags.is_anim_joint) &&
+            (ndsFtPoseUpdate(fighter_gobj, fp, translate_scales,
+                             &pose_joints[0], &pose_joints[1]) != FALSE))
+        {
+            ndsFtStepMovingJoints(fp, translate_scales, pose_joints, mobj_mul);
+            return;
+        }
+        /* `translate_scales` indexes the joint array: every joint takes its
+         * own place in it, an idle or an absent one included. */
         for (i = 0; i < joint_limit; i++, p_joint++)
         {
-            joint = *p_joint;
-            if (joint == NULL)
+            if (*p_joint != NULL)
             {
-                if (translate_scales != NULL)
-                {
-                    translate_scales++;
-                }
-                continue;
+                ndsFtStepJointSource(
+                    fp, *p_joint,
+                    (translate_scales != NULL) ? &translate_scales[i] : NULL,
+                    FALSE, mobj_mul);
             }
-            if ((pose_owned != FALSE) &&
-                (((i < 32) && ((pose_mask_lo & (1u << (u32)i)) != 0u)) ||
-                 ((i >= 32) && (i < 64) &&
-                  ((pose_mask_hi & (1u << ((u32)i - 32u))) != 0u))))
-            {
-                if (translate_scales != NULL)
-                {
-                    translate_scales++;
-                }
-                /* A batch's earlier tick plays no material (gNdsMObjTickMul
-                 * 0): the joint's DObj is not even read. */
-                ndsFtUpdateJointMObjs((mobj_mul != 0u) ? joint->mobj : NULL);
-                continue;
-            }
-
-            /* Slice 33 -- ask once instead of calling twice to find out.
-             *
-             * Every function reachable from the two calls below wraps its
-             * ENTIRE body in `anim_wait != AOBJ_ANIM_NULL`: both parse arms,
-             * both play arms, five bodies across the port and the reference.
-             * That is asserted by `scripts/check_anim_null_guard.py`, not read
-             * off the page -- a counter or a cache poke added above one of
-             * those guards later would make this skip drop real work, and the
-             * symptom (one joint's bookkeeping stops on the frames it is idle)
-             * is not something a screenshot would show.
-             *
-             * 31.5% of joints are idle on any given frame and each was paying
-             * two full calls to discover it: 45 Thumb instructions and 40 stack
-             * word accesses, measured off the shipped disassembly, against
-             * three instructions to ask here.
-             *
-             * Two things deliberately stay outside the skip. The MObj loop
-             * below runs regardless -- an MObj carries its own `anim_wait` and
-             * animates while its joint is idle. And `translate_scales` advances
-             * on both paths: it indexes the joint array, so a pointer that
-             * stopped advancing on idle joints would mis-scale every later
-             * joint in the fighter. */
-            if (!NDS_ANIM_CUT_ON(32u) ||
-                NDS_FCMP_NE_C(joint->anim_wait, AOBJ_ANIM_NULL))
-            {
-                if (fp->anim_desc.flags.is_anim_joint)
-                {
-                    gcParseDObjAnimJoint(joint);
-                }
-                else
-                {
-                    ftAnimParseDObjFigatree(joint);
-                }
-
-                if (translate_scales != NULL)
-                {
-                    lbCommonPlayTranslateScaledDObjAnim(joint,
-                                                        translate_scales);
-                }
-                else
-                {
-                    gcPlayDObjAnimJoint(joint);
-                }
-            }
-            else
-            {
-                NDS_DIAG(gNdsFtAnimNullSkips++);
-            }
-            if (translate_scales != NULL)
-            {
-                translate_scales++;
-            }
-
-            ndsFtUpdateJointMObjs((mobj_mul != 0u) ? joint->mobj : NULL);
         }
     }
     else

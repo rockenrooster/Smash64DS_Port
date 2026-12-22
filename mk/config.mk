@@ -167,15 +167,6 @@ NDS_DREAMLAND_DS_MESH ?= 0
 # PRICE the joint lever that the gap sizing calls the only per-fighter
 # candidate left. See artifacts/performance/2026-09-16_p2-2p8-joint-cap-ladder/.
 NDS_LAB_JOINT_CAP ?= 0
-# The same lever's animation half, and the arm that is actually runnable.
-# NDS_LAB_JOINT_CAP=1 engages and then ABORTS in the CPU AI: a pruned joint
-# leaves fp->joints[] NULL and ndsBaseFTComputerSetFighterDamageDetectSize
-# dereferences it (decomp ft/ftcomputer.c:7970), which is itself the finding --
-# a smaller skeleton is a per-fighter data re-derivation, not a switch. This cap
-# creates no NULL: every DObj stays, and only pose entries at index >= N decline
-# to evaluate. It prices the animation lane and is therefore a FLOOR for the
-# joint lever, never the lever. 0 = shipping.
-NDS_LAB_POSE_JOINT_CAP ?= 0
 # P2-2p8 N05.03. Slots in the flattened fighter-parts invalidation cache
 # (`reloc_backend_source_shims.c`). Must be a power of two. The shipped value is
 # 4, chosen when the cache was believed to be keyed per fighter root; it is

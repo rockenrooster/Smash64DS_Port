@@ -217,17 +217,10 @@ NDS_FTANIM_TRACK_DISPATCH ?= 1
 # P2-2p6 (owner ruling 2026-08-23: "do both"). The fighter pose engine,
 # `src/nds/nds_ft_pose.c`: the figatree script machine and the Q12 evaluator
 # over compact per-fighter tracks in place of the per-tick AObj-list parse and
-# play, and -- NDS_FT_POSE_HOLD -- body-joint evaluation on the last source tick
-# of each presented frame only (TransN/XRotN/YRotN and the attach tick stay
-# 60 Hz). NDS_FT_POSE_ORACLE is the lab proof: the engine runs on shadow joints
-# beside the generic path and compares every pose/clock field bit for bit
-# (`gNdsFtPoseOracleMismatches` must read 0 over a whole match).
-#
-# DEFAULT-ON 2026-08-23: the oracle read 0 mismatches over 189,251 joint
-# compares with the hold and the Q12 clock (artifacts/verification/
-# 2026-08-23_ft-pose-oracle.txt), and the four-CPU stress banked
-# WORK-H P50/P95 1,264,512/1,836,800 -> 1,244,608/1,777,408 across the
-# engine+hold+Q12 series (board row P2-2p6). ORACLE stays a lab flag.
+# play, with body-joint evaluation on the last source tick of each presented
+# frame only (TransN/XRotN/YRotN and the attach tick are evaluated on every
+# one). On since 2026-08-23: 0 mismatches over 189,251 joint compares against
+# the generic path (artifacts/verification/2026-08-23_ft-pose-oracle.txt).
 NDS_FT_POSE ?= 1
 
 # Fox Blaster's shared beam/flash/collision bore line (`nds_effects.h`).

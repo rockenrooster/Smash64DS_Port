@@ -479,6 +479,10 @@ ifeq ($(NDS_FLOAT_CONV),1)
 CFILES += nds_float_conv.c
 endif
 SFILES += nds_float_addsub.s
+# The fighter pose player and key parser, the hot half of nds_ft_pose.c.
+SFILES += nds_ft_pose_arm.s
+# The hit search's batch kernel (src/port/nds_hurtbox_reject.c).
+SFILES += nds_hurtbox_arm.s
 ifeq ($(NDS_FREEZE_DIAGNOSTICS),1)
 CFILES += nds_freeze_diagnostics.c
 SFILES += nds_freeze_diagnostics_irq.s

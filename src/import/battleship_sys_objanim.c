@@ -3583,9 +3583,14 @@ static sb32 ndsAObjEvent32NormalizeMObjTable(
 }
 
 
+/* Scripts attached to a joint or a material, by anyone: until it moves, none
+ * that stood still has started (ndsFtStepMovingJoints). */
+__attribute__((used)) volatile u32 gNdsAnimAttachCount;
+
 void gcAddDObjAnimJoint(DObj *dobj, AObjEvent32 *anim_joint,
                         f32 anim_frame)
 {
+    gNdsAnimAttachCount++;
     if ((anim_joint == NULL) ||
         (ndsRelocPointerIsFighterAObj16(anim_joint) != FALSE) ||
         (ndsAObjEvent32NormalizeScript(
@@ -3610,6 +3615,7 @@ void gcAddDObjAnimJoint(DObj *dobj, AObjEvent32 *anim_joint,
 void gcAddMObjMatAnimJoint(MObj *mobj, AObjEvent32 *matanim_joint,
                            f32 anim_frame)
 {
+    gNdsAnimAttachCount++;
     if (ndsAObjEvent32NormalizeScript(
             matanim_joint, nNDSAObjEvent32OwnerMObj) != FALSE)
     {

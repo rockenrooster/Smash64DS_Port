@@ -381,15 +381,37 @@ static inline void ndsP4FTMainSetHitInteractStats(FTStruct *fp, u32 attack_group
 #define NDS_P4_PHYSICS_MAP_GObj ftMainProcPhysicsMap(GObj
 #define NDS_P4_PHYSICS_MAP_fighter_gobj \
     ndsP4BeforePhysicsMap(fighter_gobj), ftMainProcPhysicsMap(fighter_gobj
+/* The hit searches first ask whether the attack's verdict on this hurtbox is
+ * in already. (The two headers first: they declare what is renamed below.) */
+#include <it/item.h>
+#include <wp/weapon.h>
+#include <nds/nds_hurtbox_pair.h>
+static inline sb32 ndsHbSearchDamageCollide(FTAttackColl *attack_coll,
+                                            FTDamageColl *damage_coll)
+{
+    return (ndsHbPairMisses(&attack_coll->pos_curr, damage_coll) != FALSE) ?
+        FALSE :
+        gmCollisionCheckFighterAttackDamageCollide(attack_coll, damage_coll);
+}
+#define gmCollisionCheckWeaponAttackFighterDamageCollide(coll_, id_, damage_) \
+    ((ndsHbPairMisses(&(coll_)->attack_pos[id_].pos_curr, (damage_)) !=      \
+      FALSE) ? FALSE :                                                       \
+        gmCollisionCheckWeaponAttackFighterDamageCollide((coll_), (id_),     \
+                                                         (damage_)))
+#define gmCollisionCheckItemAttackFighterDamageCollide(coll_, id_, damage_)   \
+    ((ndsHbPairMisses(&(coll_)->attack_pos[id_].pos_curr, (damage_)) !=      \
+      FALSE) ? FALSE :                                                       \
+        gmCollisionCheckItemAttackFighterDamageCollide((coll_), (id_),       \
+                                                       (damage_)))
 /* P4: Remix's force_grab_immunity_ (Hitbox.asm) answers the grab search's
- * hurtbox test, the call whose attack is `attack_coll`; the hit search's
- * (`other_attack_coll`) and any prototype stay the source's. */
+ * hurtbox test, the call whose attack is `attack_coll`; the hit search's is
+ * `other_attack_coll`, and any prototype stays the source's. */
 #define gmCollisionCheckFighterAttackDamageCollide(a_, ...) \
     NDS_P4_DAMAGE_COLLIDE_##a_, __VA_ARGS__)
 #define NDS_P4_DAMAGE_COLLIDE_FTAttackColl \
     gmCollisionCheckFighterAttackDamageCollide(FTAttackColl
 #define NDS_P4_DAMAGE_COLLIDE_other_attack_coll \
-    gmCollisionCheckFighterAttackDamageCollide(other_attack_coll
+    ndsHbSearchDamageCollide(other_attack_coll
 #define NDS_P4_DAMAGE_COLLIDE_attack_coll ndsP4CatchDamageCollide(other_fp, attack_coll
 /* P4: EXTRA's static parts stay put through the hidden-part loop
  * (ndsP4UpdateHiddenPartID); the definitions and prototypes keep their names
@@ -503,6 +525,8 @@ void ndsP4FTMainUpdateAbsorbStatWeapon(WPStruct *wp, WPAttackColl *wp_attack_col
 #undef NDS_P4_PHYSICS_MAP_GObj
 #undef NDS_P4_PHYSICS_MAP_fighter_gobj
 #undef gmCollisionCheckFighterAttackDamageCollide
+#undef gmCollisionCheckWeaponAttackFighterDamageCollide
+#undef gmCollisionCheckItemAttackFighterDamageCollide
 #undef NDS_P4_DAMAGE_COLLIDE_FTAttackColl
 #undef NDS_P4_DAMAGE_COLLIDE_other_attack_coll
 #undef NDS_P4_DAMAGE_COLLIDE_attack_coll

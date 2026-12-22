@@ -15,10 +15,6 @@ NDS_FT_POSE_COUNTER(gNdsFtPoseEvalTick) = 1u;
 NDS_FT_POSE_COUNTER(gNdsFtPoseBinds);
 NDS_FT_POSE_COUNTER(gNdsFtPoseBindFull);
 NDS_FT_POSE_COUNTER(gNdsFtPoseUpdates);
-NDS_FT_POSE_COUNTER(gNdsFtPoseJointTicks);
-NDS_FT_POSE_COUNTER(gNdsFtPoseJointEvals);
-NDS_FT_POSE_COUNTER(gNdsFtPoseJointHolds);
-NDS_FT_POSE_COUNTER(gNdsFtPoseTrackEvals);
 NDS_FT_POSE_COUNTER(gNdsFtPoseStepped);
 NDS_FT_POSE_COUNTER(gNdsFtPoseUnbinds);
 NDS_FT_POSE_COUNTER(gNdsFtPoseSlotClaims);
@@ -27,35 +23,11 @@ NDS_FT_POSE_COUNTER(gNdsFtPoseSlotLive);
 NDS_FT_POSE_COUNTER(gNdsFtPoseSlotLiveMax);
 NDS_FT_POSE_COUNTER(gNdsFtPoseTrackOverflow);
 NDS_FT_POSE_COUNTER(gNdsFtPoseAObjLiveMax);
-NDS_FT_POSE_COUNTER(gNdsFtPoseRunMaskFallbacks);
 /* TraI evaluations skipped for want of a path (see ndsFtPosePlay), and the
  * first one's fighter kind, status, motion, joint entry, script cursor,
  * figatree, eval mask and pose tick. */
 NDS_FT_POSE_COUNTER(gNdsFtPoseTraINullSkips);
 __attribute__((used)) volatile u32 gNdsFtPoseTraINullWitness[8];
-/* P2-2p8 joint lever, animation half. The limit is a runtime variable so both
- * counters have a compiled writer in every build (--gc-sections drops a global
- * whose only writer is inside a false `#if`, and `used` does not save it), and
- * so control and arm are ONE ROM with byte-identical .text. Seeded from
- * NDS_LAB_POSE_JOINT_CAP; 0 disables the cap. */
-__attribute__((used)) volatile u32 gNdsLabPoseJointCapLimit =
-    NDS_LAB_POSE_JOINT_CAP;
-NDS_FT_POSE_COUNTER(gNdsLabPoseJointCapSkipped);
-NDS_FT_POSE_COUNTER(gNdsLabPoseJointCapEvaluated);
-NDS_FT_POSE_COUNTER(gNdsFtPoseOracleCompares);
-NDS_FT_POSE_COUNTER(gNdsFtPoseOracleMismatches);
-NDS_FT_POSE_COUNTER(gNdsFtPoseOracleFirstJoint);
-NDS_FT_POSE_COUNTER(gNdsFtPoseOracleFirstField);
-NDS_FT_POSE_COUNTER(gNdsFtPoseOracleFirstWant);
-NDS_FT_POSE_COUNTER(gNdsFtPoseOracleFirstGot);
-NDS_FT_POSE_COUNTER(gNdsFtPoseOracleFirstFrame);
-NDS_FT_POSE_COUNTER(gNdsFtPoseOraclePoseMismatches);
-NDS_FT_POSE_COUNTER(gNdsFtPoseOracleFirstPoseJoint);
-NDS_FT_POSE_COUNTER(gNdsFtPoseOracleFirstPoseField);
-NDS_FT_POSE_COUNTER(gNdsFtPoseOracleFirstPoseWant);
-NDS_FT_POSE_COUNTER(gNdsFtPoseOracleFirstPoseGot);
-NDS_FT_POSE_COUNTER(gNdsFtPoseOracleFirstPoseFrame);
-
 
 #include <stddef.h>
 #include <string.h>
@@ -70,13 +42,9 @@ NDS_FT_POSE_COUNTER(gNdsFtPoseOracleFirstPoseFrame);
 #include <nds/nds_f32_exact.h>
 #pragma GCC pop_options
 #include <nds/nds_startup.h>
-
-/* The clock is binary32 bits (see the block above ndsFtPoseParse); the two
- * pose seams that need the wait in Q12 read it once through this. */
-static inline s32 ndsFtPoseWaitQ(const NdsFtPoseJoint *joint)
-{
-    return ndsAnimF32ToFixed(ndsAQStore((s32)joint->wait_bits), NDS_AQ_LF);
-}
+#if defined(ARM9)
+#include <nds/arm9/cache.h>
+#endif
 
 /* The runaway accounting the generic parser already keeps: a malformed script
  * is the same fault here, on the same counters, with its own mask bit. */
@@ -100,83 +68,47 @@ u32 ndsAObjLiveCount(void);
 static NdsFtPose sNdsFtPose[NDS_FT_POSE_FIGHTERS];
 
 #include <nds/nds_arm9_wram.h>
+/* One fighter's block of WRAM (include/nds/nds_arm9_wram.h). */
+typedef struct NdsFtPoseBlock
+{
+    NdsFtPoseTracks tracks;
+    s32 due[nFTPartsJointNumMax];
+    NdsFtPoseJoint joints[nFTPartsJointNumMax];
+} NdsFtPoseBlock;
 _Static_assert(NDS_FT_POSE_FIGHTERS <= NDS_ARM9_WRAM_POSE_SLOTS,
                "one WRAM pose slot per pose fighter");
-_Static_assert((sizeof(NdsFtPoseJoint) * (u32)nFTPartsJointNumMax) +
-                   (sizeof(NdsFtPoseTrack) * NDS_FT_POSE_POOL) <=
-                   NDS_ARM9_WRAM_POSE_SLOT_BYTES,
+_Static_assert(sizeof(NdsFtPoseBlock) <= NDS_ARM9_WRAM_POSE_SLOT_BYTES,
                "a pose slot's joints and tracks fit its WRAM slot");
 static NdsFtPose *sNdsFtPoseBinding;
-/* Where an overflowing clip's tracks go: animated, evaluated, never stored
- * anywhere a second track could read, so a malformed or oversized clip degrades
- * to a held joint rather than a wild pointer. */
-static NdsFtPoseTrack sNdsFtPoseScratchTrack;
 
 #define NDS_FT_POSE_KIND_NONE 0u
+#define NDS_FT_POSE_TRACK_TRAI ((u32)(nGCAnimTrackTraI - nGCAnimTrackJointStart))
 /* `dobj->anim_wait` while a joint is running under the engine. THE CLOCK LIVES
- * IN THE JOINT (`wait_bits`/`frame_bits`, binary32 bit patterns stepped by the
- * integer-only exact add in nds_f32_exact.h); the DObj field only carries
- * the source's three sentinels for the code that tests them -- the guard's
+ * IN THE ENGINE (`due` and `frame`); the DObj field only carries the source's
+ * three sentinels for the code that tests them -- the guard's
  * `!= AOBJ_ANIM_NULL`, ftParamUpdateAnimKeys' idle skip, the END hand-off --
  * and this non-sentinel value otherwise. Nothing outside the parser reads the
  * numeric anim_wait/anim_frame of a fighter joint; the GObj anim_frame the
  * motion scripts read is published once per update from the last joint
  * clock that wrote it, exactly the source's last-writer value.
  *
- * THE EXACTNESS CLAIM THAT STOOD HERE IS FALSE, and it is left below struck
- * through because its shape is instructive. It said the Q12 clock is exact for
- * every speed the source uses, including ratios of small integers, on the
- * grounds that residues are multiples of 1/denominator and so never land
- * within Q12's 2.4e-4 of zero without being zero. That reasoning silently
- * assumes Q12 REPRESENTS 1/denominator exactly. It does not:
+ * THE CLOCK IS BINARY32 (2026-09-04, scripts/fighters/
+ * test_pose_clock_differential.py). No fixed-point precision crosses the
+ * source's command boundaries on the source's ticks, because binary32 rounds
+ * at a position that moves with the wait's magnitude: at Q12, 635 live cases
+ * of Mario's and Fox's landing and rebound speeds were a tick out. So a clip
+ * steps its waits and frames with binary32 adds (nds_f32_exact.h) -- except
+ * at speed 1 from a whole frame, where every wait and frame is a whole number
+ * below 2^24 and the adds are integer adds. That is 98% of fighter ticks, and
+ * there the clock is one counter: a joint keeps the tick its wait runs out at
+ * and its frame's offset from the counter, and a tick no joint is due on
+ * touches no joint. A clip that changes speed carries on in binary32.
  *
- *     speed 1/3  ->  round(4096/3) = 1365,  3 * 1365 = 4095
- *     wait 1     ->  4096 - 4095 = 1,  still positive
- *
- * so the f32 chain crosses the boundary on tick 3 and this one crosses on
- * tick 4. Reproduced on the host for wait 1 / speed 1/3 and wait 16 / speed
- * 16/3, with a wait 1 / speed 1/2 control that matches because 1/2 is dyadic
- * (external review, 2026-09-04). Every dyadic speed the old text listed -- 1,
- * 0.5, 1.5, 2 -- is genuinely exact; it is the "ratios of small integers"
- * clause that fails, and the example it reached for, the rebound's
- * `rebound_anim_length / attack_rebound`, is exactly that shape.
- *
- * WHAT IS AND IS NOT ESTABLISHED. A one-tick boundary shift is proven for
- * those inputs. It is NOT proven that a live move uses such a pair, nor that
- * any gameplay-visible defect follows -- several states carry independent
- * timers. What the rebound case does establish is that ratio-derived speeds
- * are common enough that this must be audited rather than argued.
- *
- * DO NOT 'fix' this with a global epsilon, and do not revert to f32. The
- * required work is a control-clock differential test over the speeds, waits,
- * initial frames, speed changes, hitlag and attach/end/loop paths that
- * actually occur, comparing EVENT BOUNDARIES and published GObj time rather
- * than pose error.
- *
- * THE TEST RAN (2026-09-04, scripts/fighters/test_pose_clock_differential.py):
- * on Mario and Fox, 635 live cases mismatch across 44 speed sources -- Fox's
- * dair/uair landings End on tick 41 instead of 40, Mario's and Luigi's dair on
- * 36 instead of 35, Mario's Super Jump Punch landing on 25 instead of 26 --
- * and no precision up to Q24 closes it, because binary32 rounds at a position
- * that moves with the wait's magnitude. THE FIX IS include/nds/nds_f32_exact.h:
- * binary32 addition in integer operations, proven bit-exact against the host
- * IEEE adder over 1.12 billion operations (scripts/fighters/
- * test_f32_exact_kernel.c). WIRED 2026-09-04 under the owner's same-behaviour
- * instruction; cost is measured at the final pass (estimate ~4K ticks/frame)
- * and the revert is one commit: wait_bits, frame_bits, speed_bits and
- * gobj_frame_bits are float bit patterns; the per-tick step is
- * ndsF32SubBits/ndsF32AddBits; payload adds convert the integer to float bits
- * exactly (n < 2^24); `wait <= 0` is `sign bit set or magnitude zero`;
- * negation flips the sign bit; publication is a bit copy instead of
- * ndsAnimFixedToF32. The held-body path does NOT touch the clock: ndsFtPoseParse
- * (the wait/frame step) runs every tick for every joint and only ndsFtPosePlay
- * (track evaluation) is held, so the `held`/`catch_up` multiplies in
- * SegmentStart, AdvanceTail and Play are POSE-side (track lengths, Q12,
- * exactness not required). Those two seams read the wait once and convert
- * it to Q12 for the pose math; speed keeps a Q12 copy for the tracks beside
- * its float bits for the clock. About twenty sites; then re-run the
- * differential at 0 mismatches. */
+ * The one difference: the source's `-anim_wait` at a Loop on wait 0 is -0.0F
+ * and the whole clock publishes 0.0F. Every reader of a GObj's anim_frame
+ * compares it or adds to it. */
 #define NDS_FT_POSE_RUNNING 1.0F
+#define NDS_FT_POSE_ONE_BITS 0x3f800000u
 
 /* `NDS_AQ_VF - k` per track class, the shifts `ndsAnimArgToQ` applies:
  * values 1/512, 1/4, 1/4096 and rates 1/512, 1/32, 1/8192 read as powers of
@@ -187,13 +119,13 @@ static const u8 sNdsFtPoseShiftVal[NDS_FT_POSE_TRACKS] =
 static const u8 sNdsFtPoseShiftRate[NDS_FT_POSE_TRACKS] =
     { 3u, 3u, 3u, 0u, 7u, 7u, 7u, 0u, 0u, 0u };
 /* Byte offset of each track's DObj pose float, in nGCAnimTrack order from
- * JointStart; TraI (slot 3) takes the interpolation arm and never reads it. */
+ * JointStart; TraI writes the whole translate through its path. */
 static const u8 sNdsFtPoseStoreOffset[NDS_FT_POSE_TRACKS] =
 {
     (u8)offsetof(DObj, rotate.vec.f.x),
     (u8)offsetof(DObj, rotate.vec.f.y),
     (u8)offsetof(DObj, rotate.vec.f.z),
-    0u,
+    (u8)offsetof(DObj, translate.vec.f.x),
     (u8)offsetof(DObj, translate.vec.f.x),
     (u8)offsetof(DObj, translate.vec.f.y),
     (u8)offsetof(DObj, translate.vec.f.z),
@@ -201,6 +133,11 @@ static const u8 sNdsFtPoseStoreOffset[NDS_FT_POSE_TRACKS] =
     (u8)offsetof(DObj, scale.vec.f.y),
     (u8)offsetof(DObj, scale.vec.f.z)
 };
+
+/* A track's word and bit in an NdsFtPoseSets row: the first track is the top
+ * bit, so a CLZ walks them in order. */
+#define NDS_FT_POSE_WORD(slot) ((slot) >> 5)
+#define NDS_FT_POSE_BIT(slot) (0x80000000u >> ((slot) & 31u))
 
 /* ---- lookup -------------------------------------------------------------- */
 
@@ -250,6 +187,18 @@ static NdsFtPose *ndsFtPoseFind(const GObj *gobj)
     return NULL;
 }
 
+/* No joint bound: the state a slot is claimed and released in. */
+static void ndsFtPoseClear(NdsFtPose *pose)
+{
+    pose->entry_count = 0u;
+    pose->bound = 0u;
+    pose->attach_pending = 0u;
+    pose->pool_used = 0u;
+    pose->joint_mask_lo = 0u;
+    pose->joint_mask_hi = 0u;
+    pose->last_run = -1;
+}
+
 static NdsFtPose *ndsFtPoseOpen(GObj *gobj, u32 count)
 {
     NdsFtPose *pose = ndsFtPoseFind(gobj);
@@ -274,20 +223,12 @@ static NdsFtPose *ndsFtPoseOpen(GObj *gobj, u32 count)
 
         if ((pose->gobj == NULL) &&
             (pose->heap_generation == gNdsTaskmanHeapGeneration) &&
-            (pose->joints != NULL) && (pose->pool != NULL) &&
+            (pose->tracks != NULL) &&
             (count <= pose->capacity))
         {
             pose->gobj = gobj;
-            pose->clock_gobj = gobj;
-            pose->entry_count = 0u;
-            pose->bound = 0u;
-            pose->attach_pending = 0u;
             pose->body_evaluated = 1u;
-            pose->pool_used = 0u;
-            pose->joint_mask_lo = 0u;
-            pose->joint_mask_hi = 0u;
-            pose->run_mask_lo = 0u;
-            pose->run_mask_hi = 0u;
+            ndsFtPoseClear(pose);
             gNdsFtPoseSlotClaims++;
             ndsFtPosePublishSlotOwnership();
             return pose;
@@ -325,49 +266,45 @@ static NdsFtPose *ndsFtPoseOpen(GObj *gobj, u32 count)
      * backing capacity; BattleShip still owns which joints exist and when. */
     capacity = (count < (u32)nFTPartsJointNumMax) ?
         (u32)nFTPartsJointNumMax : count;
-    /* Scene-lifetime, from the taskman general heap exactly where the AObj
-     * nodes this replaces would have been carved; rewound with the scene. The
-     * AObj pool (`NDS_AOBJ_POOL_COUNT`) shrinks by the same measure. */
-    /* P2-2p8: each pose slot owns a fixed block of ARM9 shared WRAM
-     * (include/nds/nds_arm9_wram.h): the player's joints and tracks are
-     * read every evaluated tick, and a WRAM line fill is about half a
-     * main-RAM one. The rare fighter beyond the source joint bound keeps
-     * the arena. */
-    if (capacity == (u32)nFTPartsJointNumMax)
-    {
-        u8 *slot = (u8 *)NDS_ARM9_WRAM_POSE_BASE +
-            (u32)(pose - sNdsFtPose) * NDS_ARM9_WRAM_POSE_SLOT_BYTES;
-
-        pose->joints = (NdsFtPoseJoint *)(void *)slot;
-        pose->pool = (NdsFtPoseTrack *)(void *)
-            (slot + (sizeof(NdsFtPoseJoint) * capacity));
-    }
-    else
-    {
-        pose->joints = syTaskmanMalloc(sizeof(NdsFtPoseJoint) * capacity,
-                                       0x4u);
-        pose->pool = syTaskmanMalloc(sizeof(NdsFtPoseTrack) *
-                                         NDS_FT_POSE_POOL,
-                                     0x4u);
-    }
-    if ((pose->joints == NULL) || (pose->pool == NULL))
+    if (capacity > 0xffu)
     {
         return NULL;
     }
-    memset(pose->joints, 0, sizeof(NdsFtPoseJoint) * capacity);
-    pose->pool_used = 0u;
+    /* P2-2p8: each pose slot owns a fixed block of ARM9 shared WRAM
+     * (include/nds/nds_arm9_wram.h): the player's joints and tracks are
+     * read every evaluated tick, and a WRAM line fill is about half a
+     * main-RAM one. The rare fighter beyond the source joint bound takes
+     * the arena: scene-lifetime, from the taskman general heap exactly where
+     * the AObj nodes this replaces would have been carved, and rewound with
+     * the scene. */
+    if (capacity == (u32)nFTPartsJointNumMax)
+    {
+        NdsFtPoseBlock *block = (NdsFtPoseBlock *)(void *)
+            ((u8 *)NDS_ARM9_WRAM_POSE_BASE +
+             (u32)(pose - sNdsFtPose) * NDS_ARM9_WRAM_POSE_SLOT_BYTES);
+
+        pose->tracks = &block->tracks;
+        pose->due = block->due;
+        pose->joints = block->joints;
+    }
+    else
+    {
+        pose->tracks = syTaskmanMalloc(sizeof(NdsFtPoseTracks), 0x4u);
+        pose->due = syTaskmanMalloc(sizeof(s32) * capacity, 0x4u);
+        pose->joints = syTaskmanMalloc(sizeof(NdsFtPoseJoint) * capacity,
+                                       0x4u);
+    }
+    if ((pose->tracks == NULL) || (pose->due == NULL) ||
+        (pose->joints == NULL))
+    {
+        pose->tracks = NULL;
+        return NULL;
+    }
     pose->gobj = gobj;
-    pose->clock_gobj = gobj;
     pose->heap_generation = gNdsTaskmanHeapGeneration;
-    pose->capacity = capacity;
-    pose->entry_count = 0u;
-    pose->bound = 0u;
-    pose->attach_pending = 0u;
+    pose->capacity = (u8)capacity;
     pose->body_evaluated = 1u;
-    pose->joint_mask_lo = 0u;
-    pose->joint_mask_hi = 0u;
-    pose->run_mask_lo = 0u;
-    pose->run_mask_hi = 0u;
+    ndsFtPoseClear(pose);
     gNdsFtPoseSlotClaims++;
     ndsFtPosePublishSlotOwnership();
     return pose;
@@ -386,15 +323,24 @@ sb32 ndsFtPoseBindBegin(DObj *walk_root, u32 count)
         gNdsFtPoseBindFull++;
         return FALSE;
     }
-    pose->bound = 0u;
-    pose->entry_count = 0u;
-    pose->pool_used = 0u;
-    pose->joint_mask_lo = 0u;
-    pose->joint_mask_hi = 0u;
-    pose->run_mask_lo = 0u;
-    pose->run_mask_hi = 0u;
-    pose->tick = 0u;
+    ndsFtPoseClear(pose);
+    memset(pose->tracks->set, 0, sizeof(pose->tracks->set));
+    pose->phase_q = 0;
+    pose->ending = 0u;
+    pose->paths = 0u;
+    pose->backward = 0u;
+    pose->held = 0u;
+    pose->held_q = 0;
+    pose->scales = NULL;
     gNdsFtPoseBinds++;
+    {
+        u32 live = ndsAObjLiveCount();
+
+        if (live > gNdsFtPoseAObjLiveMax)
+        {
+            gNdsFtPoseAObjLiveMax = live;
+        }
+    }
     return TRUE;
 }
 
@@ -405,22 +351,23 @@ void ndsFtPoseBindEntry(u32 entry, DObj *dobj, AObjEvent16 *script,
     NdsFtPoseJoint *joint;
     FTParts *parts;
     AObj *aobj;
-    u32 i;
 
-    if ((pose == NULL) || (entry >= pose->capacity) || (dobj == NULL))
+    if ((pose == NULL) || (entry >= pose->capacity))
+    {
+        return;
+    }
+    pose->due[entry] = NDS_FT_POSE_STOPPED;
+    if (dobj == NULL)
     {
         return;
     }
     joint = &pose->joints[entry];
     parts = ftGetParts(dobj);
-    joint->real = dobj;
     joint->dobj = dobj;
-    joint->eval_mask = 0u;
-    joint->last_eval = 0u;
-    joint->interpolate = NULL;
     joint->joint_id = (parts != NULL) ? parts->joint_id : 0u;
     joint->body = ((parts == NULL) ||
                    (parts->joint_id >= nFTPartsJointCommonStart)) ? 1u : 0u;
+    joint->ending = 0u;
     if (parts != NULL)
     {
         if (parts->joint_id < 32u)
@@ -432,10 +379,8 @@ void ndsFtPoseBindEntry(u32 entry, DObj *dobj, AObjEvent16 *script,
             pose->joint_mask_hi |= 1u << (parts->joint_id - 32u);
         }
     }
-    for (i = 0u; i < NDS_FT_POSE_TRACKS; i++)
-    {
-        joint->slot_of_track[i] = NDS_FT_POSE_NO_SLOT;
-    }
+    memset(joint->slot_of_track, NDS_FT_POSE_NO_SLOT,
+           sizeof(joint->slot_of_track));
     if (script == NULL)
     {
         /* lbcommon.c:757's NULL entry: the joint simply does not animate. */
@@ -453,16 +398,10 @@ void ndsFtPoseBindEntry(u32 entry, DObj *dobj, AObjEvent16 *script,
     dobj->anim_joint.event16 = script;
     dobj->anim_wait = AOBJ_ANIM_CHANGED;
     dobj->anim_frame = anim_frame;
-    joint->frame_bits = ndsAnimFloatBits(anim_frame);
-    joint->wait_bits = 0u;
-    if (entry < 32u)
-    {
-        pose->run_mask_lo |= 1u << entry;
-    }
-    else if (entry < 64u)
-    {
-        pose->run_mask_hi |= 1u << (entry - 32u);
-    }
+    joint->script = script;
+    joint->frame = (s32)ndsAnimFloatBits(anim_frame);
+    pose->due[entry] = 0;
+    pose->last_run = (s32)entry;
 }
 
 void ndsFtPoseBindEnd(u32 entry_count)
@@ -474,7 +413,7 @@ void ndsFtPoseBindEnd(u32 entry_count)
         return;
     }
     pose->entry_count =
-        (entry_count <= pose->capacity) ? entry_count : pose->capacity;
+        (u8)((entry_count <= pose->capacity) ? entry_count : pose->capacity);
     pose->bound = 1u;
     pose->attach_pending = 1u;
     sNdsFtPoseBinding = NULL;
@@ -508,24 +447,25 @@ void ndsFtPoseRelocateScripts(GObj *gobj, const void *base, u32 size,
     {
         return;
     }
-    for (e = 0u; (e < pose->entry_count) && (e < pose->capacity); e++)
+    for (e = 0u; e < pose->entry_count; e++)
     {
         NdsFtPoseJoint *joint = &pose->joints[e];
-        DObj *dobj = joint->dobj;
-        const u8 *script = (dobj != NULL) ?
-            (const u8 *)dobj->anim_joint.event16 : NULL;
+        const u32 path = joint->slot_of_track[NDS_FT_POSE_TRACK_TRAI];
+        const u8 *script = (const u8 *)joint->script;
 
-        if ((script != NULL) && (script >= lo) && (script < hi))
+        if ((pose->due[e] != NDS_FT_POSE_STOPPED) && (script >= lo) &&
+            (script < hi))
         {
-            dobj->anim_joint.event16 =
-                (AObjEvent16 *)(void *)((u8 *)(uintptr_t)script + delta);
+            joint->script = (const AObjEvent16 *)(const void *)(script + delta);
         }
-        if ((joint->interpolate != NULL) &&
-            ((const u8 *)joint->interpolate >= lo) &&
-            ((const u8 *)joint->interpolate < hi))
+        if (path != NDS_FT_POSE_NO_SLOT)
         {
-            joint->interpolate =
-                (void *)((u8 *)(uintptr_t)joint->interpolate + delta);
+            u8 *desc = (u8 *)pose->tracks->track[path].dst;
+
+            if ((desc >= lo) && (desc < hi))
+            {
+                pose->tracks->track[path].dst = (u32 *)(void *)(desc + delta);
+            }
         }
     }
 }
@@ -541,18 +481,11 @@ void ndsFtPoseRelease(GObj *gobj)
     }
     if (pose->bound != 0u)
     {
-        pose->bound = 0u;
         gNdsFtPoseUnbinds++;
     }
-    pose->entry_count = 0u;
-    pose->attach_pending = 0u;
-    pose->pool_used = 0u;
-    pose->joint_mask_lo = 0u;
-    pose->joint_mask_hi = 0u;
-    pose->run_mask_lo = 0u;
-    pose->run_mask_hi = 0u;
-    /* `gobj == NULL` is the NdsFtPose free-slot contract. Keep joints/pool and
-     * oracle shadows resident so the next CSS rebuild reuses their arena. */
+    ndsFtPoseClear(pose);
+    /* `gobj == NULL` is the NdsFtPose free-slot contract. Keep joints/tracks
+     * resident so the next CSS rebuild reuses their arena. */
     pose->gobj = NULL;
     gNdsFtPoseSlotReleases++;
     ndsFtPosePublishSlotOwnership();
@@ -560,188 +493,72 @@ void ndsFtPoseRelease(GObj *gobj)
 
 /* ---- the script cursor (ft/ftanim.c:73, in the port's Q form) ------------ */
 
-/* Exactly (f32)v for v < 2^16 -- `ndsU16ToF32` in battleship_ftanim.c. */
-static inline f32 ndsFtPoseU16ToF32(u32 v)
-{
-    u32 shift;
-    u32 bits;
-    f32 out;
+/* The per-tick driver: ITCM, and small in it. */
+#define NDS_FT_POSE_TICK \
+    __attribute__((noinline, optimize("Os"), section(".itcm")))
 
-    if (v == 0u)
-    {
-        return 0.0f;
-    }
-    shift = (u32)__builtin_clz(v);
-    bits = (((127u + 31u) - shift) << 23) | (((v << shift) & 0x7fffffffu) >> 8);
-    __builtin_memcpy(&out, &bits, sizeof(out));
-    return out;
-}
-
-/* The slot a track writes through: gcAddAObjForDObj's creation site, with the
- * fresh node's `length_invert = 1.0F` carried in the Q form the converter in
- * battleship_ftanim.c writes for a kind-None AObj. */
-static inline NdsFtPoseTrack *ndsFtPoseTrackFor(NdsFtPose *pose,
-                                                NdsFtPoseJoint *joint, u32 i)
-{
-    u32 slot = joint->slot_of_track[i];
-    NdsFtPoseTrack *t;
-
-    if (slot != NDS_FT_POSE_NO_SLOT)
-    {
-        return &pose->pool[slot];
-    }
-    slot = pose->pool_used;
-    if (slot >= NDS_FT_POSE_POOL)
-    {
-        gNdsFtPoseTrackOverflow++;
-        t = &sNdsFtPoseScratchTrack;
-    }
-    else
-    {
-        pose->pool_used = slot + 1u;
-        joint->slot_of_track[i] = (u8)slot;
-        t = &pose->pool[slot];
-    }
-    t->kind = NDS_FT_POSE_KIND_NONE;
-    t->track = (u8)(i + nGCAnimTrackJointStart);
-    t->shift_val = sNdsFtPoseShiftVal[i];
-    t->shift_rate = sNdsFtPoseShiftRate[i];
-    t->length = 0;
-    /* gcAddAObjForDObj (decomp sys/objman.c:1187): these are distinct source
-     * fields. A zero-payload command preserves whichever one it does not
-     * write, so they cannot share storage in the compact player. */
-    t->length_invert = 1 << NDS_AQ_IF;
-    t->rate_linear_q = 0;
-    t->value_base = 0;
-    t->value_target = 0;
-    t->rate_base = 0;
-    t->rate_target = 0;
-    return t;
-}
-
-/* A source AObj can exist with kind None (TraI's interpolation descriptor is
- * the important case). The player skips it until a script command assigns a
- * real Step/Linear/Cubic kind. Mirror that state directly so the hot player
- * need not re-scan all ten possible track slots on every joint evaluation.
- * Scratch overflow has no persistent slot and therefore cannot join the mask. */
-static inline void ndsFtPoseTrackEnableEval(NdsFtPoseJoint *joint, u32 i)
-{
-    if (joint->slot_of_track[i] != NDS_FT_POSE_NO_SLOT)
-    {
-        joint->eval_mask |= (u16)(1u << i);
-    }
-}
-
-/* The authored s16 argument as the track stores it: raw for the power-of-two
- * classes, already Q12 for scale rates and TraI (see sNdsFtPoseShift*). */
-static inline s16 ndsFtPoseArg(s16 arg, u32 i, sb32 value_or_step)
-{
-    if ((i == (u32)(nGCAnimTrackTraI - nGCAnimTrackJointStart)) ||
-        ((value_or_step != 0) && (i >= 7u)))
-    {
-        return (s16)ndsFtAnimTargetQ(arg, (s32)i + nGCAnimTrackJointStart,
-                                       value_or_step);
-    }
-    return arg;
-}
-
-/* `-anim_wait - anim_speed`, the phase a new segment starts at, minus the
- * catch-up the held ticks will add at the next evaluation.
- *
- * THE LAZY HOLD. On a held tick the player does not run at all -- no pool
- * line is touched -- and the next evaluation adds `speed x (tick - last_eval)`
- * to every live track, which is exactly the per-tick `length += speed` the
- * source would have done on each of those ticks. A track (re)written by the
- * parser DURING the hold at tick W expects adds for ticks W..C only, so the
- * uniform catch-up over-adds by `(W - last_eval - 1)` speeds; subtracting
- * those here at the write keeps the phase the source computes at C, exactly,
- * for every speed the Q12 clock represents. On an evaluated-every-tick joint
- * (W == last_eval + 1) the fold is zero and this is the parser's own formula. */
-static inline s32 ndsFtPoseSegmentStart(const NdsFtPose *pose,
-                                        const NdsFtPoseJoint *joint)
-{
-    s32 seg = -ndsFtPoseWaitQ(joint) - pose->speed_q;
-    u32 held = (pose->tick - (u32)joint->last_eval) & 0xffffu;
-
-    if (held > 1u)
-    {
-        seg -= pose->speed_q * (s32)(held - 1u);
-    }
-    return seg;
-}
-
-/* `anim_speed + anim_wait` over every live track: the script-exhausted tail. */
-static void ndsFtPoseAdvanceTail(NdsFtPose *pose, NdsFtPoseJoint *joint)
-{
-    s32 tail_q = pose->speed_q + ndsFtPoseWaitQ(joint);
-    u32 held = (pose->tick - (u32)joint->last_eval) & 0xffffu;
-    u32 eval_mask = joint->eval_mask;
-    u32 i;
-
-    /* The End tick's player adds nothing, so the ticks a held joint missed
-     * are folded into the tail here -- the lazy hold's catch-up never runs on
-     * an ended joint (see ndsFtPosePlay). `held` is 1 on an unheld joint. */
-    if (held > 1u)
-    {
-        tail_q += pose->speed_q * (s32)(held - 1u);
-    }
-
-    for (i = 0u; eval_mask != 0u; i++, eval_mask >>= 1)
-    {
-        u32 slot;
-
-        if ((eval_mask & 1u) == 0u)
-        {
-            continue;
-        }
-        slot = joint->slot_of_track[i];
-        pose->pool[slot].length += tail_q;
-    }
-}
+/* src/nds/nds_ft_pose_arm.s, by these offsets. */
+void ndsFtPosePlay(NdsFtPose *pose, u32 body);
+const AObjEvent16 *ndsFtPoseKeys(NdsFtPose *pose, u32 e,
+                                 const AObjEvent16 *pc, u32 command,
+                                 u32 payload, s32 rel);
+void ndsFtPoseParseWhole(NdsFtPose *pose, u32 e, s32 wait);
+#if defined(__arm__)
+#define NDS_FT_POSE_AT(type, field, offset) \
+    _Static_assert(offsetof(type, field) == (offset), #type "." #field)
+NDS_FT_POSE_AT(NdsFtPose, tracks, 8);
+NDS_FT_POSE_AT(NdsFtPose, joints, 12);
+NDS_FT_POSE_AT(NdsFtPose, due, 16);
+NDS_FT_POSE_AT(NdsFtPose, scales, 20);
+NDS_FT_POSE_AT(NdsFtPose, phase_q, 32);
+NDS_FT_POSE_AT(NdsFtPose, now, 36);
+NDS_FT_POSE_AT(NdsFtPose, frame_entry, 48);
+NDS_FT_POSE_AT(NdsFtPose, paths, 63);
+NDS_FT_POSE_AT(NdsFtPose, backward, 64);
+NDS_FT_POSE_AT(NdsFtPoseJoint, script, 4);
+NDS_FT_POSE_AT(NdsFtPoseJoint, frame, 8);
+NDS_FT_POSE_AT(NdsFtPoseJoint, slot_of_track, 15);
+_Static_assert(sizeof(NdsFtPoseJoint) == 28u, "NdsFtPoseJoint size");
+NDS_FT_POSE_AT(NdsFtPoseSet, other, 4);
+NDS_FT_POSE_AT(NdsFtPoseSet, fixed, 8);
+NDS_FT_POSE_AT(NdsFtPoseSet, path, 12);
+_Static_assert(sizeof(NdsFtPoseSet) == 20u, "NdsFtPoseSet size");
+NDS_FT_POSE_AT(NdsFtPoseTracks, track, 100);
+NDS_FT_POSE_AT(NdsFtPoseTracks, rate_linear_q, 2680);
+NDS_FT_POSE_AT(NdsFtPoseTracks, kind, 3196);
+NDS_FT_POSE_AT(NdsFtPoseTracks, id, 3325);
+NDS_FT_POSE_AT(NdsFtPoseTrack, dst, 4);
+NDS_FT_POSE_AT(NdsFtPoseTrack, length_invert, 8);
+NDS_FT_POSE_AT(NdsFtPoseTrack, value_base, 12);
+NDS_FT_POSE_AT(NdsFtPoseTrack, rate_base, 16);
+_Static_assert(sizeof(NdsFtPoseTrack) == 20u, "NdsFtPoseTrack size");
+NDS_FT_POSE_AT(DObj, flags, 84);
+_Static_assert((nGCAnimTrackJointStart == 1) && (nGCAnimTrackTraI == 4),
+               "track ids");
+#endif
 
 /* The Q30 reciprocal a Cubic segment's `length_invert` takes (P2-2p8,
  * 2026-09-29). ndsFtAnimRecipQ30 is a Thumb call into battleship_ftanim.c --
  * the compile-time reciprocal table, then the f32 -> Q30 conversion -- made
- * for every Cubic track a parse writes, and a status change's first parse
- * writes most of a clip's tracks. Payloads are frame counts, so the first 256
- * are filled once from that same function and read back: the same words by
- * construction. */
+ * for every Cubic key, and a status change's first parse writes most of a
+ * clip's tracks. Payloads are frame counts, so the first 256 are filled once
+ * from that same function and read back: the same words by construction. */
 #define NDS_FT_POSE_RECIP_LUT 256u
-static s32 sNdsFtPoseRecipQ30[NDS_FT_POSE_RECIP_LUT];
-static u32 sNdsFtPoseRecipFilled;
+s32 gNdsFtPoseRecipQ30[NDS_FT_POSE_RECIP_LUT];
 
-static void __attribute__((noinline, cold)) ndsFtPoseRecipFill(void)
+s32 __attribute__((noinline, cold)) ndsFtPoseRecipSlow(u32 n)
 {
-    u32 n;
+    u32 i;
 
-    sNdsFtPoseRecipQ30[0] = 0;
-    for (n = 1u; n < NDS_FT_POSE_RECIP_LUT; n++)
+    if (gNdsFtPoseRecipQ30[1] == 0)
     {
-        sNdsFtPoseRecipQ30[n] = ndsFtAnimRecipQ30(n);
-    }
-    sNdsFtPoseRecipFilled = 1u;
-}
-
-static inline __attribute__((always_inline, target("arm"))) s32
-ndsFtPoseRecipQ30(u32 n)
-{
-    if (n < NDS_FT_POSE_RECIP_LUT)
-    {
-        if (sNdsFtPoseRecipFilled == 0u)
+        for (i = 1u; i < NDS_FT_POSE_RECIP_LUT; i++)
         {
-            ndsFtPoseRecipFill();
+            gNdsFtPoseRecipQ30[i] = ndsFtAnimRecipQ30(i);
         }
-        return sNdsFtPoseRecipQ30[n];
     }
     return ndsFtAnimRecipQ30(n);
 }
-
-/* Returns the payload word and advances the cursor past the command word and
- * its optional payload -- the six textually identical reads of the source. */
-#define NDS_FT_POSE_PAYLOAD()                                                 \
-    (payload_u = ((pc++)->command.toggle != 0u) ? (pc++)->u : 0u)
-
-#define NDS_FT_POSE_TARGET(vos) ndsFtPoseArg((pc++)->s, i, (vos))
 
 /* A track's first value key in a clip reads the source AObj's old target
  * (ftanim.c: value_base = value_target), and the source's AObj outlives the
@@ -754,347 +571,270 @@ ndsFtPoseRecipQ30(u32 n)
  * what the previous clip left there: its old target wherever that clip ended
  * its segment. Rotation and scale only; a translate-scaled fighter's float is
  * not the track's value. */
-static void __attribute__((noinline, cold))
-ndsFtPoseSeedBase(NdsFtPoseTrack *t, const DObj *dobj, u32 i)
+s32 __attribute__((noinline, cold))
+ndsFtPoseSeedBase(const DObj *dobj, u32 i, s32 target)
 {
     s32 q;
 
     if ((i >= 3u) && (i <= 6u))
     {
-        return;
+        return target;
     }
     q = ndsAnimF32ToFixed(*(const f32 *)(const void *)
                             ((const u8 *)dobj + sNdsFtPoseStoreOffset[i]),
                         NDS_AQ_VF);
-    if (t->shift_val != 0u)
+    if (sNdsFtPoseShiftVal[i] != 0u)
     {
-        q = (q + (1 << (t->shift_val - 1u))) >> t->shift_val;
+        q = (q + (1 << (sNdsFtPoseShiftVal[i] - 1u))) >> sNdsFtPoseShiftVal[i];
     }
-    t->value_target = (s16)((q > 32767) ? 32767 : ((q < -32768) ? -32768 : q));
+    return (q > 32767) ? 32767 : ((q < -32768) ? -32768 : q);
 }
 
-#define NDS_FT_POSE_FIRST_KEY(t)                                                  do                                                                            {                                                                                 if ((payload_u != 0u) && ((t)->kind == NDS_FT_POSE_KIND_NONE))                {                                                                                 ndsFtPoseSeedBase((t), dobj, i);                                          }                                                                         } while (0)
-
-static void __attribute__((target("arm")))
-ndsFtPoseParse(NdsFtPose *pose, NdsFtPoseJoint *joint, DObj *dobj)
+/* Linear's Q16 rate: two Q12 integers divided, magnitude rounded to nearest,
+ * battleship_ftanim.c's own arm. */
+s32 __attribute__((noinline))
+ndsFtPoseLinearRate(s32 base, s32 target, u32 frames, u32 i)
 {
-    const AObjEvent16 *pc;
-    u32 payload_u;
-    u32 flags;
-    u32 i;
-    u32 events = 0u;
-    s32 len_new;
+    s32 d = ((target << sNdsFtPoseShiftVal[i]) -
+             (base << sNdsFtPoseShiftVal[i])) << (NDS_AQ_RF - NDS_AQ_VF);
+    u32 h = frames >> 1;
 
-    /* ft/ftanim.c:79-93, with the port's exact bit compares. The END sentinel
-     * is only ever seen here on the tick after a HELD End: the source's player
-     * turns END into NULL on the End tick itself, and the lazy hold defers
-     * that (with the final evaluation) to the next evaluated tick. */
-    if (NDS_FCMP_EQ_C(dobj->anim_wait, AOBJ_ANIM_END))
+    return (d < 0) ? -(s32)(((u32)(-d) + h) / frames) :
+                     (s32)(((u32)d + h) / frames);
+}
+
+/* gcAddAObjForDObj's creation site (decomp sys/objman.c:1187), with the fresh
+ * node's `length_invert = 1.0F` in the Q form the converter in
+ * battleship_ftanim.c writes for a kind-None AObj. */
+u32 __attribute__((noinline))
+ndsFtPoseNewTrack(NdsFtPose *pose, u32 entry, u32 i)
+{
+    NdsFtPoseTracks *tracks = pose->tracks;
+    NdsFtPoseJoint *joint = &pose->joints[entry];
+    NdsFtPoseTrack *track;
+    u32 slot = pose->pool_used;
+
+    if (slot >= NDS_FT_POSE_POOL)
     {
-        return;
-    }
-    if (NDS_FCMP_EQ_C(dobj->anim_wait, AOBJ_ANIM_CHANGED))
-    {
-        joint->wait_bits = joint->frame_bits ^ 0x80000000u;
-        dobj->anim_wait = NDS_FT_POSE_RUNNING;
+        gNdsFtPoseTrackOverflow++;
+        slot = NDS_FT_POSE_SPARE;
     }
     else
     {
-        joint->wait_bits = ndsF32SubBits(joint->wait_bits, pose->speed_bits);
-        joint->frame_bits = ndsF32AddBits(joint->frame_bits, pose->speed_bits);
-        pose->gobj_frame_bits = joint->frame_bits;
-        pose->gobj_frame_pending = 1u;
-        if (ndsF32BitsNonPositive(joint->wait_bits) == 0u)
+        pose->pool_used = slot + 1u;
+        joint->slot_of_track[i] = (u8)slot;
+        if (joint->body == 0u)
         {
-            return;
+            tracks->set[NDS_FT_POSE_WORD(slot)].root |= NDS_FT_POSE_BIT(slot);
         }
     }
-    NDS_DIAG(gNdsFtPoseStepped++);
-    pc = dobj->anim_joint.event16;
-    do
-    {
-        u32 command_kind;
-
-        if (pc == NULL)
-        {
-            ndsFtPoseAdvanceTail(pose, joint);
-            joint->frame_bits = joint->wait_bits;
-            pose->gobj_frame_bits = joint->wait_bits;
-            pose->gobj_frame_pending = 1u;
-            dobj->anim_wait = AOBJ_ANIM_END;
-            dobj->anim_joint.event16 = NULL;
-            return;
-        }
-        command_kind = pc->command.opcode;
-        switch (command_kind)
-        {
-        case nGCAnimEvent16SetVal0RateBlock:
-        case nGCAnimEvent16SetVal0Rate:
-            flags = pc->command.flags;
-            NDS_FT_POSE_PAYLOAD();
-            len_new = ndsFtPoseSegmentStart(pose, joint);
-            for (i = 0u; i < NDS_FT_POSE_TRACKS; i++, flags >>= 1)
-            {
-                NdsFtPoseTrack *t;
-
-                if (flags == 0u)
-                {
-                    break;
-                }
-                if ((flags & 1u) == 0u)
-                {
-                    continue;
-                }
-                t = ndsFtPoseTrackFor(pose, joint, i);
-                NDS_FT_POSE_FIRST_KEY(t);
-                t->value_base = t->value_target;
-                t->value_target = NDS_FT_POSE_TARGET(0);
-                t->rate_base = t->rate_target;
-                t->rate_target = 0;
-                t->kind = NDS_AQ_KIND_CUBIC;
-                ndsFtPoseTrackEnableEval(joint, i);
-                if (payload_u != 0u)
-                {
-                    t->length_invert = ndsFtPoseRecipQ30(payload_u);
-                }
-                t->length = len_new;
-            }
-            if (command_kind == nGCAnimEvent16SetVal0RateBlock)
-            {
-                joint->wait_bits = ndsF32AddBits(joint->wait_bits, ndsF32FromU32(payload_u));
-            }
-            break;
-
-        case nGCAnimEvent16SetValBlock:
-        case nGCAnimEvent16SetVal:
-            flags = pc->command.flags;
-            NDS_FT_POSE_PAYLOAD();
-            len_new = ndsFtPoseSegmentStart(pose, joint);
-            for (i = 0u; i < NDS_FT_POSE_TRACKS; i++, flags >>= 1)
-            {
-                NdsFtPoseTrack *t;
-
-                if (flags == 0u)
-                {
-                    break;
-                }
-                if ((flags & 1u) == 0u)
-                {
-                    continue;
-                }
-                t = ndsFtPoseTrackFor(pose, joint, i);
-                NDS_FT_POSE_FIRST_KEY(t);
-                t->value_base = t->value_target;
-                t->value_target = NDS_FT_POSE_TARGET(0);
-                t->kind = NDS_AQ_KIND_LINEAR;
-                ndsFtPoseTrackEnableEval(joint, i);
-                if (payload_u != 0u)
-                {
-                    /* Two Q12 integers divided, magnitude rounded to nearest,
-                     * into the Q16 rate -- battleship_ftanim.c's own arm. */
-                    s32 d = (((s32)t->value_target << t->shift_val) -
-                             ((s32)t->value_base << t->shift_val))
-                            << (NDS_AQ_RF - NDS_AQ_VF);
-                    u32 h = payload_u >> 1;
-
-                    t->rate_linear_q = (d < 0) ?
-                        -(s32)(((u32)(-d) + h) / payload_u) :
-                        (s32)(((u32)d + h) / payload_u);
-                }
-                t->length = len_new;
-                t->rate_target = 0;
-            }
-            if (command_kind == nGCAnimEvent16SetValBlock)
-            {
-                joint->wait_bits = ndsF32AddBits(joint->wait_bits, ndsF32FromU32(payload_u));
-            }
-            break;
-
-        case nGCAnimEvent16SetValRateBlock:
-        case nGCAnimEvent16SetValRate:
-            flags = pc->command.flags;
-            NDS_FT_POSE_PAYLOAD();
-            len_new = ndsFtPoseSegmentStart(pose, joint);
-            for (i = 0u; i < NDS_FT_POSE_TRACKS; i++, flags >>= 1)
-            {
-                NdsFtPoseTrack *t;
-
-                if (flags == 0u)
-                {
-                    break;
-                }
-                if ((flags & 1u) == 0u)
-                {
-                    continue;
-                }
-                t = ndsFtPoseTrackFor(pose, joint, i);
-                NDS_FT_POSE_FIRST_KEY(t);
-                t->value_base = t->value_target;
-                t->value_target = NDS_FT_POSE_TARGET(0);
-                t->rate_base = t->rate_target;
-                t->rate_target = NDS_FT_POSE_TARGET(1);
-                t->kind = NDS_AQ_KIND_CUBIC;
-                ndsFtPoseTrackEnableEval(joint, i);
-                if (payload_u != 0u)
-                {
-                    t->length_invert = ndsFtPoseRecipQ30(payload_u);
-                }
-                t->length = len_new;
-            }
-            if (command_kind == nGCAnimEvent16SetValRateBlock)
-            {
-                joint->wait_bits = ndsF32AddBits(joint->wait_bits, ndsF32FromU32(payload_u));
-            }
-            break;
-
-        case nGCAnimEvent16SetTargetRate:
-            flags = pc->command.flags;
-            NDS_FT_POSE_PAYLOAD();
-            for (i = 0u; i < NDS_FT_POSE_TRACKS; i++, flags >>= 1)
-            {
-                NdsFtPoseTrack *t;
-
-                if (flags == 0u)
-                {
-                    break;
-                }
-                if ((flags & 1u) == 0u)
-                {
-                    continue;
-                }
-                t = ndsFtPoseTrackFor(pose, joint, i);
-                t->rate_target = NDS_FT_POSE_TARGET(1);
-            }
-            break;
-
-        case nGCAnimEvent16Block:
-            if ((pc++)->command.toggle != 0u)
-            {
-                joint->wait_bits = ndsF32AddBits(joint->wait_bits, ndsF32FromU32((pc++)->u));
-            }
-            break;
-
-        case nGCAnimEvent16SetValAfterBlock:
-        case nGCAnimEvent16SetValAfter:
-            flags = pc->command.flags;
-            NDS_FT_POSE_PAYLOAD();
-            len_new = ndsFtPoseSegmentStart(pose, joint);
-            for (i = 0u; i < NDS_FT_POSE_TRACKS; i++, flags >>= 1)
-            {
-                NdsFtPoseTrack *t;
-
-                if (flags == 0u)
-                {
-                    break;
-                }
-                if ((flags & 1u) == 0u)
-                {
-                    continue;
-                }
-                t = ndsFtPoseTrackFor(pose, joint, i);
-                NDS_FT_POSE_FIRST_KEY(t);
-                t->value_base = t->value_target;
-                t->value_target = NDS_FT_POSE_TARGET(0);
-                t->kind = NDS_AQ_KIND_STEP;
-                ndsFtPoseTrackEnableEval(joint, i);
-                /* Step's `length_invert` is a FRAME COUNT in length's scale. */
-                t->length_invert = (s32)payload_u << NDS_AQ_LF;
-                t->length = len_new;
-                t->rate_target = 0;
-            }
-            if (command_kind == nGCAnimEvent16SetValAfterBlock)
-            {
-                joint->wait_bits = ndsF32AddBits(joint->wait_bits, ndsF32FromU32(payload_u));
-            }
-            break;
-
-        case nGCAnimEvent16Loop:
-            pc++;
-            pc += pc->s / 2;
-            joint->frame_bits = joint->wait_bits ^ 0x80000000u;
-            pose->gobj_frame_bits = joint->frame_bits;
-            pose->gobj_frame_pending = 1u;
-            /* `func_anim` has no writer anywhere in decomp/src or src/ (only
-             * `= NULL`), so the source's `is_anim_root` callback is dead; the
-             * generic parser keeps the call and it never fires. */
-            break;
-
-        case nGCAnimEvent1611:
-            flags = pc->command.flags;
-            NDS_FT_POSE_PAYLOAD();
-            for (i = 0u; i < NDS_FT_POSE_TRACKS; i++, flags >>= 1)
-            {
-                NdsFtPoseTrack *t;
-
-                if (flags == 0u)
-                {
-                    break;
-                }
-                if ((flags & 1u) == 0u)
-                {
-                    continue;
-                }
-                t = ndsFtPoseTrackFor(pose, joint, i);
-                t->length += (s32)payload_u << NDS_AQ_LF;
-            }
-            break;
-
-        case nGCAnimEvent16SetTranslateInterp:
-            pc++;
-            (void)ndsFtPoseTrackFor(pose, joint, nGCAnimTrackTraI -
-                                    nGCAnimTrackJointStart);
-            joint->interpolate = (void *)(pc + (pc->s / 2));
-            pc++;
-            break;
-
-        case nGCAnimEvent16End:
-            ndsFtPoseAdvanceTail(pose, joint);
-            joint->frame_bits = joint->wait_bits;
-            pose->gobj_frame_bits = joint->wait_bits;
-            pose->gobj_frame_pending = 1u;
-            dobj->anim_wait = AOBJ_ANIM_END;
-            dobj->anim_joint.event16 = (AObjEvent16 *)pc;
-            return;
-
-        case nGCAnimEvent16SetFlags:
-            dobj->flags = (u8)pc->command.flags;
-            if ((pc++)->command.toggle != 0u)
-            {
-                joint->wait_bits = ndsF32AddBits(joint->wait_bits, ndsF32FromU32((pc++)->u));
-            }
-            break;
-
-        default:
-            NDS_DIAG(gNdsObjAnimRunawayCount++);
-            gNdsObjAnimRunawayMask |= NDS_FT_POSE_RUNAWAY_BIT;
-            gNdsObjAnimRunawayScript = (u32)(uintptr_t)pc;
-            gNdsObjAnimRunawayOpcode = command_kind;
-            dobj->anim_wait = AOBJ_ANIM_NULL;
-            dobj->anim_joint.event16 = (AObjEvent16 *)pc;
-            return;
-        }
-        if (++events >= NDS_FT_POSE_EVENT_LIMIT)
-        {
-            NDS_DIAG(gNdsObjAnimRunawayCount++);
-            gNdsObjAnimRunawayMask |= NDS_FT_POSE_RUNAWAY_BIT;
-            gNdsObjAnimRunawayScript = (u32)(uintptr_t)pc;
-            gNdsObjAnimRunawayOpcode = command_kind;
-            dobj->anim_wait = AOBJ_ANIM_NULL;
-            dobj->anim_joint.event16 = (AObjEvent16 *)pc;
-            return;
-        }
-    }
-    while (ndsF32BitsNonPositive(joint->wait_bits) != 0u);
-    dobj->anim_joint.event16 = (AObjEvent16 *)pc;
+    track = &tracks->track[slot];
+    track->word = 0;
+    track->dst = (i == NDS_FT_POSE_TRACK_TRAI) ? NULL :
+        (u32 *)(void *)((u8 *)joint->dobj + sNdsFtPoseStoreOffset[i]);
+    track->length_invert = 1 << NDS_AQ_IF;
+    track->value_base = 0;
+    track->value_target = 0;
+    track->fixed_phase = 0;
+    tracks->rate_linear_q[slot] = 0;
+    tracks->kind[slot] = NDS_FT_POSE_KIND_NONE;
+    tracks->id[slot] = (u8)i;
+    tracks->entry[slot] = (u8)entry;
+    return slot;
 }
 
-#if defined(ARM9)
-#include <nds/arm9/cache.h>
-#endif
-/* Cold, out of the ITCM player: records the first TraI evaluation that has no
- * path to follow. */
+/* The commands stop here: the joint's tracks play this tick's value once more
+ * (ndsFtPoseSettle takes them out after it) and the clock is done with it. */
+static void ndsFtPoseStop(NdsFtPose *pose, u32 e, const AObjEvent16 *pc,
+                          f32 anim_wait)
+{
+    NdsFtPoseJoint *joint = &pose->joints[e];
+
+    joint->script = pc;
+    joint->dobj->anim_joint.event16 = (AObjEvent16 *)(uintptr_t)pc;
+    joint->dobj->anim_wait = anim_wait;
+    joint->ending = 1u;
+    pose->ending = 1u;
+    pose->due[e] = NDS_FT_POSE_STOPPED;
+}
+
+/* A stopping joint's moving tracks, `add_q` later in their segments. */
+static void ndsFtPoseShiftJoint(NdsFtPose *pose, const NdsFtPoseJoint *joint,
+                                s32 add_q)
+{
+    u32 i;
+
+    for (i = 0u; i < NDS_FT_POSE_TRACKS; i++)
+    {
+        const u32 slot = joint->slot_of_track[i];
+
+        if ((slot != NDS_FT_POSE_NO_SLOT) &&
+            ((pose->tracks->set[NDS_FT_POSE_WORD(slot)].fixed &
+              NDS_FT_POSE_BIT(slot)) == 0u))
+        {
+            pose->tracks->track[slot].word += add_q;
+        }
+    }
+}
+
+/* The clip's end, or a NULL cursor: ftanim.c adds `anim_speed + anim_wait` to
+ * every live AObj and its player nothing. `tail_q` is anim_wait. */
+void __attribute__((noinline))
+ndsFtPoseEnd(NdsFtPose *pose, u32 e, const AObjEvent16 *pc, s32 tail_q)
+{
+    if (tail_q != 0)
+    {
+        ndsFtPoseShiftJoint(pose, &pose->joints[e], tail_q);
+    }
+    pose->frame_entry = (s32)e;
+    ndsFtPoseStop(pose, e, pc, AOBJ_ANIM_END);
+}
+
+void __attribute__((noinline, cold))
+ndsFtPoseRunaway(NdsFtPose *pose, u32 e, const AObjEvent16 *pc, u32 op)
+{
+    NDS_DIAG(gNdsObjAnimRunawayCount++);
+    gNdsObjAnimRunawayMask |= NDS_FT_POSE_RUNAWAY_BIT;
+    gNdsObjAnimRunawayScript = (u32)(uintptr_t)pc;
+    gNdsObjAnimRunawayOpcode = op;
+    ndsFtPoseStop(pose, e, pc, AOBJ_ANIM_NULL);
+}
+
+/* ndsFtPoseParseWhole on the binary32 clock. From main RAM: 2% of a four-CPU
+ * match's fighter ticks run at another speed than 1. */
+static void __attribute__((noinline, target("arm")))
+ndsFtPoseParseF32(NdsFtPose *pose, u32 e, u32 wait)
+{
+    NdsFtPoseJoint *joint = &pose->joints[e];
+    const AObjEvent16 *pc = joint->script;
+    u32 events = 0u;
+
+    do
+    {
+        const u32 command = (pc != NULL) ? pc->u : nGCAnimEvent16End;
+        const u32 op = command & 31u;
+        const s32 wait_q = ndsAnimF32ToFixed(ndsAQStore((s32)wait), NDS_AQ_LF);
+        u32 payload = 0u;
+
+        if (op == nGCAnimEvent16End)
+        {
+            joint->frame = (s32)wait;
+            ndsFtPoseEnd(pose, e, pc, wait_q);
+            return;
+        }
+        if ((op > nGCAnimEvent16SetFlags) ||
+            (++events >= NDS_FT_POSE_EVENT_LIMIT))
+        {
+            ndsFtPoseRunaway(pose, e, pc, op);
+            return;
+        }
+        pc++;
+        if (op == nGCAnimEvent16Loop)
+        {
+            pc += pc->s / 2;
+            joint->frame = (s32)(wait ^ 0x80000000u);
+            pose->frame_entry = (s32)e;
+            continue;
+        }
+        if (op == nGCAnimEvent16SetTranslateInterp)
+        {
+            u32 slot = joint->slot_of_track[NDS_FT_POSE_TRACK_TRAI];
+
+            if (slot == NDS_FT_POSE_NO_SLOT)
+            {
+                slot = ndsFtPoseNewTrack(pose, e, NDS_FT_POSE_TRACK_TRAI);
+            }
+            pose->tracks->track[slot].dst =
+                (u32 *)(uintptr_t)(const void *)(pc + (pc->s / 2));
+            pose->paths = 1u;
+            pc++;
+            continue;
+        }
+        if ((command & 0x8000u) != 0u)
+        {
+            payload = (pc++)->u;
+        }
+        if (op == nGCAnimEvent16SetFlags)
+        {
+            joint->dobj->flags = (u8)((command >> 5) & 0x3ffu);
+        }
+        else if (op != nGCAnimEvent16Block)
+        {
+            pc = ndsFtPoseKeys(pose, e, pc, command, payload,
+                               -wait_q - pose->phase_q);
+        }
+        if ((payload != 0u) &&
+            ((op == nGCAnimEvent16Block) || (op == nGCAnimEvent16SetFlags) ||
+             (op == nGCAnimEvent16SetValBlock) ||
+             (op == nGCAnimEvent16SetValRateBlock) ||
+             (op == nGCAnimEvent16SetVal0RateBlock) ||
+             (op == nGCAnimEvent16SetValAfterBlock)))
+        {
+            wait = ndsF32AddBits(wait, ndsF32FromU32(payload));
+        }
+    }
+    while (ndsF32BitsNonPositive(wait) != 0u);
+    joint->script = pc;
+    pose->due[e] = (s32)wait;
+}
+
+/* ---- the player (sys/objanim.c:714 / lb/lbcommon.c:1261, Q form) --------- */
+
+static f32 __attribute__((noinline, target("arm")))
+ndsFtPoseEval(s32 len, s32 inv, s32 vb, s32 vt, s32 rb, s32 rt, u32 kind)
+{
+    return ndsAnimFixedToF32(ndsAnimEvalQ(len, inv, vb, vt, rb, rt, kind),
+                             NDS_AQ_VF);
+}
+
+/* One track's value now, as the bits its DObj float takes; `*moves` is zero
+ * when only a new key can change it. The player's own arithmetic, for the
+ * tracks it leaves to C: paths, scaled translates, a phase before its segment
+ * or 1,024 frames into it. */
+u32 __attribute__((noinline))
+ndsFtPoseValue(const NdsFtPose *pose, const NdsFtPoseTrack *track, u32 *moves)
+{
+    const NdsFtPoseTracks *tracks = pose->tracks;
+    const u32 slot = (u32)(track - tracks->track);
+    const u32 kind = tracks->kind[slot];
+    const u32 i = tracks->id[slot];
+    const s32 phase = track->word + pose->phase_q;
+    s32 rate_base = (s32)track->rate_base << sNdsFtPoseShiftRate[i];
+    f32 value;
+
+    if (kind == NDS_AQ_KIND_STEP)
+    {
+        *moves = (track->length_invert <= phase) ? 0u : 1u;
+    }
+    else if (kind == NDS_AQ_KIND_LINEAR)
+    {
+        rate_base = tracks->rate_linear_q[slot];
+        *moves = (rate_base == 0) ? 0u : 1u;
+    }
+    else
+    {
+        *moves = ((track->value_base == track->value_target) &&
+                  (rate_base == 0)) ? 0u : 1u;
+    }
+    *moves |= (u32)(track->rate_target != 0);
+    value = ndsFtPoseEval(phase, track->length_invert,
+                          (s32)track->value_base << sNdsFtPoseShiftVal[i],
+                          (s32)track->value_target << sNdsFtPoseShiftVal[i],
+                          rate_base,
+                          (s32)track->rate_target << sNdsFtPoseShiftRate[i],
+                          kind);
+    if ((pose->scales != NULL) && (i > NDS_FT_POSE_TRACK_TRAI) &&
+        (i < (NDS_FT_POSE_TRACK_TRAI + 4u)))
+    {
+        value *= (&pose->scales[pose->joints[tracks->entry[slot]].joint_id].x)
+            [i - (NDS_FT_POSE_TRACK_TRAI + 1u)];
+    }
+    return ndsAnimFloatBits(value);
+}
+
+/* Cold: records the first TraI evaluation that has no path to follow. */
 static void __attribute__((noinline, cold)) ndsFtPoseNoteTraINull(
-    const NdsFtPose *pose, const NdsFtPoseJoint *joint, const DObj *dobj)
+    const NdsFtPose *pose, const NdsFtPoseJoint *joint)
 {
     if (gNdsFtPoseTraINullSkips++ == 0u)
     {
@@ -1105,12 +845,11 @@ static void __attribute__((noinline, cold)) ndsFtPoseNoteTraINull(
         gNdsFtPoseTraINullWitness[1] = (fp != NULL) ? (u32)fp->status_id : ~0u;
         gNdsFtPoseTraINullWitness[2] = (fp != NULL) ? (u32)fp->motion_id : ~0u;
         gNdsFtPoseTraINullWitness[3] = (u32)(joint - pose->joints);
-        gNdsFtPoseTraINullWitness[4] =
-            (u32)(uintptr_t)dobj->anim_joint.event16;
+        gNdsFtPoseTraINullWitness[4] = (u32)(uintptr_t)joint->script;
         gNdsFtPoseTraINullWitness[5] =
             (fp != NULL) ? (u32)(uintptr_t)fp->figatree : 0u;
-        gNdsFtPoseTraINullWitness[6] = joint->eval_mask;
-        gNdsFtPoseTraINullWitness[7] = pose->tick;
+        gNdsFtPoseTraINullWitness[6] = pose->pool_used;
+        gNdsFtPoseTraINullWitness[7] = (u32)pose->phase_q;
 #if defined(ARM9)
         DC_FlushRange((const void *)gNdsFtPoseTraINullWitness,
                       sizeof(gNdsFtPoseTraINullWitness));
@@ -1121,440 +860,503 @@ static void __attribute__((noinline, cold)) ndsFtPoseNoteTraINull(
 #endif
 }
 
-/* ---- the player (sys/objanim.c:714 / lb/lbcommon.c:1261, Q form) --------- */
-
-/* ARM, not Thumb: the evaluator's SMULLs and CLZ inline here. ITCM
- * (2026-09-27 census: ~5.7K ticks/frame of non-memory stall at 1,592 B in main
- * RAM), in the room the pre-pose-engine anim residents left. */
-/* `play` is the GObj's !GOBJ_FLAG_NOANIM. Every bound joint's parent_gobj is
- * the pose's clock GObj (the fighter, or its shadow under the oracle), so the
- * caller reads it once per update instead of each joint reading its DObj's
- * parent_gobj -- a main-RAM line fill per joint on the whole-match gate
- * profile's top PC but one. */
-static void __attribute__((noinline, target("arm"), section(".itcm")))
-ndsFtPosePlay(NdsFtPose *pose, NdsFtPoseJoint *joint, DObj *dobj,
-              const Vec3f *tra_scale, u32 play)
+/* A TraI track's whole translate from its path at `bits`, clamped to it. */
+static void ndsFtPoseFollowPath(const NdsFtPose *pose, u32 slot, u32 bits)
 {
-    /* The catch-up: one `length += speed` per tick since the last evaluation,
-     * none on the End tick (the parser's tail advance already placed every
-     * track at its segment end, and the source's player adds nothing when
-     * anim_wait is END). `catch_up` is 1 on a joint evaluated every tick. */
-    const u32 catch_up = NDS_FCMP_NE_C(dobj->anim_wait, AOBJ_ANIM_END) ?
-        ((pose->tick - (u32)joint->last_eval) & 0xffffu) : 0u;
-    const s32 add_q = (catch_up != 0u) ? pose->speed_q * (s32)catch_up : 0;
-    u32 eval_mask = joint->eval_mask;
-    u32 i;
-    u32 evals = 0u;
+    const NdsFtPoseJoint *joint =
+        &pose->joints[pose->tracks->entry[slot]];
+    Vec3f *translate = &joint->dobj->translate.vec.f;
+    f32 value = ndsAQStore((s32)bits);
 
-    joint->last_eval = (u16)pose->tick;
-    for (i = 0u; eval_mask != 0u; i++, eval_mask >>= 1)
+    if (pose->tracks->track[slot].dst == NULL)
     {
-        u32 slot;
-        NdsFtPoseTrack *t;
-        f32 value;
-        s32 rb_q;
-
-        if ((eval_mask & 1u) == 0u)
-        {
-            continue;
-        }
-        slot = joint->slot_of_track[i];
-        t = &pose->pool[slot];
-        t->length += add_q;
-        if (play == 0u)
-        {
-            continue;
-        }
-        rb_q = (t->kind == NDS_AQ_KIND_LINEAR) ?
-            t->rate_linear_q : ((s32)t->rate_base << t->shift_rate);
-        value = ndsAnimFixedToF32(
-            ndsAnimEvalQ(t->length, t->length_invert,
-                           (s32)t->value_base << t->shift_val,
-                           (s32)t->value_target << t->shift_val, rb_q,
-                           (s32)t->rate_target << t->shift_rate,
-                           t->kind), NDS_AQ_VF);
-        evals++;
-        /* The nine direct tracks store through an offset table (one load, one
-         * store) rather than a ten-way switch; TraI and the translate-scaled
-         * fighter (Luigi) take the slow arm. */
-        if (t->track == nGCAnimTrackTraI)
-        {
-            if (joint->interpolate == NULL)
-            {
-                /* The source cannot reach this (its TraI AObj would read a
-                 * NULL path); count it rather than fault. */
-                ndsFtPoseNoteTraINull(pose, joint, dobj);
-                continue;
-            }
-            if (NDS_FCMP_LT0(value))
-            {
-                value = 0.0F;
-            }
-            else if (NDS_FCMP_GT_C(value, 1.0F))
-            {
-                value = 1.0F;
-            }
-            syInterpCubic(&dobj->translate.vec.f, joint->interpolate, value);
-            if (tra_scale != NULL)
-            {
-                dobj->translate.vec.f.x *= tra_scale->x;
-                dobj->translate.vec.f.y *= tra_scale->y;
-                dobj->translate.vec.f.z *= tra_scale->z;
-            }
-        }
-        else
-        {
-            if ((tra_scale != NULL) && (t->track >= nGCAnimTrackTraX) &&
-                (t->track <= nGCAnimTrackTraZ))
-            {
-                value *= (&tra_scale->x)[t->track - nGCAnimTrackTraX];
-            }
-            *(f32 *)((u8 *)dobj +
-                     sNdsFtPoseStoreOffset[t->track - nGCAnimTrackJointStart]) =
-                value;
-        }
+        /* The source cannot reach this (its TraI AObj would read a NULL
+         * path); count it rather than fault. */
+        ndsFtPoseNoteTraINull(pose, joint);
+        return;
     }
-    NDS_DIAG(gNdsFtPoseTrackEvals += evals);
-    if (NDS_FCMP_EQ_C(dobj->anim_wait, AOBJ_ANIM_END))
+    if (NDS_FCMP_LT0(value))
     {
-        dobj->anim_wait = AOBJ_ANIM_NULL;
+        value = 0.0F;
+    }
+    else if (NDS_FCMP_GT_C(value, 1.0F))
+    {
+        value = 1.0F;
+    }
+    syInterpCubic(translate, pose->tracks->track[slot].dst, value);
+    if (pose->scales != NULL)
+    {
+        const Vec3f *scale = &pose->scales[joint->joint_id];
+
+        translate->x *= scale->x;
+        translate->y *= scale->y;
+        translate->z *= scale->z;
     }
 }
 
-/* ---- the oracle ---------------------------------------------------------- */
+/* The TraI tracks, before the direct translate tracks: a joint's tracks play
+ * in track order. */
+void __attribute__((noinline))
+ndsFtPosePlayPaths(NdsFtPose *pose, u32 body)
+{
+    u32 slot;
 
+    for (slot = 0u; slot < pose->pool_used; slot++)
+    {
+        const NdsFtPoseSet *set = &pose->tracks->set[NDS_FT_POSE_WORD(slot)];
+        u32 moves;
+
+        if ((set->path & ((body != 0u) ? ~0u : set->root) &
+             NDS_FT_POSE_BIT(slot)) != 0u)
+        {
+            ndsFtPoseFollowPath(pose, slot,
+                ndsFtPoseValue(pose, &pose->tracks->track[slot], &moves));
+        }
+    }
+}
 
 /* ---- the per-fighter update --------------------------------------------- */
 
-static inline void ndsFtPoseClearRunEntry(NdsFtPose *pose, u32 e)
+/* A TICK THAT HOLDS THE BODY (gNdsFtPoseEvalTick 0: the first of two that share
+ * a draw) steps the clock and the root's tracks; the body's are next evaluated
+ * at the pose's phase, which every tick moves on by its own speed. Until
+ * 2026-12-21 a held tick instead waited for the next evaluation, which added
+ * that tick's speed once for each, and the matches played in pairs keep that
+ * rule: where a clip changes speed under a hold, the body's running tracks move
+ * by the difference (`late`: the speed now for each held tick, less the speeds
+ * those had). */
+static s32 ndsFtPoseHeldSum(const NdsFtPose *pose, u32 held)
 {
-    if (e < 32u)
-    {
-        pose->run_mask_lo &= ~(1u << e);
-    }
-    else if (e < 64u)
-    {
-        pose->run_mask_hi &= ~(1u << (e - 32u));
-    }
+    return (pose->whole != 0u) ? (s32)(held << NDS_AQ_LF) : pose->held_q;
 }
 
-/* The whole-frame clock step (P2-2p8, 2026-09-28).
- *
- * At speed 1.0 a joint whose clock holds whole frames steps by integer
- * arithmetic that binary32 performs exactly (every integer below 2^24 is
- * representable), and a wait of w >= 2 leaves w - 1 > 0, so ndsFtPoseParse
- * would return right after its step. The whole-match gate profile counted
- * ~135 parser calls a frame, most of them exactly that: a nine-register call
- * and two soft-float adds to count a joint down. This takes such a tick
- * without entering the parser -- the same wait, frame and published GObj
- * frame bits, from integer operations. Anything else (another speed, a
- * fraction, a sign, a sentinel state, a wait that reaches zero) goes to
- * ndsFtPoseParse unchanged. */
-
-/* `bits` as a non-negative whole number below 2^24; 0 when it is not one. */
-static inline u32 ndsFtPoseWholeValue(u32 bits, u32 *value)
-{
-    const u32 exponent = bits >> 23; /* the sign bit makes a negative >= 256 */
-    u32 shift;
-    u32 mantissa;
-
-    if (bits == 0u)
-    {
-        *value = 0u;
-        return 1u;
-    }
-    if ((exponent < 127u) || (exponent > 150u))
-    {
-        return 0u;
-    }
-    shift = 150u - exponent;
-    mantissa = (bits & 0x7fffffu) | 0x800000u;
-    if ((mantissa & ((1u << shift) - 1u)) != 0u)
-    {
-        return 0u;
-    }
-    *value = mantissa >> shift;
-    return 1u;
-}
-
-/* The binary32 bits of a whole number in [1, 2^24], exactly. */
-static inline u32 ndsFtPoseWholeBits(u32 value)
-{
-    const u32 lead = (u32)__builtin_clz(value);
-
-    return ((158u - lead) << 23) | (((value << lead) << 1) >> 9);
-}
-
-static inline u32 ndsFtPoseWholeStep(NdsFtPose *pose, NdsFtPoseJoint *joint,
-                                     const DObj *dobj)
-{
-    u32 wait;
-    u32 frame;
-
-    if ((pose->speed_bits != 0x3f800000u) ||
-        (ndsAnimFloatBits(dobj->anim_wait) !=
-         ndsAnimFloatBits(NDS_FT_POSE_RUNNING)) ||
-        (ndsFtPoseWholeValue(joint->wait_bits, &wait) == 0u) ||
-        (wait < 2u) ||
-        (ndsFtPoseWholeValue(joint->frame_bits, &frame) == 0u))
-    {
-        return 0u;
-    }
-    joint->wait_bits = ndsFtPoseWholeBits(wait - 1u);
-    joint->frame_bits = ndsFtPoseWholeBits(frame + 1u);
-    pose->gobj_frame_bits = joint->frame_bits;
-    pose->gobj_frame_pending = 1u;
-    return 1u;
-}
-
-/* The compact running-entry mask owns 64 walk entries. A future fighter with a
- * wider source hierarchy must remain correct rather than silently dropping
- * joints, so keep the old complete scan as a cold fail-open path. The standing
- * four-kind stress asserts this fallback stays unused on the accepted roster. */
 static void __attribute__((noinline, cold))
-ndsFtPoseRunWideFallback(NdsFtPose *pose, Vec3f *translate_scales,
-                         u32 evaluate_body, u32 advance)
+ndsFtPoseShiftHeld(NdsFtPose *pose, s32 add_q)
 {
-    const u32 play =
-        ((pose->clock_gobj->flags & GOBJ_FLAG_NOANIM) == 0u) ? 1u : 0u;
+    u32 e;
+
+    for (e = 0u; e < pose->entry_count; e++)
+    {
+        const NdsFtPoseJoint *joint = &pose->joints[e];
+
+        if ((joint->body != 0u) && (pose->due[e] != NDS_FT_POSE_STOPPED))
+        {
+            ndsFtPoseShiftJoint(pose, joint, add_q);
+        }
+    }
+}
+
+/* A body joint's commands on a held tick whose speed differs from the held ones
+ * before it. A segment they start owes `late` less, and one they end has it
+ * now: its last value is taken without the next evaluation's share. */
+static void __attribute__((noinline, cold))
+ndsFtPoseParseHeld(NdsFtPose *pose, u32 e, u32 wait_bits, s32 late)
+{
+    pose->phase_q += late;
+    ndsFtPoseParseF32(pose, e, wait_bits);
+    pose->phase_q -= late;
+    if (pose->joints[e].ending != 0u)
+    {
+        ndsFtPoseShiftJoint(pose, &pose->joints[e], late);
+    }
+    /* Nothing these commands fixed is known to stay so: thaw it next tick. */
+    pose->backward = 1u;
+}
+
+/* A joint that stopped on a tick that held the body still owes its last
+ * evaluation at that tick's phase: step its tracks back as the pose's phase
+ * goes on. */
+static void __attribute__((noinline, cold))
+ndsFtPoseHoldStopped(NdsFtPose *pose, s32 speed_q)
+{
+    u32 e;
+
+    for (e = 0u; e < pose->entry_count; e++)
+    {
+        if (pose->joints[e].ending != 0u)
+        {
+            ndsFtPoseShiftJoint(pose, &pose->joints[e], -speed_q);
+        }
+    }
+}
+
+static void ndsFtPoseFindLastRun(NdsFtPose *pose)
+{
+    while ((pose->last_run >= 0) &&
+           (pose->due[pose->last_run] == NDS_FT_POSE_STOPPED))
+    {
+        pose->last_run--;
+    }
+}
+
+/* A joint's tracks out of every set, each with its last value for
+ * ndsFtPoseReapply: the one in its DObj float when it has just played. */
+static void ndsFtPoseRetire(NdsFtPose *pose, const NdsFtPoseJoint *joint,
+                            u32 played)
+{
+    NdsFtPoseTracks *tracks = pose->tracks;
+    u32 i;
+
+    for (i = 0u; i < NDS_FT_POSE_TRACKS; i++)
+    {
+        const u32 slot = joint->slot_of_track[i];
+        NdsFtPoseSet *set;
+        u32 bit;
+        u32 moves;
+
+        if ((slot == NDS_FT_POSE_NO_SLOT) ||
+            (tracks->kind[slot] == NDS_FT_POSE_KIND_NONE))
+        {
+            continue;
+        }
+        set = &tracks->set[NDS_FT_POSE_WORD(slot)];
+        bit = NDS_FT_POSE_BIT(slot);
+        if ((set->fixed & bit) == 0u)
+        {
+            tracks->track[slot].word = (s32)
+                (((played != 0u) && (i != NDS_FT_POSE_TRACK_TRAI)) ?
+                    *tracks->track[slot].dst :
+                    ndsFtPoseValue(pose, &tracks->track[slot], &moves));
+        }
+        set->turn &= ~bit;
+        set->other &= ~bit;
+        set->fixed &= ~bit;
+        set->path &= ~bit;
+        tracks->kind[slot] = NDS_FT_POSE_KIND_LAST;
+    }
+}
+
+/* The joints that stopped and have now played their last value: the source's
+ * player turns END into NULL there, and nothing writes their pose again. */
+static void __attribute__((noinline))
+ndsFtPoseSettle(NdsFtPose *pose, u32 body)
+{
+    u32 e;
+
+    pose->ending = 0u;
+    for (e = 0u; e < pose->entry_count; e++)
+    {
+        NdsFtPoseJoint *joint = &pose->joints[e];
+
+        if (joint->ending == 0u)
+        {
+            continue;
+        }
+        if ((body == 0u) && (joint->body != 0u))
+        {
+            pose->ending = 1u;
+            continue;
+        }
+        joint->ending = 0u;
+        joint->dobj->anim_wait = AOBJ_ANIM_NULL;
+        ndsFtPoseRetire(pose, joint, 1u);
+    }
+    ndsFtPoseFindLastRun(pose);
+}
+
+/* Every fixed track back among the others, its phase restored: a value fixed
+ * while the clip ran forward or under other scales is found again. */
+static void __attribute__((noinline, cold)) ndsFtPoseThaw(NdsFtPose *pose)
+{
+    NdsFtPoseTracks *tracks = pose->tracks;
+    u32 slot;
+
+    for (slot = 0u; slot < pose->pool_used; slot++)
+    {
+        NdsFtPoseSet *set = &tracks->set[NDS_FT_POSE_WORD(slot)];
+        const u32 bit = NDS_FT_POSE_BIT(slot);
+
+        if ((set->fixed & bit) != 0u)
+        {
+            set->fixed ^= bit;
+            set->other |= bit;
+            tracks->kind[slot] ^= NDS_FT_POSE_KIND_FIXED;
+            tracks->track[slot].word = tracks->track[slot].fixed_phase;
+            tracks->track[slot].fixed_phase = 0;
+        }
+    }
+}
+
+/* The first update after a bind: AOBJ_ANIM_CHANGED's `anim_wait = -anim_frame`
+ * and every joint's first commands. */
+static void __attribute__((noinline, target("arm")))
+ndsFtPoseStart(NdsFtPose *pose, u32 speed_bits)
+{
+    s32 next = NDS_FT_POSE_STOPPED;
+    u32 e;
+
+    pose->now = 0;
+    pose->whole = (speed_bits == NDS_FT_POSE_ONE_BITS) ? 1u : 0u;
+    for (e = 0u; e < pose->entry_count; e++)
+    {
+        NdsFtPoseJoint *joint = &pose->joints[e];
+        const u32 frame_bits = (u32)joint->frame;
+        int32_t frame = 0;
+
+        if (pose->due[e] == NDS_FT_POSE_STOPPED)
+        {
+            continue;
+        }
+        joint->dobj->anim_wait = NDS_FT_POSE_RUNNING;
+        /* Every joint starts at the bind's one anim_frame. */
+        if ((pose->whole != 0u) && ((frame_bits << 1) != 0u) &&
+            (ndsF32BitsSmallInt(frame_bits, &frame) == 0))
+        {
+            pose->whole = 0u;
+        }
+        if (pose->whole == 0u)
+        {
+            ndsFtPoseParseF32(pose, e, frame_bits ^ 0x80000000u);
+            continue;
+        }
+        joint->frame = frame;
+        ndsFtPoseParseWhole(pose, e, -frame);
+        if (pose->due[e] < next)
+        {
+            next = pose->due[e];
+        }
+    }
+    pose->next_due = next;
+}
+
+/* One tick of the binary32 clock, taking over from the whole one at the first
+ * tick of another speed. The joints of a clip mostly share a wait and a frame,
+ * so each sum is kept for the next joint. */
+static void __attribute__((noinline, target("arm")))
+ndsFtPoseStepF32(NdsFtPose *pose, u32 speed_bits, s32 late)
+{
+    u32 wait_in = 0u;
+    u32 wait_out = ndsF32SubBits(0u, speed_bits);
+    u32 frame_in = 0u;
+    u32 frame_out = ndsF32AddBits(0u, speed_bits);
     u32 e;
 
     for (e = 0u; e < pose->entry_count; e++)
     {
         NdsFtPoseJoint *joint = &pose->joints[e];
-        DObj *dobj = joint->dobj;
-        const Vec3f *scale;
+        u32 wait = (u32)pose->due[e];
+        u32 frame = (u32)joint->frame;
 
-        if (dobj == NULL)
+        if (wait == NDS_FT_POSE_STOPPED)
         {
             continue;
         }
-        if (NDS_FCMP_EQ_C(dobj->anim_wait, AOBJ_ANIM_NULL))
+        if (pose->whole != 0u)
         {
-            ndsFtPoseClearRunEntry(pose, e);
-            continue;
+            wait = ndsF32FromSmallInt((s32)wait - pose->now);
+            frame = ndsF32FromSmallInt((s32)frame + pose->now);
         }
-        gNdsFtPoseJointTicks++;
-        if ((advance != 0u) && (ndsFtPoseWholeStep(pose, joint, dobj) == 0u))
+        if (wait != wait_in)
         {
-            ndsFtPoseParse(pose, joint, dobj);
+            wait_in = wait;
+            wait_out = ndsF32SubBits(wait, speed_bits);
         }
-        if ((joint->body == 0u) || (evaluate_body != 0u))
+        if (frame != frame_in)
         {
-            scale = (translate_scales != NULL) ?
-                &translate_scales[joint->joint_id] : NULL;
-            gNdsFtPoseJointEvals++;
-            ndsFtPosePlay(pose, joint, dobj, scale, play);
-            if (NDS_FCMP_EQ_C(dobj->anim_wait, AOBJ_ANIM_NULL))
+            frame_in = frame;
+            frame_out = ndsF32AddBits(frame, speed_bits);
+        }
+        pose->due[e] = (s32)wait_out;
+        joint->frame = (s32)frame_out;
+    }
+    pose->whole = 0u;
+    for (e = 0u; e < pose->entry_count; e++)
+    {
+        const u32 wait = (u32)pose->due[e];
+
+        if ((wait != NDS_FT_POSE_STOPPED) &&
+            (ndsF32BitsNonPositive(wait) != 0u))
+        {
+            if ((late != 0) && (pose->joints[e].body != 0u))
             {
-                ndsFtPoseClearRunEntry(pose, e);
+                ndsFtPoseParseHeld(pose, e, wait, late);
+            }
+            else
+            {
+                ndsFtPoseParseF32(pose, e, wait);
             }
         }
-        else
-        {
-            gNdsFtPoseJointHolds++;
-        }
-    }
-    if (pose->gobj_frame_pending != 0u)
-    {
-        pose->clock_gobj->anim_frame = ndsAQStore((s32)pose->gobj_frame_bits);
     }
 }
 
-static void ndsFtPoseRun(NdsFtPose *pose, Vec3f *translate_scales,
-                         u32 evaluate_body, u32 advance)
+/* One tick of the whole clock: only the joints whose wait runs out on it. */
+static void NDS_FT_POSE_TICK
+ndsFtPoseStepWhole(NdsFtPose *pose)
 {
-    const u32 play =
-        ((pose->clock_gobj->flags & GOBJ_FLAG_NOANIM) == 0u) ? 1u : 0u;
-    u32 pending_lo;
-    u32 pending_hi;
+    const s32 now = pose->now + 1;
+    const s32 *due = pose->due;
+    s32 next = NDS_FT_POSE_STOPPED;
+    s32 e;
 
-    /* gcSetAnimSpeed writes every DObj of the GObj, so one speed serves every
-     * joint: one conversion per update instead of one per joint. Remix's
-     * frame speed multiplier with flag 1 (nds_p4.c ndsP4RemixFrameSpeed)
-     * slows the joints below the root and leaves the root, the motion
-     * script's clock; the entries are the root's subtree, so they take its
-     * first child's speed (Ganondorf's up tilt stamped at full speed under
-     * its 0.1875 windup and its blast came late; owner, 2026-10-11). The
-     * oracle feeds the shadow GObj the live root. */
+    pose->phase_q += 1 << NDS_AQ_LF;
+    pose->now = now;
+    if (now < pose->next_due)
     {
-        const DObj *root = (const DObj *)pose->clock_gobj->obj;
-        const f32 speed = (root->child != NULL) ? root->child->anim_speed :
-                                                  root->anim_speed;
-
-        pose->speed_q = ndsAnimF32ToFixed(speed, NDS_AQ_LF);
-        pose->speed_bits = ndsAnimFloatBits(speed);
-    }
-    pose->gobj_frame_pending = 0u;
-
-    if (pose->entry_count > 64u)
-    {
-        gNdsFtPoseRunMaskFallbacks++;
-        ndsFtPoseRunWideFallback(pose, translate_scales, evaluate_body, advance);
         return;
     }
-
-    pending_lo = pose->run_mask_lo;
-    pending_hi = pose->run_mask_hi;
-    for (;;)
+    for (e = 0; e < (s32)pose->entry_count; e++)
     {
-        u32 e;
-        NdsFtPoseJoint *joint;
-        DObj *dobj;
-        const Vec3f *scale;
+        s32 at = due[e];
 
-        if (pending_lo != 0u)
+        if (at < next)
         {
-            e = (u32)__builtin_ctz(pending_lo);
-            pending_lo &= pending_lo - 1u;
-        }
-        else if (pending_hi != 0u)
-        {
-            e = 32u + (u32)__builtin_ctz(pending_hi);
-            pending_hi &= pending_hi - 1u;
-        }
-        else
-        {
-            break;
-        }
-        joint = &pose->joints[e];
-        dobj = joint->dobj;
-
-        if (dobj == NULL)
-        {
-            continue;
-        }
-        /* P2-2p8 joint lever, the arm that does NOT create a NULL. Capping the
-         * skeleton at setup (gNdsLabJointCapLimit) aborts the CPU AI: the first
-         * pruned joint leaves fp->joints[] holding NULL and
-         * ndsBaseFTComputerSetFighterDamageDetectSize dereferences it
-         * (decomp ft/ftcomputer.c:7970). This cap leaves every DObj in place
-         * and only declines to EVALUATE the high pose entries, so the tree,
-         * the collision parts and the AI all still see a full fighter. It
-         * therefore prices the animation half of the joint lever and nothing
-         * else -- the matrix build, the invalidate walk and the draw traversal
-         * still run over all joints, which is why the number it produces is a
-         * floor for the lever and not the lever. Limbs freeze.
-         *
-         * Runtime, not `#if`: the skip counter needs a compiled writer in the
-         * control or --gc-sections drops it, and an always-compiled branch
-         * makes control and arm one ROM with byte-identical .text. 0 = off. */
-        {
-            const u32 pose_cap = gNdsLabPoseJointCapLimit;
-
-            if ((pose_cap != 0u) && (e >= pose_cap))
+            if (at <= now)
             {
-                gNdsLabPoseJointCapSkipped++;
-                continue;
+                ndsFtPoseParseWhole(pose, (u32)e, at - now);
+                at = due[e];
             }
-            NDS_DIAG(gNdsLabPoseJointCapEvaluated++);
-        }
-        /* The caller-side idle skip of ftParamUpdateAnimKeys: every arm of the
-         * parser and the player is guarded by `anim_wait != NULL`. */
-        if (NDS_FCMP_EQ_C(dobj->anim_wait, AOBJ_ANIM_NULL))
-        {
-            ndsFtPoseClearRunEntry(pose, e);
-            continue;
-        }
-        gNdsFtPoseJointTicks++;
-        if ((advance != 0u) && (ndsFtPoseWholeStep(pose, joint, dobj) == 0u))
-        {
-            ndsFtPoseParse(pose, joint, dobj);
-        }
-        if ((joint->body == 0u) || (evaluate_body != 0u))
-        {
-            scale = (translate_scales != NULL) ?
-                &translate_scales[joint->joint_id] : NULL;
-            NDS_DIAG(gNdsFtPoseJointEvals++);
-            ndsFtPosePlay(pose, joint, dobj, scale, play);
-            if (NDS_FCMP_EQ_C(dobj->anim_wait, AOBJ_ANIM_NULL))
-            {
-                ndsFtPoseClearRunEntry(pose, e);
-            }
-        }
-        else
-        {
-            /* Held: the clock ran, nothing else. The player catches the
-             * track phases up at the next evaluation. */
-            NDS_DIAG(gNdsFtPoseJointHolds++);
+            next = (at < next) ? at : next;
         }
     }
-    if (pose->gobj_frame_pending != 0u)
-    {
-        pose->clock_gobj->anim_frame = ndsAQStore((s32)pose->gobj_frame_bits);
-    }
+    pose->next_due = next;
 }
 
-/* ITCM (2026-09-27): the per-joint driver of the parser and the player,
- * ~4.2K ticks/frame of non-memory stall at 1,136 B in main RAM. The gate ROM's
- * ITCM is full, so an attribution build (a lab split flag at 1 adds ITCM-
- * resident instrument code: 504 B over with SRC + MISC splits) keeps this in
- * main RAM instead of failing to link. */
-#define NDS_FT_POSE_UPDATE_SECTION __attribute__((section(".itcm")))
-sb32 NDS_FT_POSE_UPDATE_SECTION
+/* The clock's other ticks: a bind's first, a speed other than 1, a joint that
+ * stopped while the body was held, other translate scales. Returns the entry
+ * whose anim_frame the GObj takes. */
+static s32 __attribute__((noinline))
+ndsFtPoseStepAny(NdsFtPose *pose, const Vec3f *scales, u32 speed_bits,
+                 u32 held)
+{
+    const s32 speed_q =
+        ndsAnimF32ToFixed(ndsAQStore((s32)speed_bits), NDS_AQ_LF);
+    const s32 held_q = ndsFtPoseHeldSum(pose, held);
+    const s32 published = pose->last_run;
+    s32 late = (speed_q * (s32)held) - held_q;
+
+    pose->held_q = (pose->held != 0u) ? (held_q + speed_q) : 0;
+
+    if (pose->ending != 0u)
+    {
+        ndsFtPoseHoldStopped(pose, speed_q);
+    }
+    if ((pose->scales != scales) || (speed_q < 0) || (pose->backward != 0u))
+    {
+        ndsFtPoseThaw(pose);
+        pose->scales = scales;
+        pose->backward = (speed_q < 0) ? 1u : 0u;
+    }
+    if (pose->attach_pending != 0u)
+    {
+        pose->attach_pending = 0u;
+        pose->frame_entry = -1;
+        pose->phase_q += speed_q;
+        ndsFtPoseStart(pose, speed_bits);
+        return pose->frame_entry;
+    }
+    if ((late != 0) && (pose->held == 0u))
+    {
+        ndsFtPoseThaw(pose);
+        ndsFtPoseShiftHeld(pose, late);
+        late = 0;
+    }
+    if ((pose->whole != 0u) && (speed_bits == NDS_FT_POSE_ONE_BITS))
+    {
+        ndsFtPoseStepWhole(pose);
+        return published;
+    }
+    pose->phase_q += speed_q;
+    ndsFtPoseStepF32(pose, speed_bits, late);
+    return published;
+}
+
+static f32 __attribute__((noinline, target("arm"), section(".itcm")))
+ndsFtPoseWholeF32(s32 n)
+{
+    return ndsAQStore((s32)ndsF32FromSmallInt(n));
+}
+
+sb32 NDS_FT_POSE_TICK
 ndsFtPoseUpdate(GObj *gobj, FTStruct *fp, Vec3f *translate_scales,
                      u32 *owned_mask_lo, u32 *owned_mask_hi)
 {
     NdsFtPose *pose = ndsFtPoseFind(gobj);
-    u32 evaluate_body;
+    const DObj *root;
+    u32 speed_bits;
+    u32 body;
+    u32 held;
+    s32 published;
 
     (void)fp;
     if ((pose == NULL) || (pose->bound == 0u))
     {
-        if (owned_mask_lo != NULL)
-        {
-            *owned_mask_lo = 0u;
-        }
-        if (owned_mask_hi != NULL)
-        {
-            *owned_mask_hi = 0u;
-        }
+        *owned_mask_lo = 0u;
+        *owned_mask_hi = 0u;
         return FALSE;
     }
-    if (owned_mask_lo != NULL)
-    {
-        *owned_mask_lo = pose->joint_mask_lo;
-    }
-    if (owned_mask_hi != NULL)
-    {
-        *owned_mask_hi = pose->joint_mask_hi;
-    }
-    evaluate_body = ((gNdsFtPoseEvalTick != 0u) ||
-                     (pose->attach_pending != 0u)) ? 1u : 0u;
-    pose->attach_pending = 0u;
-    pose->body_evaluated = evaluate_body;
-    pose->tick++;
+    *owned_mask_lo = pose->joint_mask_lo;
+    *owned_mask_hi = pose->joint_mask_hi;
+    body = ((gNdsFtPoseEvalTick != 0u) ||
+            (pose->attach_pending != 0u)) ? 1u : 0u;
+    pose->body_evaluated = (u8)body;
+    held = pose->held;
+    pose->held = (u8)((body != 0u) ? 0u : (held + 1u));
     gNdsFtPoseUpdates++;
-    /* Volatile reads keep the hold-only counters linked on a HOLD=0 build:
-     * --gc-sections drops an unreferenced `used` object, and a probe that
-     * asks for the symbol then fails before it can read a zero. */
-    (void)gNdsFtPoseJointHolds;
-    (void)gNdsFtPoseEvalTick;
-    (void)gNdsFtPoseOracleCompares;
-    (void)gNdsFtPoseOracleMismatches;
-    (void)gNdsFtPoseOracleFirstJoint;
-    (void)gNdsFtPoseOracleFirstField;
-    (void)gNdsFtPoseOracleFirstWant;
-    (void)gNdsFtPoseOracleFirstGot;
-    (void)gNdsFtPoseOracleFirstFrame;
-    (void)gNdsFtPoseOraclePoseMismatches;
-    (void)gNdsFtPoseOracleFirstPoseJoint;
-    (void)gNdsFtPoseOracleFirstPoseField;
-    (void)gNdsFtPoseOracleFirstPoseWant;
-    (void)gNdsFtPoseOracleFirstPoseGot;
-    (void)gNdsFtPoseOracleFirstPoseFrame;
-    (void)gNdsFtPoseTrackOverflow;
-    (void)gNdsFtPoseRunMaskFallbacks;
+    /* gcSetAnimSpeed writes every DObj of the GObj, so one speed serves every
+     * joint. Remix's frame speed multiplier with flag 1 (nds_p4.c
+     * ndsP4RemixFrameSpeed) slows the joints below the root and leaves the
+     * root, the motion script's clock; the entries are the root's subtree, so
+     * they take its first child's speed (Ganondorf's up tilt stamped at full
+     * speed under its 0.1875 windup and its blast came late; owner,
+     * 2026-10-11). */
+    root = (const DObj *)gobj->obj;
+    speed_bits = ndsAnimFloatBits((root->child != NULL) ?
+        root->child->anim_speed : root->anim_speed);
+    published = pose->last_run;
+    if ((speed_bits == NDS_FT_POSE_ONE_BITS) && (pose->whole != 0u) &&
+        (pose->attach_pending == 0u) && (pose->ending == 0u) &&
+        (pose->scales == translate_scales) && (pose->backward == 0u))
     {
-        u32 live = ndsAObjLiveCount();
+        ndsFtPoseStepWhole(pose);
+    }
+    else
+    {
+        published = ndsFtPoseStepAny(pose, translate_scales, speed_bits, held);
+    }
+    if (published >= 0)
+    {
+        const s32 frame = pose->joints[published].frame;
 
-        if (live > gNdsFtPoseAObjLiveMax)
+        gobj->anim_frame = (pose->whole != 0u) ?
+            ndsFtPoseWholeF32(frame + pose->now) : ndsAQStore(frame);
+    }
+    if ((gobj->flags & GOBJ_FLAG_NOANIM) == 0u)
+    {
+        ndsFtPosePlay(pose, body);
+    }
+    if (pose->ending != 0u)
+    {
+        ndsFtPoseSettle(pose, body);
+    }
+    return TRUE;
+}
+
+void ndsFtPoseJointTaken(DObj *dobj)
+{
+    NdsFtPose *pose = ndsFtPoseFind(dobj->parent_gobj);
+    u32 e;
+
+    if ((pose == NULL) || (pose->bound == 0u))
+    {
+        return;
+    }
+    for (e = 0u; e < pose->entry_count; e++)
+    {
+        if ((pose->joints[e].dobj == dobj) &&
+            (pose->due[e] != NDS_FT_POSE_STOPPED))
         {
-            gNdsFtPoseAObjLiveMax = live;
+            pose->due[e] = NDS_FT_POSE_STOPPED;
+            if ((pose->held != 0u) && (pose->joints[e].body != 0u))
+            {
+                /* Its values are the last evaluation's. */
+                ndsFtPoseThaw(pose);
+                ndsFtPoseShiftJoint(pose, &pose->joints[e],
+                                    -ndsFtPoseHeldSum(pose, pose->held));
+            }
+            ndsFtPoseRetire(pose, &pose->joints[e], 0u);
+            ndsFtPoseFindLastRun(pose);
         }
     }
-    ndsFtPoseRun(pose, translate_scales, evaluate_body, 1u);
-    return TRUE;
 }
 
 sb32 ndsFtPoseOwnsJoint(GObj *gobj, u32 joint_id)
@@ -1576,38 +1378,66 @@ sb32 ndsFtPoseReapply(GObj *gobj, FTStruct *fp, Vec3f *translate_scales)
 {
     NdsFtPose *pose = ndsFtPoseFind(gobj);
     u32 e;
+    u32 i;
 
     (void)fp;
     if ((pose == NULL) || (pose->bound == 0u))
     {
         return FALSE;
     }
+    if (pose->held != 0u)
+    {
+        /* This counts as the body's evaluation, at its last one's phase: the
+         * held ticks since are dropped, as they always were. */
+        ndsFtPoseThaw(pose);
+        ndsFtPoseShiftHeld(pose, -ndsFtPoseHeldSum(pose, pose->held));
+        pose->held = 0u;
+        pose->held_q = 0;
+    }
+    if ((gobj->flags & GOBJ_FLAG_NOANIM) != 0u)
+    {
+        return TRUE;
+    }
+    if (pose->scales != translate_scales)
+    {
+        ndsFtPoseThaw(pose);
+        pose->scales = translate_scales;
+    }
     /* ft/ftparam.c:430-471: every joint with an animation is played once with
      * anim_wait forced to END (no advance, values re-applied) and restored. */
     for (e = 0u; e < pose->entry_count; e++)
     {
-        NdsFtPoseJoint *joint = &pose->joints[e];
-        DObj *dobj = joint->dobj;
-        FTParts *parts;
-        f32 wait_bak;
+        const NdsFtPoseJoint *joint = &pose->joints[e];
+        const FTParts *parts = ftGetParts(joint->dobj);
 
-        if (dobj == NULL)
-        {
-            continue;
-        }
-        parts = ftGetParts(joint->real);
         if ((parts == NULL) || (parts->is_have_anim == FALSE))
         {
             continue;
         }
-        wait_bak = dobj->anim_wait;
-        dobj->anim_wait = AOBJ_ANIM_END;
-        ndsFtPosePlay(pose, joint, dobj,
-                      (translate_scales != NULL) ?
-                          &translate_scales[joint->joint_id] : NULL,
-                      ((pose->clock_gobj->flags & GOBJ_FLAG_NOANIM) == 0u) ?
-                          1u : 0u);
-        dobj->anim_wait = wait_bak;
+        for (i = 0u; i < NDS_FT_POSE_TRACKS; i++)
+        {
+            const u32 slot = joint->slot_of_track[i];
+            u32 moves;
+            u32 bits;
+
+            if ((slot == NDS_FT_POSE_NO_SLOT) ||
+                (pose->tracks->kind[slot] == NDS_FT_POSE_KIND_NONE))
+            {
+                continue;
+            }
+            bits = ((pose->tracks->kind[slot] &
+                     (NDS_FT_POSE_KIND_FIXED | NDS_FT_POSE_KIND_LAST)) != 0u) ?
+                (u32)pose->tracks->track[slot].word :
+                ndsFtPoseValue(pose, &pose->tracks->track[slot], &moves);
+            if (i == NDS_FT_POSE_TRACK_TRAI)
+            {
+                ndsFtPoseFollowPath(pose, slot, bits);
+            }
+            else
+            {
+                *pose->tracks->track[slot].dst = bits;
+            }
+        }
     }
     return TRUE;
 }
@@ -1623,4 +1453,3 @@ sb32 ndsFtPoseBodyChangedThisTick(GObj *gobj)
     }
     return (pose->body_evaluated != 0u) ? TRUE : FALSE;
 }
-

@@ -1001,18 +1001,31 @@ void mpCollisionPlayYakumonoAnim(GObj *ground_gobj)
                 (dobj->user_data.s != nMPYakumonoStatusOff))
             {
                 u8 flags = dobj->flags;
-                Vec3f translate;
 
-                gcParseDObjAnimJoint(dobj);
-                translate = dobj->translate.vec.f;
-                gcPlayDObjAnimJoint(dobj);
+                /* A joint that plays nothing is where it was: both calls
+                 * return at their first test, and the source's speed is a
+                 * position less itself. */
+                if (NDS_FCMP_NE_C(dobj->anim_wait, AOBJ_ANIM_NULL))
+                {
+                    Vec3f translate;
 
-                gMPCollisionSpeeds[yakumono_id].x =
-                    dobj->translate.vec.f.x - translate.x;
-                gMPCollisionSpeeds[yakumono_id].y =
-                    dobj->translate.vec.f.y - translate.y;
-                gMPCollisionSpeeds[yakumono_id].z =
-                    dobj->translate.vec.f.z - translate.z;
+                    gcParseDObjAnimJoint(dobj);
+                    translate = dobj->translate.vec.f;
+                    gcPlayDObjAnimJoint(dobj);
+
+                    gMPCollisionSpeeds[yakumono_id].x =
+                        dobj->translate.vec.f.x - translate.x;
+                    gMPCollisionSpeeds[yakumono_id].y =
+                        dobj->translate.vec.f.y - translate.y;
+                    gMPCollisionSpeeds[yakumono_id].z =
+                        dobj->translate.vec.f.z - translate.z;
+                }
+                else
+                {
+                    gMPCollisionSpeeds[yakumono_id].x = 0.0F;
+                    gMPCollisionSpeeds[yakumono_id].y = 0.0F;
+                    gMPCollisionSpeeds[yakumono_id].z = 0.0F;
+                }
 
                 if (flags == DOBJ_FLAG_NONE)
                 {
@@ -1044,7 +1057,7 @@ void mpCollisionPlayYakumonoAnim(GObj *ground_gobj)
                 }
             }
         }
-        else
+        else if (NDS_FCMP_NE_C(dobj->anim_wait, AOBJ_ANIM_NULL))
         {
             gcParseDObjAnimJoint(dobj);
             gcPlayDObjAnimJoint(dobj);
@@ -1055,8 +1068,11 @@ void mpCollisionPlayYakumonoAnim(GObj *ground_gobj)
         mobj = dobj->mobj;
         while (mobj != NULL)
         {
-            gcParseMObjMatAnimJoint(mobj);
-            gcPlayMObjMatAnim(mobj);
+            if (NDS_FCMP_NE_C(mobj->anim_wait, AOBJ_ANIM_NULL))
+            {
+                gcParseMObjMatAnimJoint(mobj);
+                gcPlayMObjMatAnim(mobj);
+            }
             mobj = mobj->next;
             NDS_LAB_YAKU_INC(6, 1u);
         }

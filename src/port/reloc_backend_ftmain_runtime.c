@@ -67,6 +67,7 @@ extern void battleship_ftMainSearchHitItem(GObj *fighter_gobj);
 extern void battleship_ftMainSearchHitWeapon(GObj *fighter_gobj);
 extern void battleship_ftMainSearchGroundHit(GObj *fighter_gobj);
 extern void battleship_ftMainProcSearchHitAll(GObj *fighter_gobj);
+extern u32 gNdsHbSearch;
 extern void battleship_ftMainProcParams(GObj *fighter_gobj);
 /* Cycle 92 SGCO split: the other three of the six per-fighter procs. */
 extern void battleship_ftMainProcUpdateInterrupt(GObj *fighter_gobj);
@@ -272,6 +273,8 @@ void ftMainProcSearchHitAll(GObj *fighter_gobj)
      * re-measurement. */
 
     NDS_FREEZE_DIAGNOSTICS_MARK(NDS_FREEZE_BREADCRUMB_HIT_SEARCH);
+    /* A new search, new verdicts (include/nds/nds_hurtbox_pair.h). */
+    gNdsHbSearch++;
     battleship_ftMainProcSearchHitAll(fighter_gobj);
 }
 

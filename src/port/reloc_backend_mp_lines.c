@@ -333,201 +333,6 @@ sb32 NDS_ITCM_PACK2_CODE mpCollisionGetFCCommonFloor(s32 line_id, Vec3f *object_
     return FALSE;
 }
 
-/* "Is there floor at or just above this point?" -- asked by the CPU AI for
- * every target it weighs (ftcomputer.c), so the same TopN position is asked by
- * up to three CPUs in a tick, and each ask ran mpCollisionGetFCCommonFloor
- * over every floor line (~32K ticks a frame on Dream Land, P2-2p8 2026-09-28;
- * same-ROM A/B median -10.9K Dream Land, -34K Mushroom Kingdom, -21K Hyrule,
- * replay identical). Out of ITCM: the memo's hits no longer need it there.
- *
- * The answer is a pure function of the point's x/y and, per floor line, its
- * yakumono DObj's status, animation presence and translate x/y (the only live
- * inputs mpCollisionGetFCCommonFloor reads; the vertices are static). So it is
- * memoised on the point's bits while a snapshot of every yakumono's state --
- * and the geometry it belongs to -- is bit-identical; any change empties the
- * memo. A served answer is the one the lines would give. */
-#define NDS_MP_AI_FLOOR_MEMO_SLOTS 8u
-typedef struct NDSMPAiFloorYakumono
-{
-    const DObj *dobj;
-    s32 status;
-    u32 animated;
-    u32 x_bits;
-    u32 y_bits;
-} NDSMPAiFloorYakumono;
-static MPGeometryData *sNdsMPAiFloorGeometry;
-static u32 sNdsMPAiFloorYakumonoCount;
-#define NDS_MP_AI_FLOOR_YAKUMONO_MAX 32u
-static NDSMPAiFloorYakumono sNdsMPAiFloorYakumono[NDS_MP_AI_FLOOR_YAKUMONO_MAX];
-static u32 sNdsMPAiFloorKey[NDS_MP_AI_FLOOR_MEMO_SLOTS][2];
-static u8 sNdsMPAiFloorAnswer[NDS_MP_AI_FLOOR_MEMO_SLOTS];
-static u32 sNdsMPAiFloorCount;
-static u32 sNdsMPAiFloorNext;
-/* The yakumono ids of the groups that own floor lines, per geometry
- * (2026-10-06): only their DObjs reach the answer -- the floor loop asks
- * mpCollisionGetFCCommonFloor about floor lines, and a line's yakumono is its
- * group's -- so the snapshot reads only them, and no longer re-reads every
- * group's line-info halfwords on every ask (Peach's Castle: ~14K cycles a
- * frame of snapshot). */
-static MPGeometryData *sNdsMPAiFloorIdsGeometry;
-static u32 sNdsMPAiFloorIdsCount;
-static u8 sNdsMPAiFloorIds[NDS_MP_AI_FLOOR_YAKUMONO_MAX];
-
-static inline u32 ndsMPAiFloorBits(f32 value)
-{
-    u32 bits;
-
-    __builtin_memcpy(&bits, &value, sizeof(bits));
-    return bits;
-}
-
-/* Fill sNdsMPAiFloorIds for `geometry`; FALSE when it has more groups than
- * the snapshot holds (no memo for this stage). */
-NDS_COLD static sb32 __attribute__((noinline, cold))
-ndsMPAiFloorIdsFor(MPGeometryData *geometry)
-{
-    const u32 count = ndsMPGeometryYakumonoCount(geometry);
-    u32 n = 0u;
-    u32 i;
-
-    sNdsMPAiFloorIdsGeometry = NULL;
-    if (count > NDS_MP_AI_FLOOR_YAKUMONO_MAX)
-    {
-        return FALSE;
-    }
-    for (i = 0u; i < count; i++)
-    {
-        NDSMPO2RHalfwordView info = ndsMPLineInfoAt(geometry->line_info, i);
-
-        if (ndsMPLineInfoLineCount(info, nMPLineKindFloor) == 0u)
-        {
-            continue;
-        }
-        sNdsMPAiFloorIds[n++] = (u8)((ndsMPLineInfoYakumonoID(info) < 0xffu) ?
-            ndsMPLineInfoYakumonoID(info) : 0xffu);
-    }
-    sNdsMPAiFloorIdsCount = n;
-    sNdsMPAiFloorIdsGeometry = geometry;
-    return TRUE;
-}
-
-/* Refresh the yakumono snapshot; returns FALSE when it could not be taken
- * (the memo is then bypassed). Empties the memo on any change. */
-static sb32 __attribute__((noinline)) ndsMPAiFloorSnapshot(void)
-{
-    MPGeometryData *geometry = gMPCollisionGeometry;
-    u32 count;
-    u32 i;
-    sb32 same;
-
-    if ((geometry == NULL) || (geometry->line_info == NULL) ||
-        (gMPCollisionYakumonoDObjs == NULL) ||
-        ((sNdsMPAiFloorIdsGeometry != geometry) &&
-         (ndsMPAiFloorIdsFor(geometry) == FALSE)))
-    {
-        sNdsMPAiFloorCount = 0u;
-        sNdsMPAiFloorGeometry = NULL;
-        return FALSE;
-    }
-    count = sNdsMPAiFloorIdsCount;
-    same = ((sNdsMPAiFloorGeometry == geometry) &&
-            (sNdsMPAiFloorYakumonoCount == count)) ? TRUE : FALSE;
-    for (i = 0u; i < count; i++)
-    {
-        NDSMPAiFloorYakumono now;
-        NDSMPAiFloorYakumono *was = &sNdsMPAiFloorYakumono[i];
-        u32 yakumono_id = sNdsMPAiFloorIds[i];
-
-        now.dobj = (yakumono_id < NDS_MP_YAKUMONO_DOBJ_SLOTS) ?
-            gMPCollisionYakumonoDObjs->dobjs[yakumono_id] : NULL;
-        if (now.dobj != NULL)
-        {
-            now.status = now.dobj->user_data.s;
-            now.animated = (now.dobj->anim_joint.event32 != NULL) ? 1u : 0u;
-            now.x_bits = ndsMPAiFloorBits(now.dobj->translate.vec.f.x);
-            now.y_bits = ndsMPAiFloorBits(now.dobj->translate.vec.f.y);
-        }
-        else
-        {
-            now.status = 0;
-            now.animated = 0u;
-            now.x_bits = 0u;
-            now.y_bits = 0u;
-        }
-        if ((same == FALSE) || (was->dobj != now.dobj) ||
-            (was->status != now.status) || (was->animated != now.animated) ||
-            (was->x_bits != now.x_bits) || (was->y_bits != now.y_bits))
-        {
-            same = FALSE;
-            *was = now;
-        }
-    }
-    if (same == FALSE)
-    {
-        sNdsMPAiFloorGeometry = geometry;
-        sNdsMPAiFloorYakumonoCount = count;
-        sNdsMPAiFloorCount = 0u;
-        sNdsMPAiFloorNext = 0u;
-    }
-    return TRUE;
-}
-
-sb32 func_ovl2_800F8FFC(Vec3f *position)
-{
-    MPLineGroup *floors = &gMPCollisionLineGroups[nMPLineKindFloor];
-    u32 x_bits;
-    u32 y_bits;
-    sb32 memo;
-    sb32 answer = FALSE;
-    u32 i;
-
-    if (position == NULL)
-    {
-        return FALSE;
-    }
-    ndsMPCollisionEnsureLineGroups();
-    x_bits = ndsMPAiFloorBits(position->x);
-    y_bits = ndsMPAiFloorBits(position->y);
-    memo = ndsMPAiFloorSnapshot();
-    if (memo != FALSE)
-    {
-        for (i = 0u; i < sNdsMPAiFloorCount; i++)
-        {
-            if ((sNdsMPAiFloorKey[i][0] == x_bits) &&
-                (sNdsMPAiFloorKey[i][1] == y_bits))
-            {
-                return (sb32)sNdsMPAiFloorAnswer[i];
-            }
-        }
-    }
-    for (i = 0u; i < floors->line_count; i++)
-    {
-        f32 floor_dist;
-
-        if ((mpCollisionGetFCCommonFloor(floors->line_id[i], position,
-                 &floor_dist, NULL, NULL) != FALSE) &&
-            NDS_FCMP_LT_C(floor_dist, 0.001F))
-        {
-            answer = TRUE;
-            break;
-        }
-    }
-    if (memo != FALSE)
-    {
-        u32 slot = sNdsMPAiFloorNext;
-
-        sNdsMPAiFloorNext = (slot + 1u) & (NDS_MP_AI_FLOOR_MEMO_SLOTS - 1u);
-        if (sNdsMPAiFloorCount < NDS_MP_AI_FLOOR_MEMO_SLOTS)
-        {
-            sNdsMPAiFloorCount++;
-        }
-        sNdsMPAiFloorKey[slot][0] = x_bits;
-        sNdsMPAiFloorKey[slot][1] = y_bits;
-        sNdsMPAiFloorAnswer[slot] = (u8)answer;
-    }
-    return answer;
-}
-
 sb32 mpCollisionGetFCCommonCeil(s32 line_id, Vec3f *object_pos,
                                 f32 *ceil_dist, u32 *ceil_flags,
                                 Vec3f *angle)
@@ -765,7 +570,7 @@ static sb32 ndsMPBuildTopologyCache(void)
     gMPCollisionLinesNum = 0;
     sNdsMPTopologyGeometry = NULL;
     sNdsMPKindGroupGeometry = NULL;
-    sNdsMPWallMissReadyGeometry = NULL;
+    sNdsMPNearGeometry = NULL;
     ndsMPCollisionClearTopologySnapshot();
     if ((geometry == NULL) || (line_count <= 0) ||
         (line_count > 4096))
@@ -822,10 +627,9 @@ static sb32 ndsMPBuildTopologyCache(void)
         }
     }
     kind_group_offset = (((u32)line_count * sizeof(MPVertexInfo)) + 3u) & ~3u;
-    /* Spans: at most one per line, or one for a group past the table. */
     vertex_info = syTaskmanMalloc(
         kind_group_offset + (kind_group_total * sizeof(NDSMPKindGroup)) +
-            (((u32)line_count + kind_group_total) * sizeof(NDSMPGroupSpan)),
+            ((u32)line_count * sizeof(NDSMPLineBox)),
         8u);
     if (vertex_info == NULL)
     {
@@ -833,6 +637,9 @@ static sb32 ndsMPBuildTopologyCache(void)
         NDS_DIAG(gNdsCollisionRuntimeDiagnostics.topology_invalid++);
         return FALSE;
     }
+    sNdsMPLineBoxes = (NDSMPLineBox *)(void *)
+        ((u8 *)vertex_info + kind_group_offset +
+         (kind_group_total * sizeof(NDSMPKindGroup)));
     for (line_id = 0; line_id < line_count; line_id++)
     {
         NDSMPTopologyRawLine raw;
@@ -843,6 +650,10 @@ static sb32 ndsMPBuildTopologyCache(void)
         u32 vertex;
         s32 coll_min;
         s32 coll_max;
+        s32 x_min = 0x7fff;
+        s32 x_max = -0x8000;
+        s32 y_min = 0x7fff;
+        s32 y_max = -0x8000;
 
         (void)ndsMPReadTopologyLine(NULL, line_id, &raw);
         (void)ndsMPFindLineYakumonoID(line_id, &yakumono_id);
@@ -867,6 +678,22 @@ static sb32 ndsMPBuildTopologyCache(void)
                 coll_max = coll_pos;
             }
         }
+        for (vertex = 0u; vertex < count; vertex++)
+        {
+            u32 vertex_id = ndsMPVertexID(geometry->vertex_id,
+                                         first + vertex);
+            s32 x = ndsMPVertexX(geometry->vertex_data, vertex_id);
+            s32 y = ndsMPVertexY(geometry->vertex_data, vertex_id);
+
+            x_min = (x < x_min) ? x : x_min;
+            x_max = (x > x_max) ? x : x_max;
+            y_min = (y < y_min) ? y : y_min;
+            y_max = (y > y_max) ? y : y_max;
+        }
+        sNdsMPLineBoxes[line_id].lo = ndsMPBoxLo(x_min) |
+            (ndsMPBoxLo(y_min) << 16);
+        sNdsMPLineBoxes[line_id].hi = ndsMPBoxHi(x_max) |
+            (ndsMPBoxHi(y_max) << 16) | NDS_MP_LINE_BOX_GUARD;
         info->yakumono_id = (u8)yakumono_id;
         info->line_type = (u8)raw.kind;
         info->coll_pos_next = (s16)coll_max;
@@ -908,13 +735,10 @@ static sb32 ndsMPBuildTopologyCache(void)
     {
         NDSMPKindGroup *groups =
             (NDSMPKindGroup *)((u8 *)vertex_info + kind_group_offset);
-        NDSMPGroupSpan *spans = (NDSMPGroupSpan *)(groups + kind_group_total);
-        u32 span_total = 0u;
         u32 yakumono_count = ndsMPGeometryYakumonoCount(geometry);
         u32 kind;
         u32 y;
 
-        sNdsMPGroupSpans = spans;
         if (yakumono_count > 64u)
         {
             yakumono_count = 64u;
@@ -937,99 +761,9 @@ static sb32 ndsMPBuildTopologyCache(void)
                 groups->first = (u16)ndsMPLineInfoGroupID(info, kind);
                 groups->count = (u16)((count > 4096) ? 4096 : count);
                 groups->yakumono_id = ndsMPLineInfoYakumonoID(info);
-                groups->reject_misses = 0u;
-                groups->reject_skip = 0u;
-                groups->span_first = 0u;
-                groups->span_count = 0u;
-                groups->pad = 0u;
+                if (((u32)groups->first + groups->count) > (u32)line_count)
                 {
-                    s32 lo = 0x7fff;
-                    s32 hi = -0x8000;
-                    s32 l;
-                    sb32 past_table = FALSE;
-
-                    for (l = (s32)groups->first;
-                         l < (s32)groups->first + (s32)groups->count; l++)
-                    {
-                        if ((l < 0) || (l >= line_count))
-                        {
-                            /* A group past the table: never rejected. */
-                            lo = -0x8000;
-                            hi = 0x7fff;
-                            past_table = TRUE;
-                            break;
-                        }
-                        if (vertex_info->vertex_info[l].coll_pos_prev < lo)
-                        {
-                            lo = vertex_info->vertex_info[l].coll_pos_prev;
-                        }
-                        if (vertex_info->vertex_info[l].coll_pos_next > hi)
-                        {
-                            hi = vertex_info->vertex_info[l].coll_pos_next;
-                        }
-                    }
-                    groups->ext_lo = (s16)lo;
-                    groups->ext_hi = (s16)hi;
-                    /* The spans (P2-6, 2026-10-02): each line's own
-                     * [coll_pos_prev, coll_pos_next], insertion-sorted by low
-                     * end, then merged wherever the gap between two is at
-                     * most twice the reject's slack -- every query range is
-                     * at least that wide, so none fits in such a gap and the
-                     * merge changes no answer. A group past the table, or
-                     * too long to sort here, keeps span_count 0: the reject
-                     * then tests its [ext_lo, ext_hi] alone, as before. */
-                    if ((past_table == FALSE) &&
-                        (groups->count <= NDS_MP_GROUP_SPAN_MAX_LINES) &&
-                        ((span_total + groups->count) <=
-                         ((u32)line_count + kind_group_total)))
-                    {
-                        NDSMPGroupSpan *gs = spans + span_total;
-                        u32 n_spans = 0u;
-                        u32 r;
-                        u32 w;
-
-                        for (l = (s32)groups->first;
-                             l < (s32)groups->first + (s32)groups->count; l++)
-                        {
-                            s16 a = vertex_info->vertex_info[l].coll_pos_prev;
-                            s16 b = vertex_info->vertex_info[l].coll_pos_next;
-                            u32 k = n_spans;
-
-                            if (b < a)
-                            {
-                                s16 t = a;
-
-                                a = b;
-                                b = t;
-                            }
-                            while ((k > 0u) && (gs[k - 1u].lo > a))
-                            {
-                                gs[k] = gs[k - 1u];
-                                k--;
-                            }
-                            gs[k].lo = a;
-                            gs[k].hi = b;
-                            n_spans++;
-                        }
-                        for (r = 1u, w = 0u; r < n_spans; r++)
-                        {
-                            if (((s32)gs[r].lo - (s32)gs[w].hi) <=
-                                (2 * NDS_MP_WALL_SWEEP_SLACK))
-                            {
-                                if (gs[r].hi > gs[w].hi)
-                                {
-                                    gs[w].hi = gs[r].hi;
-                                }
-                            }
-                            else
-                            {
-                                gs[++w] = gs[r];
-                            }
-                        }
-                        groups->span_first = (u16)span_total;
-                        groups->span_count = (u16)(w + 1u);
-                        span_total += w + 1u;
-                    }
+                    sNdsMPLineBoxes = NULL;
                 }
                 groups++;
                 n++;
