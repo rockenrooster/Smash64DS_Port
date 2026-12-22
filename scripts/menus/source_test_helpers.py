@@ -19,6 +19,7 @@ SPLIT_SOURCES = {
         "nds_renderer_native_production_runs.c",
         "nds_renderer_native_fighter_packet.c",
         "nds_renderer_native_lean_lists.c",
+        "nds_renderer_native_lean_blocks.c",
         "nds_renderer_native_lean_entries.c",
         "nds_renderer_native_hierarchy.c",
     )),
