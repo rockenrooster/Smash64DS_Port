@@ -682,12 +682,11 @@ static s32 ndsFtrLeanSlowLocal(DObj *dobj, s32 *accum, s32 *cells,
 
 /* The joint's XObj class, in ndsRendererAdapterBuildSourceFighterLocalMtx's
  * own order; fixed for the DObj's life, so classified once per joint table. */
-static u32 ndsFtrLeanLocalKind(DObj *dobj, const FTParts **parts_out)
+static u32 ndsFtrLeanLocalKind(DObj *dobj)
 {
     u32 xobj_index;
     u32 parts_count = 0u;
 
-    *parts_out = NULL;
     if ((dobj == NULL) || (dobj == DOBJ_PARENT_NULL) ||
         (dobj->parent_gobj == NULL))
     {
@@ -716,7 +715,6 @@ static u32 ndsFtrLeanLocalKind(DObj *dobj, const FTParts **parts_out)
     {
         return NDS_FTR_LEAN_LOCAL_XOBJ;
     }
-    *parts_out = ftGetParts(dobj);
     return NDS_FTR_LEAN_LOCAL_PARTS;
 }
 
@@ -733,7 +731,6 @@ ndsFtrLeanBuildJoints(NDSFtrLeanInstance *inst, DObj *root,
     u8 parents[NDS_RENDERER_NATIVE_FIGHTER_JOINT_MAX];
     u8 binding_of[NDS_RENDERER_NATIVE_FIGHTER_JOINT_MAX];
     u8 needed[NDS_RENDERER_NATIVE_FIGHTER_JOINT_MAX];
-    u8 remap[NDS_RENDERER_NATIVE_FIGHTER_JOINT_MAX];
     u8 depth_of[NDS_RENDERER_NATIVE_FIGHTER_JOINT_MAX];
     u32 count = 0u;
     u32 kept = 0u;
@@ -816,7 +813,6 @@ ndsFtrLeanBuildJoints(NDSFtrLeanInstance *inst, DObj *root,
     for (j = 0u; j < count; j++)
     {
         NDSFtrLeanJoint *out;
-        const FTParts *parts;
 
         if (needed[j] == 0u)
         {
@@ -829,14 +825,13 @@ ndsFtrLeanBuildJoints(NDSFtrLeanInstance *inst, DObj *root,
         {
             return FALSE;
         }
-        remap[j] = (u8)kept;
         out = &inst->joints[kept++];
         out->dobj = joints[j];
-        out->parent = (parents[j] == 0xffu) ? 0xffu : remap[parents[j]];
-        out->binding = binding_of[j];
-        out->local_kind = (u8)ndsFtrLeanLocalKind(joints[j], &parts);
-        out->parts = parts;
+        out->parent = joints[j]->parent;
         out->depth = depth_of[j];
+        out->binding = binding_of[j];
+        out->local_kind = (u8)ndsFtrLeanLocalKind(joints[j]);
+        out->pad = 0u;
     }
     inst->joint_count = (u8)kept;
     return (kept != 0u) ? TRUE : FALSE;
@@ -2084,12 +2079,10 @@ ndsFtrLeanRun(u32 slot, FTStruct *fp)
     u32 t0;
     u32 t1;
     u32 mark;
-    u32 kernel_flags;
+    u32 locks;
     u32 color_modulate;
     u32 sites;
     u32 *mv_sites[NDS_FTR_LEAN_ROOT_MAX];
-    u32 *class_counts = NULL;
-    u32 *part_ticks = NULL;
     s32 shuffle_x = 0;
     s32 shuffle_y = 0;
     NDSRendererMatrix20p12 camera_modelview;
@@ -2222,13 +2215,7 @@ ndsFtrLeanRun(u32 slot, FTStruct *fp)
         t1 = NDS_FTR_LEAN_CLOCK();
         NDS_FTR_LEAN_TCTR(gNdsFtrLean.guard_ticks += t1 - t0);
         NDS_FTR_LEAN_TCTR(gNdsFtrLean.k_guard_ticks[row] += t1 - t0);
-#if NDS_FTR_LEAN_LAB
-        class_counts = gNdsFtrLean.k_kernel_class[row];
-#endif
-        kernel_flags = ((fp->is_use_animlocks != FALSE) ?
-                            NDS_FTR_LEAN_KERNEL_LOCKS : 0u) |
-            (((slow_mode & NDS_FTR_LEAN_SLOW_KERNEL) != 0u) ?
-                 NDS_FTR_LEAN_KERNEL_NO_FAST : 0u);
+        locks = (fp->is_use_animlocks != FALSE) ? 1u : 0u;
         /* The LOAD4x3 parameters go straight into the list; only a texgen
          * group's root also needs its Q20.12 world (PatchTexgen reads it). */
         sites = ndsFtrLeanPacketModelviewSites(slot, mv_sites,
@@ -2236,8 +2223,8 @@ ndsFtrLeanRun(u32 slot, FTStruct *fp)
         if ((sites == NDS_FTR_LEAN_SITES_NONE) ||
             (ndsFtrLeanKernelCompose(
                  inst->joints, inst->joint_count, mv_sites, sNdsFtrLeanWorlds,
-                 sites, inst->root_count, shuffle_x, shuffle_y, kernel_flags,
-                 ndsFtrLeanSlowLocal, class_counts, part_ticks) == FALSE))
+                 sites, shuffle_x, shuffle_y, locks,
+                 ndsFtrLeanSlowLocal) == FALSE))
         {
             /* A kept joint was re-parented (a status change that moves no
              * drawn root: the re-tuple proved the roots). The world is a
@@ -2251,9 +2238,8 @@ ndsFtrLeanRun(u32 slot, FTStruct *fp)
                                        inst->root_count) == FALSE) ||
                 (ndsFtrLeanKernelCompose(
                      inst->joints, inst->joint_count, mv_sites,
-                     sNdsFtrLeanWorlds, sites, inst->root_count, shuffle_x,
-                     shuffle_y, kernel_flags, ndsFtrLeanSlowLocal,
-                     class_counts, part_ticks) == FALSE))
+                     sNdsFtrLeanWorlds, sites, shuffle_x, shuffle_y, locks,
+                     ndsFtrLeanSlowLocal) == FALSE))
             {
                 ndsFtrLeanInvalidate(slot, FALSE);
                 ndsFtrLeanDecline(row, nNDSFtrLeanDeclineKernel);

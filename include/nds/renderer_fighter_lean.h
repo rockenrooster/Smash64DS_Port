@@ -86,7 +86,6 @@ extern volatile u32 gNdsFtrLeanAdmit;
 /* Slice 3 cost A/B (DTCM runtime word, default 0 = every slice 3 cut on).
  * Each bit puts one part back to its slice 1 form on the same ROM, so the
  * before/after per-draw costs are one poke apart:
- *   1  kernel: scale != 1 and warm-cache joints take the source builder
  *   2  guard: preambles hashed every draw (not once per memo fill), texture
  *      residency proved and touched every draw, live link hash every draw
  *   4  patch/submit: light word re-derived every draw, whole list cleaned */
@@ -99,7 +98,6 @@ extern volatile u32 gNdsFtrLeanSlow;
 #else
 #define NDS_FTR_LEAN_SLOW_WORD() (0u)
 #endif
-#define NDS_FTR_LEAN_SLOW_KERNEL 1u
 #define NDS_FTR_LEAN_SLOW_GUARD 2u
 #define NDS_FTR_LEAN_SLOW_SUBMIT 4u
 /* Lab attribution, not a cost form: time the kernel's phases per joint.
@@ -189,21 +187,6 @@ enum
 #define NDS_FTR_LEAN_OWNER_KIND(owner)                                      \
     (((u32)(owner) < NDS_FTR_LEAN_KIND_COUNT) ? (u32)(owner) :              \
      NDS_FTR_LEAN_KIND_NONE)
-/* Kernel slow-joint classes (k_kernel_class[][]): which joints still take
- * the adapter's own source builder, and why. 0 is the fast path. */
-enum
-{
-    nNDSFtrLeanJointFast = 0,
-    nNDSFtrLeanJointNoLocal,           /* no FighterParts XObj (identity) */
-    nNDSFtrLeanJointScale,             /* scale != 1: exact integer RSca */
-    nNDSFtrLeanJointWarm,              /* warm gameplay cache: exact F2L */
-    nNDSFtrLeanJointLock,              /* animation locks: source builder */
-    nNDSFtrLeanJointConvert,           /* angle/translate not exact: float */
-    nNDSFtrLeanJointXObj,              /* other XObj kind / parts count */
-    nNDSFtrLeanJointNoGObj,            /* no parent GObj */
-    nNDSFtrLeanJointClassCount = 8
-};
-
 /* One flushed block of counters, read with
  * -ExtraGlobals gNdsFtrLean.<field>. Published to main RAM once per frame at
  * the end of the fighter submit loop (a stop reads RAM, not the D-cache). */
@@ -348,7 +331,6 @@ typedef struct NDSFtrLeanCounters
     u32 k_materialize_ticks[4];
     u32 k_words_max[4];         /* largest list materialized */
     u32 k_kernel_joints[4];
-    u32 k_kernel_class[4][8];   /* nNDSFtrLeanJoint* */
     u32 k_program_draws[4][16]; /* draws by root program (15 = >= 15) */
     u32 k_high_draws[4];        /* draws at HIGH detail */
     u32 k_key_events[4];        /* lab census, per kind */
@@ -376,9 +358,6 @@ typedef struct NDSFtrLeanCounters
     u32 projection_patches;     /* draws whose projection moved */
     u32 retuples;               /* status changes kept on the same entry */
     u32 kernel_rebuilds;        /* joint tables re-collected after a refusal */
-    u32 kernel_part_ticks[4];   /* fast local, compose, output, slow local
-                                   (gNdsFtrLeanSlow bit 8 only) */
-    u32 kernel_part_joints;     /* joints those ticks cover */
     u32 root_copies;            /* root blocks copied from a donor list */
     u32 root_walks;             /* ... walked */
     u32 root_plans;             /* materializations whose roots all record */
@@ -440,11 +419,11 @@ struct FTParts;
 typedef struct NDSFtrLeanJoint
 {
     DObj *dobj;
-    const struct FTParts *parts; /* LOCAL_PARTS: ftGetParts(dobj) */
-    u8 parent;                  /* joint index, 0xff = topology root */
+    DObj *parent;               /* dobj->parent when the table was built */
+    u8 depth;                   /* 0 at a topology root */
     u8 binding;                 /* production root index, 0xff = none */
     u8 local_kind;              /* NDS_FTR_LEAN_LOCAL_* */
-    u8 depth;                   /* 0 at a topology root */
+    u8 pad;
 } NDSFtrLeanJoint;
 /* The kernel keeps one world per depth (preorder): a deeper kept tree is not
  * taken (nNDSFtrLeanDeclineTopology). */
@@ -462,32 +441,23 @@ typedef struct NDSFtrLeanJoint
 typedef s32 (*NDSFtrLeanSlowLocalFn)(DObj *dobj, s32 *accum, s32 *cells,
                                      u32 *has_local);
 
-/* `flags`: NDS_FTR_LEAN_KERNEL_LOCKS when fp->is_use_animlocks is set for
- * this draw -- every FighterParts joint then takes the source builder with a
- * per-joint accumulator, as the source compose does; NDS_FTR_LEAN_KERNEL_NO_FAST
- * sends scale != 1 and warm-cache joints to the builder too (the cost A/B's
- * slice 1 form; counted under their own class). `class_counts` (NULL outside
- * the lab): per-class joint counts, indexed by nNDSFtrLeanJoint*.
- * `part_ticks` (NULL unless the lab asks, gNdsFtrLeanSlow bit 8): [0] fast
- * local, [1] compose, [2] output, [3] source-builder local. */
-#define NDS_FTR_LEAN_KERNEL_LOCKS 1u
-#define NDS_FTR_LEAN_KERNEL_NO_FAST 2u
-/* Outputs per binding: `mv_sites[b]` (when non-NULL) receives the 12
- * LOAD4x3 parameters of the binding's world -- rows 0-2 of the Q20.12 basis
- * and row 3 across the world-unit seam (RoundShiftS32Signed(t, 8)), exactly
- * the first three columns of ndsFighterPacketStoreSplitModelview's words --
- * straight into the list; `binding_worlds` receives the Q20.12 world itself
- * for the bindings in `world_mask` (Link's texgen reads them). */
-s32 ndsFtrLeanKernelCompose(const NDSFtrLeanJoint *joints, u32 joint_count,
+/* Composes `joint_count` joints. `locks`: fp->is_use_animlocks is set for this
+ * draw, so every FighterParts joint takes the source builder with a per-joint
+ * accumulator, as the source compose does. `mv_sites[b]` (when non-NULL)
+ * receives the 12 LOAD4x3 parameters of binding b's world, straight into the
+ * list: rows 0-2 of the Q20.12 basis and row 3 across the world-unit seam (the
+ * list's P' carries the 2^-8, phase1-spec.md section 4); `binding_worlds`
+ * receives the Q20.12 world itself for the bindings in `world_mask` (Link's
+ * texgen reads them), whose high bits are NDS_FTR_LEAN_SITES_*. FALSE when a
+ * joint has been re-parented since the table was built, or the source builder
+ * declines. */
+s32 ndsFtrLeanKernelCompose(const NDSFtrLeanJoint *joint, u32 joint_count,
                             u32 *const *mv_sites,
                             NDSRendererMatrix20p12 *binding_worlds,
                             u32 world_mask,
-                            u32 binding_count,
                             s32 shuffle_x, s32 shuffle_y,
-                            u32 flags,
-                            NDSFtrLeanSlowLocalFn slow,
-                            u32 *class_counts,
-                            u32 *part_ticks);
+                            u32 locks,
+                            NDSFtrLeanSlowLocalFn slow);
 
 /* ---- list side (src/nds/nds_renderer_native_common.c) ----------------- */
 
@@ -645,6 +615,7 @@ void ndsFtrLeanPacketDrop(u32 battle_slot);
 #define NDS_FTR_LEAN_SITES_VTX10 0x40000000u
 /* Bit 29: VTX_10 at half scale (NDS_FTR_LEAN_ENTRY_VTX10H): rows at 2x. */
 #define NDS_FTR_LEAN_SITES_VTX10H 0x20000000u
+#define NDS_FTR_LEAN_SITES_WORLDS 0x1fffffffu   /* the roots themselves */
 u32 ndsFtrLeanPacketModelviewSites(u32 battle_slot, u32 **sites,
                                    u32 root_count);
 /* The active list's validity half: tint-tile set generation (the tile words
