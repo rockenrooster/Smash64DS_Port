@@ -50,10 +50,10 @@ typedef struct { s32 m[4][4]; } NDSRendererMatrix20p12;
 typedef struct { f32 x, y, z; } Vec3f;
 typedef struct { struct { Vec3f eye, at, up; } vec; } CObj;
 typedef struct { u8 kind, unk05; } XObj;
-typedef struct DObj DObj;
-struct DObj { struct { struct { Vec3f f; } vec; } translate, rotate, scale;
+typedef struct DObj DObj; typedef struct GObj GObj;
+struct DObj { f32 anim_wait; GObj *parent_gobj; struct { struct { Vec3f f; } vec; } translate, rotate, scale;
               u8 flags, xobjs_num; XObj *xobjs[5]; DObj *parent; struct { void *event32; } anim_joint; };
-typedef struct GObj GObj; typedef struct NDSRelocLoadedFile NDSRelocLoadedFile;
+typedef struct NDSRelocLoadedFile NDSRelocLoadedFile;
 #define NDS_RENDERER_ADAPTER_STAGE_DOBJ_COUNT 24
 #define NDS_RENDERER_ADAPTER_STAGE_SEGMENT_COUNT 8
 typedef u32 __attribute__((may_alias)) NDSStageLiveBits;
@@ -86,6 +86,7 @@ static void ndsRendererAdapterMvpMod1Q(CObj *c, NDSRendererAdapterMvpMod1Q *out)
 #define NDS_STAGE_LIVE_SCREEN 5u
 #define NDS_STAGE_LIVE_KIND_EYE 40u
 #define NDS_STAGE_LIVE_ACTOR_GOBJS 3u
+#define NDS_STAGE_LIVE_GROUPS 16u
 @TYPES@
 static NDSStageLive sNdsStageLive;
 @CODE@
@@ -287,7 +288,7 @@ int main(void)
 
 def test_live_words_match_the_source_matrices(tmp_path):
     code = CODE.replace('@TYPES@', '\n'.join(_type(n) for n in (
-        'NDSStageLiveWorld', 'NDSStageLiveRow', 'NDSStageLiveNode', 'NDSStageLiveBoard', 'NDSStageLiveActor',
+        'NDSStageLiveWorld', 'NDSStageLiveRow', 'NDSStageLiveGroup', 'NDSStageLiveChange', 'NDSStageLiveNode', 'NDSStageLiveBoard', 'NDSStageLiveActor',
         'NDSStageLive')))
     code = code.replace('@CODE@', '\n'.join(
         [_host(MATH, n) for n in ('ndsRendererAdapterFighterSinFromIndex',
@@ -296,7 +297,7 @@ def test_live_words_match_the_source_matrices(tmp_path):
                                   'ndsStageLiveFaceEye', 'ndsStageLiveQ12', 'ndsStageLiveLocal',
                                   'ndsStageLiveChainWorld', 'ndsStageLiveWriteWorld', 'ndsStageLiveBoardScale',
                                   'ndsStageLiveFaceBoards', 'ndsStageLiveFaceBoardsRolled',
-                                  'ndsStageLiveWriteCamera')]))
+                                  'ndsStageLivePut16', 'ndsStageLiveWriteCamera')]))
     path = tmp_path / 'live.c'
     path.write_text(code)
     binary = tmp_path / 'live.exe'
@@ -321,6 +322,16 @@ static void ndsStageGxSetBindingHidden_(u32 b, sb32 on) { hidden[b] = on; }
 #define ndsStageGxSetBindingHidden ndsStageGxSetBindingHidden_
 static u32 loaded(u32 bytes, void **extra) { assert(bytes <= sizeof(storage)); memset(storage, 0xEE, sizeof(storage)); *extra = storage; return 1; }
 #define ndsStageGxLoad loaded
+#define NDS_TICK_HUD 1
+#define AOBJ_ANIM_NULL (-1.0F)
+#define NDS_FCMP_EQ_C(x, c) ((x) == (c))
+#define ARRAY_COUNT(a) (sizeof(a) / sizeof((a)[0]))
+enum { nGRKindPupupu = 6 };
+struct GObj { u32 id; };
+static struct { u32 gkind; } battle, *gSCManagerBattleState = &battle;
+static GObj made[4], *gGRCommonLayerGObjs[4];
+static struct { DObj *dobjs[1]; } lines, *gMPCollisionYakumonoDObjs = &lines; static s32 gMPCollisionYakumonosNum = 1;
+static volatile u32 gNdsAnimAttachCount, gNdsStageLiveStirred;
 @TREE@
 
 static u32 live[24 * 48], fresh[24 * 48];
@@ -344,27 +355,39 @@ int main(void)
 {
     sines();
     srand(6404);
-    u32 moved = 0, still = 0;
+    u32 moved = 0, still = 0, quiet = 0, asked = 0, found = 0;
     for (u32 trial = 0; trial < 300; trial++) {
         static DObj d[24]; static XObj x[24][2]; static NDSStageGxBinding rows[48]; static u32 script;
-        const u32 count = 4 + rand() % 20; u32 own[24], can[24], b = 0;
+        const u32 count = 4 + rand() % 20, gobjs = 1 + rand() % 4; u32 own[24], can[24], b = 0;
+        /* Who moves a GObj: scripts alone, or (1) the ground, which made it,
+         * or (2) scripts, and the ground the one DObj of a collision line. */
+        u32 driven[4]; battle.gkind = rand() % 9; lines.dobjs[0] = NULL;
+        for (u32 g = 0; g < 4; g++) {
+            driven[g] = rand() % 3 ? 0 : 1 + rand() % 2;
+            if (driven[g] == 1 && battle.gkind == nGRKindPupupu) driven[g] = 0;     /* it makes none that it moves */
+            if (driven[g] == 2 && g != 1) driven[g] = 0;
+            gGRCommonLayerGObjs[g] = driven[g] == 1 ? NULL : &made[g];
+        }
         NDSStageGxSegment segment = { .first_word = 0, .word_count = 24 * 48, .depth_word = NDS_STAGE_GX_NO_WORD };
         memset(d, 0, sizeof(d)); memset(&stage, 0, sizeof(stage)); memset(&sNdsStageLive, 0, sizeof(sNdsStageLive));
         for (u32 i = 0; i < count; i++) {
             u32 parent = i == 0 ? 0xffff : i - 1, kind = rand() % 5;   /* 3, 4: billboards */
+            const u32 g = i * gobjs / count, root = i == 0 || (i - 1) * gobjs / count != g;
             while (i && rand() % 3 == 0 && stage.live_dobjs[parent].parent_index != 0xffff) parent = stage.live_dobjs[parent].parent_index;
             /* Nothing hangs under a billboard. */
             while (i && ndsStageLiveKind(&d[parent]) >= NDS_STAGE_LIVE_YAW) parent = stage.live_dobjs[parent].parent_index;
-            if (i == 0) kind = 0;
+            if (root) { kind = 0; parent = 0xffff; }
+            d[i].parent_gobj = &made[g]; d[i].anim_wait = rand() % 2 ? 5.0F : AOBJ_ANIM_NULL;
             d[i].xobjs[0] = &x[i][0]; d[i].xobjs[1] = &x[i][1]; d[i].xobjs_num = kind >= 3 ? 2 : 1;
             x[i][0].kind = kind == 1 ? nGCMatrixKindTraRotRpyR : kind == 2 ? nGCMatrixKindTraRotRpyRSca : nGCMatrixKindTra;
             x[i][1].kind = kind == 3 ? nGCMatrixKind48 : nGCMatrixKind46;
             /* The source's marks: built once, or every frame; a script. */
             own[i] = rand() % 3 == 0; x[i][0].unk05 = x[i][1].unk05 = !own[i];
             if (!own[i] && rand() % 6 == 0) { own[i] = 1; d[i].anim_joint.event32 = &script; }
-            can[i] = own[i] || (i && can[parent]);
+            can[i] = own[i] || (!root && can[parent]);
+            if (g == 1 && driven[1] == 2 && own[i] && lines.dobjs[0] == NULL) lines.dobjs[0] = &d[i];
             d[i].scale.vec.f = (Vec3f){ 1, 1, 1 }; pose(&d[i]); pose(&d[i]);
-            d[i].parent = i ? &d[parent] : DOBJ_PARENT_NULL;
+            d[i].parent = !root ? &d[parent] : DOBJ_PARENT_NULL;
             stage.dobjs[i] = &d[i]; stage.live_dobjs[i].parent_index = (u16)parent;
             for (u32 links = rand() % 3; links && b < 48; links--) {
                 rows[b] = (NDSStageGxBinding){ .world_word = (u16)(b * 20), .scale = (u16)(1 + rand() % 40) };
@@ -376,15 +399,25 @@ int main(void)
         memset(live, 0x11, sizeof(live));
         ndsStageLiveArm(&stage);
         assert(sNdsStageLive.segments == 1);
-        for (u32 frame = 0; frame < 24; frame++) {
+        for (u32 frame = 0; frame < 60; frame++) {
             CObj cam = { .vec = { .eye = { 900, 700 + 40.f * frame, 4000 }, .at = { 30.f * frame, 300, 0 }, .up = { 0, 1, 0 } } };
             Mat view; NDSRendererMatrix20p12 look; const u32 before = gNdsStageLiveMoves;
             u32 touched = 0;
-            for (u32 i = 0; i < count && frame; i++) if (own[i] && rand() % 3 == 0) {
+            for (u32 i = 0; i < count && frame; i++) if (own[i]) {
+                /* A script runs, ends with a last step, and may be attached again. */
+                if (driven[i * gobjs / count] != 1 && &d[i] != lines.dobjs[0]) {
+                    if (d[i].anim_wait == AOBJ_ANIM_NULL) {
+                        if (rand() % 90) continue;
+                        d[i].anim_wait = 5.0F; gNdsAnimAttachCount++;
+                    } else if (rand() % 12 == 0) { d[i].anim_wait = AOBJ_ANIM_NULL; }
+                }
+                if (rand() % 3) continue;
                 touched = 1; pose(&d[i]);
                 if (d[i].anim_joint.event32 && rand() % 3 == 0) d[i].flags ^= rand() % 2 ? DOBJ_FLAG_HIDDEN : DOBJ_FLAG_NOTEXTURE;
             }
+            if (rand() % 20 == 0) gNdsAnimAttachCount++;        /* some fighter's */
             if (ndsStageLiveWatch() != 0) ndsStageLiveApplyHidden(&stage);
+            for (u32 g = 0; g < sNdsStageLive.group_count; g++) { quiet += sNdsStageLive.groups[g].quiet; asked++; }
             look_at(&cam, view); to_q12(view, &look);
             ndsStageLiveFaceBoards(&look);
             if (touched) moved += gNdsStageLiveMoves != before; else { still++; assert(gNdsStageLiveMoves == before); }
@@ -408,8 +441,22 @@ int main(void)
             compare(rows);
         }
         (void)can;
+        /* A hand no one told the watch about shows within a round, and the
+         * GObj is read every frame from then on. */
+        assert(gNdsStageLiveStirred == found);
+        for (u32 g = 0, r = 0; g < sNdsStageLive.group_count; r += sNdsStageLive.groups[g].count, g++) {
+            NDSStageLiveGroup *const group = &sNdsStageLive.groups[g]; DObj *const it = sNdsStageLive.rows[r].dobj;
+            u32 frames = 0;
+            if (!group->quiet) continue;
+            it->translate.vec.f.x += 100;
+            while (gNdsStageLiveStirred == found) { ndsStageLiveWatch(); assert(++frames <= 8 * sNdsStageLive.group_count + 1); }
+            found++; assert(!group->quiet && group->driven);
+            const u32 moves = gNdsStageLiveMoves; it->translate.vec.f.x += 100; ndsStageLiveWatch();
+            assert(gNdsStageLiveMoves != moves && !group->quiet);
+            break;
+        }
     }
-    assert(moved > 3000 && still > 200);
+    assert(moved > 3000 && still > 200 && quiet * 4 > asked && found > 40);
     return 0;
 }
 '''
@@ -421,11 +468,12 @@ def test_watched_trees_follow_every_motion(tmp_path):
     give, and a frame in which nothing moved writes no world."""
     packet = (ROOT / 'src/port/renderer_adapter_stage_packet.c').read_text()
     live = [_host(LIVE, n) for n in re.findall(r'^(?:[A-Za-z_].*[ *])?(ndsStageLive(?:Kind|SinCos|Compose|FaceEye|Q12|Local|'
-            r'ChainWorld|WriteWorld|BoardScale|ApplyHidden|Mark|TurnMark|MoveNode|Watch|FaceBoards|Watched|Upright|Bind|Arm))\(',
+            r'ChainWorld|WriteWorld|BoardScale|ApplyHidden|Mark|TurnMark|MoveNode|WatchRows|ScriptsEnded|Watch|FaceBoards|Watched|'
+            r'Driven|GroupFor|Upright|Bind|Arm))\(',
             LIVE, re.M)]
     math = [_host(MATH, n) for n in ('ndsRendererAdapterFighterSinFromIndex', 'ndsRendererAdapterFighterCosFromIndex')]
     code = CODE[:CODE.index('static u32 words[64];')].replace('@TYPES@', '\n'.join(_type(n) for n in (
-        'NDSStageLiveWorld', 'NDSStageLiveRow', 'NDSStageLiveNode', 'NDSStageLiveBoard', 'NDSStageLiveActor',
+        'NDSStageLiveWorld', 'NDSStageLiveRow', 'NDSStageLiveGroup', 'NDSStageLiveChange', 'NDSStageLiveNode', 'NDSStageLiveBoard', 'NDSStageLiveActor',
         'NDSStageLive', 'NDSStageLiveSource')))
     code = code.replace('#define NDS_STAGE_LIVE_HAS_ACTORS 1', '#define NDS_STAGE_LIVE_HAS_ACTORS 0')
     code = code.replace('@CODE@', '#define NDS_STAGE_LIVE_ACTOR_DRAWS 9u\n#define NDS_STAGE_LIVE_NODES 45u\n'
@@ -562,7 +610,7 @@ def test_ground_actors_are_found_and_shown(tmp_path):
     word and a plant's mouth in its texture words."""
     packet = (ROOT / 'src/port/renderer_adapter_stage_packet.c').read_text()
     code = CODE[:CODE.index('static u32 words[64];')].replace('@TYPES@', '\n'.join(_type(n) for n in (
-        'NDSStageLiveWorld', 'NDSStageLiveRow', 'NDSStageLiveNode', 'NDSStageLiveBoard', 'NDSStageLiveActor',
+        'NDSStageLiveWorld', 'NDSStageLiveRow', 'NDSStageLiveGroup', 'NDSStageLiveChange', 'NDSStageLiveNode', 'NDSStageLiveBoard', 'NDSStageLiveActor',
         'NDSStageLive', 'NDSStageLiveSource'))).replace('@CODE@', '')
     code = code.replace('void *event32; } anim_joint; };', 'void *event32; } anim_joint;\n              DObj *child, *sib_next; void *dv; struct MObj *mobj; };')
     code += ACTORS.replace('@ACTORS@', '\n'.join(

@@ -3459,6 +3459,24 @@
       "closure": "ndsStageLiveWatch",
       "fields": [
         {
+          "access": "group.count",
+          "classification": "immutable_generation"
+        },
+        {
+          "access": "group.driven",
+          "classification": "live_camera_independent"
+        },
+        {
+          "access": "group.quiet",
+          "classification": "live_camera_independent"
+        }
+      ],
+      "path": "src/port/reloc_backend_renderer_dl.c"
+    },
+    {
+      "closure": "ndsStageLiveWatchRows",
+      "fields": [
+        {
           "access": "dobj.flags",
           "classification": "live_camera_independent"
         },
@@ -3489,6 +3507,14 @@
         {
           "access": "row.turn",
           "classification": "live_camera_independent"
+        },
+        {
+          "access": "seen.changed",
+          "classification": "callback_visible_mutation_output"
+        },
+        {
+          "access": "seen.flags",
+          "classification": "callback_visible_mutation_output"
         }
       ],
       "path": "src/port/reloc_backend_renderer_dl.c"

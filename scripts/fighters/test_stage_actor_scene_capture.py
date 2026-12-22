@@ -43,7 +43,7 @@ def test_battle_capture_guards_and_scene_lifecycle(tmp_path):
     camera = prefix("ndsStageGCDrawAllLoopRecordCameraCallback",
                     "gNdsStageGCDrawAllLoopCameraCallbackCount++;")
     capture = prefix("ndsStageGCDrawAllLoopRecordCapturedDisplay",
-                     "gNdsStageGCDrawAllLoopCapturedDisplayCount++;")
+                     "NDS_DIAG(gNdsStageGCDrawAllLoopCapturedDisplayCount++);")
     draw = prefix("ndsStageGCDrawAllLoopRecordDObjDraw",
                   "if (ndsStageGCDrawAllLoopClassifyGObj(")
     # The guard ends where the hardware frame begins (the MIP-cache lab block
@@ -62,6 +62,7 @@ typedef unsigned u32; typedef int s32; typedef int sb32; typedef void GObj;
 #define NDS_RENDERER_M3_PHASE0_PROFILE 0
 #define NDS_DIAG(x) (x)
 static u32 gNdsSceneManagerCurrIsBattle, enabled=1, prepared=1;
+#define gNdsStageGCDrawAllLoopPrepared prepared
 static u32 sNdsFighterGCDrawAllLoopDisplayActive;
 static u32 sNdsStageGCDrawAllLoopHardwareSubmitActive=1;
 static u32 gNdsStageGCDrawAllLoopUnexpectedSceneCount;
@@ -84,7 +85,8 @@ static sb32 ndsFighterMarioFoxStageGCDrawAllLoopProofActive(void)
     code += """
 enter(NULL); assert(!camera() && !capture(NULL) && !draw(NULL,0) && !present());
 scene.flags=NDS_SCENE_FLAG_BATTLE; enter(&scene);
-enabled=0; assert(!camera() && !capture(NULL) && !draw(NULL,0)); enabled=1;
+/* The hook asks `prepared` alone, which only an enabled loop sets. */
+enabled=0; assert(!camera() && !draw(NULL,0)); enabled=1;
 prepared=0; assert(!camera() && !capture(NULL) && !draw(NULL,0)); prepared=1;
 /* The frame owner clears active after gcDrawAll. A retained scene flag on
  * Exit must not admit a callback after the draw bracket closed. */

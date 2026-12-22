@@ -435,6 +435,7 @@ SECTIONS {
 		*(.bss.gNdsHardwareRendererFlushCount)
 		*(.bss.gNdsFighterMarioFoxStageGCDrawAllLoopResult)
 		*(.bss.sNdsStageGCDrawAllLoopCurrentDisplayGObj)
+		*(.bss.gNdsStageHookBits)
 		*(.bss.gNdsFtPoseBindFull)
 		*(.bss.gNdsFtPoseSlotLive)
 		*(.bss.gNdsStageProgLoads)
