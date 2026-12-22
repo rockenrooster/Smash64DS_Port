@@ -1093,35 +1093,6 @@ static sb32 ndsRendererAdapterPikachuThunder(NDSRelocLoadedFile *loaded,
         (root == 1u) ? NULL : &material, palette, image, &local, stats);
 }
 
-static sb32 __attribute__((noinline)) ndsRendererAdapterSubmitDamageFlyMDust(
-    DObj *dobj, const NDSRelocLoadedFile *loaded,
-    const NDSRendererConfig *config, NDSRendererStats *stats)
-{
-    NDSRendererNativeMaterial material;
-    const NDSRendererNativeMaterial *material_ptr = NULL;
-    NDSRendererConfig local = *config;
-    NDSRendererMatrix20p12 identity;
-
-    /* Both source makers share this animated DObjDLLink. Preserve its current
-     * image and tile state without a synthetic segment-E command stream. */
-    if ((dobj->parent_gobj != NULL) &&
-        (dobj->parent_gobj->id == nGCCommonKindEffect) &&
-        (dobj->mobj != NULL) && (dobj->mobj->next == NULL) &&
-        (ndsRendererAdapterBuildNativeMaterialSnapshot(
-             dobj->mobj, &material, FALSE, NULL, NULL) != FALSE))
-    {
-        material_ptr = &material;
-    }
-    ndsRendererAdapterMtxIdentity20p12(&identity);
-    if ((local.initial_projection == NULL) &&
-        (local.initial_modelview != NULL)) { local.initial_projection = &identity; }
-    else if ((local.initial_modelview == NULL) &&
-             (local.initial_projection != NULL)) { local.initial_modelview = &identity; }
-    return ndsRendererSubmitNativeDamageFlyMDust(
-        loaded->data, loaded->data_size, NDS_NATIVE_DAMAGE_FLY_MDUST_ROOT,
-        material_ptr, &local, stats);
-}
-
 #if defined(NDS_LAB_FOURCPU_SWEEP) && NDS_LAB_FOURCPU_SWEEP
 /* LAB ONLY (the any-stage sweep ROM): which GObjs reach the generic stage DL
  * submit and what they cost. Key = GObj id | (item/weapon kind << 16) for the
@@ -1316,7 +1287,6 @@ volatile u32 gNdsStageDLFastLaneFills;
 #define NDS_SDL_ROUTE_SECTOR_LASER 0xf8u
 #define NDS_SDL_ROUTE_HITOKAGE 0xf7u
 #define NDS_SDL_ROUTE_FUSHIGIBANA 0xf6u
-#define NDS_SDL_ROUTE_DAMAGE_FLY_MDUST 0xf5u
 /* Mushroom Kingdom's two Pakkun (file 155 root 0x0B40: one MObj of flags
  * 0x0001 whose CURRENT_IMAGE lies in the same file, the palette in file 107)
  * and its POW block (0x10D0: no MObj, the TLUT in file 107 and both images
@@ -1834,14 +1804,12 @@ static sb32 __attribute__((noinline)) ndsRendererAdapterSubmitStageDLFast(
          (route_kind != NDS_SDL_ROUTE_NBUMPER) &&
          (route_kind != NDS_SDL_ROUTE_HITOKAGE) &&
          (route_kind != NDS_SDL_ROUTE_FUSHIGIBANA) &&
-         (route_kind != NDS_SDL_ROUTE_DAMAGE_FLY_MDUST) &&
          (route_kind != NDS_SDL_ROUTE_INISHIE_PAKKUN) &&
          (route_kind != NDS_SDL_ROUTE_PIKACHU_THUNDER) &&
          (route_kind != NDS_SDL_ROUTE_NESS_PKTHUNDER)) ||
         (owner == NULL) ||
         (sNdsRendererAdapterStagePersistentActive == FALSE) ||
         ((sNdsRendererAdapterEffectSubmitActive != FALSE) &&
-         (route_kind != NDS_SDL_ROUTE_DAMAGE_FLY_MDUST) &&
          (route_kind != NDS_SDL_ROUTE_KIRBYSTAR) &&
          (route_kind != NDS_SDL_ROUTE_PIKACHU_THUNDER)) ||
         (ndsRendererHardwareNoOracleEnabled() == FALSE))
@@ -1889,14 +1857,6 @@ static sb32 __attribute__((noinline)) ndsRendererAdapterSubmitStageDLFast(
         break;
     }
 #endif
-    case NDS_SDL_ROUTE_DAMAGE_FLY_MDUST:
-        /* The body's arm admits the list by asset and root alone; its helper
-         * snapshots the MObj under an effect owner. */
-        if (sNdsRendererAdapterItemSubmitActive != FALSE)
-        {
-            return FALSE;
-        }
-        break;
     case NDS_SDL_ROUTE_PIKACHU_THUNDER:
         /* The adapter re-proves the rest on every draw. */
         if (sNdsRendererAdapterItemSubmitActive != FALSE)
@@ -2525,40 +2485,6 @@ static sb32 __attribute__((noinline)) ndsRendererAdapterSubmitStageDLFast(
             gSYTaskmanGraphicsHeap.ptr = saved_graphics_heap_ptr;
             return FALSE;
         }
-    }
-    else if (route_kind == NDS_SDL_ROUTE_DAMAGE_FLY_MDUST)
-    {
-        /* The body's effect-submit seeds and witnesses, then its arm. */
-        if (sNdsRendererAdapterEffectSubmitActive != FALSE)
-        {
-            if ((sNdsRendererAdapterEffectColorMask & 1u) != 0u)
-            {
-                render_stats->prim_color = sNdsRendererAdapterEffectPrimColor;
-            }
-            if ((sNdsRendererAdapterEffectColorMask & 2u) != 0u)
-            {
-                render_stats->env_color = sNdsRendererAdapterEffectEnvColor;
-            }
-            if (sNdsRendererAdapterEffectOtherModeValid != 0u)
-            {
-                render_stats->othermode_l = sNdsRendererAdapterEffectOtherModeL;
-            }
-            gNdsEffectDLSubmitOtherModeIn = render_stats->othermode_l;
-        }
-        if (ndsRendererAdapterSubmitDamageFlyMDust(
-                dobj, loaded, &config, render_stats) == FALSE)
-        {
-            ndsStageRejectNativeRender(dobj, dl,
-                NDS_NATIVE_FAILURE_REJECTED_PROGRAM, render_stats);
-        }
-        if (sNdsRendererAdapterEffectSubmitActive != FALSE)
-        {
-            gNdsEffectDLSubmitOtherModeOut = render_stats->othermode_l;
-            NDS_DIAG(gNdsEffectDLSubmitCount++);
-            NDS_DIAG(gNdsEffectDLPublishCount++);
-        }
-        /* Settled either way, as the body settles it. */
-        handled = TRUE;
     }
 #if NDS_STAGE_CASTLE
     else if (route_kind == NDS_SDL_ROUTE_CASTLE_BUMPER)

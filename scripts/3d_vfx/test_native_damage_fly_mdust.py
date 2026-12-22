@@ -37,13 +37,12 @@ def test_damage_fly_mdust_native_source_packet() -> None:
     assert gen.OUT_HEADER.read_text(encoding="utf-8") == gen.render_header()
     assert decoded["band_masks"] == (8, 15, 15, 15, 15, 15, 15)
 
-    executor = (
-        ROOT / "src/nds/nds_native_damage_fly_mdust.exec.inc"
-    ).read_text(encoding="utf-8")
-    assert "ndsRendererNativeApplyMaterial(material, stats, &state)" in executor
-    assert "ndsRendererNativeTexturedQuadGraded(" in executor
-    assert "material->current_image" in executor
-    assert "material->block_image" not in executor
+    # The corners go out as these words: TEXCOORD, VTX_16 (z is 0).
+    corners = gen.corner_words(decoded["vertices"], decoded["triangles"])
+    assert corners == [
+        (0x020F020F, 0x03E003E0), (0x020F0010, 0x03E0FC20), (0x00100010, 0xFC20FC20),
+        (0x0010020F, 0xFC2003E0), (0x020F020F, 0x03E003E0), (0x00100010, 0xFC20FC20),
+    ]
 
 
 def test_actual_c_layers_preserve_rgb5_alpha5_and_runtime_word_lanes() -> None:

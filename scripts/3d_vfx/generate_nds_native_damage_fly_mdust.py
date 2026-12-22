@@ -182,6 +182,25 @@ def decode() -> dict[str, object]:
     }
 
 
+def corner_words(vertices, triangles) -> list[tuple[int, int]]:
+    """(TEXCOORD, VTX_16's first word) a corner. The tile is the image at
+    G_TEXTURE's 0xFFFF scale: S10.5 to 1/16 texel, half a texel on for the
+    bilinear filter's centre. z is 0 on every corner."""
+    def texcoord(value: int) -> int:
+        return (((value * 0xFFFF) >> 16) >> 1) + 16
+
+    words = []
+    for index in (i for triangle in triangles for i in triangle):
+        x, y, z, s, t = vertices[index][:5]
+        if z != 0:
+            raise RuntimeError("DamageFlyMDust quad left its plane")
+        words.append((
+            (texcoord(s) & 0xFFFF) | ((texcoord(t) & 0xFFFF) << 16),
+            ((x << 4) & 0xFFFF) | (((y << 4) & 0xFFFF) << 16),
+        ))
+    return words
+
+
 def render_header() -> str:
     return "\n".join([
         "/* DamageFlyMDust source contract (generated from BattleShip).",
@@ -214,44 +233,29 @@ def render_header() -> str:
 
 
 def render(decoded: dict[str, object]) -> str:
-    raw = decoded["root_words"]
     vertices = decoded["vertices"]
     triangles = decoded["triangles"]
-    assert isinstance(raw, tuple)
     assert isinstance(vertices, tuple)
     assert isinstance(triangles, tuple)
 
     lines = [
-        "/* DamageFlyMDust immutable source geometry and display-list words.",
+        "/* DamageFlyMDust: the source quad as the engine takes it.",
         " * Seven step-selected current images; no fractional TEXID track. */",
         "#include <nds/generated/nds_native_damage_fly_mdust.generated.h>",
         "",
-        "static const u32 sNdsDamageFlyMDustRootWords[NDS_NATIVE_DAMAGE_FLY_MDUST_ROOT_BYTES / 4u] = {",
-    ]
-    for w0, w1 in raw:
-        lines.append(f"    0x{w0:08x}u, 0x{w1:08x}u,")
-    lines.extend([
-        "};",
-        "",
         f"static const u32 sNdsDamageFlyMDustFrameOffsets[{len(FRAME_OFFSETS)}] = {{",
         "    " + ", ".join(f"0x{offset:04x}u" for offset in FRAME_OFFSETS) + ",",
-        "};",
-        "",
-        f"static const s16 sNdsDamageFlyMDustVertices[{VERTEX_COUNT * 5}u] = {{",
-    ])
-    for vertex in vertices:
-        lines.append("    " + ", ".join(str(value) for value in vertex[:5]) + ",")
-    lines.extend([
         "};",
         "",
         "static const u8 sNdsDamageFlyMDustBandMasks[7] = {",
         "    " + ", ".join(f"0x{mask:x}u" for mask in decoded["band_masks"]) + ",",
         "};",
         "",
-        f"static const u16 sNdsDamageFlyMDustTriIndices[{len(triangles) * 3}u] = {{",
-    ])
-    for triangle in triangles:
-        lines.append("    " + ", ".join(f"{index}u" for index in triangle) + ",")
+        "/* TEXCOORD and VTX_16's first word (z is 0), a corner. */",
+        f"static const u32 sNdsDamageFlyMDustCorners[{len(triangles) * 3}u][2] = {{",
+    ]
+    for uv, xy in corner_words(vertices, triangles):
+        lines.append(f"    {{ 0x{uv:08x}u, 0x{xy:08x}u }},")
     lines.extend([
         "};",
         "",

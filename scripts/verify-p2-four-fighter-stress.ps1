@@ -139,13 +139,6 @@ $memoryGlobals = @(
     'gNdsParticleViewPasses',
     'gNdsParticleViewCenters',
     'gNdsParticleViewRejects',
-    'gNdsDamageFlyMDustNativeSubmitCount',
-    'gNdsDamageFlyMDustNativeRejectCount',
-    'gNdsDamageFlyMDustNativeAlphaZeroCount',
-    'gNdsDamageFlyMDustNativeTriangleCount',
-    'gNdsDamageFlyMDustNativeCurrentFrameMask',
-    'gNdsDamageFlyMDustNativeFirstFrame',
-    'gNdsDamageFlyMDustNativeLastFrame',
     'gNdsDamageFlyMDustTexturePrepareCount',
     'gNdsDamageFlyMDustTexturePrepareFailCount',
     'gNdsDamageFlyMDustTextureBytes',
@@ -625,10 +618,8 @@ if (($extra['gNdsParticleViewPasses'] -eq 0) -or
         "centers=$($extra['gNdsParticleViewCenters']) " +
         "rejects=$($extra['gNdsParticleViewRejects']).")
 }
-if (($extra['gNdsDamageFlyMDustNativeRejectCount'] -ne 0) -or
-    ($extra['gNdsDamageFlyMDustTexturePrepareFailCount'] -ne 0)) {
-    throw ('Native DamageFlyMDust failed its source frame/residency contract: ' +
-        "rejects=$($extra['gNdsDamageFlyMDustNativeRejectCount']) " +
+if ($extra['gNdsDamageFlyMDustTexturePrepareFailCount'] -ne 0) {
+    throw ('Native DamageFlyMDust failed its residency contract: ' +
         "prepareFailures=$($extra['gNdsDamageFlyMDustTexturePrepareFailCount']).")
 }
 if (($extra['gNdsParticlePacketQuads'] -eq 0) -or

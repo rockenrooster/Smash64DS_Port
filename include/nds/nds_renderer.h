@@ -998,15 +998,6 @@ s32 ndsRendererHardwarePrepareRebirthHaloTextures(void);
 /* Immutable fighter prop/effect presentation. BattleShip keeps ownership of
  * live DObj transforms/animation and, when supplied, live typed MObj material
  * state; owner_asset_id selects the SHA-pinned generated model. */
-s32 ndsRendererPreflightNativeDamageFlyMDust(
-    const void *asset_base, u32 asset_bytes, u32 root_offset,
-    const NDSRendererNativeMaterial *material,
-    const NDSRendererConfig *config);
-s32 ndsRendererSubmitNativeDamageFlyMDust(
-    const void *asset_base, u32 asset_bytes, u32 root_offset,
-    const NDSRendererNativeMaterial *material,
-    const NDSRendererConfig *config, NDSRendererStats *stats);
-
 s32 ndsRendererSubmitNativeEntryEffect(
     u32 owner_asset_id, u32 root_offset,
     const NDSRendererNativeMaterial *materials, u32 material_count,
@@ -1025,6 +1016,10 @@ s32 ndsRendererSubmitNativeEntryEffect(
 #define NDS_ENTRY_PART_TILE 0x20u       /* its image stands still on its tile */
 #define NDS_ENTRY_PART_PALETTE_0 0x40u  /* palette_id 0 */
 #define NDS_ENTRY_PART_PALETTE_ID 0x80u /* palette_id follows the TEXID */
+/* Lists with tables of their own: the rebirth halo's three from 1, the smoke
+ * of a flying fighter. */
+#define NDS_ENTRY_PART_FIXED_HALO 1u
+#define NDS_ENTRY_PART_FIXED_DUST 4u
 typedef struct NDSEntryPart {
     u32 othermode_l, geometry_mode;     /* what it was resolved under */
     u16 mobj_flags;             /* every MObj's */
@@ -1038,7 +1033,7 @@ typedef struct NDSEntryPart {
     u8 flags;                   /* NDS_ENTRY_PART_* */
     u8 ko_part;                 /* which part of a KO's star, 3 for none */
     u8 changes;                 /* how often it was made anew */
-    u8 halo;                    /* which list of the rebirth halo, from 1 */
+    u8 fixed;                   /* NDS_ENTRY_PART_FIXED_*: not a root of the packet */
 } NDSEntryPart;
 /* What a part is resolved from. */
 typedef struct NDSEntryPartSource {
