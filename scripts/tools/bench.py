@@ -184,18 +184,24 @@ def script(d, port, run, args):
               'bt 8', 'kill', 'quit 1', 'end']
     s += ['break ndsBattlePlayableTickHudSparseMarker', 'set $ring = $bpnum']
     n = len(BUCKETS)
-    shots = sorted(args.shots)
-    for i in range((args.frames + 31) // 32):
+    if args.shots:
         # A frame is on the screens once the VBlank after its swap has passed: the
-        # engine draws it between the two.
-        while shots and shots[0] < (i + 1) * 32:
-            f = shots.pop(0)
-            s += [f'tbreak ndsBattlePlayableFrameCompleteMarker if gNdsBattlePlayablePacingPresentedFrames == {f}',
-                  'continue',
-                  'set $shown = (sNdsPresentLeadPending ? sNdsPresentLeadSwap : sVBlankCount) + 1',
-                  'tbreak ndsPlatformVBlankInterrupt if sVBlankCount >= $shown', 'continue',
-                  f'printf "SHOT {f} vblank=%u\\n",sVBlankCount',
-                  f'monitor screens {shot_dir(args, run)}/f{f:04d}.raw']
+        # engine draws it between the two. The next frame can be complete before
+        # that, so the frames wait for their VBlanks in a queue of two.
+        wanted = ' || '.join(f'gNdsBattlePlayablePacingPresentedFrames == {f}' for f in sorted(args.shots))
+        s += ['set $due = 0', 'set $due_next = 0', 'set $of = 0', 'set $of_next = 0',
+              'break ndsPlatformVBlankInterrupt if sVBlankCount >= $due', 'set $screens = $bpnum',
+              'commands', 'silent',
+              f'eval "monitor screens {shot_dir(args, run)}/f%04u.raw", $of',
+              'printf "SHOT %u vblank=%u\\n",$of,sVBlankCount',
+              'set $due = $due_next', 'set $of = $of_next', 'set $due_next = 0',
+              'if $due == 0', 'disable $screens', 'end', 'continue', 'end', 'disable $screens',
+              f'break ndsBattlePlayableFrameCompleteMarker if {wanted}', 'commands', 'silent',
+              'set $shown = (sNdsPresentLeadPending ? sNdsPresentLeadSwap : sVBlankCount) + 1',
+              'if $due == 0', 'set $due = $shown', 'set $of = gNdsBattlePlayablePacingPresentedFrames',
+              'else', 'set $due_next = $shown', 'set $of_next = gNdsBattlePlayablePacingPresentedFrames', 'end',
+              'enable $screens', 'continue', 'end']
+    for i in range((args.frames + 31) // 32):
         s += ['continue',
               f'printf "RING {i} %u %u %u\\n",sBattleTickHudRingHead,sBattleTickHudRingCount,'
               'gNdsBattlePlayablePacingPresentedFrames',
