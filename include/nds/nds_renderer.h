@@ -1001,6 +1001,10 @@ s32 ndsRendererSubmitNativeEntryEffect(
 #define NDS_ENTRY_PART_FIXED_SLASH 5u
 #define NDS_ENTRY_PART_FIXED_WAVE 7u
 #define NDS_ENTRY_PART_FIXED_COUNT 7u
+/* The joints of a wing: a list's corners may be ones the list before it left
+ * in the vertex cache, under that one's matrix. */
+#define NDS_ENTRY_PART_JOINT_TAKES 1u   /* has corners of the root before it */
+#define NDS_ENTRY_PART_JOINT_GIVES 2u   /* the root after it has some of its */
 typedef struct NDSEntryPart {
     u32 othermode_l, geometry_mode;     /* what it was resolved under */
     u16 mobj_flags;             /* every MObj's */
@@ -1015,6 +1019,7 @@ typedef struct NDSEntryPart {
     u8 ko_part;                 /* which part of a KO's star, 3 for none */
     u8 changes;                 /* how often it was made anew */
     u8 fixed;                   /* NDS_ENTRY_PART_FIXED_*: not a root of the packet */
+    u8 joint;                   /* NDS_ENTRY_PART_JOINT_* */
 } NDSEntryPart;
 /* What a part is resolved from. */
 typedef struct NDSEntryPartSource {

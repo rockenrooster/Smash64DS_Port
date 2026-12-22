@@ -453,6 +453,15 @@ ndsRendererAdapterFxTreeOnHotStack(void *arg)
                 {
                     continue;   /* it only loads state */
                 }
+                if (((part->joint & NDS_ENTRY_PART_JOINT_TAKES) != 0u) &&
+                    ((item_count == 0u) || (items[item_count - 1u].part == NULL) ||
+                     ((items[item_count - 1u].part->joint &
+                       NDS_ENTRY_PART_JOINT_GIVES) == 0u) ||
+                     ((u32)items[item_count - 1u].part->root_index + 1u !=
+                      part->root_index)))
+                {
+                    return NDS_FX_DECLINED; /* the list it shares corners with is hidden */
+                }
                 if ((item_count == NDS_FX_ITEMS) ||
                     (material_count + part->material_count > NDS_FX_MATERIALS))
                 {
@@ -862,6 +871,10 @@ static sb32 ndsRendererAdapterTryEntryPart(DObj *dobj, const Gfx *dl,
     if (call.part->group_count == 0u)
     {
         return TRUE;
+    }
+    if (call.part->joint != 0u)
+    {
+        return FALSE;           /* the executor keeps the matrices of both */
     }
     call.dobj = dobj;
     call.cobj = (camera_gobj != NULL) ? CObjGetStruct(camera_gobj) :
