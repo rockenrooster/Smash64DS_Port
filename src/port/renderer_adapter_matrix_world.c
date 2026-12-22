@@ -1222,6 +1222,127 @@ static u32 ndsRendererAdapterNextStageWorldGeneration(void)
     return generation;
 }
 
+/* ---------------------------------------------------------------------------
+ * The world of a DObj whose chain is plain transforms (2026-12-21).
+ *
+ * Items, weapons and effects hang one or two DObjs deep and move every frame.
+ * The caches below then prove that what they hold is old and build it again,
+ * through the N64's own matrix form: ~5K ticks a part drawn. A chain of the
+ * kinds nearly all of them are made of is built outright here instead, with
+ * the bits the caches would have come to (nds_dobj_local.h). FALSE: a link is
+ * something else -- held by a fighter, a source matrix, two transforms -- and
+ * the caches have it. */
+#include <nds/nds_dobj_local.h>
+
+#define NDS_DIRECT_WORLD_LINKS 4u
+#define NDS_DIRECT_WORLD_NOT 0xffffffffu
+
+#if NDS_TICK_HUD
+/* Worlds built here, those that were not; and (lab, poke Verify 1) built both
+ * ways and compared, those that differed. */
+volatile u32 gNdsDirectWorldCount[2];
+volatile u32 gNdsDirectWorldVerify;
+volatile u32 gNdsDirectWorldVerified[2];
+#endif
+
+/* NDS_DOBJ_LOCAL_*, 0 for a link that leaves its parent's world as it is: the
+ * rules of ndsRendererAdapterBuildDObjLocalMatrix. */
+static u32 ndsRendererAdapterDirectParts(const DObj *dobj)
+{
+    u32 parts = 0u;
+    u32 recalc = FALSE;
+    u32 i;
+
+    for (i = 0u; i < dobj->xobjs_num; i++)
+    {
+        const XObj *xobj = dobj->xobjs[i];
+        u32 one;
+
+        if (xobj == NULL)
+        {
+            continue;
+        }
+        switch (xobj->kind)
+        {
+        case nGCMatrixKindTra:
+            one = NDS_DOBJ_LOCAL_TRA;
+            break;
+        case nGCMatrixKindRotRpyR:
+            one = NDS_DOBJ_LOCAL_ROT;
+            break;
+        case nGCMatrixKindTraRotRpyR:
+            one = NDS_DOBJ_LOCAL_TRA | NDS_DOBJ_LOCAL_ROT;
+            break;
+        case nGCMatrixKindTraRotRpyRSca:
+            one = NDS_DOBJ_LOCAL_TRA | NDS_DOBJ_LOCAL_ROT | NDS_DOBJ_LOCAL_SCA;
+            break;
+        default:
+            if (ndsRendererAdapterIsMvpRecalcKind(xobj->kind) != FALSE)
+            {
+                recalc = TRUE;
+                continue;
+            }
+            if (ndsRendererAdapterRecalcXObjSuperseded(dobj, i) != FALSE)
+            {
+                continue;
+            }
+            return NDS_DIRECT_WORLD_NOT;
+        }
+        if (parts != 0u)
+        {
+            return NDS_DIRECT_WORLD_NOT;
+        }
+        parts = one;
+    }
+    return ((parts != 0u) || (recalc != FALSE)) ? parts : NDS_DIRECT_WORLD_NOT;
+}
+
+static sb32 __attribute__((noinline))
+ndsRendererAdapterDirectWorld(const DObj *dobj, NDSRendererMatrix20p12 *out)
+{
+    const DObj *chain[NDS_DIRECT_WORLD_LINKS];
+    u32 parts[NDS_DIRECT_WORLD_LINKS];
+    const DObj *cursor;
+    u32 depth = 0u;
+
+    for (cursor = dobj; (cursor != NULL) && (cursor != DOBJ_PARENT_NULL);
+         cursor = cursor->parent)
+    {
+        if (depth == NDS_DIRECT_WORLD_LINKS)
+        {
+            return FALSE;
+        }
+        parts[depth] = ndsRendererAdapterDirectParts(cursor);
+        if (parts[depth] == NDS_DIRECT_WORLD_NOT)
+        {
+            return FALSE;
+        }
+        chain[depth++] = cursor;
+    }
+    if (depth == 0u)
+    {
+        return FALSE;
+    }
+    depth--;
+    ndsDObjLocalBuild(&chain[depth]->translate.vec.f.x,
+                      &chain[depth]->rotate.vec.f.x,
+                      &chain[depth]->scale.vec.f.x, parts[depth], out->m);
+    while (depth-- != 0u)
+    {
+        NDSRendererMatrix20p12 local;
+
+        if (parts[depth] == 0u)
+        {
+            continue;
+        }
+        ndsDObjLocalBuild(&chain[depth]->translate.vec.f.x,
+                          &chain[depth]->rotate.vec.f.x,
+                          &chain[depth]->scale.vec.f.x, parts[depth], local.m);
+        ndsRendererMtxMulAffine20p12(&local, out, out);
+    }
+    return TRUE;
+}
+
 /* Local-matrix memo for the uncached world build (P2-2p8, 2026-09-28). On
  * Jungle, Zebes, Yoshi's Island and Saffron the heap refuses the DObj and
  * stage world caches (95-113K free when they are sized, against a ~137K

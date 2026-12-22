@@ -262,8 +262,31 @@ static void ndsRendererAdapterPrepareInitialMatrices(
         NULL, NULL, NULL);
     NDS_LAB_PIM_ADD(0, lab_mark);
     NDS_LAB_PIM_MARK(lab_mark);
-    if (dobj != NULL)
+    if ((dobj != NULL) &&
+        (ndsRendererAdapterDirectWorld(dobj, &dobj_world) != FALSE))
     {
+        dobj_world_valid = TRUE;
+#if NDS_TICK_HUD
+        gNdsDirectWorldCount[0]++;
+        if (gNdsDirectWorldVerify != 0u)
+        {
+            NDSRendererMatrix20p12 cached;
+
+            gNdsDirectWorldVerified[0]++;
+            if ((ndsRendererAdapterBuildPersistentStageWorldMatrix(
+                     dobj, &cached, FALSE) == FALSE) ||
+                (memcmp(&cached, &dobj_world, sizeof(cached)) != 0))
+            {
+                gNdsDirectWorldVerified[1]++;
+            }
+        }
+#endif
+    }
+    else if (dobj != NULL)
+    {
+#if NDS_TICK_HUD
+        gNdsDirectWorldCount[1]++;
+#endif
         if (persistent_stage_world != FALSE)
         {
             dobj_world_valid =
