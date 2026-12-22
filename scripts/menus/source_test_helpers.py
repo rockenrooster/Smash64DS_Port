@@ -38,6 +38,7 @@ SPLIT_SOURCES = {
     )),
     "port/reloc_backend_mp_collision.c": ("port/reloc_backend.c", (
         "reloc_backend_mp_lines.c",
+        "reloc_backend_mp_near.c",
         "reloc_backend_mp_walls.c",
         "reloc_backend_mp_floors.c",
     )),

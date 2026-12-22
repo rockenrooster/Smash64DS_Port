@@ -54,60 +54,7 @@ static inline sb32 ndsMPF32TruncFrac(f32 v, s32 *trunc, u32 *frac)
 volatile u32 gNdsMPWallSweepCalls;
 volatile u32 gNdsMPWallSweepSegmentTests;
 volatile u32 gNdsMPWallSweepHits;
-/* Calls ndsMPWallSweepStaticMiss answered before the sweep (of the above). */
-volatile u32 gNdsMPWallSweepStaticMisses;
 extern volatile u32 gNdsTaskmanHeapGeneration;
-
-/* The wall sweep visits every wall group of its kind on each call (Peach's
- * Castle: ~99 calls and ~290 group visits a frame), and each visit paid the
- * float preamble -- the yakumono offset, the +/-0.001 bounds, the integer
- * range -- before its line loop found nothing in range. A line is only
- * examined when its [coll_pos_prev, coll_pos_next] meets that range, so a
- * group whose lines' whole span misses a superset of the range examines
- * nothing: the superset comes from the operands' truncations with 4 units of
- * slack (each truncation is within 1, the bounds add 0.001, and the float
- * subtraction rounds far below a unit at these magnitudes). Such a group is
- * skipped before its preamble (P2-2p8, 2026-09-29). */
-volatile u32 gNdsMPWallSweepGroupRejects;
-#define NDS_MP_WALL_SWEEP_TRUNC_MAX (1 << 20)
-
-/* trunc(v) when |v| < 2^20 (float spacing there is at most 1/8), else
- * FALSE. */
-/* Out of ITCM again (2026-10-02): it and the AI process were the two
- * smallest of the four census admissions, and the tick-HUD gate ROM, whose
- * instrument keeps code in ITCM too, overflowed it by 144 B with all four. */
-static sb32 __attribute__((noinline))
-ndsMPWallSweepTrunc(f32 v, s32 *out)
-{
-    s32 t;
-    u32 frac;
-
-    if ((ndsMPF32TruncFrac(v, &t, &frac) == FALSE) ||
-        (t >= NDS_MP_WALL_SWEEP_TRUNC_MAX) ||
-        (t <= -NDS_MP_WALL_SWEEP_TRUNC_MAX))
-    {
-        return FALSE;
-    }
-    *out = t;
-    return TRUE;
-}
-
-/* trunc of each yakumono's translate.x (which 0), speed.x (1), translate.y
- * (2) and speed.y (3), keyed by the float bits it came from: every group of
- * one yakumono and every call in a tick reads the same values.
- * Zero-initialised is 0.0f -> 0; INT32_MIN marks a value past the bound (its
- * groups are never rejected). 2 KB. */
-static u32 sNdsMPWallSweepEdgeBits[NDS_MP_YAKUMONO_DOBJ_SLOTS][4];
-static s32 sNdsMPWallSweepEdgeInt[NDS_MP_YAKUMONO_DOBJ_SLOTS][4];
-
-/* The floor and ceiling sweeps' group reject (P2-2p8, 2026-09-29): a line
- * those sweeps test is one whose y span meets the sweep's y span within 0.001
- * (ndsMPLineExtentSweepRejectsKeys; the segment kernel's own y gate and the flat
- * branch's condition say the same), and a group's lines all lie inside the
- * group's [ext_lo, ext_hi] (their coll_pos, the y extents for these kinds).
- * The same truncated superset as the wall sweep's decides that no line of the
- * group can meet the sweep, and the group is skipped. */
-volatile u32 gNdsMPSweepGroupRejects;
 
 /* The floor and ceiling sweeps' per-segment x reject (P2-2p8, 2026-09-30).
  * ndsMPFCSegmentCrossesKernel's non-flat branch returns 0 when the segment's
@@ -133,30 +80,6 @@ static inline sb32 ndsMPSweepSegmentXMissesKeys(const Vec3f *v1, const Vec3f *v2
     const u32 hi = (k1 > k2) ? k1 : k2;
 
     return ((hi < key_min) || (key_max < lo)) ? TRUE : FALSE;
-}
-
-/* ndsMPWallSweepTrunc's answer without its two calls: trunc(v) when
- * |v| < 2^20, else FALSE. */
-static inline sb32 ndsMPWallSweepTruncInline(f32 v, s32 *out)
-{
-    u32 b;
-    u32 e;
-    s32 t;
-
-    __builtin_memcpy(&b, &v, sizeof(b));
-    e = (b >> 23) & 0xffu;
-    if (e < 127u)
-    {
-        *out = 0;
-        return TRUE;
-    }
-    if (e >= 147u)
-    {
-        return FALSE;
-    }
-    t = (s32)(((b & 0x7fffffu) | 0x800000u) >> (150u - e));
-    *out = ((b & 0x80000000u) != 0u) ? -t : t;
-    return TRUE;
 }
 
 /* The floor and ceiling sweeps' segment window (P2-2p8, 2026-10-05). The
@@ -378,217 +301,6 @@ static inline sb32 ndsMPSweepSegmentRun(MPVertexArray *ids,
     return TRUE;
 }
 
-/* 1 = reject group `g`'s lines for this sweep, on axis `axis` (0 x for the
- * walls, 1 y for floors and ceilings). `state` is the call's lazy truncation
- * of position / translate on that axis (0 not yet, 1 held, 2 unusable).
- * A group whose checks keep failing (a moving platform the fighter stands
- * near) stops being checked for a while: the check is pure cost there
- * (Mushroom Kingdom's walls rejected ~6% of visits). Whether a group is
- * checked never changes what the sweep finds. */
-static s32 ndsMPWallSweepEdgeTrunc(u32 slot, u32 which, f32 v);
-#define NDS_MP_SWEEP_REJECT_MISS_LIMIT 8u
-#define NDS_MP_SWEEP_REJECT_SKIP 32u
-
-/* TRUE when no span of group `g` meets [lo, hi] (P2-6, 2026-10-02). A line
- * is examined only when its own [coll_pos_prev, coll_pos_next] meets the
- * sweep's range, so the group's whole extent was a loose stand-in: the Race
- * keeps all its walls in one group spanning the course, which no sweep ever
- * missed (3% of 184 calls a frame rejected). The spans are sorted and
- * disjoint; span_count 0 means none were built, and nothing is rejected. */
-static inline sb32 ndsMPGroupSpansMiss(const NDSMPKindGroup *g, s32 lo,
-                                       s32 hi)
-{
-    const NDSMPGroupSpan *s = sNdsMPGroupSpans + g->span_first;
-    const NDSMPGroupSpan *end = s + g->span_count;
-
-    if (g->span_count == 0u)
-    {
-        return FALSE;
-    }
-    for (; s < end; s++)
-    {
-        if ((s32)s->lo > hi)
-        {
-            return TRUE;
-        }
-        if ((s32)s->hi >= lo)
-        {
-            return FALSE;
-        }
-    }
-    return TRUE;
-}
-/* ITCM (P2-6, 2026-10-02: census admission, 312 B). */
-static sb32 __attribute__((noinline)) NDS_ITCM_PACK2_CODE
-ndsMPSweepGroupReject(u32 *state, s32 *ip0, s32 *it0, u32 axis,
-                      const Vec3f *position, const Vec3f *translate,
-                      NDSMPKindGroup *g, u32 yakumono_id, sb32 is_dynamic,
-                      f32 vedge, f32 speed, sb32 has_speed)
-{
-    s32 ip;
-    s32 it;
-
-    if (g->reject_skip != 0u)
-    {
-        g->reject_skip--;
-        return FALSE;
-    }
-    if (*state == 0u)
-    {
-        *state = ((ndsMPWallSweepTrunc((axis == 0u) ? position->x :
-                                                      position->y,
-                                       ip0) != FALSE) &&
-                  (ndsMPWallSweepTrunc((axis == 0u) ? translate->x :
-                                                      translate->y,
-                                       it0) != FALSE)) ? 1u : 2u;
-    }
-    if (*state != 1u)
-    {
-        return FALSE;
-    }
-    ip = *ip0;
-    it = *it0;
-    if (is_dynamic != FALSE)
-    {
-        s32 ie = ndsMPWallSweepEdgeTrunc(yakumono_id, axis * 2u, vedge);
-        s32 id = (has_speed != FALSE) ?
-            ndsMPWallSweepEdgeTrunc(yakumono_id, axis * 2u + 1u, speed) : 0;
-
-        if ((ie == INT32_MIN) || (id == INT32_MIN))
-        {
-            return FALSE;
-        }
-        ip = ip - ie + id;
-        it = it - ie;
-    }
-    if ((((ip > it) ? ip : it) + NDS_MP_WALL_SWEEP_SLACK < (s32)g->ext_lo) ||
-        (((ip < it) ? ip : it) - NDS_MP_WALL_SWEEP_SLACK > (s32)g->ext_hi) ||
-        (ndsMPGroupSpansMiss(g, ((ip < it) ? ip : it) - NDS_MP_WALL_SWEEP_SLACK,
-                             ((ip > it) ? ip : it) + NDS_MP_WALL_SWEEP_SLACK) !=
-         FALSE))
-    {
-        g->reject_misses = 0u;
-        if (axis == 0u)
-        {
-            NDS_DIAG(gNdsMPWallSweepGroupRejects++);
-        }
-        else
-        {
-            NDS_DIAG(gNdsMPSweepGroupRejects++);
-        }
-        return TRUE;
-    }
-    if (++g->reject_misses >= NDS_MP_SWEEP_REJECT_MISS_LIMIT)
-    {
-        g->reject_misses = 0u;
-        g->reject_skip = (u8)NDS_MP_SWEEP_REJECT_SKIP;
-    }
-    return FALSE;
-}
-
-static s32 __attribute__((noinline))
-ndsMPWallSweepEdgeTrunc(u32 slot, u32 which, f32 v)
-{
-    u32 bits;
-
-    __builtin_memcpy(&bits, &v, sizeof(bits));
-    if (bits != sNdsMPWallSweepEdgeBits[slot][which])
-    {
-        s32 t;
-
-        sNdsMPWallSweepEdgeBits[slot][which] = bits;
-        sNdsMPWallSweepEdgeInt[slot][which] =
-            (ndsMPWallSweepTrunc(v, &t) != FALSE) ? t : INT32_MIN;
-    }
-    return sNdsMPWallSweepEdgeInt[slot][which];
-}
-
-/* P2-6 (2026-10-03): the groups one sweep call may examine, as a mask over
- * sNdsMPKindGroups[line_kind] (bit i = group i; all ones when the kind has
- * no groups for this geometry or more than 64, or a truncation fails). A
- * cleared bit is a group ndsMPSweepGroupReject's extent test rejects -- the
- * same truncations, yakumono offsets and slack -- so no line of it can meet
- * the sweep, and skipping it changes nothing the sweep finds (the reject's
- * own backoff only ever decides whether to look). The per-group reject paid
- * a call with eleven arguments and two edge lookups on every visit; Board
- * the Platforms visits ~22 dynamic wall groups per call, 24 calls a frame,
- * and rejects all of them (~100K ticks a frame on Purin's board). The
- * span test stays in the reject for the groups this mask keeps. */
-#define NDS_MP_SWEEP_CANDIDATE_MIN 8u
-
-static u64 __attribute__((noinline))
-ndsMPSweepCandidates(u32 line_kind, u32 axis, const Vec3f *position,
-                     const Vec3f *translate, sb32 is_diff)
-{
-    const NDSMPKindGroup *g;
-    const sb32 has_speed =
-        ((is_diff != FALSE) && (gMPCollisionSpeeds != NULL)) ? TRUE : FALSE;
-    u64 mask = ~(u64)0;
-    u32 count;
-    u32 i;
-    s32 ip;
-    s32 it;
-
-    if ((sNdsMPKindGroupGeometry != gMPCollisionGeometry) ||
-        (gMPCollisionYakumonoDObjs == NULL))
-    {
-        return mask;
-    }
-    count = sNdsMPKindGroupCounts[line_kind];
-    /* Under NDS_MP_SWEEP_CANDIDATE_MIN groups the per-group rejects are
-     * already cheap; the VS stages stay out of the mask. */
-    if ((count < NDS_MP_SWEEP_CANDIDATE_MIN) || (count > 64u) ||
-        (ndsMPWallSweepTrunc((axis == 0u) ? position->x : position->y,
-                             &ip) == FALSE) ||
-        (ndsMPWallSweepTrunc((axis == 0u) ? translate->x : translate->y,
-                             &it) == FALSE))
-    {
-        return mask;
-    }
-    g = sNdsMPKindGroups[line_kind];
-    for (i = 0u; i < count; i++, g++)
-    {
-        const u32 yakumono_id = g->yakumono_id;
-        const DObj *dobj = (yakumono_id < NDS_MP_YAKUMONO_DOBJ_SLOTS) ?
-            gMPCollisionYakumonoDObjs->dobjs[yakumono_id] : NULL;
-        s32 p = ip;
-        s32 t = it;
-        s32 lo;
-        s32 hi;
-
-        if ((dobj != NULL) &&
-            ((dobj->anim_joint.event32 != NULL) ||
-             (dobj->user_data.s != nMPYakumonoStatusNone)))
-        {
-            /* ndsMPSweepGroupReject's dynamic offsets: the yakumono's edge on
-             * this axis and, for a Diff sweep, its speed. */
-            const s32 ie = ndsMPWallSweepEdgeTrunc(
-                yakumono_id, axis * 2u,
-                (axis == 0u) ? dobj->translate.vec.f.x :
-                               dobj->translate.vec.f.y);
-            const s32 id = (has_speed != FALSE) ?
-                ndsMPWallSweepEdgeTrunc(
-                    yakumono_id, axis * 2u + 1u,
-                    (axis == 0u) ? gMPCollisionSpeeds[yakumono_id].x :
-                                   gMPCollisionSpeeds[yakumono_id].y) : 0;
-
-            if ((ie == INT32_MIN) || (id == INT32_MIN))
-            {
-                continue;
-            }
-            p = p - ie + id;
-            t = t - ie;
-        }
-        lo = ((p < t) ? p : t) - NDS_MP_WALL_SWEEP_SLACK;
-        hi = ((p > t) ? p : t) + NDS_MP_WALL_SWEEP_SLACK;
-        if ((hi < (s32)g->ext_lo) || (lo > (s32)g->ext_hi))
-        {
-            mask &= ~((u64)1u << i);
-        }
-    }
-    return mask;
-}
-
 /* ud: +1 floor (crossed downward), -1 ceiling (crossed upward). */
 static sb32 ndsMPFCSegmentCrosses(const Vec3f *position,
                                   const Vec3f *translate,
@@ -609,12 +321,8 @@ static sb32 ndsMPFCSegmentCrosses(const Vec3f *position,
         TRUE : FALSE;
 }
 
-/* Main RAM again (2026-10-04). It was admitted to ITCM on 2026-09-27, when
- * every wall sweep ran it (~8.9K ticks/frame of non-memory stall at 1,644 B;
- * WORK-H paired median -6.7K). Since the all-reject fast path
- * (ndsMPWallSweepStaticMiss, 2026-10-02) answers most calls first, the late
- * gate census rents its 2,016 B at ~840 cycles a byte; the fast path and a
- * census section D pack take the bytes (linker/nds_hot_text.ld). */
+/* Main RAM: the box test (reloc_backend_mp_near.c) leaves it the few sweeps
+ * with a wall in reach. */
 static sb32
 ndsStageMPAdjustFloorLoopWallSweep(Vec3f *position,
                                                Vec3f *translate,
@@ -623,7 +331,8 @@ ndsStageMPAdjustFloorLoopWallSweep(Vec3f *position,
                                                u32 *stand_coll_flags,
                                                Vec3f *angle,
                                                u32 line_kind,
-                                               sb32 is_diff)
+                                               sb32 is_diff,
+                                               const NDSMPNearBox *box)
 {
     MPGeometryData *geometry = gMPCollisionGeometry;
     MPVertexLinks *links;
@@ -635,10 +344,6 @@ ndsStageMPAdjustFloorLoopWallSweep(Vec3f *position,
     s32 lr = (line_kind == nMPLineKindLWall) ? -1 : +1;
     f32 line_project_pos = 3.402823466e+38F;
     sb32 found = FALSE;
-    u32 reject_state = 0u;
-    s32 ipx = 0;
-    s32 itx = 0;
-    u64 candidates;
 
     if ((position == NULL) || (translate == NULL) ||
         ((line_kind != nMPLineKindLWall) && (line_kind != nMPLineKindRWall)) ||
@@ -667,8 +372,6 @@ ndsStageMPAdjustFloorLoopWallSweep(Vec3f *position,
     verts = geometry->vertex_data;
     group = sNdsMPKindGroups[line_kind];
     group_count = sNdsMPKindGroupCounts[line_kind];
-    candidates = ndsMPSweepCandidates(line_kind, 0u, position, translate,
-                                      is_diff);
     for (i = 0u; i < group_count; i++, group++)
     {
         s32 first = (s32)group->first;
@@ -691,9 +394,9 @@ ndsStageMPAdjustFloorLoopWallSweep(Vec3f *position,
         u32 frac_hi;
         s32 line_id;
         sb32 dynamic;
+        NDSMPLineBox near;
 
-        if ((count <= 0) || (yakumono_id >= NDS_MP_YAKUMONO_DOBJ_SLOTS) ||
-            (((candidates >> i) & 1u) == 0u))
+        if ((count <= 0) || (yakumono_id >= NDS_MP_YAKUMONO_DOBJ_SLOTS))
         {
             continue;
         }
@@ -710,20 +413,9 @@ ndsStageMPAdjustFloorLoopWallSweep(Vec3f *position,
         dynamic = ((yakumono_dobj->anim_joint.event32 != NULL) ||
                    (yakumono_dobj->user_data.s != nMPYakumonoStatusNone)) ?
             TRUE : FALSE;
-        /* The lazy truncations happen on the first group this call checks
-         * (Zebes has no wall groups). */
-        if ((reject_state != 2u) &&
-            (ndsMPSweepGroupReject(
-                 &reject_state, &ipx, &itx, 0u, position, translate, group,
-                 yakumono_id, dynamic,
-                 (dynamic != FALSE) ? yakumono_dobj->translate.vec.f.x : 0.0F,
-                 ((dynamic != FALSE) && (is_diff != FALSE) &&
-                  (gMPCollisionSpeeds != NULL)) ?
-                     gMPCollisionSpeeds[yakumono_id].x : 0.0F,
-                 ((is_diff != FALSE) && (gMPCollisionSpeeds != NULL)) ?
-                     TRUE : FALSE) != FALSE))
+        if (box != NULL)
         {
-            continue;
+            (void)ndsMPNearGroup(group, line_kind, box, is_diff, &near);
         }
         if (dynamic != FALSE)
         {
@@ -860,6 +552,11 @@ ndsStageMPAdjustFloorLoopWallSweep(Vec3f *position,
                     break;
                 }
             }
+            if ((box != NULL) &&
+                !NDS_MP_BOXES_MEET(near, &sNdsMPLineBoxes[line_id]))
+            {
+                continue;
+            }
             vertex_first = ndsMPVertexLinkFirst(links, (u32)line_id);
             vertex_count = ndsMPVertexLinkCount(links, (u32)line_id);
             if ((vertex_count < 2u) || (vertex_count > 128u))
@@ -963,244 +660,22 @@ ndsStageMPAdjustFloorLoopWallSweep(Vec3f *position,
     return found;
 }
 
-/* The wall sweep's all-reject fast path (P2-6, 2026-10-02). With the spans,
- * the group reject proves ~94% of the Race's ~184 wall sweeps a frame find
- * nothing, but each still paid the sweep's whole entry: a nine-register
- * Thumb prologue with ~200 B of spills, the geometry checks, a 12-argument
- * call and two out-of-line truncations. This asks the same question first,
- * for a kind whose examined groups are all static, with the same truncation
- * and the same extent and span tests. It answers TRUE only when the sweep
- * would have rejected every group it examines -- the sweep then returns
- * FALSE having written nothing -- and makes the sweep's own state changes
- * (each rejected group's reject_misses, the two counters). Anything else (a
- * backed-off group, an operand past 2^20, geometry not current) goes to the
- * sweep untouched. For a static group the Same and Diff forms are the same
- * query. A dynamic group (an animated or moving yakumono: Saffron's door, the
- * moving platforms) takes ndsMPSweepGroupReject's own shift -- the range
- * minus the yakumono's X edge, plus its speed in the Diff form -- so it is
- * rejected exactly when the sweep would reject it (P2-2p8, 2026-10-04: on
- * Saffron half of ~128 wall sweeps a frame fell through to the full sweep
- * for a dynamic group nowhere near them). */
-static sb32 __attribute__((noinline))
-ndsMPWallSweepStaticMiss(const Vec3f *position, const Vec3f *translate,
-                         u32 line_kind, sb32 is_diff)
+/* The four wall sweeps: the box test's answer, and the sweep over the lines
+ * it leaves. */
+static sb32 ndsMPCheckWallLineCollision(Vec3f *position, Vec3f *translate,
+                                        Vec3f *ga_last, s32 *stand_line_id,
+                                        u32 *stand_coll_flags, Vec3f *angle,
+                                        u32 line_kind, sb32 is_diff)
 {
-    MPGeometryData *geometry = gMPCollisionGeometry;
-    NDSMPKindGroup *group;
-    u32 group_count;
-    u32 rejected = 0u;
-    u32 i;
-    s32 ip;
-    s32 it;
-    s32 lo;
-    s32 hi;
+    NDSMPNearBox box;
+    const u32 near = ndsMPNearSegment(position, translate, line_kind, is_diff,
+                                      &box);
 
-    if ((position == NULL) || (translate == NULL))
-    {
-        return FALSE;
-    }
-    /* P2-2p8 (2026-10-05): the geometry checks are proved once per geometry
-     * and heap generation, not on each of ~100 calls a frame: within both,
-     * only a topology reset or rebuild (which clears the proof) or a scene's
-     * end (a new heap generation) can change what they test. */
-    if ((geometry != sNdsMPWallMissReadyGeometry) ||
-        (sNdsMPWallMissReadyGen != gNdsTaskmanHeapGeneration))
-    {
-        if ((geometry == NULL) ||
-            (sNdsMPKindGroupGeometry != geometry) ||
-            (sNdsMPTopologyGeometry != geometry) ||
-            (gMPCollisionVertexInfo == NULL) ||
-            (gMPCollisionYakumonoDObjs == NULL) ||
-            (ndsStageCollisionLoopGeometryReady() == FALSE))
-        {
-            return FALSE;
-        }
-        sNdsMPWallMissReadyGeometry = geometry;
-        sNdsMPWallMissReadyGen = gNdsTaskmanHeapGeneration;
-    }
-    if ((ndsMPWallSweepTruncInline(position->x, &ip) == FALSE) ||
-        (ndsMPWallSweepTruncInline(translate->x, &it) == FALSE))
-    {
-        return FALSE;
-    }
-    lo = ((ip < it) ? ip : it) - NDS_MP_WALL_SWEEP_SLACK;
-    hi = ((ip > it) ? ip : it) + NDS_MP_WALL_SWEEP_SLACK;
-    group = sNdsMPKindGroups[line_kind];
-    group_count = sNdsMPKindGroupCounts[line_kind];
-    /* P2-2p8 (2026-10-05): one pass. Each group proved rejected takes the
-     * sweep's reject bookkeeping (reject_misses = 0) as it is proved, instead
-     * of a second pass after all are: if a later group sends the call to the
-     * sweep, the sweep rejects the earlier ones again and writes the same 0
-     * (or, past its candidate mask, skips them). reject_misses only paces the
-     * backoff of a check that never changes what a sweep finds. */
-    for (i = 0u; i < group_count; i++)
-    {
-        NDSMPKindGroup *g = &group[i];
-        const DObj *yakumono_dobj;
-
-        if ((g->count == 0u) ||
-            (g->yakumono_id >= NDS_MP_YAKUMONO_DOBJ_SLOTS))
-        {
-            continue;
-        }
-        yakumono_dobj = gMPCollisionYakumonoDObjs->dobjs[g->yakumono_id];
-        if ((yakumono_dobj == NULL) ||
-            (yakumono_dobj->user_data.s >= nMPYakumonoStatusOff))
-        {
-            continue;
-        }
-        if (g->reject_skip != 0u)
-        {
-            return FALSE;
-        }
-        if ((yakumono_dobj->anim_joint.event32 != NULL) ||
-            (yakumono_dobj->user_data.s != nMPYakumonoStatusNone))
-        {
-            const s32 ie = ndsMPWallSweepEdgeTrunc(
-                g->yakumono_id, 0u, yakumono_dobj->translate.vec.f.x);
-            const s32 id =
-                ((is_diff != FALSE) && (gMPCollisionSpeeds != NULL)) ?
-                ndsMPWallSweepEdgeTrunc(
-                    g->yakumono_id, 1u,
-                    gMPCollisionSpeeds[g->yakumono_id].x) : 0;
-            s32 dp;
-            s32 dt;
-            s32 dlo;
-            s32 dhi;
-
-            if ((ie == INT32_MIN) || (id == INT32_MIN))
-            {
-                return FALSE;
-            }
-            dp = ip - ie + id;
-            dt = it - ie;
-            dlo = ((dp < dt) ? dp : dt) - NDS_MP_WALL_SWEEP_SLACK;
-            dhi = ((dp > dt) ? dp : dt) + NDS_MP_WALL_SWEEP_SLACK;
-            if ((dhi >= (s32)g->ext_lo) && (dlo <= (s32)g->ext_hi) &&
-                (ndsMPGroupSpansMiss(g, dlo, dhi) == FALSE))
-            {
-                return FALSE;
-            }
-        }
-        else if ((hi >= (s32)g->ext_lo) && (lo <= (s32)g->ext_hi) &&
-                 (ndsMPGroupSpansMiss(g, lo, hi) == FALSE))
-        {
-            return FALSE;
-        }
-        g->reject_misses = 0u;
-        rejected++;
-    }
-    NDS_DIAG(gNdsMPWallSweepCalls++);
-    NDS_DIAG(gNdsMPWallSweepGroupRejects += rejected);
-    NDS_DIAG(gNdsMPWallSweepStaticMisses++);
-    return TRUE;
-}
-
-/* An object's whole wall test in one integer reject (P2-2p8, 2026-10-06;
- * owner: "Replace ALL soft float with fixed point"). The source's
- * mpProcessCheckTest{L,R}WallCollision (mpprocess.c:467, 691) sweeps five
- * segments whose x ends are the previous and the current position and those
- * plus or minus the collision box's half width -- twenty float adds to build
- * them, ~200 a frame on Peach's Castle -- and nearly every sweep is answered
- * by ndsMPWallSweepStaticMiss. This asks that question once for an x range
- * holding all five: both positions truncated, widened by the larger box
- * width's truncation plus 3 (a truncated rounded sum lies within 2 of the
- * sum of the truncations, and one more covers the rounding at the edge).
- * A range that misses every group's extent and spans contains five ranges
- * that miss them too, so TRUE means each sweep would have returned FALSE
- * having written only the reject bookkeeping written here; a dynamic group is
- * widened by its speed as well, which covers both the Diff and the Same form.
- * Anything the static miss would not answer goes to the source test. */
-sb32 ndsMPProcessWallTestMiss(const MPCollData *coll_data, u32 line_kind)
-{
-    MPGeometryData *geometry = gMPCollisionGeometry;
-    const NDSMPKindGroup *end;
-    NDSMPKindGroup *g;
-    s32 ipp;
-    s32 it;
-    s32 iw;
-    s32 ipw;
-    s32 lo;
-    s32 hi;
-
-    if ((coll_data == NULL) || (coll_data->p_translate == NULL) ||
-        (coll_data->p_map_coll == NULL) ||
-        (geometry != sNdsMPWallMissReadyGeometry) ||
-        (sNdsMPWallMissReadyGen != gNdsTaskmanHeapGeneration) ||
-        (ndsMPWallSweepTruncInline(coll_data->pos_prev.x, &ipp) == FALSE) ||
-        (ndsMPWallSweepTruncInline(coll_data->p_translate->x, &it) ==
-         FALSE) ||
-        (ndsMPWallSweepTruncInline(coll_data->map_coll.width, &iw) ==
-         FALSE) ||
-        (ndsMPWallSweepTruncInline(coll_data->p_map_coll->width, &ipw) ==
-         FALSE))
-    {
-        return FALSE;
-    }
-    iw = (iw < 0) ? -iw : iw;
-    ipw = (ipw < 0) ? -ipw : ipw;
-    iw = ((iw > ipw) ? iw : ipw) + 3;
-    lo = ((ipp < it) ? ipp : it) - iw;
-    hi = ((ipp > it) ? ipp : it) + iw;
-    /* Every segment end must truncate in range, as each sweep requires. */
-    if ((lo <= -(1 << 20)) || (hi >= (1 << 20)))
-    {
-        return FALSE;
-    }
-    lo -= NDS_MP_WALL_SWEEP_SLACK;
-    hi += NDS_MP_WALL_SWEEP_SLACK;
-    g = sNdsMPKindGroups[line_kind];
-    end = g + sNdsMPKindGroupCounts[line_kind];
-    for (; g < end; g++)
-    {
-        const DObj *yakumono_dobj;
-
-        if ((g->count == 0u) ||
-            (g->yakumono_id >= NDS_MP_YAKUMONO_DOBJ_SLOTS))
-        {
-            continue;
-        }
-        yakumono_dobj = gMPCollisionYakumonoDObjs->dobjs[g->yakumono_id];
-        if ((yakumono_dobj == NULL) ||
-            (yakumono_dobj->user_data.s >= nMPYakumonoStatusOff))
-        {
-            continue;
-        }
-        if (g->reject_skip != 0u)
-        {
-            return FALSE;
-        }
-        if ((yakumono_dobj->anim_joint.event32 != NULL) ||
-            (yakumono_dobj->user_data.s != nMPYakumonoStatusNone))
-        {
-            const s32 ie = ndsMPWallSweepEdgeTrunc(
-                g->yakumono_id, 0u, yakumono_dobj->translate.vec.f.x);
-            s32 id = (gMPCollisionSpeeds != NULL) ?
-                ndsMPWallSweepEdgeTrunc(g->yakumono_id, 1u,
-                                        gMPCollisionSpeeds[g->yakumono_id].x) :
-                0;
-
-            if ((ie == INT32_MIN) || (id == INT32_MIN))
-            {
-                return FALSE;
-            }
-            id = (id < 0) ? -id : id;
-            if ((hi - ie + id >= (s32)g->ext_lo) &&
-                (lo - ie - id <= (s32)g->ext_hi) &&
-                (ndsMPGroupSpansMiss(g, lo - ie - id, hi - ie + id) == FALSE))
-            {
-                return FALSE;
-            }
-        }
-        else if ((hi >= (s32)g->ext_lo) && (lo <= (s32)g->ext_hi) &&
-                 (ndsMPGroupSpansMiss(g, lo, hi) == FALSE))
-        {
-            return FALSE;
-        }
-        g->reject_misses = 0u;
-    }
-    NDS_DIAG(gNdsMPWallSweepStaticMisses++);
-    return TRUE;
+    return (near == FALSE) ? FALSE :
+        ndsStageMPAdjustFloorLoopWallSweep(
+            position, translate, ga_last, stand_line_id, stand_coll_flags,
+            angle, line_kind, is_diff,
+            (near != NDS_MP_NEAR_UNKNOWN) ? &box : NULL);
 }
 
 sb32 mpCollisionCheckLWallLineCollisionSame(Vec3f *position,
@@ -1210,14 +685,9 @@ sb32 mpCollisionCheckLWallLineCollisionSame(Vec3f *position,
                                             u32 *stand_coll_flags,
                                             Vec3f *angle)
 {
-    sb32 hit;
-
-    hit = (ndsMPWallSweepStaticMiss(position, translate,
-                                    nMPLineKindLWall, FALSE) != FALSE) ? FALSE :
-        ndsStageMPAdjustFloorLoopWallSweep(position, translate, ga_last,
-                                           stand_line_id, stand_coll_flags,
-                                           angle, nMPLineKindLWall, FALSE);
-    return hit;
+    return ndsMPCheckWallLineCollision(position, translate, ga_last,
+                                       stand_line_id, stand_coll_flags, angle,
+                                       nMPLineKindLWall, FALSE);
 }
 
 sb32 mpCollisionCheckRWallLineCollisionSame(Vec3f *position,
@@ -1227,14 +697,9 @@ sb32 mpCollisionCheckRWallLineCollisionSame(Vec3f *position,
                                             u32 *stand_coll_flags,
                                             Vec3f *angle)
 {
-    sb32 hit;
-
-    hit = (ndsMPWallSweepStaticMiss(position, translate,
-                                    nMPLineKindRWall, FALSE) != FALSE) ? FALSE :
-        ndsStageMPAdjustFloorLoopWallSweep(position, translate, ga_last,
-                                           stand_line_id, stand_coll_flags,
-                                           angle, nMPLineKindRWall, FALSE);
-    return hit;
+    return ndsMPCheckWallLineCollision(position, translate, ga_last,
+                                       stand_line_id, stand_coll_flags, angle,
+                                       nMPLineKindRWall, FALSE);
 }
 
 sb32 mpCollisionCheckLWallLineCollisionDiff(Vec3f *position,
@@ -1244,15 +709,9 @@ sb32 mpCollisionCheckLWallLineCollisionDiff(Vec3f *position,
                                             u32 *stand_coll_flags,
                                             Vec3f *angle)
 {
-    if (ndsMPWallSweepStaticMiss(position, translate, nMPLineKindLWall,
-                                 TRUE) != FALSE)
-    {
-        return FALSE;
-    }
-    return ndsStageMPAdjustFloorLoopWallSweep(position, translate, ga_last,
-                                              stand_line_id,
-                                              stand_coll_flags, angle,
-                                              nMPLineKindLWall, TRUE);
+    return ndsMPCheckWallLineCollision(position, translate, ga_last,
+                                       stand_line_id, stand_coll_flags, angle,
+                                       nMPLineKindLWall, TRUE);
 }
 
 sb32 mpCollisionCheckRWallLineCollisionDiff(Vec3f *position,
@@ -1262,15 +721,9 @@ sb32 mpCollisionCheckRWallLineCollisionDiff(Vec3f *position,
                                             u32 *stand_coll_flags,
                                             Vec3f *angle)
 {
-    if (ndsMPWallSweepStaticMiss(position, translate, nMPLineKindRWall,
-                                 TRUE) != FALSE)
-    {
-        return FALSE;
-    }
-    return ndsStageMPAdjustFloorLoopWallSweep(position, translate, ga_last,
-                                              stand_line_id,
-                                              stand_coll_flags, angle,
-                                              nMPLineKindRWall, TRUE);
+    return ndsMPCheckWallLineCollision(position, translate, ga_last,
+                                       stand_line_id, stand_coll_flags, angle,
+                                       nMPLineKindRWall, TRUE);
 }
 
 /* mpcollision.c:315 mpCollisionGetLRCommon. The earlier form interpolated

@@ -18,9 +18,11 @@ static sb32 ndsMPProjectFloorGeometry(Vec3f *position, s32 *project_line_id,
     Vec3f best_angle = { 0.0F, 1.0F, 0.0F };
     u32 yakumono_count;
     u32 i;
+    const sb32 boxed = ndsMPNearReady();
 
     if ((position == NULL) ||
-        (ndsStageCollisionLoopGeometryReady() == FALSE))
+        ((boxed == FALSE) &&
+         (ndsStageCollisionLoopGeometryReady() == FALSE)))
     {
         return FALSE;
     }
@@ -59,6 +61,7 @@ static sb32 ndsMPProjectFloorGeometry(Vec3f *position, s32 *project_line_id,
         s32 px_floor;
         s32 px_ceil;
         sb32 px_int;
+        NDSMPLineBox near = { 0u, 0xffffffffu };
 
         if ((line_count == 0) || (gMPCollisionYakumonoDObjs == NULL) ||
             (yakumono_id >= NDS_MP_YAKUMONO_DOBJ_SLOTS))
@@ -105,6 +108,20 @@ static sb32 ndsMPProjectFloorGeometry(Vec3f *position, s32 *project_line_id,
                 }
             }
         }
+        /* The point's column, up to it, as the line boxes hold theirs: a
+         * line whose box misses it lies beside the point or above it, and
+         * neither is a floor under it. */
+        if ((boxed != FALSE) && (px_int != FALSE))
+        {
+            s32 py;
+
+            if (ndsMPWallSweepTruncInline(vpdist_y, &py) != FALSE)
+            {
+                near.lo = ndsMPBoxLo(px_floor - 1);
+                near.hi = ndsMPBoxHi(px_ceil + 1) |
+                    (ndsMPBoxHi(py + 2) << 16) | NDS_MP_LINE_BOX_GUARD;
+            }
+        }
 #define NDS_MP_BRACKETS(xa, xb)                                          \
     ((px_int != FALSE) ?                                                 \
         ((((xa) <= px_floor) && ((xb) >= px_ceil)) ||                    \
@@ -113,13 +130,20 @@ static sb32 ndsMPProjectFloorGeometry(Vec3f *position, s32 *project_line_id,
          (((f32)(xb) <= vpdist_x) && ((f32)(xa) >= vpdist_x))))
         for (line_id = line_first; line_id < line_end; line_id++)
         {
-            u32 vertex_first = ndsMPVertexLinkFirst(links, (u32)line_id);
-            u32 vertex_count = ndsMPVertexLinkCount(links, (u32)line_id);
+            u32 vertex_first;
+            u32 vertex_count;
             u32 segment_count;
             u32 j;
             s32 x_first;
             s32 x_last;
 
+            if ((boxed != FALSE) &&
+                !NDS_MP_BOXES_MEET(near, &sNdsMPLineBoxes[line_id]))
+            {
+                continue;
+            }
+            vertex_first = ndsMPVertexLinkFirst(links, (u32)line_id);
+            vertex_count = ndsMPVertexLinkCount(links, (u32)line_id);
             if ((vertex_count < 2u) || (vertex_count > 128u))
             {
                 NDS_DIAG(gNdsStageCollisionLoopBadVertexCount++);
@@ -340,7 +364,8 @@ static sb32 ndsStageMPSweepFloorLoopSweep(Vec3f *position,
                                           s32 *stand_line_id,
                                           u32 *stand_coll_flags,
                                           Vec3f *angle,
-                                          sb32 is_diff)
+                                          sb32 is_diff,
+                                          const NDSMPNearBox *box)
 {
     MPGeometryData *geometry = gMPCollisionGeometry;
     MPLineInfo *line_info;
@@ -358,10 +383,6 @@ static sb32 ndsStageMPSweepFloorLoopSweep(Vec3f *position,
     sb32 saw_flat_ascending_sweep = FALSE;
     Vec3f best_pos = { 0.0F, 0.0F, 0.0F };
     Vec3f best_angle = { 0.0F, 1.0F, 0.0F };
-    u32 reject_state = 0u;
-    s32 ipy = 0;
-    s32 ity = 0;
-    u64 candidates = ~(u64)0;
     u32 window_state = 0u;
     s32 window_lo = 0;
     s32 window_hi = 0;
@@ -391,8 +412,6 @@ static sb32 ndsStageMPSweepFloorLoopSweep(Vec3f *position,
     {
         floor_groups = sNdsMPKindGroups[nMPLineKindFloor];
         yakumono_count = sNdsMPKindGroupCounts[nMPLineKindFloor];
-        candidates = ndsMPSweepCandidates(nMPLineKindFloor, 1u, position,
-                                          translate, is_diff);
     }
     else
     {
@@ -417,13 +436,10 @@ static sb32 ndsStageMPSweepFloorLoopSweep(Vec3f *position,
         s32 line_id;
         Vec3f group_position;
         Vec3f group_translate;
+        NDSMPLineBox near;
 
         if (floor_groups != NULL)
         {
-            if (((candidates >> i) & 1u) == 0u)
-            {
-                continue;
-            }
             first = (s32)floor_groups[i].first;
             count = (s32)floor_groups[i].count;
             yakumono_id = floor_groups[i].yakumono_id;
@@ -467,15 +483,10 @@ static sb32 ndsStageMPSweepFloorLoopSweep(Vec3f *position,
             }
             is_dynamic = TRUE;
         }
-        if ((reject_state != 2u) && (floor_groups != NULL) &&
-            (ndsMPSweepGroupReject(&reject_state, &ipy, &ity, 1u, position,
-                                    translate, &floor_groups[i], yakumono_id,
-                                    is_dynamic, vedge_y, speed_y,
-                                    ((is_diff != FALSE) &&
-                                     (gMPCollisionSpeeds != NULL)) ?
-                                        TRUE : FALSE) != FALSE))
+        if (box != NULL)
         {
-            continue;
+            (void)ndsMPNearGroup(&floor_groups[i], nMPLineKindFloor, box,
+                                 is_diff, &near);
         }
         end = first + count;
         /* The dynamic offsets are the group's, not the line's: computed once
@@ -506,14 +517,21 @@ static sb32 ndsStageMPSweepFloorLoopSweep(Vec3f *position,
         const u32 key_max_y = (key_py < key_ty) ? key_ty : key_py;
         for (line_id = first; line_id < end; line_id++)
         {
-            u32 vertex_first = ndsMPVertexLinkFirst(links, (u32)line_id);
-            u32 vertex_count = ndsMPVertexLinkCount(links, (u32)line_id);
+            u32 vertex_first;
+            u32 vertex_count;
             const Vec3f *sweep_position = &group_position;
             const Vec3f *sweep_translate = &group_translate;
             u32 j;
             u32 j_first;
             u32 j_last;
 
+            if ((box != NULL) &&
+                !NDS_MP_BOXES_MEET(near, &sNdsMPLineBoxes[line_id]))
+            {
+                continue;
+            }
+            vertex_first = ndsMPVertexLinkFirst(links, (u32)line_id);
+            vertex_count = ndsMPVertexLinkCount(links, (u32)line_id);
             if ((vertex_count < 2u) || (vertex_count > 128u))
             {
                 NDS_DIAG(gNdsStageCollisionLoopBadVertexCount++);
@@ -640,12 +658,14 @@ sb32 mpCollisionCheckFloorLineCollisionSame(Vec3f *position,
                                             u32 *stand_coll_flags,
                                             Vec3f *angle)
 {
-    sb32 hit;
+    NDSMPNearBox box;
+    const u32 near = ndsMPNearSegment(position, translate, nMPLineKindFloor,
+                                      FALSE, &box);
 
-    hit = ndsStageMPSweepFloorLoopSweep(position, translate, ga_last,
-                                        stand_line_id, stand_coll_flags,
-                                        angle, FALSE);
-    return hit;
+    return (near == FALSE) ? FALSE :
+        ndsStageMPSweepFloorLoopSweep(
+            position, translate, ga_last, stand_line_id, stand_coll_flags,
+            angle, FALSE, (near != NDS_MP_NEAR_UNKNOWN) ? &box : NULL);
 }
 
 sb32 mpCollisionCheckFloorLineCollisionDiff(Vec3f *position,
@@ -655,12 +675,14 @@ sb32 mpCollisionCheckFloorLineCollisionDiff(Vec3f *position,
                                             u32 *stand_coll_flags,
                                             Vec3f *angle)
 {
-    sb32 hit;
+    NDSMPNearBox box;
+    const u32 near = ndsMPNearSegment(position, translate, nMPLineKindFloor,
+                                      TRUE, &box);
 
-    hit = ndsStageMPSweepFloorLoopSweep(position, translate, ga_last,
-                                        stand_line_id, stand_coll_flags,
-                                        angle, TRUE);
-    return hit;
+    return (near == FALSE) ? FALSE :
+        ndsStageMPSweepFloorLoopSweep(
+            position, translate, ga_last, stand_line_id, stand_coll_flags,
+            angle, TRUE, (near != NDS_MP_NEAR_UNKNOWN) ? &box : NULL);
 }
 
 /* Mirror of ndsStageMPSweepFloorLoopSweep for nMPLineKindCeil, i.e. the source
@@ -676,7 +698,8 @@ static sb32 ndsStageMPCeilFloorLoopSweep(Vec3f *position,
                                          s32 *stand_line_id,
                                          u32 *stand_coll_flags,
                                          Vec3f *angle,
-                                         sb32 is_diff)
+                                         sb32 is_diff,
+                                         const NDSMPNearBox *box)
 {
     MPGeometryData *geometry = gMPCollisionGeometry;
     MPLineInfo *line_info;
@@ -690,11 +713,7 @@ static sb32 ndsStageMPCeilFloorLoopSweep(Vec3f *position,
     u32 best_flags = 0u;
     Vec3f best_pos = { 0.0F, 0.0F, 0.0F };
     Vec3f best_angle = { 0.0F, -1.0F, 0.0F };
-    u32 reject_state = 0u;
-    s32 ipy = 0;
-    s32 ity = 0;
-    NDSMPKindGroup *ceil_group = NULL;
-    u32 ceil_groups_left = 0u;
+    const NDSMPKindGroup *ceil_groups = NULL;
     u32 window_state = 0u;
     s32 window_lo = 0;
     s32 window_hi = 0;
@@ -721,22 +740,22 @@ static sb32 ndsStageMPCeilFloorLoopSweep(Vec3f *position,
     ndsMPVertexF32Bind(geometry);
     if (sNdsMPKindGroupGeometry == geometry)
     {
-        /* The ceiling groups, one per yakumono with ceiling lines, in the
-         * order this loop meets those yakumonos. */
-        ceil_group = sNdsMPKindGroups[nMPLineKindCeil];
-        ceil_groups_left = sNdsMPKindGroupCounts[nMPLineKindCeil];
+        ceil_groups = sNdsMPKindGroups[nMPLineKindCeil];
+        yakumono_count = sNdsMPKindGroupCounts[nMPLineKindCeil];
     }
-    yakumono_count = ndsMPGeometryYakumonoCount(geometry);
-    if (yakumono_count > 64u)
+    else
     {
-        yakumono_count = 64u;
+        yakumono_count = ndsMPGeometryYakumonoCount(geometry);
+        if (yakumono_count > 64u)
+        {
+            yakumono_count = 64u;
+        }
     }
     for (i = 0u; i < yakumono_count; i++)
     {
-        NDSMPO2RHalfwordView info = ndsMPLineInfoAt(line_info, i);
-        s32 first = (s32)ndsMPLineInfoGroupID(info, nMPLineKindCeil);
-        s32 count = (s32)ndsMPLineInfoLineCount(info, nMPLineKindCeil);
-        u32 yakumono_id = ndsMPLineInfoYakumonoID(info);
+        s32 first;
+        s32 count;
+        u32 yakumono_id;
         DObj *yakumono_dobj = NULL;
         f32 vedge_x = 0.0F;
         f32 vedge_y = 0.0F;
@@ -747,21 +766,25 @@ static sb32 ndsStageMPCeilFloorLoopSweep(Vec3f *position,
         s32 line_id;
         Vec3f group_position;
         Vec3f group_translate;
-        NDSMPKindGroup *group = NULL;
+        NDSMPLineBox near;
 
+        if (ceil_groups != NULL)
+        {
+            first = (s32)ceil_groups[i].first;
+            count = (s32)ceil_groups[i].count;
+            yakumono_id = ceil_groups[i].yakumono_id;
+        }
+        else
+        {
+            NDSMPO2RHalfwordView info = ndsMPLineInfoAt(line_info, i);
+
+            first = (s32)ndsMPLineInfoGroupID(info, nMPLineKindCeil);
+            count = (s32)ndsMPLineInfoLineCount(info, nMPLineKindCeil);
+            yakumono_id = ndsMPLineInfoYakumonoID(info);
+        }
         if (count <= 0)
         {
             continue;
-        }
-        if (ceil_groups_left != 0u)
-        {
-            if ((ceil_group->first == (u16)first) &&
-                (ceil_group->yakumono_id == yakumono_id))
-            {
-                group = ceil_group;
-            }
-            ceil_group++;
-            ceil_groups_left--;
         }
         if (count > 4096)
         {
@@ -790,15 +813,10 @@ static sb32 ndsStageMPCeilFloorLoopSweep(Vec3f *position,
             }
             is_dynamic = TRUE;
         }
-        if ((reject_state != 2u) && (group != NULL) &&
-            (ndsMPSweepGroupReject(&reject_state, &ipy, &ity, 1u, position,
-                                    translate, group, yakumono_id,
-                                    is_dynamic, vedge_y, speed_y,
-                                    ((is_diff != FALSE) &&
-                                     (gMPCollisionSpeeds != NULL)) ?
-                                        TRUE : FALSE) != FALSE))
+        if (box != NULL)
         {
-            continue;
+            (void)ndsMPNearGroup(&ceil_groups[i], nMPLineKindCeil, box,
+                                 is_diff, &near);
         }
         end = first + count;
         /* The dynamic offsets are the group's, not the line's: computed once
@@ -825,14 +843,21 @@ static sb32 ndsStageMPCeilFloorLoopSweep(Vec3f *position,
         const u32 key_max_y = (key_py < key_ty) ? key_ty : key_py;
         for (line_id = first; line_id < end; line_id++)
         {
-            u32 vertex_first = ndsMPVertexLinkFirst(links, (u32)line_id);
-            u32 vertex_count = ndsMPVertexLinkCount(links, (u32)line_id);
+            u32 vertex_first;
+            u32 vertex_count;
             const Vec3f *sweep_position = &group_position;
             const Vec3f *sweep_translate = &group_translate;
             u32 j;
             u32 j_first;
             u32 j_last;
 
+            if ((box != NULL) &&
+                !NDS_MP_BOXES_MEET(near, &sNdsMPLineBoxes[line_id]))
+            {
+                continue;
+            }
+            vertex_first = ndsMPVertexLinkFirst(links, (u32)line_id);
+            vertex_count = ndsMPVertexLinkCount(links, (u32)line_id);
             if ((vertex_count < 2u) || (vertex_count > 128u))
             {
                 NDS_DIAG(gNdsStageCollisionLoopBadVertexCount++);
@@ -922,12 +947,14 @@ sb32 mpCollisionCheckCeilLineCollisionSame(Vec3f *position,
                                            u32 *stand_coll_flags,
                                            Vec3f *angle)
 {
-    sb32 hit;
+    NDSMPNearBox box;
+    const u32 near = ndsMPNearSegment(position, translate, nMPLineKindCeil,
+                                      FALSE, &box);
 
-    hit = ndsStageMPCeilFloorLoopSweep(position, translate, ga_last,
-                                       stand_line_id, stand_coll_flags,
-                                       angle, FALSE);
-    return hit;
+    return (near == FALSE) ? FALSE :
+        ndsStageMPCeilFloorLoopSweep(
+            position, translate, ga_last, stand_line_id, stand_coll_flags,
+            angle, FALSE, (near != NDS_MP_NEAR_UNKNOWN) ? &box : NULL);
 }
 
 sb32 mpCollisionCheckCeilLineCollisionDiff(Vec3f *position,
@@ -937,12 +964,14 @@ sb32 mpCollisionCheckCeilLineCollisionDiff(Vec3f *position,
                                            u32 *stand_coll_flags,
                                            Vec3f *angle)
 {
-    sb32 hit;
+    NDSMPNearBox box;
+    const u32 near = ndsMPNearSegment(position, translate, nMPLineKindCeil,
+                                      TRUE, &box);
 
-    hit = ndsStageMPCeilFloorLoopSweep(position, translate, ga_last,
-                                       stand_line_id, stand_coll_flags,
-                                       angle, TRUE);
-    return hit;
+    return (near == FALSE) ? FALSE :
+        ndsStageMPCeilFloorLoopSweep(
+            position, translate, ga_last, stand_line_id, stand_coll_flags,
+            angle, TRUE, (near != NDS_MP_NEAR_UNKNOWN) ? &box : NULL);
 }
 
 static sb32 ndsMPCommonCheckSetFighterCliffEdgeLive(

@@ -107,11 +107,7 @@ SECTIONS {
 		*(.text.gcRunGObj)
 		*(.text.syVectorMag3D)
 		*(.text.syVectorDiff3D)
-		*(.text.mpCollisionCheckRWallLineCollisionSame)
-		*(.text.mpCollisionCheckLWallLineCollisionSame)
-		*(.text.mpCollisionCheckFloorLineCollisionSame)
 		*(.text.ndsFighterGetNativeOwnerSlot)
-		*(.text.ndsMPGetTopologyEdgeLineID)
 		*(.text.ftDisplayLightsDrawReflect)
 		*(.text.ndsGcGetGObjLifetimeSerial)
 		*(.text.ndsCamSqrt64)
@@ -177,24 +173,20 @@ SECTIONS {
 		*(.text.ftCommonKneeBendCheckInterruptCommon)
 		*(.text.ftParamsUpdateFighterPartsTransformAll)
 		*(.text.ftCommonSpecialHiCheckInterruptCommon)
-		*(.text.ndsBaseMPProcessUpdateMain)
 		*(.text.ftMainUpdateMotionEventsAll)
 		*(.text.lbCommonPrepSObjDraw)
 		*(.text.ftCommonAttackLw4CheckInterruptCommon)
 		*(.text.ndsRendererNativeStageMaterialMask)
 		*(.text.ftCommonCliffCommonProcMap)
 		*(.text.ftPhysicsApplyGroundVelFriction)
-		*(.text.mpCollisionCheckCeilLineCollisionSame)
 		*(.text.ftDisplayMainDrawDefault)
 		*(.text.gcDrawAll)
 		*(.text.ftCommonAttackLw3CheckInterruptCommon)
 		*(.text.gmCameraRunFuncCamera)
-		*(.text.ftComputerCheckEvadeDistance)
 		*(.text.ndsCameraCurrentLookAt)
 		/* 2026-09-29: ndsFighterDisplayContractSetLight left ITCM (88 B, ~140 ticks a
 		 * frame) for the map-collision wall sweep's group reject. */
 		*(.text.lbCommonTan)
-		*(.text.ndsBaseMPProcessCheckFloorEdgeCollisionR)
 		/* 2026-09-29: ndsRendererProfileSetOwner left ITCM too (116 B; the lab
 		 * sweep build already ran without it) for the same wall sweep. */
 		*(.text.ndsCoroutineSwap)
@@ -221,15 +213,12 @@ SECTIONS {
 		 * and 10 B in the tick-HUD gate ROM but 1,300 B and 2,232 B in the
 		 * shipping ROM, which inlines their bodies (the shipping link overflowed
 		 * ITCM by 1,680 B with them). */
-		*(.text.ndsMPWallSweepStaticMiss)
-		*(.text.ndsMPWallSweepTrunc)
+		*(.text.ndsMPNearLine)
 		*(.text.ndsAObjEvent32CollectActiveMObjs)
 		*(.text.ndsRendererAdapterSubmitStageDLFastOnHotStack)
 		*(.text.ndsRendererAdapterCommitSegmentOnHotStack)
 		*(.text.ndsBattleUpdateOnHotStack)
-		*(.text.ndsRendererAdapterBeginStageTraversal)
 		*(.text.ndsAudioFgmUpdate)
-		*(.text.ndsBaseMPProcessCheckFloorEdgeCollisionL)
 		*(.text.ndsFighterDisplayContractCheckTargetInBounds)
 		*(.text.ndsRendererAdapterFoldDisplayProcOtherModeL)
 		*(.text.ndsFtrLookAtOutputs)
@@ -241,19 +230,15 @@ SECTIONS {
 		*(.text.mpCollisionGetEdgeUnderRLineID)
 		*(.text.ndsHurtboxRejectPoints)
 		*(.text.ndsRendererParticleFloatToFixed)
-		*(.text.ndsBaseMPProcessCheckTestFloorCollision)
 		*(.text.gmCameraCheckTargetInBounds)
 		*(.text.ndsRendererProfileSetOwner)
 		*(.text.ndsRendererInitVertexCache)
 		/* Fifth pack (2026-10-04): the 3,576 B ndsStageGxDraw left (every stage
 		 * program is head-ordered and takes the one-pass commit) go to the
-		 * fighter joint walk (src/port/nds_hurtbox_reject.c) and the wall
-		 * sweep fast path's dynamic edge memo. */
-		*(.text.ndsHbLocalFromDObj)
-		*(.text.ndsHbWorldOf)
-		*(.text.ndsHbCompose)
-		*(.text.ndsHbToFixed)
-		*(.text.ndsMPWallSweepEdgeTrunc)
+		 * fighter joint walk (src/port/nds_hurtbox_reject.c); since
+		 * 2026-12-21 to the kernel that places a victim's boxes at once
+		 * (nds_hurtbox_arm.s) and leaves that walk a few joints a tick. */
+		*(.text.ndsHbVictimPlace*)
 		/* Sixth pack (2026-10-05 gate census gp5-collision, section D), sized for
 		 * the shipping ROM's 384 free bytes: entries the same size in the
 		 * shipping and gate ELFs, by non-mem stall a byte. Not here:
@@ -282,21 +267,10 @@ SECTIONS {
 		 * shipping and lab ELFs. Not here: ndsRendererAdapterNdlDispatchEffect
 		 * (1,300 B inlined in the shipping ROM) and libgcc's __aeabi_lmul /
 		 * __clzdi2 (archive members, not named sections). */
-		*(.text.mpCollisionCheckFloorLineCollisionDiff)
-		*(.text.mpCollisionCheckLWallLineCollisionDiff)
 		*(.text.ndsMatrixFloatToFix)
-		*(.text.mpCollisionCheckCeilLineCollisionDiff)
-		*(.text.mpCollisionCheckRWallLineCollisionDiff)
-		*(.text.ndsMPAiFloorSnapshot)
 		*(.text.ndsProjectRatioQ22)
 		*(.text.ndsBaseGcAddDObjAnimJoint)
 		*(.text.lbCommonGetTreeDObjNextFromRoot)
-		/* Eighth pack (2026-10-06, fixed-point collision): the Q12 sloped-floor
-		 * height of mpCollisionGetFCCommonFloor (itself ITCM), in the bytes of
-		 * ndsRendererAdapterNdlDispatchEffectOnHotStack (1,116 B at 70-137 cycles
-		 * a byte on Castle, Saffron and Yoshi's Island) and of
-		 * syMatrixTraRotRpyRScaF (no particle caller since the Q transform). */
-		*(.text.ndsMPFloorDistQ12)
 		/* Ninth pack (2026-10-07 Saffron / Sector Z over-gate censuses,
 		 * section D), sized for the gate ROM's 464 free bytes: the AI's Q12
 		 * coordinate edge, the shared float -> fixed edge and the contract's
@@ -320,8 +294,31 @@ SECTIONS {
 		 * a frame once in main RAM (each runs once a fighter tick and misses every
 		 * time), and the stage commit that took their 5 KB returned less. */
 		*(.text.ndsStageGxComposedFor)
-		*(.text.func_ovl2_800F8FFC)
 		*(.text.ndsFixedToF32)
+		/* Twelfth pack (2026-12-21), for one tick a frame: call trees of four CPUs
+		 * and a one-on-one, a function's worth its instruction-cache refill in main
+		 * RAM, or, for a resident, its calls times the lines each touches. Left:
+		 * the line-sweep wrappers, line queries and the map step's floor tests that
+		 * the box test (reloc_backend_mp_near.c) leaves nearly uncalled, the
+		 * sloped-floor height, the CPU's evade distance, the stage traversal's
+		 * opening and ftParamUpdateAnimKeys (3.9 KB, under 1.3 ticks a byte). In:
+		 * the box test's inner half and small draw leaves called 4 to 200 times a
+		 * frame from far apart (4 to 29 ticks a byte). */
+		*(.text.ndsMPNearTruncs)
+		*(.text.ndsMPNearGroup)
+		*(.text.ndsRendererMtxLoadN64ToDS20p12)
+		*(.text.ndsFixed64ToF32)
+		*(.text.ndsStageGxFlush*)
+		*(.text.ndsStageGCDrawAllLoopIsEffectDisplay)
+		*(.text.ndsCamDivQ64)
+		*(.text.ndsCamF32ToQ)
+		*(.text.ndsParticleXfAxisScale)
+		*(.text.ndsParticleQuadFrameFor)
+		*(.text.ndsParticleXfMemoFill)
+		*(.text.efManagerDefaultProcUpdate)
+		*(.text.ndsRendererHardwareBlendPrimEnvTexel0)
+		*(.text.ndsRendererMtxMulRow3_20p12)
+		*(.text.ndsRendererMtxMulAffine20p12)
 		*.itcm.* (.text .stub .text.* .gnu.linkonce.t.*)
 		/* P2-2p8 2026-09-27: calico's thread scheduler and word copy/fill run from
 		 * main RAM. The census rents them under 800 cycles a byte, and
@@ -437,7 +434,6 @@ SECTIONS {
 		*(.bss.gNdsStageProgLoads)
 		*(.bss.sNdsNativeStageAlphaRampVramReset)
 		*(.bss.gNdsRendererBattleStaticTexturePreparedCount)
-		*(.bss.gNdsFtPoseOracleFirstWant)
 		*(.bss.sNdsFtrLeanMemoFromSlot)
 		*(.bss.gNdsStageGCDrawAllLoopLayerCaptureMask)
 		*(.bss.gNdsFighterDLAllDrawP1MatrixMvpRecalcCount)
@@ -533,9 +529,7 @@ SECTIONS {
 		*(.bss.gNdsFtrPreWalkSame)
 		*(.bss.sNdsRendererHardwareNoTextureName)
 		*(.bss.gNdsCameraFixedPerspCalls)
-		*(.bss.gNdsFtPoseOracleCompares)
 		*(.bss.sNdsRendererHardwareSubmitted)
-		*(.bss.gNdsFtPoseOraclePoseMismatches)
 		*(.bss.sNdsParticleCameraValid)
 		*(.bss.sNdsMPLineGroupGeometry)
 		*(.bss.gNdsIFCommonHUDLowerTextMode)
@@ -544,10 +538,8 @@ SECTIONS {
 		*(.bss.gMPCollisionUpdateTic)
 		*(.bss.sNdsLightVectorWritten)
 		*(.bss.gNdsTickHudSrcHitDetectTicks)
-		*(.bss.gNdsFtPoseOracleMismatches)
 		*(.bss.gMPCollisionGroundData)
 		*(.bss.D_ovl0_800D6450)
-		*(.bss.gNdsFtPoseOracleFirstPoseField)
 		*(.bss.gNdsIFCommonHUDP2Costume)
 		*(.bss.sGCCommonsMaxNum)
 		*(.bss.sNdsFtrDrawMemoState)
@@ -560,7 +552,6 @@ SECTIONS {
 		*(.bss.sNdsRendererRuntimeTextureCacheEvictCount)
 		*(.bss.gNdsIFCommonHUDRecordCount)
 		*(.bss.sNdsMPLineGroupsReady)
-		*(.bss.gNdsFtPoseRunMaskFallbacks)
 		*(.bss.sFTMainGroundHazardsNum)
 		*(.bss.sNdsRendererHardwareSubmitClassCounts)
 		*(.bss.gMPCollisionLightAngleY)
@@ -572,7 +563,6 @@ SECTIONS {
 		*(.bss.sNdsFtrLeanKeySeenCount)
 		*(.bss.sNdsRendererGXStateShadow)
 		*(.bss.gNdsMPWallSweepCalls)
-		*(.bss.gNdsLabPoseJointCapLimit)
 		*(.bss.gMPCollisionLineGroups)
 		*(.bss.sNdsFtrLeanMemoFill)
 		*(.bss.gspF3DEX2_fifoTextStart)

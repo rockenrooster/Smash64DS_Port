@@ -103,10 +103,26 @@ NDS_MPPROCESS_ABI_OFFSET(ignore_line_id, 0xccu);
 #endif
 
 void ndsBaseMPProcessResetMultiWallCount(void);
-/* reloc_backend_mp_collision.c: TRUE when no wall line of `line_kind` can be
- * met by any of the source wall test's five sweeps (the test then only resets
- * the multiwall count and returns FALSE). */
-sb32 ndsMPProcessWallTestMiss(const MPCollData *coll_data, u32 line_kind);
+/* reloc_backend_mp_near.c: what of the stage a map step's sweeps may meet. A
+ * test whose bit is clear would find nothing. ndsMPNear answers the parts asked
+ * for (WALLS, CEILS, FLOORS, CLIFF); ndsMPNearStep brackets a step, for which
+ * answers are held; ndsMPNearOtherFloor asks of the bottom's sweep and every
+ * floor but the one the object stands on. */
+#define NDS_MP_NEAR_LWALL 0x01u
+#define NDS_MP_NEAR_RWALL 0x02u
+#define NDS_MP_NEAR_SIDE_CEIL 0x04u     /* the AdjNew wall tests' ceiling sweep */
+#define NDS_MP_NEAR_CEIL 0x08u
+#define NDS_MP_NEAR_SIDE_FLOOR 0x10u    /* the AdjNew wall tests' floor sweep */
+#define NDS_MP_NEAR_FLOOR 0x20u
+#define NDS_MP_NEAR_CLIFF 0x40u
+#define NDS_MP_NEAR_WALLS (NDS_MP_NEAR_LWALL | NDS_MP_NEAR_RWALL)
+#define NDS_MP_NEAR_CEILS (NDS_MP_NEAR_SIDE_CEIL | NDS_MP_NEAR_CEIL)
+#define NDS_MP_NEAR_FLOORS (NDS_MP_NEAR_SIDE_FLOOR | NDS_MP_NEAR_FLOOR)
+u32 ndsMPNear(const MPCollData *coll_data, u32 parts);
+void ndsMPNearStep(sb32 is_step);
+sb32 ndsMPNearOtherFloor(const MPCollData *coll_data, s32 line_id);
+sb32 ndsMPProcessCheckTestWallCollisionAdjNew(MPCollData *coll_data,
+                                              u32 line_kind);
 void ndsBaseMPProcessSetMultiWallLineID(s32 line_id);
 void ndsBaseMPProcessSetLastWallCollideLeft(void);
 void ndsBaseMPProcessSetLastWallCollideRight(void);

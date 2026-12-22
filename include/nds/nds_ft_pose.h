@@ -18,15 +18,19 @@
  *
  * WHAT IT IS. The SAME script state machine and the SAME Q12 evaluator
  * (`ndsAnimEvalQ`, one body shared through `nds_anim_fixed.h`) over compact
- * per-fighter state: each bound joint owns a contiguous array of up to ten
- * `NdsFtPoseTrack`s (28 bytes, fixed point, no `next`, no list), indexed by a
- * ten-entry slot map the parser fills on a track's first write exactly where
- * the source would have called `gcAddAObjForDObj`. The script cursor, the
- * per-joint `anim_wait`/`anim_frame`/`anim_speed` clock and the GObj
- * `anim_frame` are the source's own DObj/GObj fields, read and written with
- * the source's own f32 arithmetic, so every frame-count the motion scripts
- * consume (`ms->script_wait`, `ftAnimEndCheckSetStatus`) is bit-identical.
- * The pose values are the Q12 values the shipped evaluator already produces.
+ * per-fighter state: a pool of up to 128 fixed-point tracks, no list, indexed
+ * by a ten-entry slot map a joint fills on a track's first write exactly where
+ * the source would have called `gcAddAObjForDObj`. The frame counts the motion
+ * scripts consume (the GObj's `anim_frame`, `ms->script_wait`,
+ * `ftAnimEndCheckSetStatus`) are the source's own; the pose values are the Q12
+ * values the generic evaluator produces.
+ *
+ * WHAT A TICK COSTS (2026-12-21, four-CPU matches: 18 running joints and 71
+ * tracks a fighter). Half the tracks are Steps already taken: their value
+ * cannot move until their next key, so they are stored again and not
+ * evaluated. The other half are mostly Cubic rotations in groups that one key
+ * command wrote together, and share their Hermite basis. At speed 1 the clock
+ * is one counter, and only a joint whose wait runs out is looked at.
  *
  * THE 30 Hz HALF (`NDS_FT_POSE_HOLD`). The clock runs every tick -- that is
  * gameplay frame data. The EVALUATION of the common (body) joints runs on the
@@ -38,14 +42,8 @@
  * rotation -- are evaluated every tick: `ftphysics.c:172/397-425` turns the
  * TransN delta into velocity, so holding it would change positions, not just a
  * hurtbox. The accepted deviation is exactly the board's: body hurtboxes read
- * one tick stale on the held tick. `ndsFtPoseEvalTick` is published by the
- * battle's update loop (`taskman_seam.c`).
- *
- * THE ORACLE (`NDS_FT_POSE_ORACLE`, lab only). The engine runs on a SHADOW
- * copy of every bound DObj and GObj while the generic path keeps the real
- * ones; after each tick the nine pose floats, the clock fields and the GObj
- * frame are compared bit for bit on the joints the engine evaluated. It is
- * the proof the rewrite is the same machine, not a screenshot. */
+ * one tick stale on the held tick. `gNdsFtPoseEvalTick` is published by the
+ * battle's update loop (`taskman_seam.c`). */
 
 #include <ft/fighter.h>
 #include <sys/objman.h>
@@ -58,86 +56,129 @@
  * is 127 (Kirby's FTKirbyAnim181; Mario 93, Fox 99, Luigi 81, DK 87 -- measured
  * over every AObj16 file in the bank, 2026-08-23), so 128 fits every clip of
  * every fighter with no runtime growth. A clip that needed more would count on
- * gNdsFtPoseTrackOverflow and animate through a scratch track, never crash. */
+ * gNdsFtPoseTrackOverflow and leave its extra tracks still, never crash. */
 #define NDS_FT_POSE_POOL 128u
+/* The overflow track: written by the parser, never evaluated. */
+#define NDS_FT_POSE_SPARE NDS_FT_POSE_POOL
+#define NDS_FT_POSE_SET_WORDS ((NDS_FT_POSE_POOL / 32u) + 1u)
 
-/* One joint track, 24 bytes. `length` is the Q12 phase. Keep the source
- * AObj's `length_invert` and `rate_base` as SEPARATE words: Cubic/Step read
- * `length_invert` (Q30 reciprocal / Q12 frame count), while Linear reads
- * `rate_linear_q` (Q16). This distinction is source-visible when a command
- * has no payload: ftAnimParseDObjFigatree deliberately leaves the untouched
- * field at its prior value. Samus Catch joint 33 is one such case
- * (SetValBlock TRAX|TRAZ with no payload), so aliasing the two fields makes
- * the default Q30 reciprocal look like an enormous Q16 linear rate.
+/* One track: 20 bytes, all its evaluation reads.
  *
- * The four s16 words are the figatree's own authored arguments,
- * shifted into Q12 at evaluation by the track class (rotation <<3, translate
- * <<10/<<7, scale <<0) -- except the two non-shift classes (scale rates, whose
- * 2^-13 frac rounds, and TraI, whose frac is not a power of two), which the
- * parser stores already in Q12 because both fit an s16. The kernel therefore
- * sees the same Q12 integers the AObj path's `ndsAnimArgToQ` produced. `kind`
- * is the Q kind (5 Step, 6 Linear, 7 Cubic) or 0 for a slot the script created
- * but has not written a kind to (the source's nGCAnimKindNone). */
+ * `word` is the Q12 phase of a moving track, kept relative to the pose's
+ * `phase_q` so that no tick writes it. A track in the `fixed` set holds its
+ * value's binary32 bits there instead, and its phase in the rate words (both
+ * zero while the value cannot move).
+ *
+ * `length_invert` is the source field of that name: Cubic's Q30 reciprocal,
+ * Step's Q12 frame count. The source's Linear `rate_base` is kept apart
+ * (NdsFtPoseTracks' `rate_linear_q`, Q16), because a command without a payload
+ * leaves whichever of the two it does not write at its prior value: Samus
+ * Catch joint 33 is one such case (SetValBlock TRAX|TRAZ with no payload), and
+ * aliasing the two makes the default Q30 reciprocal look like an enormous Q16
+ * rate.
+ *
+ * The four s16 words are the figatree's own authored arguments, shifted into
+ * Q12 at evaluation by the track class (rotation <<3, translate <<10/<<7,
+ * scale <<0) -- except the two non-shift classes (scale rates, whose 2^-13
+ * frac rounds, and TraI, whose frac is not a power of two), which the parser
+ * stores already in Q12 because both fit an s16. */
 typedef struct NdsFtPoseTrack
 {
-    s32 length;
+    s32 word;
+    u32 *dst;                           /* the DObj float; TraI's SYInterpDesc */
     s32 length_invert;
-    s32 rate_linear_q;
     s16 value_base;
     s16 value_target;
-    s16 rate_base;
-    s16 rate_target;
-    u8 kind;
-    u8 track;
-    u8 shift_val;
-    u8 shift_rate;
+    union
+    {
+        struct
+        {
+            s16 rate_base;
+            s16 rate_target;
+        };
+        s32 fixed_phase;
+    };
 } NdsFtPoseTrack;
+
+/* Who evaluates 32 tracks, a bit each, the first the top bit. A track with a
+ * kind is in exactly one of the first four while its joint runs. */
+typedef struct NdsFtPoseSet
+{
+    u32 turn;                           /* moving Cubic rotations */
+    u32 other;                          /* every other value that can move */
+    u32 fixed;                          /* values that cannot until a new key */
+    u32 path;                           /* TraI */
+    u32 root;                           /* tracks of the joints below
+                                         * nFTPartsJointCommonStart */
+} NdsFtPoseSet;
+
+typedef struct NdsFtPoseTracks
+{
+    NdsFtPoseSet set[NDS_FT_POSE_SET_WORDS];
+    NdsFtPoseTrack track[NDS_FT_POSE_POOL + 1u];
+    s32 rate_linear_q[NDS_FT_POSE_POOL + 1u];
+    /* The Q kind (5 Step, 6 Linear, 7 Cubic), 0 for a track the script created
+     * but gave no kind; with NDS_FT_POSE_KIND_FIXED while in the fixed set,
+     * and with NDS_FT_POSE_KIND_LAST once its joint ended: `word` is its last
+     * value. */
+    u8 kind[NDS_FT_POSE_POOL + 1u];
+    u8 id[NDS_FT_POSE_POOL + 1u];       /* the track id from JointStart */
+    u8 entry[NDS_FT_POSE_POOL + 1u];    /* its joint */
+} NdsFtPoseTracks;
+#define NDS_FT_POSE_KIND_FIXED 0x80u
+#define NDS_FT_POSE_KIND_LAST 0x40u
 
 typedef struct NdsFtPoseJoint
 {
-    DObj *dobj;                         /* the joint this entry animates (the
-                                         * shadow copy under the oracle) */
-    DObj *real;                         /* the live joint (== dobj outside the
-                                         * oracle) */
-    void *interpolate;                  /* TraI's SYInterpDesc, when bound */
-    u16 eval_mask;                      /* live Step/Linear/Cubic track ids */
-    u8 body;                            /* TRUE at/after nFTPartsJointCommonStart:
-                                         * held on the 30 Hz off tick */
+    DObj *dobj;
+    const AObjEvent16 *script;          /* the cursor */
+    s32 frame;                          /* anim_frame: whole clock, the frame
+                                         * less pose->now; else binary32 bits */
     u8 joint_id;                        /* fp->joints[] index, scale index */
+    u8 body;                            /* at/after nFTPartsJointCommonStart */
+    u8 ending;                          /* its last evaluation is still due */
     u8 slot_of_track[NDS_FT_POSE_TRACKS];   /* track id -> pool index, or
                                              * NO_SLOT */
-    u16 last_eval;                      /* pose->tick of the last evaluation:
-                                         * the held ticks are caught up from
-                                         * here (see ndsFtPosePlay) */
-    u32 wait_bits;                      /* the joint's anim_wait, binary32 bits */
-    u32 frame_bits;                     /* the joint's anim_frame, binary32 bits */
 } NdsFtPoseJoint;
+
+/* A joint that is not running, in `due`: no whole wait and no binary32 one. */
+#define NDS_FT_POSE_STOPPED 0x7fffffff
 
 typedef struct NdsFtPose
 {
     GObj *gobj;                         /* owner, NULL while the slot is free */
-    GObj *clock_gobj;                   /* gobj, or its shadow under the oracle */
     u32 heap_generation;                /* arena generation this was carved in */
-    u32 capacity;                       /* joints[] length */
-    u32 entry_count;                    /* entries bound by the last attach */
-    u32 bound;                          /* a figatree is attached */
-    u32 attach_pending;                 /* first update after a bind: evaluate */
-    u32 body_evaluated;                 /* last update evaluated the body */
-    u32 tick;                           /* updates since the bind */
-    u32 pool_used;                      /* tracks handed out since the bind */
+    NdsFtPoseTracks *tracks;
+    NdsFtPoseJoint *joints;             /* capacity entries, in walk order */
+    s32 *due;                           /* one a joint: whole clock, the `now`
+                                         * its anim_wait reaches 0 at; else
+                                         * anim_wait's binary32 bits */
+    const Vec3f *scales;                /* the translate scales the fixed
+                                         * values carry */
     u32 joint_mask_lo;                  /* bound fp->joints IDs 0..31 */
     u32 joint_mask_hi;                  /* bound fp->joints IDs 32..63 */
-    u32 run_mask_lo;                    /* bound walk entries 0..31 whose
-                                         * source anim_wait can still run */
-    u32 run_mask_hi;                    /* bound walk entries 32..63 */
-    s32 speed_q;                        /* this update's anim_speed, Q12: the
-                                         * pose (track length) copy */
-    u32 speed_bits;                     /* the same anim_speed, binary32 bits:
-                                         * the clock copy */
-    u32 gobj_frame_bits;                /* the GObj anim_frame to publish, bits */
-    u32 gobj_frame_pending;             /* ... when a joint's clock wrote it */
-    NdsFtPoseJoint *joints;             /* capacity entries */
-    NdsFtPoseTrack *pool;               /* NDS_FT_POSE_POOL tracks */
+    s32 phase_q;                        /* Q12 frames played since the bind */
+    s32 now;                            /* the whole clock: ticks since the bind */
+    s32 next_due;                       /* the least `due` (whole clock) */
+    s32 last_run;                       /* the last running entry, -1: none */
+    s32 frame_entry;                    /* the last to write anim_frame at a
+                                         * Loop or End */
+    u32 pool_used;                      /* tracks handed out since the bind */
+    u8 capacity;                        /* joints[] length */
+    u8 entry_count;                     /* entries bound by the last attach */
+    u8 bound;                           /* a figatree is attached */
+    u8 attach_pending;                  /* first update after a bind: every
+                                         * joint parses and evaluates */
+    u8 body_evaluated;                  /* last update evaluated the body */
+    u8 whole;                           /* the clock counts whole frames */
+    u8 ending;                          /* some joint's last evaluation is due */
+    u8 paths;                           /* the clip has a TraI track */
+    u8 backward;                        /* anim_speed is negative: nothing is
+                                         * fixed */
+    u8 held;                            /* updates since the body was last
+                                         * evaluated */
+    s32 held_q;                         /* their speeds' sum, Q12 (the whole
+                                         * clock's are `held` ones) */
 } NdsFtPose;
 
 /* Published by the battle update loop: 1 on the last source tick of a
@@ -145,15 +186,10 @@ typedef struct NdsFtPose
 extern volatile u32 gNdsFtPoseEvalTick;
 
 /* Counters. `used` so --gc-sections cannot drop them out from under a
- * verifier; every one is read by scripts/probe-fighter-anim-state.ps1 or the
- * oracle. */
+ * verifier. */
 extern volatile u32 gNdsFtPoseBinds;
 extern volatile u32 gNdsFtPoseBindFull;
 extern volatile u32 gNdsFtPoseUpdates;
-extern volatile u32 gNdsFtPoseJointTicks;
-extern volatile u32 gNdsFtPoseJointEvals;
-extern volatile u32 gNdsFtPoseJointHolds;
-extern volatile u32 gNdsFtPoseTrackEvals;
 extern volatile u32 gNdsFtPoseStepped;
 extern volatile u32 gNdsFtPoseUnbinds;
 /* Slot ownership is deliberately separate from motion bind/unbind activity.
@@ -166,34 +202,6 @@ extern volatile u32 gNdsFtPoseSlotLive;
 extern volatile u32 gNdsFtPoseSlotLiveMax;
 extern volatile u32 gNdsFtPoseTrackOverflow;
 extern volatile u32 gNdsFtPoseAObjLiveMax;
-/* Nonzero only if a bound fighter hierarchy exceeds the compact 64-entry
- * running-joint mask and falls back to the complete historical scan. */
-extern volatile u32 gNdsFtPoseRunMaskFallbacks;
-/* P2-2p8 joint lever, animation half. `Limit` is the runtime cap (0 = off,
- * seeded from NDS_LAB_POSE_JOINT_CAP and pokeable, so one ROM runs the whole
- * ladder with byte-identical .text in every arm). `Skipped` is the engagement
- * and `Evaluated` the both-arms invariant; both always have a compiled writer,
- * which a counter guarded by `#if` does not, and --gc-sections drops those. */
-extern volatile u32 gNdsLabPoseJointCapLimit;
-extern volatile u32 gNdsLabPoseJointCapSkipped;
-extern volatile u32 gNdsLabPoseJointCapEvaluated;
-extern volatile u32 gNdsFtPoseOracleCompares;
-extern volatile u32 gNdsFtPoseOracleMismatches;
-extern volatile u32 gNdsFtPoseOracleFirstJoint;
-extern volatile u32 gNdsFtPoseOracleFirstField;
-extern volatile u32 gNdsFtPoseOracleFirstWant;
-extern volatile u32 gNdsFtPoseOracleFirstGot;
-extern volatile u32 gNdsFtPoseOracleFirstFrame;
-/* Keep a second first-fault lane for pose fields 0..8.  The general oracle is
- * intentionally bit-exact and therefore records -0.0 vs +0.0 clock fields;
- * that useful strictness must not hide the first transform divergence when a
- * gameplay collision depends on the pose. */
-extern volatile u32 gNdsFtPoseOraclePoseMismatches;
-extern volatile u32 gNdsFtPoseOracleFirstPoseJoint;
-extern volatile u32 gNdsFtPoseOracleFirstPoseField;
-extern volatile u32 gNdsFtPoseOracleFirstPoseWant;
-extern volatile u32 gNdsFtPoseOracleFirstPoseGot;
-extern volatile u32 gNdsFtPoseOracleFirstPoseFrame;
 
 /* Open an attach for the fighter owning `walk_root` (TopN->child): `count`
  * is the number of DObjs the caller's walk will visit. Returns TRUE when the
@@ -230,12 +238,17 @@ void ndsFtPoseRelease(GObj *gobj);
  * the generic path must run. `translate_scales` is ftParamUpdateAnimKeys'
  * own resolution of `fp->attr->translate_scales`, or NULL.
  *
- * The optional masks are the current bind's exact fp->joints[] ownership.
+ * The masks are the current bind's exact fp->joints[] ownership.
  * Export them with this lookup because the caller immediately walks that
  * indexed table; asking ndsFtPoseOwnsJoint once per joint would rescan all
  * four pose slots for information this lookup already has in hand. */
 sb32 ndsFtPoseUpdate(GObj *gobj, FTStruct *fp, Vec3f *translate_scales,
                      u32 *owned_mask_lo, u32 *owned_mask_hi);
+
+/* Something else plays this joint from here on (GuardOn's shield pose on
+ * YRotN) while the rest of the figatree runs. The source stops the joint with
+ * `anim_wait = AOBJ_ANIM_NULL`; the engine does not read that field back. */
+void ndsFtPoseJointTaken(DObj *dobj);
 
 /* TRUE only for an indexed fighter joint that belongs to the current compact
  * figatree bind. BattleShip ATTACHES by TopN hierarchy walk but PLAYS by the

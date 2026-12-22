@@ -207,11 +207,6 @@ $memoryGlobals = @(
     # would invalidate both the optimization and the four-fighter animation
     # proof rather than merely report capacity pressure.
     'gNdsFtPoseTrackOverflow',
-    # P2-2p8 pose running-joint mask. The mask is deliberately bounded to 64
-    # walk entries and has a correct cold full-scan fallback for wider future
-    # fighters. This four-kind acceptance roster must stay entirely on the
-    # measured compact route; otherwise its timing no longer prices that route.
-    'gNdsFtPoseRunMaskFallbacks',
     # The acceptance instrument for whatever animation-arena budget this arm is
     # built with. `NDS_ANIM_CACHE_ARENA_BYTES` is smaller on the four-distinct
     # -kind roster because the fighter kinds took the difference (P2-3r11), and a
@@ -397,9 +392,6 @@ $memoryGlobals = @(
     'gNdsLabJointCapLimit',
     'gNdsLabJointCapPrunedCount',
     'gNdsLabJointCapKeptCount',
-    'gNdsLabPoseJointCapLimit',
-    'gNdsLabPoseJointCapSkipped',
-    'gNdsLabPoseJointCapEvaluated',
     'gNdsFighterDLAllDrawP0HardwareTriangleCount',
     'gNdsFighterDLAllDrawP1HardwareTriangleCount',
     # P2-3r15. THE TWO COUNTERS THAT CAN EXPRESS A ROSTER WIDER THAN TWO NAMES.
@@ -719,12 +711,6 @@ if ($extra['gNdsFtPoseTrackOverflow'] -ne 0) {
         'The eval-mask route cannot persist a scratch-only track, so this run ' +
         'does not prove source-equivalent fighter animation.')
 }
-if ($extra['gNdsFtPoseRunMaskFallbacks'] -ne 0) {
-    throw ("Four-fighter stress used the wide pose-entry fallback: " +
-        "runMaskFallbacks=$($extra['gNdsFtPoseRunMaskFallbacks']). " +
-        'The accepted Donkey/Samus/Link/Kirby roster must fit the 64-entry ' +
-        'running-joint mask so this gate measures the optimized pose path.')
-}
 
 # ShieldPose residency is DERIVED from the kinds this build selected, not pinned
 # to one lineup. It used to assert loads==4, a hardcoded byte sum and fixups==36
@@ -925,7 +911,6 @@ $memory = [PSCustomObject]@{
     ftPoseBinds = $extra['gNdsFtPoseBinds']
     ftPoseBindFull = $extra['gNdsFtPoseBindFull']
     ftPoseTrackOverflow = $extra['gNdsFtPoseTrackOverflow']
-    ftPoseRunMaskFallbacks = $extra['gNdsFtPoseRunMaskFallbacks']
     animCacheMisses = $extra['gNdsAnimCacheMisses']
     animCacheRejects = $extra['gNdsAnimCacheRejects']
     animCacheHits = $extra['gNdsAnimCacheHits']

@@ -196,6 +196,7 @@ static s32 NDS_SHIELD_POSE_HOT_CODE ndsShieldPoseDecodeBaseRow(
 extern DObj *lbCommonGetTreeDObjNextFromRoot(DObj *dobj, DObj *root);
 extern void ftMainPlayAnimEventsAll(GObj *fighter_gobj);
 extern void lbCommonPlayTranslateScaledDObjAnim(DObj *dobj, Vec3f *scale);
+extern volatile u32 gNdsAnimAttachCount;
 extern void ndsBaseGcAddDObjAnimJoint(DObj *dobj, AObjEvent32 *anim_joint,
                                       f32 anim_frame);
 
@@ -949,6 +950,7 @@ static s32 NDS_SHIELD_POSE_CODE ndsShieldPoseApplyScript(
         *out_tracks = ndsShieldPoseScriptTracks(scratch,
                                                 view->h->scratch_words);
     }
+    gNdsAnimAttachCount++;
     ndsBaseGcAddDObjAnimJoint(dobj, scratch, angle);
     gcParseDObjAnimJoint(dobj);
     /* A content on its own proportions (translate_scales, a P6 look) plays
