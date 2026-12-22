@@ -335,6 +335,7 @@ typedef struct NDSFtrLeanInstance
     u8 material_counts[NDS_FTR_LEAN_ROOT_MAX];
     u8 event_index[NDS_FTR_LEAN_ROOT_MAX];  /* each root's contract event */
     const Gfx *root_dl[NDS_FTR_LEAN_ROOT_MAX];
+    const void *root_base[NDS_FTR_LEAN_ROOT_MAX];   /* its file's data */
     DObj *matrix_dobjs[NDS_FTR_LEAN_ROOT_MAX];
     DObj *material_dobjs[NDS_FTR_LEAN_ROOT_MAX];
     NDSFtrLeanJoint joints[NDS_RENDERER_NATIVE_FIGHTER_JOINT_MAX];
@@ -1208,73 +1209,95 @@ _Static_assert((offsetof(MObj, palette_id) + sizeof(f32)) -
                    offsetof(MObj, sub) == 33u * sizeof(u32),
                "an MObj's material words are MObjSub and the three after it");
 u32 gNdsFtrLeanRootMaterialKey[NDS_FTR_LEAN_ROOT_MAX];
+u32 gNdsFtrLeanRootGeometryKey[NDS_FTR_LEAN_ROOT_MAX];
 
-static u32 ndsFtrLeanMaterialContent(u32 h, const MObj *mobj)
+/* Word 30 is the pair of picture numbers, 32 the palette's: what a material
+ * shows, apart from what it is (`geometry`, folded first). */
+_Static_assert((offsetof(MObj, texture_id_curr) - offsetof(MObj, sub) ==
+                    30u * sizeof(u32)) &&
+                   (offsetof(MObj, lfrac) - offsetof(MObj, sub) ==
+                    31u * sizeof(u32)) &&
+                   (offsetof(MObj, palette_id) - offsetof(MObj, sub) ==
+                    32u * sizeof(u32)),
+               "a material's picture words");
+
+static u32 ndsFtrLeanMaterialContent(const MObj *mobj, u32 *geometry)
 {
     const u32 *w = (const u32 *)(const void *)&mobj->sub;
+    u32 h = 2166136261u;
     u32 i;
 
-    for (i = 0u; i < 33u; i++)
+    for (i = 0u; i < 30u; i++)
     {
         h = (h ^ w[i]) * 16777619u;
     }
-    return h;
+    h = (h ^ w[31]) * 16777619u;
+    *geometry = h;
+    h = (h ^ w[30]) * 16777619u;
+    return (h ^ w[32]) * 16777619u;
 }
 
-/* The plan's material rows, for a list about to be materialized: each row
- * rebuilt where its key moved (the old path's own key: MObj, heap generation,
- * animation hash), then validated. 0 or a decline. */
+/* The material rows of the plan's roots in `roots` (bit i: root i), for a list
+ * about to be materialized: each row rebuilt where its key moved (the old path's
+ * own key: MObj, heap generation, animation hash), then validated. 0 or a
+ * decline. */
 static u32 __attribute__((noinline, cold, optimize("Os")))
-ndsFtrLeanBuildRows(const NDSFtrLeanInstance *inst, u32 count)
+ndsFtrLeanBuildRows(const NDSFtrLeanInstance *inst, u32 count, u32 roots)
 {
     u32 i;
 
     for (i = 0u; i < count; i++)
     {
-        const u32 row = sNdsRendererAdapterNativeOwnerMaterialRows[i];
-        NDSRendererNativeMaterial *rows =
-            sNdsRendererAdapterNativeOwnerMaterials[row];
-        NDSRendererAdapterMaterialKey *keys =
-            sNdsRendererAdapterNativeOwnerMaterialKeys[row];
-        const MObj *mobj;
-        u32 n = 0u;
-
-        for (mobj = (inst->material_dobjs[i] != NULL) ?
-                 inst->material_dobjs[i]->mobj : NULL;
-             mobj != NULL; mobj = mobj->next)
+        if ((roots & (1u << i)) == 0u)
         {
-            const u32 hash = ndsRendererAdapterMaterialAnimHash(mobj);
+            continue;
+        }
+        {
+            const u32 row = sNdsRendererAdapterNativeOwnerMaterialRows[i];
+            NDSRendererNativeMaterial *rows =
+                sNdsRendererAdapterNativeOwnerMaterials[row];
+            NDSRendererAdapterMaterialKey *keys =
+                sNdsRendererAdapterNativeOwnerMaterialKeys[row];
+            const MObj *mobj;
+            u32 n = 0u;
 
-            if (n >= NDS_RENDERER_ADAPTER_NATIVE_MATERIAL_MAX)
+            for (mobj = (inst->material_dobjs[i] != NULL) ?
+                     inst->material_dobjs[i]->mobj : NULL;
+                 mobj != NULL; mobj = mobj->next)
+            {
+                const u32 hash = ndsRendererAdapterMaterialAnimHash(mobj);
+
+                if (n >= NDS_RENDERER_ADAPTER_NATIVE_MATERIAL_MAX)
+                {
+                    return nNDSFtrLeanDeclineMaterial;
+                }
+                /* The row's key (2026-10-06), as the old path keeps it: a row
+                 * entry built from this MObj with these complete inputs this
+                 * heap generation holds the snapshot a build would make, bit for
+                 * bit (the build is a pure function of the hashed inputs; this
+                 * one does not advance the texture ids, so the hash is the
+                 * MObj's before and after). */
+                if ((keys[n].mobj != mobj) ||
+                    (keys[n].heap_generation != gNdsTaskmanHeapGeneration) ||
+                    (keys[n].hash != hash))
+                {
+                    if (ndsRendererAdapterBuildNativeMaterialSnapshot(
+                            (MObj *)mobj, &rows[n], FALSE, NULL, NULL) == FALSE)
+                    {
+                        keys[n].mobj = NULL;
+                        return nNDSFtrLeanDeclineMaterial;
+                    }
+                    keys[n].mobj = mobj;
+                    keys[n].heap_generation = gNdsTaskmanHeapGeneration;
+                    keys[n].hash = hash;
+                }
+                n++;
+            }
+            if ((n != inst->material_counts[i]) ||
+                (ndsRendererAdapterValidateNativeOwnerMaterials(rows, n) == FALSE))
             {
                 return nNDSFtrLeanDeclineMaterial;
             }
-            /* The row's key (2026-10-06), as the old path keeps it: a row
-             * entry built from this MObj with these complete inputs this
-             * heap generation holds the snapshot a build would make, bit for
-             * bit (the build is a pure function of the hashed inputs; this
-             * one does not advance the texture ids, so the hash is the
-             * MObj's before and after). */
-            if ((keys[n].mobj != mobj) ||
-                (keys[n].heap_generation != gNdsTaskmanHeapGeneration) ||
-                (keys[n].hash != hash))
-            {
-                if (ndsRendererAdapterBuildNativeMaterialSnapshot(
-                        (MObj *)mobj, &rows[n], FALSE, NULL, NULL) == FALSE)
-                {
-                    keys[n].mobj = NULL;
-                    return nNDSFtrLeanDeclineMaterial;
-                }
-                keys[n].mobj = mobj;
-                keys[n].heap_generation = gNdsTaskmanHeapGeneration;
-                keys[n].hash = hash;
-            }
-            n++;
-        }
-        if ((n != inst->material_counts[i]) ||
-            (ndsRendererAdapterValidateNativeOwnerMaterials(rows, n) == FALSE))
-        {
-            return nNDSFtrLeanDeclineMaterial;
         }
     }
     return 0u;
@@ -1293,25 +1316,12 @@ static u32 ndsFtrLeanWalkTag(const u32 *key)
     return h & NDS_FTR_LEAN_WALK_TAG_MASK;
 }
 
-static u32 __attribute__((noinline, cold, optimize("Os")))
-ndsFtrLeanMaterializeFor(u32 slot, u32 *entry, const u32 *key, u32 count,
-                         u32 owner_slot, u32 use_low_detail,
-                         const NDSRelocLoadedFile *owner_file, u32 allow_wide)
+/* The inputs a materialization or a look's walk reads beyond what
+ * ndsFtrLeanRefreshInputs sets. */
+static void ndsFtrLeanSetInputs(const NDSFtrLeanInstance *inst, u32 count)
 {
     NDSRendererAdapterNativeOwnerWorkspace *ws =
         &sNdsRendererAdapterNativeOwnerWorkspace;
-    /* Slice 5: the materializer's renderer state is this call's own (it was
-     * a 1,300 B static); the old path's DrawForSlot keeps the same block on
-     * its stack at the same depth. */
-    NDSFtrLeanInstance *inst = &sNdsFtrLeanInstances[slot];
-    NDSRendererStats stats;
-    u32 reason;
-    u32 wide;
-    u32 mode;
-    u32 tag;
-    u32 memo = 0u;
-    u32 at;
-    u32 t1;
     u32 i;
 
     for (i = 0u; i < count; i++)
@@ -1325,12 +1335,89 @@ ndsFtrLeanMaterializeFor(u32 slot, u32 *entry, const u32 *key, u32 count,
         config->initial_projection = &sNdsFtrLeanProjection;
         config->initial_modelview = &sNdsFtrLeanWorlds[i];
         config->user = NULL;
-        input->asset_base = (ws->loaded[i] != NULL) ?
-            ws->loaded[i]->data : NULL;
+        input->asset_base = inst->root_base[i];
         input->materials = sNdsRendererAdapterNativeOwnerMaterials[
             sNdsRendererAdapterNativeOwnerMaterialRows[i]];
         input->gx_modelview_mirror_valid = 0u;
     }
+}
+
+/* The draw's initial renderer state, seeded exactly as the old path seeds its
+ * own (ndsFighterMarioFoxDLAllDrawForSlot). */
+static void ndsFtrLeanSeedStats(NDSRendererStats *stats)
+{
+    ndsRendererInitStats(stats);
+    if (sNdsFighterDisplayContractPlayback != FALSE)
+    {
+        stats->geometry_mode = sNdsFighterDisplayContract.geometry_mode;
+        stats->prim_color = sNdsFighterDisplayContract.prim_color;
+        stats->env_color = sNdsFighterDisplayContract.env_color;
+        if (sNdsFighterDisplayContract.light_valid != 0u)
+        {
+            stats->light_dir_x = sNdsFighterDisplayContract.light.l.dir[0];
+            stats->light_dir_y = sNdsFighterDisplayContract.light.l.dir[1];
+            stats->light_dir_z = sNdsFighterDisplayContract.light.l.dir[2];
+            stats->light_dir_mask = 1u;
+        }
+        ndsFighterDisplayContractSeedMaterialLights(stats);
+    }
+}
+
+/* A state that only shows other pictures: the code of the active list with
+ * them, or NDS_FTR_LEAN_ENTRY_NONE. */
+static u32 __attribute__((noinline, cold, optimize("Os")))
+ndsFtrLeanEventLooks(u32 slot, const NDSFtrLeanInstance *inst, const u32 *key,
+                     u32 count, u32 owner_slot, u32 use_low_detail,
+                     const NDSRelocLoadedFile *owner_file)
+{
+    const NDSRendererNativeFighterRoot *inputs =
+        sNdsRendererAdapterNativeOwnerWorkspace.production_roots;
+    NDSRendererStats stats;
+    u32 missing;
+
+    ndsFtrLeanSetInputs(inst, count);
+    missing = ndsFtrLeanPlanLooks(slot, key, inputs, count, owner_slot,
+                                  use_low_detail, owner_file->data, &stats);
+    if (missing == NDS_FTR_LEAN_NO_LOOKS)
+    {
+        return NDS_FTR_LEAN_ENTRY_NONE;
+    }
+    if (missing != 0u)
+    {
+        if (ndsFtrLeanBuildRows(inst, count, missing) != 0u)
+        {
+            return NDS_FTR_LEAN_ENTRY_NONE;
+        }
+        ndsFtrLeanSeedStats(&stats);
+        ndsRendererProfileSetOwner(ndsFighterNativeOwnerProfileId(owner_slot));
+        ndsFtrLeanWalkLooks(missing, inputs, count, owner_file->data, &stats);
+        ndsRendererProfileSetOwner(NDS_RENDERER_PROFILE_OWNER_NONE);
+    }
+    return ndsFtrLeanShowLooks(slot, key);
+}
+
+static u32 __attribute__((noinline, cold, optimize("Os")))
+ndsFtrLeanMaterializeFor(u32 slot, u32 *entry, const u32 *key, u32 count,
+                         u32 owner_slot, u32 use_low_detail,
+                         const NDSRelocLoadedFile *owner_file, u32 allow_wide)
+{
+    NDSRendererAdapterNativeOwnerWorkspace *ws =
+        &sNdsRendererAdapterNativeOwnerWorkspace;
+    /* Slice 5: the materializer's renderer state is this call's own (it was
+     * a 1,300 B static); the old path's DrawForSlot keeps the same block on
+     * its stack at the same depth. */
+    NDSFtrLeanInstance *inst = &sNdsFtrLeanInstances[slot];
+    NDSRendererStats stats;
+    u32 rows = 0u;              /* roots whose material rows are built */
+    u32 reason;
+    u32 wide;
+    u32 mode;
+    u32 tag;
+    u32 memo = 0u;
+    u32 at;
+    u32 t1;
+
+    ndsFtrLeanSetInputs(inst, count);
     tag = ndsFtrLeanWalkTag(key);
     for (at = 0u; at < NDS_FTR_LEAN_WALK_MEMO; at++)
     {
@@ -1352,35 +1439,41 @@ ndsFtrLeanMaterializeFor(u32 slot, u32 *entry, const u32 *key, u32 count,
     t1 = cpuGetTiming();
     for (;;)
     {
-        /* The draw's initial renderer state, seeded exactly as the old path
-         * seeds its own (ndsFighterMarioFoxDLAllDrawForSlot). */
-        ndsRendererInitStats(&stats);
-        if (sNdsFighterDisplayContractPlayback != FALSE)
-        {
-            stats.geometry_mode = sNdsFighterDisplayContract.geometry_mode;
-            stats.prim_color = sNdsFighterDisplayContract.prim_color;
-            stats.env_color = sNdsFighterDisplayContract.env_color;
-            if (sNdsFighterDisplayContract.light_valid != 0u)
-            {
-                stats.light_dir_x = sNdsFighterDisplayContract.light.l.dir[0];
-                stats.light_dir_y = sNdsFighterDisplayContract.light.l.dir[1];
-                stats.light_dir_z = sNdsFighterDisplayContract.light.l.dir[2];
-                stats.light_dir_mask = 1u;
-            }
-            ndsFighterDisplayContractSeedMaterialLights(&stats);
-        }
+        u32 code;
+        u32 need;
+
+        ndsFtrLeanSeedStats(&stats);
         if (wide != FALSE)
         {
             *entry = 0u;
         }
+        code = ((wide != FALSE) ? NDS_FTR_LEAN_ENTRY_WIDE : *entry) |
+            ((mode == 0u) ? NDS_FTR_LEAN_ENTRY_VTX16 :
+             ((mode == 2u) ? NDS_FTR_LEAN_ENTRY_VTX10H : 0u)) |
+            /* The lab verify arm's fresh list walks every root. */
+            ((allow_wide == FALSE) ? NDS_FTR_LEAN_ENTRY_NOCOPY : 0u);
+        need = ndsFtrLeanPlan(slot, code, ws->production_roots, count,
+                              owner_slot, use_low_detail, owner_file->data,
+                              &stats) & ~rows;
+        reason = (need != 0u) ? ndsFtrLeanBuildRows(inst, count, need) : 0u;
+        if (reason != 0u)
+        {
+            break;
+        }
+        rows |= need;
         reason = ndsFtrLeanMaterialize(
-            slot, ((wide != FALSE) ? NDS_FTR_LEAN_ENTRY_WIDE : *entry) |
-                ((mode == 0u) ? NDS_FTR_LEAN_ENTRY_VTX16 :
-                 ((mode == 2u) ? NDS_FTR_LEAN_ENTRY_VTX10H : 0u)) |
-                /* The lab verify arm's fresh list walks every root. */
-                ((allow_wide == FALSE) ? NDS_FTR_LEAN_ENTRY_NOCOPY : 0u),
-            key, ws->production_roots, count, owner_slot, use_low_detail,
-            owner_file->data, &stats);
+            slot, code, key, ws->production_roots, count, owner_slot,
+            owner_file->data, rows, &stats);
+        if (reason == NDS_FTR_LEAN_NEEDS_ROWS)
+        {
+            reason = ndsFtrLeanBuildRows(inst, count, ~rows);
+            if (reason != 0u)
+            {
+                break;
+            }
+            rows = 0xffffffffu;
+            continue;
+        }
         if ((reason == nNDSFtrLeanDeclineVtx10) && (mode != 0u))
         {
             /* A corner past VTX_10: at half scale when range alone failed
@@ -1414,6 +1507,10 @@ ndsFtrLeanMaterializeFor(u32 slot, u32 *entry, const u32 *key, u32 count,
         }
         inst->walk_memo[at] = tag | ((wide != FALSE) ? NDS_FTR_LEAN_WALK_WIDE :
                                      0u) | (mode + 1u);
+    }
+    if (reason == NDS_FTR_LEAN_NEEDS_ROWS)
+    {
+        reason = nNDSFtrLeanDeclineMaterial;    /* (never with all of them) */
     }
     NDS_FTR_LEAN_CTR(gNdsFtrLean.materialize_list_ticks +=
                          cpuGetTiming() - t1);
@@ -1554,6 +1651,8 @@ ndsFtrLeanEventResolve(u32 slot, FTStruct *fp, NDSFtrLeanInstance *inst,
         inst->root_offsets[i] = ws->root_offsets[i];
         inst->material_counts[i] = (u8)ws->material_counts[i];
         inst->root_dl[i] = event->dl;
+        inst->root_base[i] = (ws->loaded[i] != NULL) ?
+            ws->loaded[i]->data : NULL;
         inst->matrix_dobjs[i] = ws->matrix_bindings[i];
         inst->material_dobjs[i] = ws->material_dobjs[i];
     }
@@ -1642,6 +1741,7 @@ restart:
         count = inst->root_count;
         program = inst->program;
         owner_file = (NDSRelocLoadedFile *)inst->owner_file;
+        ndsRendererNativeFighterSetRootProgram(owner_slot, program);
         goto rows;
     }
     {
@@ -1677,6 +1777,7 @@ rows:
     {
         const MObj *mobj;
         u32 root_key = 2166136261u;
+        u32 root_geometry = 2166136261u;
         u32 n = 0u;
 
         sNdsRendererAdapterNativeOwnerMaterialRows[i] = (u8)
@@ -1686,6 +1787,7 @@ rows:
              mobj != NULL; mobj = mobj->next)
         {
             u32 hash;
+            u32 geometry;
 
             if (n >= NDS_RENDERER_ADAPTER_NATIVE_MATERIAL_MAX)
             {
@@ -1694,9 +1796,10 @@ rows:
             hash = ndsRendererAdapterMaterialAnimHash(mobj);
             ident = (ident ^ hash) * 16777619u;
             ident ^= (u32)(uintptr_t)mobj;
-            hash = ndsFtrLeanMaterialContent(2166136261u, mobj);
+            hash = ndsFtrLeanMaterialContent(mobj, &geometry);
             key[0] = (key[0] ^ hash) * 16777619u;
             root_key = (root_key ^ hash) * 16777619u;
+            root_geometry = (root_geometry ^ geometry) * 16777619u;
             n++;
         }
         if ((n != inst->material_counts[i]) && (reuse_plan != FALSE))
@@ -1714,6 +1817,7 @@ rows:
         /* The root's own material words, for its block key (ROOT BLOCKS in
          * nds_renderer_native_common.c, ndsFtrLeanRootKey). */
         gNdsFtrLeanRootMaterialKey[i] = (root_key ^ n) * 16777619u;
+        gNdsFtrLeanRootGeometryKey[i] = (root_geometry ^ n) * 16777619u;
     }
     key[1] = (owner_slot & 0xffu) | ((use_low_detail & 1u) << 8) |
         ((slot & 3u) << 9) |
@@ -1765,7 +1869,7 @@ rows:
             /* A wide list owns both halves: nothing to compare it in. */
             if ((held != NDS_FTR_LEAN_ENTRY_NONE) && (entry != held) &&
                 (ndsFtrLeanEntryWide(slot, held) == FALSE) &&
-                (ndsFtrLeanBuildRows(inst, count) == 0u) &&
+                (ndsFtrLeanBuildRows(inst, count, 0xffffffffu) == 0u) &&
                 (ndsFtrLeanMaterializeFor(slot, &entry, key, count,
                                           owner_slot, use_low_detail,
                                           owner_file, FALSE) == 0u))
@@ -1781,12 +1885,31 @@ rows:
         u32 reason;
         u32 wide_hold;
 
-        if (reuse_plan != FALSE)
+        if (force_new == FALSE)
         {
-            /* A new list: the materializer reads the resolve's workspace. */
-            reuse_plan = FALSE;
-            NDS_FTR_LEAN_CTR(gNdsFtrLean.plan_reuse_restarts++);
-            goto restart;
+            /* 2026-12-22: most new states are eyes. The active list takes the
+             * other pictures' words, ~50K ticks, where a list of its own is
+             * ~300K. */
+            code = ndsFtrLeanEventLooks(slot, inst, key, count, owner_slot,
+                                        use_low_detail, owner_file);
+            if (code != NDS_FTR_LEAN_ENTRY_NONE)
+            {
+                (void)ndsFtrLeanEntryActivate(slot, code);
+                ndsFtrLeanEntryResetShade(slot, &view);
+#if NDS_TICK_HUD
+                if (gNdsFtrLeanBlocksVerify == 2u)
+                {
+                    entry = ndsFtrLeanEntryVictim(slot);
+                    if (ndsFtrLeanMaterializeFor(slot, &entry, key, count,
+                                                 owner_slot, use_low_detail,
+                                                 owner_file, FALSE) == 0u)
+                    {
+                        ndsFtrLeanLookCheck(slot, entry);
+                    }
+                }
+#endif
+                goto listed;
+            }
         }
         entry = ndsFtrLeanEntryVictim(slot);
         code = ndsFtrLeanSpareTake(slot, entry, key);
@@ -1807,7 +1930,7 @@ rows:
                 entry = ndsFtrLeanEntryVictim(slot);
                 if ((held != NDS_FTR_LEAN_ENTRY_NONE) && (entry != held) &&
                     (ndsFtrLeanEntryWide(slot, held) == FALSE) &&
-                    (ndsFtrLeanBuildRows(inst, count) == 0u) &&
+                    (ndsFtrLeanBuildRows(inst, count, 0xffffffffu) == 0u) &&
                     (ndsFtrLeanMaterializeFor(slot, &entry, key, count,
                                               owner_slot, use_low_detail,
                                               owner_file, FALSE) == 0u))
@@ -1823,13 +1946,9 @@ rows:
         /* A wide list about to be materialized again in place keeps its
          * words for the learn below (2026-10-18). */
         wide_hold = ndsFtrLeanWideHoldBegin(slot);
-        reason = ndsFtrLeanBuildRows(inst, count);
-        if (reason == 0u)
-        {
-            reason = ndsFtrLeanMaterializeFor(slot, &entry, key, count,
-                                              owner_slot, use_low_detail,
-                                              owner_file, TRUE);
-        }
+        reason = ndsFtrLeanMaterializeFor(slot, &entry, key, count,
+                                          owner_slot, use_low_detail,
+                                          owner_file, TRUE);
         if (reason != 0u)
         {
             return reason;

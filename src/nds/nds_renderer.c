@@ -30,6 +30,7 @@
 #include "nds_renderer_native_production_runs.c"
 #include "nds_renderer_native_fighter_packet.c"
 #include "nds_renderer_native_lean_lists.c"
+#include "nds_renderer_native_lean_blocks.c"
 #include "nds_renderer_native_lean_entries.c"
 #include "nds_renderer_native_hierarchy.c"
 #include "nds_native_textured_quad.exec.inc"

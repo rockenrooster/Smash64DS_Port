@@ -739,14 +739,23 @@ static void ndsNativeFighterPublishRootSetDelta(
  * depend on the set of roots it is drawn with, and each new hand or face of a
  * fighter is a new set: it walked all of them again, ~23K ticks. */
 #define NDS_NATIVE_SOUND_ROOTS 128u
-typedef struct NDSNativeSoundRoot
+/* A fingerprint of the root, its tables, the asset's size and the heap
+ * generation; 0 holds nothing. */
+static u32 sNdsNativeSoundRoots[NDS_NATIVE_SOUND_ROOTS];
+
+static u32 ndsNativeSoundRootMark(const NDSNativeRoot *root,
+                                  const NDSNativeFighterRuntimeTables *tables,
+                                  u32 asset_data_size)
 {
-    const NDSNativeRoot *root;
-    const NDSNativeFighterRuntimeTables *tables;
-    u32 asset_data_size;
-    u32 generation;
-} NDSNativeSoundRoot;
-static NDSNativeSoundRoot sNdsNativeSoundRoots[NDS_NATIVE_SOUND_ROOTS];
+    u32 h = 2166136261u;
+
+    h = (h ^ (u32)(uintptr_t)root) * 16777619u;
+    h = (h ^ (u32)(uintptr_t)tables) * 16777619u;
+    h = (h ^ asset_data_size) * 16777619u;
+    h = (h ^ gNdsTaskmanHeapGeneration) * 16777619u;
+    h ^= h >> 15;
+    return (h != 0u) ? h : 1u;
+}
 
 s32 ndsRendererValidateNativeFighterOwner(
     u32 slot,
@@ -800,7 +809,8 @@ s32 ndsRendererValidateNativeFighterOwner(
         const u32 (*root_light_preambles)[2];
         u32 root_light_preamble_count;
         u32 epoch_index;
-        NDSNativeSoundRoot *sound;
+        u32 *sound;
+        u32 mark;
         u32 known;
 
         root = ndsRendererNativeFighterResolveRoot(
@@ -840,10 +850,8 @@ s32 ndsRendererValidateNativeFighterOwner(
         sound = &sNdsNativeSoundRoots[
             (((u32)(uintptr_t)root >> 2) ^ ((u32)(uintptr_t)root >> 9)) &
             (NDS_NATIVE_SOUND_ROOTS - 1u)];
-        known = ((sound->root == root) && (sound->tables == tables) &&
-                 (sound->asset_data_size == asset_data_size) &&
-                 (sound->generation == gNdsTaskmanHeapGeneration + 1u)) ?
-            TRUE : FALSE;
+        mark = ndsNativeSoundRootMark(root, tables, asset_data_size);
+        known = (*sound == mark) ? TRUE : FALSE;
         if ((known == FALSE) &&
             ((ndsRendererNativeAssetSpanFits(
                  root->root_offset, root->source_command_count,
@@ -934,10 +942,7 @@ s32 ndsRendererValidateNativeFighterOwner(
                     tri2_half, root->root_offset);
             }
         }
-        sound->root = root;
-        sound->tables = tables;
-        sound->asset_data_size = asset_data_size;
-        sound->generation = gNdsTaskmanHeapGeneration + 1u;
+        *sound = mark;
     }
     return TRUE;
 }

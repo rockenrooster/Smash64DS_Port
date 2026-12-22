@@ -506,9 +506,14 @@ s32 ndsFtrLeanKernelCompose(const NDSFtrLeanJoint *joint, u32 joint_count,
 /* 2026-10-13: walk every root, copying none (ROOT BLOCKS in
  * nds_renderer_native_common.c): the lab verify arm's fresh list. */
 #define NDS_FTR_LEAN_ENTRY_NOCOPY 0x800u
+/* 2026-12-22: the materializer wants the material rows of a root it was not
+ * given them for; its entry is as it was, or empty. */
+#define NDS_FTR_LEAN_NEEDS_ROWS 0xfffffffeu
 /* The plan's roots' material words, folded per root by the event path (TU B)
  * for the materializer's block keys (TU A). */
 extern u32 gNdsFtrLeanRootMaterialKey[];
+/* ... and without the pictures the materials show. */
+extern u32 gNdsFtrLeanRootGeometryKey[];
 #define NDS_FTR_LEAN_VTX_FAIL_BITS 1u   /* a corner off the unit grid */
 #define NDS_FTR_LEAN_VTX_FAIL_RANGE 2u  /* a corner past the format's range */
 u32 ndsFtrLeanLastVtxFail(void);
@@ -587,10 +592,36 @@ typedef struct NDSFtrLeanPatchView
     (&(view)->preambles[(view)->event_index[(root)]])
 void ndsFtrLeanEntryResetShade(u32 battle_slot,
                                const NDSFtrLeanPatchView *view);
+/* Plan the list ndsFtrLeanMaterialize makes next, with the same arguments:
+ * which held blocks it takes. Returns the roots whose material rows it reads
+ * (bit i: root i); the others' need not be built. */
+u32 ndsFtrLeanPlan(u32 battle_slot, u32 entry,
+                   const NDSRendererNativeFighterRoot *inputs, u32 input_count,
+                   u32 owner_slot, u32 use_low_detail, const void *asset_base,
+                   NDSRendererStats *stats);
+/* A state whose list differs from the active one only in the textures its
+ * materials show (LOOKS, nds_renderer_native_lean_blocks.c): PlanLooks returns
+ * the roots whose look must be walked first, with their material rows
+ * (WalkLooks), or NDS_FTR_LEAN_NO_LOOKS; ShowLooks then learns the state as a
+ * variant of the active list and returns the code to activate, or
+ * NDS_FTR_LEAN_ENTRY_NONE. */
+#define NDS_FTR_LEAN_NO_LOOKS 0xffffffffu
+u32 ndsFtrLeanPlanLooks(u32 battle_slot, const u32 *key,
+                        const NDSRendererNativeFighterRoot *inputs,
+                        u32 input_count, u32 owner_slot, u32 use_low_detail,
+                        const void *asset_base, NDSRendererStats *stats);
+void ndsFtrLeanWalkLooks(u32 missing,
+                         const NDSRendererNativeFighterRoot *inputs,
+                         u32 input_count, const void *asset_base,
+                         NDSRendererStats *stats);
+u32 ndsFtrLeanShowLooks(u32 battle_slot, const u32 *key);
+extern volatile u32 gNdsFtrLeanBlocksVerify;    /* lab, NDS_TICK_HUD only */
+void ndsFtrLeanLookCheck(u32 battle_slot, u32 fresh);
 /* Materialize the list for `key` into `entry` from the generated tables of
  * the owner (selected by owner_slot / use_low_detail and the root program
  * the caller set) and the production inputs `inputs` (preambles, configs,
- * material rows, root offsets, asset bases). `stats` is the draw's initial
+ * material rows for the roots in `rows`, root offsets, asset bases), as
+ * ndsFtrLeanPlan planned it. `stats` is the draw's initial
  * renderer state, seeded exactly as the old path seeds its own. Returns 0 or
  * a decline reason (nNDSFtrLeanDecline*). No old-path draw, no recording:
  * the only GX writes are the texture binds the production prepare makes
@@ -598,7 +629,7 @@ void ndsFtrLeanEntryResetShade(u32 battle_slot,
 u32 ndsFtrLeanMaterialize(u32 battle_slot, u32 entry, const u32 *key,
                           const NDSRendererNativeFighterRoot *inputs,
                           u32 input_count, u32 owner_slot,
-                          u32 use_low_detail, const void *asset_base,
+                          const void *asset_base, u32 rows,
                           NDSRendererStats *stats);
 void ndsFtrLeanPacketDrop(u32 battle_slot);
 /* The active list's per-root LOAD4x3 parameter sites, for the kernel to

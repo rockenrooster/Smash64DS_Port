@@ -245,6 +245,11 @@ static u32 __attribute__((noinline, cold)) ndsFtrLeanPoolSize(void)
 
 static inline u32 ndsFtrLeanPoolReady(void)
 {
+    if (ndsFtrLeanBlocksReady() != FALSE)
+    {
+        /* The block store does the pool's work in a fraction of its bytes. */
+        return FALSE;
+    }
     if (sNdsFtrLeanPoolGen != gNdsTaskmanHeapGeneration + 1u)
     {
         (void)ndsFtrLeanPoolSize();
@@ -1123,10 +1128,7 @@ ndsFtrLeanLearnVariant(u32 battle_slot, u32 fresh)
          * Bowsers: 12 of a census's 26 over-gate frames learned). */
         const NDSFtrLeanRootRec *ra = ndsFtrLeanRootRecs(a);
         const NDSFtrLeanRootRec *rb = ndsFtrLeanRootRecs(b);
-        const u32 recs = ((a->root_rec_count != 0u) &&
-                          (a->root_rec_count == b->root_rec_count) &&
-                          (a->texgen_site_count == 0u) &&
-                          (b->texgen_site_count == 0u)) ?
+        const u32 recs = (a->root_rec_count == b->root_rec_count) ?
             (u32)a->root_rec_count : 0u;
         u32 pos = 0u;
         u32 r;
@@ -1151,7 +1153,9 @@ ndsFtrLeanLearnVariant(u32 battle_slot, u32 fresh)
                          (x->end == y->end) &&
                          (x->combine_base == y->combine_base) &&
                          ((x->flags & y->flags & NDS_FTR_LEAN_ROOT_COPY) != 0u) &&
-                         (ndsFtrLeanRootRecResident(b, y) != FALSE))
+                         (ndsFtrLeanRootRecResident(b->textures,
+                                                    b->texture_count, y) !=
+                          FALSE))
                 {
                     stop = x->start;
                     next = x->end;
@@ -1240,6 +1244,224 @@ ndsFtrLeanLearnVariant(u32 battle_slot, u32 fresh)
 #endif
     return held;
 }
+
+/* The words a variant changes, as they are found. */
+typedef struct NDSFtrLeanLookDiff
+{
+    const u32 *block;           /* the block's first word ... */
+    u32 start;                  /* ... and its index in the list */
+    u32 count;
+    u16 index[NDS_FTR_LEAN_VARIANT_DIFF_MAX];
+    u32 base[NDS_FTR_LEAN_VARIANT_DIFF_MAX];
+    u32 value[NDS_FTR_LEAN_VARIANT_DIFF_MAX];
+} NDSFtrLeanLookDiff;
+
+static u32 ndsFtrLeanLookPutDiff(void *user, u32 index, u32 was, u32 now)
+{
+    NDSFtrLeanLookDiff *d = user;
+
+    if (was == now)
+    {
+        return TRUE;
+    }
+    if (d->count == NDS_FTR_LEAN_VARIANT_DIFF_MAX)
+    {
+        return FALSE;
+    }
+    d->index[d->count] = (u16)(d->start + index);
+    d->base[d->count] = was;
+    d->value[d->count++] = now;
+    return TRUE;
+}
+
+/* Learn the state ndsFtrLeanPlanLooks planned as a variant of the active list:
+ * the words its looks change, without a list to compare with. Returns the code
+ * to activate, or NONE when they do not fit a record. */
+u32 NDS_FIGHTER_PACKET_COLD_CODE
+ndsFtrLeanShowLooks(u32 battle_slot, const u32 *key)
+{
+    static NDSFtrLeanLookDiff diff;
+    NDSFtrLeanSlotState *s = &sNdsFtrLeanSlots[battle_slot];
+    const u32 e = s->active;
+    NDSFtrLeanEntryState *es = &s->entry[e];
+    NDSFighterPacket *packet = ndsFtrLeanEntryPacket(battle_slot, e);
+    const NDSFtrLeanRootRec *recs = ndsFtrLeanRootRecs(packet);
+    NDSFighterPacketTexture textures[NDS_FIGHTER_PACKET_TEXTURE_MAX];
+    NDSFtrLeanVariant *v;
+    u32 used = 0u;
+    u32 open = 0u;
+    u32 last = 0u;
+    u32 record;
+    u32 i;
+
+    /* The held list back at its base: the state its records are of. */
+    if (es->variant_cur != 0u)
+    {
+        (void)ndsFtrLeanVariantSwitch(battle_slot, e, 0u);
+    }
+    for (i = 0u; i < (u32)packet->root_rec_count; i++)
+    {
+        if ((sNdsFtrLeanPlan.changed & (1u << i)) == 0u)
+        {
+            used |= recs[i].tex_mask;
+        }
+        else
+        {
+            open |= recs[i].tex_mask;
+        }
+    }
+    /* A new texture takes the place of one that only a changed root bound. */
+    open &= ~used;
+    memcpy(textures, packet->textures, sizeof(textures));
+    diff.count = 0u;
+    for (i = 0u; i < (u32)packet->root_rec_count; i++)
+    {
+        const NDSFtrLeanLook *look;
+        const NDSFighterPacketTexture *shown;
+        u32 k;
+
+        if ((sNdsFtrLeanPlan.changed & (1u << i)) == 0u)
+        {
+            continue;
+        }
+        look = ndsFtrLeanLookFind(sNdsFtrLeanPlan.key[i]);
+        if (look == NULL)
+        {
+            return NDS_FTR_LEAN_ENTRY_NONE;
+        }
+        diff.start = recs[i].start;
+        if (ndsFtrLeanLookEach(&packet->words[recs[i].start],
+                               (u32)recs[i].end - (u32)recs[i].start, look,
+                               ndsFtrLeanLookPutDiff, &diff) == FALSE)
+        {
+            return NDS_FTR_LEAN_ENTRY_NONE;
+        }
+        shown = ndsFtrLeanLookTextures(look);
+        for (k = 0u; k < look->texture_count; k++)
+        {
+            u32 b;
+
+            for (b = 0u; b < (u32)packet->texture_count; b++)
+            {
+                if (((used & (1u << b)) != 0u) &&
+                    (textures[b].slot_plus1 == shown[k].slot_plus1))
+                {
+                    break;
+                }
+            }
+            if (b == (u32)packet->texture_count)
+            {
+                if (open == 0u)
+                {
+                    return NDS_FTR_LEAN_ENTRY_NONE;
+                }
+                b = (u32)__builtin_ctz(open);
+                open &= open - 1u;
+                textures[b] = shown[k];
+                used |= 1u << b;
+            }
+            last = b;
+        }
+    }
+    /* A place no root binds now must not hold the list back when its texture
+     * goes. */
+    while (open != 0u)
+    {
+        textures[__builtin_ctz(open)] = textures[last];
+        open &= open - 1u;
+    }
+    if (es->variant_count == 0u)
+    {
+        /* Record 0: the base the words hold now. */
+        v = ndsFtrLeanVariantRecord(battle_slot, e, 0u);
+        memset(v, 0, sizeof(*v));
+        memcpy(v->key, es->key, sizeof(v->key));
+        v->fence = es->fence;
+        v->fence_needed = (u8)es->fence_needed;
+        v->all_pinned = (u8)es->all_pinned;
+        memcpy(v->textures, packet->textures,
+               (u32)packet->texture_count * sizeof(packet->textures[0]));
+        es->variant_count = 1u;
+        es->variant_cur = 0u;
+        es->variant_next = 1u;
+    }
+    if (es->variant_count < es->variant_max)
+    {
+        record = es->variant_count++;
+    }
+    else
+    {
+        record = es->variant_next;
+        es->variant_next = (record + 1u < es->variant_max) ? (record + 1u) : 1u;
+        NDS_FTR_LEAN_CTR(gNdsFtrLean.variant_evictions++);
+    }
+    v = ndsFtrLeanVariantRecord(battle_slot, e, record);
+    memset(v, 0, sizeof(*v));
+    memcpy(v->key, key, sizeof(v->key));
+    memcpy(v->index, diff.index, diff.count * sizeof(v->index[0]));
+    memcpy(v->base, diff.base, diff.count * sizeof(v->base[0]));
+    memcpy(v->value, diff.value, diff.count * sizeof(v->value[0]));
+    v->diff_count = (u8)diff.count;
+    v->fence = ndsFtrLeanFenceNow();
+    v->fence_needed = (u8)es->fence_needed;
+    v->all_pinned = 1u;
+    for (i = 0u; i < (u32)packet->texture_count; i++)
+    {
+        const u32 slot = (u32)textures[i].slot_plus1 - 1u;
+
+        if ((slot >= NDS_RENDERER_HW_TEXTURE_CACHE_COUNT) ||
+            ((sNdsRendererHardwareTextureCache[slot].pinned == 0u) &&
+             (sNdsRendererHardwareTextureCache[slot].admitted == 0u)))
+        {
+            v->all_pinned = 0u;
+        }
+    }
+    memcpy(v->textures, textures,
+           (u32)packet->texture_count * sizeof(textures[0]));
+#if NDS_TICK_HUD
+    gNdsFtrLeanBlockCount[5]++;
+#endif
+    return e | ((record + 1u) << 4);
+}
+
+#if NDS_TICK_HUD
+/* Lab (gNdsFtrLeanBlocksVerify 2): the active list, which ndsFtrLeanShowLooks
+ * just changed, against `fresh`, walked for the same state. */
+void __attribute__((noinline, cold))
+ndsFtrLeanLookCheck(u32 battle_slot, u32 fresh)
+{
+    const NDSFtrLeanSlotState *s = &sNdsFtrLeanSlots[battle_slot];
+    const NDSFighterPacket *a = ndsFtrLeanEntryPacket(battle_slot, fresh);
+    const NDSFighterPacket *b = ndsFtrLeanEntryPacket(battle_slot, s->active);
+    u32 *mask = ndsFtrLeanEntryWords(battle_slot, fresh) +
+        ndsFtrLeanWordCapacity() - ndsFtrLeanMaskWords();
+    u32 i = 0u;
+
+    if ((fresh == s->active) ||
+        (a->word_count + ndsFtrLeanMaskWords() > ndsFtrLeanWordCapacity()))
+    {
+        return;
+    }
+    gNdsFtrLeanBlocksVerified[0]++;
+    if (ndsFtrLeanSameShape(a, &s->entry[fresh], b, &s->entry[s->active]) !=
+        FALSE)
+    {
+        ndsFtrLeanPatchMask(a, mask);
+        while ((i < a->word_count) &&
+               ((a->words[i] == b->words[i]) ||
+                (((mask[i >> 5] >> (i & 31u)) & 1u) != 0u)))
+        {
+            i++;
+        }
+        if (i == a->word_count)
+        {
+            return;
+        }
+    }
+    gNdsFtrLeanBlocksVerified[1]++;
+    gNdsFtrLeanBlocksVerified[2] = i;
+}
+#endif
 
 /* ndsFtrLeanSameShape's fields, folded (NDSFtrLeanWideHold). */
 static u32 NDS_FIGHTER_PACKET_COLD_CODE

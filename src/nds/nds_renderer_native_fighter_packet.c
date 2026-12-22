@@ -654,6 +654,8 @@ typedef struct NDSFtrLeanEntryState
     u32 variant_max;            /* records the tail has room for */
     u32 variant_next;           /* round-robin replacement (1..max-1) */
     u32 vtx10;                  /* corners VTX_10 (NDS_FTR_LEAN_ENTRY_VTX16) */
+    u32 plan_any;               /* what its roots write (NDS_FTR_LEAN_ANY_*):
+                                   its blocks stand alone in such a list */
     u32 dirty[NDS_FTR_LEAN_DIRTY_WORDS];
 } NDSFtrLeanEntryState;
 
@@ -840,8 +842,9 @@ typedef struct NDSFtrLeanSlotState
      * growth exactly 1,024 B, one D-cache way (4 KB, 4-way, 32 B lines),
      * so every BSS object behind it keeps the cache set it was measured
      * at. Unpadded, the same code read P50 +8K with SRC +4K from phase
-     * alone; padded, +3K. (76 since the three entries' vtx10 words.) */
-    u8 layout_pad[76];
+     * alone; padded, +3K. (64 since the three entries' vtx10 and plan_any
+     * words.) */
+    u8 layout_pad[64];
 #if NDS_FTR_LEAN_LAB
     /* census: every cache slot this fighter's lists or packets bound */
     u32 union_mask[(NDS_RENDERER_HW_TEXTURE_CACHE_COUNT + 31u) / 32u];
