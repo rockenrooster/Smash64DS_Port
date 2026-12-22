@@ -1,75 +1,83 @@
-"""Compile native stage tables to GX templates; no N64 commands at runtime.
+"""Compile native stage tables to GX programs; no N64 commands at runtime.
 
-All nine VS stages and every 1P-only stage. Constant worlds and known colour/UV are
-baked; animated inputs, camera matrices and painter depth use patch sites.
+All nine VS stages, every 1P-only stage and (scripts/p5/stage_generate.py)
+the Remix stages.
+
+FORMAT 11 (2026-12-21): the program is a constant command list. Formats 1-10
+gave every run its own matrices, which the CPU rebuilt and copied each frame
+(Dream Land's 54 runs, Hyrule Temple's 177). Here a segment (one display
+GObj's runs, one DMA) opens with a head that loads the camera once, and
+everything after it is written once, when the battle loads the program:
+
+  head     MODE 0, IDENTITY, [painter: TRANS(0, 0, d)], MODE 1,
+           LOAD_4x4 camera, [STORE CAMERA_LEVEL]
+  binding  RESTORE CAMERA_LEVEL, MULT_4x3 world, [STORE its level]
+  run      POLYGON_ATTR, TEXIMAGE_PARAM, PLTT_BASE, BEGIN triangles, corners
+
+* The camera is view x projection, so the projection matrix is identity and
+  a corner's clip position is corner x world x camera. A painter (no-Z)
+  segment loads it with a zero z column and leaves its depth to the
+  projection: TRANS(0, 0, d) there makes z' = w * d, x, y and w untouched,
+  and a TRANS(0, 0, -1) before every triangle moves it one painter depth
+  nearer (d is the depth before the segment's first triangle). No segment
+  mixes the two depth classes.
+* A binding's world stands once in the stream. The runtime writes it at the
+  load, and again only when its DObj moved. A cross-matrix run's corners
+  restore their own bindings' levels.
+* Corners are whole source units (after the coordinate rounding their
+  triangle always had), divided by the greatest common divisor of their
+  binding's coordinates; the world's rows carry 16 x that divisor, so no bit
+  of a coordinate is lost and the geometry engine's truncation bites 16
+  times lower than under the old unscaled matrices.
+* The engine keeps the last colour, texture coordinate and position across
+  runs, so a repeated one is not sent again, and a corner takes the one-word
+  form (VTX_XY / XZ / YZ, VTX_DIFF) that fits.
+
+Per frame the CPU writes a segment's camera (16 words), a painter segment's
+depth (one) and the worlds that moved.
 """
 import argparse
+import math
 import struct
 from pathlib import Path
 
 import generate_nds_native_stage as stage
 
 MAGIC = 0x31505847  # GXP1
-VIEW, WORLD, NOZ, COLOR, UV, PROJECTION, COMPOSED_NOZ, CORNER_NOZ = range(1, 9)
-MATERIAL = 9
-COMPOSED, CORNER_SOURCE = 10, 11
-# P2-2p8 (2026-10-04): a no-Z run's painter depth rides MTX_TRANS. The run's
-# position matrix carries its clip transform (the camera's view x projection,
-# or the composed matrix) with the z column set to w x its first depth, the
-# projection matrix is identity, and each later triangle's MTX_TRANS(0, 0, -1)
-# moves the projection's z one depth step: z' = z + tz * w is a clip-space
-# translation, so x, y and w are untouched. One 16-word load a run instead of
-# one a triangle; aux holds the run's triangle count (the depths it consumes).
-NOZ_VIEW_RUN, NOZ_COMPOSED_RUN = 12, 13
-# Format 10 (P7, 2026-10-21): two lossless savings. (1) A composed no-Z run
-# whose triangles need different coordinate shifts takes the translated
-# painter too, its one matrix at the run's largest shift: each corner keeps
-# its own triangle's rounding, scaled into that shift (coordinates()), so it
-# lands where its per-triangle matrix put it (Hyrule Temple: 104 per-triangle
-# loads in 28 runs). (2) VTX_XY / VTX_XZ / VTX_YZ: the geometry engine keeps
-# the last vertex's coordinates, so a corner repeating one of them sends the
-# other two in one word. A run's first corner is always a full VTX_16.
+VERSION = 11
+CAMERA_LEVEL = 30       # matrix stack level of the segment's camera
+NO_WORD = 0xFFFF
+MATRIX_SHIFT = 4        # corners in source units: world rows x 16
+SCALE_MAX = 1024        # largest common divisor a binding's corners drop
+LOWEST_LEVEL = 24       # a segment's own stack levels: 24-29
 G_TEXTURE_GEN = 1 << 18
 VS_STAGES = ('castle', 'sector', 'jungle', 'zebes', 'hyrule', 'yoster',
              'dreamland', 'yamabuki', 'inishie')
 # P2-6: the 1P campaign's own venues (team stages, Metal, Polygon, Final
-# Destination, the Race and both boards per fighter) take the same templates.
+# Destination, the Race and both boards per fighter) take the same programs.
 BOARD_FIGHTERS = ('mario', 'fox', 'donkey', 'samus', 'luigi', 'link', 'yoshi',
                   'captain', 'kirby', 'pikachu', 'purin', 'ness')
 ONE_P_STAGES = (('pupupusmall', 'yostersmall', 'metal', 'zako', 'last', 'bonus3') +
                 tuple(f'bonus1_{f}' for f in BOARD_FIGHTERS) +
                 tuple(f'bonus2_{f}' for f in BOARD_FIGHTERS))
 STAGES = VS_STAGES + ONE_P_STAGES
-# Heap ceiling for one stage's body (battle-lifetime, nds_stage_gx.exec.inc).
-BODY_MAX = 36992
-# The boards hold one fighter and no items, so their bodies may run larger
-# (Purin's Board the Platforms: 46,552 B, over 49,152 B once its five static
-# bindings bake their worlds; the boards keep ~345 KB of general heap free at
-# their low-water mark, 2026-10-02); the loader's free-heap check still
-# declines a body the battle cannot keep.
-BOARD_BODY_MAX = 65536
+# Heap ceiling for one stage's resident bytes (battle-lifetime, ndsStageGxLoad).
+BODY_MAX = 24576
 
 
 def body_max(name):
-    # The Race (bonus3) likewise: one player, three polygons and a few items,
-    # 248 KB of general heap free at its low-water mark (P2-6, 2026-10-02);
-    # its 18 rigid bindings' baked worlds take its body to 39,076 B.
-    return (BOARD_BODY_MAX if name.startswith(('bonus1_', 'bonus2_', 'bonus3'))
-            else BODY_MAX)
-HEADER = struct.Struct('<12I')
-RUN_V1 = struct.Struct('<6H')
-RUN_V2 = struct.Struct('<6H6h')
-RUN = struct.Struct('<6H6h2I')
-PATCH = struct.Struct('<4H')
+    return BODY_MAX
+
+
+HEADER = struct.Struct('<4I4H6I')
 SEGMENT = struct.Struct('<6HI')
-PARAMS = {0: 0, 0x10: 1, 0x11: 0, 0x12: 1, 0x15: 0, 0x16: 16, 0x18: 16, 0x19: 12,
-          0x1C: 3, 0x20: 1, 0x22: 1, 0x23: 2, 0x25: 1, 0x26: 1, 0x27: 1,
-          0x29: 1, 0x2A: 1, 0x2B: 1, 0x40: 1, 0x41: 0}
-VERTEX_OPS = (0x23, 0x25, 0x26, 0x27)
-# The largest shift difference coordinates() keeps exact.
-SHIFT_SPAN_MAX = 4
-# MTX_TRANS(0, 0, -1): one painter depth step nearer (20.12).
-DEPTH_STEP_WORDS = (0, 0, 0xFFFFFFFF)
+BINDING = struct.Struct('<2H')
+PATCH = struct.Struct('<2H')
+PATCH_COLOR = 0x8000    # PATCH's dense index: the corner's colour, else its UV
+PARAMS = {0: 0, 0x10: 1, 0x13: 1, 0x14: 1, 0x15: 0, 0x16: 16, 0x19: 12, 0x1C: 3,
+          0x20: 1, 0x22: 1, 0x23: 2, 0x25: 1, 0x26: 1, 0x27: 1, 0x28: 1,
+          0x29: 1, 0x2A: 1, 0x2B: 1, 0x40: 1}
+VERTEX_OPS = (0x23, 0x25, 0x26, 0x27, 0x28)
 
 
 def signature(packet):
@@ -81,35 +89,33 @@ def signature(packet):
     return stage.fnv1a_u32(values)
 
 
-def world_words(packet, binding, shift):
-    words = list(packet.baked_world_matrices[binding])
-    words[:12] = [value << shift for value in words[:12]]
-    words[12:15] = [stage.round_shift_signed(value, 8) for value in words[12:15]]
-    if not all(-0x80000000 <= value <= 0x7FFFFFFF for value in words):
-        raise ValueError('Baked world exceeds GX matrix range')
-    return words
-
-
-def run_shift(packet, run, triangle_indices):
-    if run.submit_class == stage.SUBMIT_RAW_CURRENT:
-        return 0
-    indices = (packet.corners[run.first_corner:run.first_corner + run.triangle_count * 3]
-               if run.submit_class == stage.SUBMIT_PROJECTED_RANGE_OR_MATRIX else triangle_indices)
-    shift = max(stage.stage_vertex_coordinate_shift(packet.vertices[i]) for i in indices)
-    if run.submit_class == stage.SUBMIT_PROJECTED_RANGE_OR_MATRIX and shift == 0:
-        raise ValueError('Range run needs an explicit coordinate scale')
-    return shift
-
-
-def coordinates(v, shift, matrix_shift):
-    """A corner's VTX_16 coordinates: rounded at its triangle's shift, then
-    scaled to the shift its matrix carries (format 10). The matrix's rows
-    0..2 are the shift-0 rows times 2^matrix_shift, so the corner transforms
-    exactly as round(x / 2^shift) x 16 did under its own shift's matrix."""
-    if not 0 <= matrix_shift - shift <= SHIFT_SPAN_MAX:
-        raise ValueError('Coordinate shift outside its matrix shift span')
-    return [(stage.round_shift_signed(x, shift) * 16) >> (matrix_shift - shift)
-            for x in (v.x, v.y, v.z)]
+def run_corners(packet, run):
+    """A run's corners as (dense index, binding, position), the position in
+    source units after its triangle's coordinate rounding: a triangle that
+    does not fit the engine's +/-2047 units is rounded to a multiple of 2, 4
+    or 8 units (a range run by its largest corner, a corner of a triangle
+    over several bindings by itself)."""
+    indices = packet.corners[run.first_corner:run.first_corner + run.triangle_count * 3]
+    vertices = [packet.vertices[i] for i in indices]
+    shifts = [stage.stage_vertex_coordinate_shift(v) for v in vertices]
+    out = []
+    for t in range(0, len(indices), 3):
+        one_binding = len({v.matrix_binding for v in vertices[t:t + 3]}) == 1
+        for k in range(t, t + 3):
+            if run.submit_class == stage.SUBMIT_RAW_CURRENT:
+                shift = 0
+            elif not one_binding:
+                shift = shifts[k]
+            elif run.submit_class == stage.SUBMIT_PROJECTED_RANGE_OR_MATRIX:
+                shift = max(shifts)
+            else:
+                shift = max(shifts[t:t + 3])
+            if shift > MATRIX_SHIFT:
+                raise ValueError('Coordinate past the whole-unit range')
+            v = vertices[k]
+            out.append((indices[k], v.matrix_binding, tuple(
+                stage.round_shift_signed(x, shift) << shift for x in (v.x, v.y, v.z))))
+    return out
 
 
 def vertex_colour(policy, rgba):
@@ -203,310 +209,217 @@ def texture_used(policy):
     return 1 in second or (0 in second and 1 in first)
 
 
+def divisors(packet, corners):
+    """Per binding, the greatest common divisor of its corners' coordinates
+    (at most SCALE_MAX, so that the world's rows stay in the matrix range)."""
+    scale = [0] * len(packet.bindings)
+    for rows in corners:
+        for _, binding, position in rows:
+            scale[binding] = math.gcd(scale[binding], *position)
+    return [max((d for d in range(1, SCALE_MAX + 1) if s % d == 0), default=1) if s else 1
+            for s in scale]
+
+
+class _Stream:
+    """Packed geometry commands: a word of up to four opcodes, then their
+    parameters in order."""
+
+    def __init__(self):
+        self.words = []
+        self.align()
+
+    def align(self):
+        self.lane, self.command = 0, 0
+
+    def emit(self, op, *args):
+        """Append one command; the index of its first parameter word."""
+        if len(args) != PARAMS[op]:
+            raise ValueError('Wrong GX parameter count')
+        if self.lane == 0:
+            self.command = len(self.words)
+            self.words.append(0)
+        self.words[self.command] |= op << (self.lane * 8)
+        self.lane = (self.lane + 1) % 4
+        self.words.extend(a & 0xFFFFFFFF for a in args)
+        return len(self.words) - len(args)
+
+
+def vertex_command(position, last):
+    """The shortest command that sets the engine's position from `last`."""
+    x, y, z = position
+    if not all(-32768 <= c <= 32767 for c in position):
+        raise ValueError('Vertex does not fit DS VTX16')
+    if last is not None:
+        if z == last[2]:
+            return 0x25, ((x & 0xFFFF) | ((y & 0xFFFF) << 16),)
+        if y == last[1]:
+            return 0x26, ((x & 0xFFFF) | ((z & 0xFFFF) << 16),)
+        if x == last[0]:
+            return 0x27, ((y & 0xFFFF) | ((z & 0xFFFF) << 16),)
+        delta = [c - l for c, l in zip(position, last)]
+        if all(-512 <= d <= 511 for d in delta):
+            return 0x28, (sum((d & 0x3FF) << (10 * i) for i, d in enumerate(delta)),)
+    return 0x23, ((x & 0xFFFF) | ((y & 0xFFFF) << 16), z & 0xFFFF)
+
+
+def run_order(packet, segment):
+    """A segment's runs in drawing order. A DLLink packet's runs sit in DObj
+    preorder and draw head by head, 0 then 2 then 1 then 3
+    (syTaskmanUpdateDLBuffers chains the display heads in that order)."""
+    ids = range(segment.first_run, segment.first_run + segment.run_count)
+    if not packet.binding_heads:
+        return list(ids)
+    rank = {0: 0, 2: 1, 1: 2, 3: 3}
+    return sorted(ids, key=lambda r: rank.get(packet.binding_heads[packet.runs[r].binding_index], 4))
+
+
 def compile_packet(packet, name='dreamland'):
     if name not in STAGES:
         raise ValueError('Only the native stage venues are admitted')
-    words, patches = [], []
-    runs = [(0,) * 14] * len(packet.runs)
-    static_mask = stage.blob_rigid_mask(name) & ~stage.blob_camera_mask(packet)
+    if any(run.submit_class not in (stage.SUBMIT_RAW_CURRENT, stage.SUBMIT_PROJECTED_NO_Z,
+                                    stage.SUBMIT_PROJECTED_RANGE_OR_MATRIX) for run in packet.runs):
+        raise ValueError('Unsupported stage run class')
     attributes = vertex_attributes(packet, name)
-    baked_mask = 0
-    # A DLLink packet's runs sit in DObj preorder, and the runtime draws a
-    # segment head by head, 0 then 2 then 1 then 3 (nds_renderer_native_owners.c,
-    # the head passes). Laying each segment's words out in that order -- stable
-    # within a head -- lets the one-DMA fast path draw a multi-head segment in
-    # the same order; the run table stays indexed by run, so the per-run path
-    # is unchanged. Format v7 marks the layout.
-    head_rank = {0: 0, 2: 1, 1: 2, 3: 3}
+    corners = [run_corners(packet, run) for run in packet.runs]
+    scale = divisors(packet, corners)
+    out, patches = _Stream(), []
+    segment_rows = [None] * len(packet.segments)
+    binding_rows = [(NO_WORD, s) for s in scale]
+    run_rows = [NO_WORD] * len(packet.runs)
+    # Presentation order: segments whose GObjs draw one after another are one
+    # DMA when their words are neighbours (ndsStageGxCommit).
+    for segment_id in sorted(range(len(packet.segments)), key=lambda i: packet.segments[i].link):
+        segment = packet.segments[segment_id]
+        order = run_order(packet, segment)
+        if not order:  # a layer that draws nothing (Bowser's Stadium's last)
+            segment_rows[segment_id] = (len(out.words), 0, NO_WORD, NO_WORD, 0, 0)
+            continue
+        painter = {packet.runs[r].submit_class == stage.SUBMIT_PROJECTED_NO_Z for r in order}
+        if len(painter) != 1:
+            raise ValueError('A stage segment draws in one depth class')
+        painter = painter.pop()
+        cross = {r for r in order if len({c[1] for c in corners[r]} | {packet.runs[r].binding_index}) != 1}
+        # A binding a cross run's corner restores, or that comes back later,
+        # keeps its matrix at a stack level of its own.
+        sequence = [packet.runs[r].binding_index for r in order]
+        again = {b for i, b in enumerate(sequence) if b in sequence[:i] and sequence[i - 1] != b}
+        levels = {b: CAMERA_LEVEL - 1 - i for i, b in enumerate(sorted(
+            again | {c[1] for r in cross for c in corners[r]}))}
+        placed = {c[1] for r in order for c in corners[r]}
+        if len(levels) > CAMERA_LEVEL - LOWEST_LEVEL:
+            raise ValueError('Too many matrix stack levels')
 
-    def run_order(segment):
-        ids = list(range(segment.first_run, segment.first_run + segment.run_count))
-        if not packet.binding_heads:
-            return ids
-        return sorted(ids, key=lambda r: head_rank.get(
-            packet.binding_heads[packet.runs[r].binding_index], 4))
+        out.align()
+        first_word = len(out.words)
+        out.emit(0x10, 0)
+        out.emit(0x15)
+        depth_word = out.emit(0x1C, 0, 0, 0) + 2 if painter else NO_WORD
+        out.emit(0x10, 1)
+        camera_word = out.emit(0x16, *[0] * 16)
+        if len(placed) > 1:
+            out.emit(0x13, CAMERA_LEVEL)
+        mode, current, held, last = 1, None, {}, None
 
-    for segment_id, segment in enumerate(packet.segments):
-        for run_id in run_order(segment):
+        def set_mode(wanted):
+            nonlocal mode
+            if mode != wanted:
+                out.emit(0x10, wanted)
+                mode = wanted
+
+        def place(binding):
+            nonlocal current
+            if binding_rows[binding][0] != NO_WORD:
+                return
+            set_mode(1)
+            if current is not None:
+                out.emit(0x14, CAMERA_LEVEL)
+            binding_rows[binding] = (out.emit(0x19, *[0] * 12), scale[binding])
+            if binding in levels:
+                out.emit(0x13, levels[binding])
+            current = binding
+
+        for run_id in order:
             run = packet.runs[run_id]
-            cross = bool(run.flags & stage.RUN_FLAG_PROJECTED_CROSS_MATRIX)
-            if run.submit_class not in (stage.SUBMIT_RAW_CURRENT, stage.SUBMIT_PROJECTED_NO_Z, stage.SUBMIT_PROJECTED_RANGE_OR_MATRIX):
-                raise ValueError('Unsupported stage run class')
-            all_vertices = [packet.vertices[i] for i in packet.corners[
-                run.first_corner:run.first_corner + run.triangle_count * 3]]
-            bounds = tuple(min(getattr(v, axis) for v in all_vertices) for axis in ('x', 'y', 'z'))
-            bounds += tuple(max(getattr(v, axis) for v in all_vertices) for axis in ('x', 'y', 'z'))
-            binding_mask = sum(1 << b for b in {v.matrix_binding for v in all_vertices})
-            is_noz = run.submit_class == stage.SUBMIT_PROJECTED_NO_Z
-            composed = cross or not static_mask & (1 << run.binding_index)
-            source_corner = cross and not is_noz
-            first_word, first_patch = len(words), len(patches)
-            lane, command = 0, 0
-
-            def emit(op, *args):
-                nonlocal lane, command
-                assert len(args) == PARAMS[op]
-                if lane == 0:
-                    command = len(words)
-                    words.append(0)
-                words[command] |= op << (lane * 8)
-                offset = len(words)
-                words.extend(a & 0xFFFFFFFF for a in args)
-                lane = (lane + 1) % 4
-                return offset
-
-            def emit_world(binding, shift):
-                # An affine baked world (column 3 = 0, 0, 0, 1.0) loads as
-                # MTX_MULT_4x3: the same matrix in 12 words, not 16 (P2-2p8,
-                # 2026-10-05: the GXFIFO DMA's cost follows the words sent).
-                nonlocal baked_mask
-                w = world_words(packet, binding, shift)
-                if w[3] == 0 and w[7] == 0 and w[11] == 0 and w[15] == 4096:
-                    emit(0x19, *(w[0:3] + w[4:7] + w[8:11] + w[12:15]))
-                else:
-                    emit(0x18, *w)
-                baked_mask |= 1 << binding
-
-            def patch(op, kind, index=0, aux=0):
-                offset = emit(op, *([0] * PARAMS[op]))
-                patches.append((offset, kind, index, aux))
-
-            held = {}
-
-            def attribute(op, kind, index, value):
-                # COLOR and TEXCOORD persist in the geometry engine: a baked
-                # value equal to the one this run last sent is not sent again
-                # (a live patch's value is unknown until the frame).
-                if value is None:
-                    patch(op, kind, index)
-                    held[op] = None
-                elif held.get(op) != value:
-                    emit(op, value)
+            for binding in sorted({c[1] for c in corners[run_id]}):
+                place(binding)
+            if run_id not in cross and current != run.binding_index:
+                set_mode(1)
+                out.emit(0x14, levels[run.binding_index])
+                current = run.binding_index
+            # The material's words are the texture cache's, known when the
+            # battle loads the program: one command word, so they are
+            # neighbours.
+            out.align()
+            run_rows[run_id] = out.emit(0x29, 0)
+            out.emit(0x2A, 0)
+            out.emit(0x2B, 0)
+            out.emit(0x40, 0)  # triangles
+            for i, (dense, binding, position) in enumerate(corners[run_id]):
+                if painter and i % 3 == 0:
+                    set_mode(0)
+                    out.emit(0x1C, 0, 0, -1)
+                if run_id in cross:
+                    set_mode(1)
+                    if current != binding:
+                        out.emit(0x14, levels[binding])
+                        current = binding
+                for op, value, colour in ((0x20, attributes[dense][0], PATCH_COLOR),
+                                          (0x22, attributes[dense][1], 0)):
+                    if value is None:
+                        patches.append((out.emit(op, 0), dense | colour))
+                    elif held.get(op) != value:
+                        out.emit(op, value)
                     held[op] = value
-
-            last_xyz = None
-
-            def vertex(xyz):
-                # Format 10: a corner repeating one coordinate of the run's
-                # previous corner sends the other two (VTX_XY / XZ / YZ).
-                nonlocal last_xyz
-                if not all(-32768 <= x <= 32767 for x in xyz):
-                    raise ValueError('Vertex does not fit DS VTX16')
-                x, y, z = (c & 0xFFFF for c in xyz)
-                if last_xyz is not None and xyz[2] == last_xyz[2]:
-                    emit(0x25, x | (y << 16))
-                elif last_xyz is not None and xyz[1] == last_xyz[1]:
-                    emit(0x26, x | (z << 16))
-                elif last_xyz is not None and xyz[0] == last_xyz[0]:
-                    emit(0x27, y | (z << 16))
-                else:
-                    emit(0x23, x | (y << 16), z)
-                last_xyz = xyz
-
-            # Three consecutive native state words, resolved from the admitted
-            # texture objects. No runtime bind/record pass is needed.
-            patch(0x29, MATERIAL, run_id)
-            emit(0x2A, 0)
-            emit(0x2B, 0)
-            emit(0)
-            policy = packet.policies[run.state_policy]
-            shifts = [run_shift(packet, run, packet.corners[
-                run.first_corner + t * 3:run.first_corner + t * 3 + 3])
-                for t in range(run.triangle_count)] if is_noz and not cross else []
-            # A composed run's one matrix takes the run's largest shift
-            # (format 10, coordinates()); a static run reloads its world per shift.
-            matrix_shift = max(shifts, default=0)
-            if (is_noz and not cross and not policy.geometry_mode & G_TEXTURE_GEN and
-                    (not composed or matrix_shift - min(shifts, default=0) <= SHIFT_SPAN_MAX)):
-                # The translated painter (NOZ_VIEW_RUN above).
-                emit(0x10, 0)
-                emit(0x15)  # projection = identity; the depth rides MTX_TRANS
-                emit(0x10, 2)
-                if composed:
-                    emit(0x11)
-                    patch(0x16, NOZ_COMPOSED_RUN, run.binding_index,
-                          matrix_shift | (run.triangle_count << 3))
-                    emit(0x10, 0)
-                else:
-                    patch(0x16, NOZ_VIEW_RUN, 0, run.triangle_count)
-                last_shift = None
-                for triangle in range(run.triangle_count):
-                    indices = packet.corners[run.first_corner + triangle * 3:run.first_corner + triangle * 3 + 3]
-                    vertices = [packet.vertices[i] for i in indices]
-                    if any(v.matrix_binding != run.binding_index for v in vertices):
-                        raise ValueError('Foreign-binding corner needs a cross program')
-                    shift = shifts[triangle]
-                    if not composed and shift != last_shift:
-                        if last_shift is not None:
-                            emit(0x10, 2)
-                            emit(0x12, 1)
-                        emit(0x11)
-                        emit_world(run.binding_index, shift)
-                        emit(0x10, 0)
-                        last_shift = shift
-                    if triangle == 0:
-                        emit(0x40, 0)  # triangles
-                    else:
-                        emit(0x1C, *DEPTH_STEP_WORDS)
-                    for index, v in zip(indices, vertices):
-                        color, uv = attributes[index]
-                        attribute(0x20, COLOR, index, color)
-                        attribute(0x22, UV, index, uv)
-                        vertex(coordinates(v, shift, matrix_shift if composed else shift))
-                emit(0x41)
-                emit(0x10, 2)
-                emit(0x12, 1)
-                runs[run_id] = (first_word, len(words) - first_word, first_patch,
-                                len(patches) - first_patch, run.triangle_count, segment_id) + bounds + (
-                                    binding_mask & 0xFFFFFFFF, binding_mask >> 32)
-                continue
-            if not is_noz and not composed:
-                emit(0x10, 0)
-                patch(0x16, PROJECTION)
-            emit(0x10, 2)  # position/vector matrix
-            if composed:
-                emit(0x15)  # preserve the CPU's composed precision
-            else:
-                patch(0x16, VIEW)
-            last_shift = None
-            for triangle in range(run.triangle_count):
-                indices = packet.corners[run.first_corner + triangle * 3:run.first_corner + triangle * 3 + 3]
-                vertices = [packet.vertices[i] for i in indices]
-                if not cross and any(v.matrix_binding != run.binding_index for v in vertices):
-                    raise ValueError('Foreign-binding corner needs a cross program')
-                shift = 0 if source_corner else run_shift(packet, run, indices)
-                if shift != last_shift:
-                    if last_shift is not None:
-                        emit(0x12, 1)
-                    emit(0x11)
-                    if composed:
-                        pass  # the full transform is the triangle's projection
-                    else:
-                        emit_world(run.binding_index, shift)
-                    last_shift = shift
-                if triangle == 0:
-                    emit(0x40, 0)  # triangles
-                if not cross and (is_noz or (composed and triangle == 0)):
-                    emit(0x10, 0)
-                    if composed:
-                        patch(0x16, COMPOSED_NOZ if is_noz else COMPOSED, run.binding_index, shift)
-                    else:
-                        patch(0x16, NOZ, triangle)
-                    emit(0x10, 2)
-                for index, v in zip(indices, vertices):
-                    vertex_shift = shift
-                    if source_corner:
-                        emit(0x10, 0)
-                        patch(0x16, CORNER_SOURCE, index, triangle)
-                        emit(0x10, 2)
-                    elif cross:
-                        if len({v.matrix_binding for v in vertices}) != 1:
-                            vertex_shift = stage.stage_vertex_coordinate_shift(v)
-                        emit(0x10, 0)
-                        patch(0x16, CORNER_NOZ, index, (triangle << 3) | vertex_shift)
-                        emit(0x10, 2)
-                    color, uv = attributes[index]
-                    attribute(0x20, COLOR, index, color)
-                    attribute(0x22, UV, index, uv)
-                    vertex([0, 0, 0] if source_corner else
-                           coordinates(v, vertex_shift, vertex_shift))
-            emit(0x41)
-            emit(0x12, 1)
-            runs[run_id] = (first_word, len(words) - first_word, first_patch,
-                            len(patches) - first_patch, run.triangle_count, segment_id) + bounds + (
-                                binding_mask & 0xFFFFFFFF, binding_mask >> 32)
-    if len(words) > 16384 or len(patches) > 4096:
-        raise ValueError('GX template exceeds bounded runtime format')
-    body = b''.join(RUN.pack(*r) for r in runs)
-    body += b''.join(PATCH.pack(*p) for p in patches)
-    body += struct.pack(f'<{len(words)}I', *words)
-    if len(body) > body_max(name):
-        raise ValueError('GX template exceeds the stage body heap ceiling')
-    return HEADER.pack(MAGIC, 10, stage.blob_gkind(name), len(runs), len(words),
-                       len(patches), (1 << len(packet.segments)) - 1, signature(packet), len(body),
-                       stage.fnv1a_bytes(body), baked_mask & 0xFFFFFFFF, baked_mask >> 32) + body +         segment_table(packet, runs, body)
-
-
-def segment_table(packet, runs, body):
-    """Format v9's trailer: each segment's slices of the run, patch and word
-    tables, with one hash over its three slices, so a battle short of heap
-    can load the program a segment range at a time
-    (nds_stage_gx.exec.inc ndsStageGxLoad). The slices of consecutive
-    segments are consecutive: the words are laid out segment by segment."""
-    nr = len(runs)
-    np = sum(r[3] for r in runs)
-    out = struct.pack('<I', len(packet.segments))
-    next_patch = next_word = 0
-    for segment in packet.segments:
-        ids = range(segment.first_run, segment.first_run + segment.run_count)
-        first_patch = min((runs[i][2] for i in ids if runs[i][3]), default=next_patch)
-        patch_count = sum(runs[i][3] for i in ids)
-        first_word = min((runs[i][0] for i in ids if runs[i][1]), default=next_word)
-        word_count = sum(runs[i][1] for i in ids)
-        if (first_patch, first_word) != (next_patch, next_word):
-            raise ValueError('GX segment slices are not consecutive')
-        for i in ids:
-            r = runs[i]
-            if r[1] and not (first_word <= r[0] and r[0] + r[1] <= first_word + word_count and
-                             first_patch <= r[2] and r[2] + r[3] <= first_patch + patch_count):
-                raise ValueError('GX run outside its segment slices')
-        run_slice = body[segment.first_run * RUN.size:(segment.first_run + segment.run_count) * RUN.size]
-        patches_at = nr * RUN.size
-        words_at = patches_at + np * PATCH.size
-        patch_slice = body[patches_at + first_patch * PATCH.size:patches_at + (first_patch + patch_count) * PATCH.size]
-        word_slice = body[words_at + first_word * 4:words_at + (first_word + word_count) * 4]
-        out += SEGMENT.pack(segment.first_run, segment.run_count, first_patch, patch_count,
-                            first_word, word_count, stage.fnv1a_bytes(run_slice + patch_slice + word_slice))
-        next_patch, next_word = first_patch + patch_count, first_word + word_count
-    if (next_patch, next_word) != (np, sum(r[1] for r in runs)):
-        raise ValueError('GX segment slices do not cover the tables')
-    return out
-
-
-def decode_segments(blob):
-    """A v9 program's segment table: [(first_run, run_count, first_patch,
-    patch_count, first_word, word_count, hash)], each hash checked."""
-    header = HEADER.unpack_from(blob)
-    nr, nw, np, nb = header[3], header[4], header[5], header[8]
-    at = HEADER.size + nb
-    if header[1] < 9 or len(blob) < at + 4:
-        raise ValueError('No GX segment table')
-    count = struct.unpack_from('<I', blob, at)[0]
-    if len(blob) != at + 4 + count * SEGMENT.size:
-        raise ValueError('Invalid GX segment table length')
-    body = blob[HEADER.size:at]
-    patches_at, words_at = nr * RUN.size, nr * RUN.size + np * PATCH.size
-    table = [SEGMENT.unpack_from(blob, at + 4 + i * SEGMENT.size) for i in range(count)]
-    for fr, rc, fp, pc, fw, wc, h in table:
-        data = (body[fr * RUN.size:(fr + rc) * RUN.size] +
-                body[patches_at + fp * PATCH.size:patches_at + (fp + pc) * PATCH.size] +
-                body[words_at + fw * 4:words_at + (fw + wc) * 4])
-        if fr + rc > nr or fp + pc > np or fw + wc > nw or stage.fnv1a_bytes(data) != h:
-            raise ValueError('Invalid GX segment slice')
-    return table
+                position = tuple(c // scale[binding] for c in position)
+                op, args = vertex_command(position, last)
+                out.emit(op, *args)
+                last = position
+        set_mode(2)
+        segment_rows[segment_id] = (first_word, len(out.words) - first_word, camera_word, depth_word,
+                                    sum(packet.runs[r].triangle_count for r in order), 0)
+    words = out.words
+    if len(words) > 16384 or len(packet.vertices) >= PATCH_COLOR:
+        raise ValueError('GX program exceeds the bounded runtime format')
+    word_bytes = struct.pack(f'<{len(words)}I', *words)
+    tables = b''.join(SEGMENT.pack(*row, stage.fnv1a_bytes(word_bytes[row[0] * 4:(row[0] + row[1]) * 4]))
+                      for row in segment_rows)
+    tables += b''.join(BINDING.pack(*row) for row in binding_rows)
+    tables += struct.pack(f'<{len(run_rows)}H', *run_rows)
+    tables += bytes(-len(tables) % 4)
+    if len(tables) + len(word_bytes) > body_max(name):
+        raise ValueError('GX program exceeds the stage body heap ceiling')
+    patch_bytes = b''.join(PATCH.pack(*row) for row in patches)
+    return HEADER.pack(MAGIC, VERSION, stage.blob_gkind(name), signature(packet),
+                       len(segment_rows), len(binding_rows), len(run_rows), 0,
+                       len(words), len(patches), len(tables), stage.fnv1a_bytes(tables),
+                       stage.fnv1a_bytes(patch_bytes), 0) + tables + word_bytes + patch_bytes
 
 
 def decode(blob):
+    """(header, segments, bindings, runs, patches, words), hashes checked."""
     header = HEADER.unpack_from(blob)
-    magic, version, _, nr, nw, np, _, _, nb, checksum, _, _ = header
-    if magic != MAGIC or version not in range(1, 11) or (
-            len(blob) != HEADER.size + nb if version < 9 else len(blob) < HEADER.size + nb):
+    magic, version, _, _, ns, nb, nr, _, nw, np, table_bytes, table_hash, patch_hash, _ = header
+    if (magic, version) != (MAGIC, VERSION) or len(blob) != HEADER.size + table_bytes + nw * 4 + np * PATCH.size:
         raise ValueError('Invalid GX header/length')
-    if version >= 9:
-        decode_segments(blob)
-    record = {1: RUN_V1, 2: RUN_V2}.get(version, RUN)
-    if nb != nr * record.size + np * PATCH.size + nw * 4 or stage.fnv1a_bytes(blob[HEADER.size:HEADER.size + nb]) != checksum:
-        raise ValueError('Invalid GX body')
-    pos = HEADER.size
-    runs = [record.unpack_from(blob, pos + i * record.size) for i in range(nr)]
-    pos += nr * record.size
-    patches = [PATCH.unpack_from(blob, pos + i * PATCH.size) for i in range(np)]
-    pos += np * PATCH.size
-    words = struct.unpack_from(f'<{nw}I', blob, pos)
-    return header, runs, patches, words
+    at = HEADER.size
+    tables, words, patches = (blob[at:at + table_bytes], blob[at + table_bytes:at + table_bytes + nw * 4],
+                              blob[at + table_bytes + nw * 4:])
+    size = ns * SEGMENT.size + nb * BINDING.size + nr * 2
+    if table_bytes != size + -size % 4 or stage.fnv1a_bytes(tables) != table_hash or (
+            stage.fnv1a_bytes(patches) != patch_hash):
+        raise ValueError('Invalid GX tables')
+    segments = [SEGMENT.unpack_from(tables, i * SEGMENT.size) for i in range(ns)]
+    bindings = [BINDING.unpack_from(tables, ns * SEGMENT.size + i * BINDING.size) for i in range(nb)]
+    runs = struct.unpack_from(f'<{nr}H', tables, ns * SEGMENT.size + nb * BINDING.size)
+    if any(first + count > nw or stage.fnv1a_bytes(words[first * 4:(first + count) * 4]) != h
+           for first, count, _, _, _, _, h in segments):
+        raise ValueError('Invalid GX segment words')
+    return (header, segments, bindings, runs,
+            [PATCH.unpack_from(patches, i * PATCH.size) for i in range(np)], struct.unpack(f'<{nw}I', words))
 
 
 def commands(words):
+    """(opcode, index of its first parameter, parameters) of a packed stream."""
     cursor = 0
     while cursor < len(words):
         ops = words[cursor]
@@ -515,7 +428,7 @@ def commands(words):
             op = (ops >> (8 * lane)) & 255
             if op not in PARAMS or cursor + PARAMS[op] > len(words):
                 raise ValueError('Malformed GX command span')
-            yield op, words[cursor:cursor + PARAMS[op]]
+            yield op, cursor, words[cursor:cursor + PARAMS[op]]
             cursor += PARAMS[op]
 
 
@@ -527,16 +440,15 @@ def main():
     args = parser.parse_args()
     packet = stage.generate(stage._paths.REPO_ROOT, args.stage)
     blob = compile_packet(packet, args.stage)
-    decode(blob)
+    header = decode(blob)[0]
     if args.check:
         if args.output.read_bytes() != blob:
-            raise SystemExit('Stale stage GX template')
+            raise SystemExit('Stale stage GX program')
     else:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_bytes(blob)
-    h = HEADER.unpack_from(blob)
     triangles = sum(run.triangle_count for run in packet.runs)
-    print(f'STAGE_GX_COMPILED stage={args.stage} bytes={len(blob)} words={h[4]} patches={h[5]} triangles={triangles}')
+    print(f'STAGE_GX_COMPILED stage={args.stage} bytes={len(blob)} words={header[8]} patches={header[9]} triangles={triangles}')
 
 
 if __name__ == '__main__':

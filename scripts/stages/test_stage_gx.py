@@ -1,6 +1,6 @@
-"""Decode generated GX and compare every submitted corner to native source tables."""
+"""Run each compiled stage GX program on a small geometry engine and compare
+every corner it submits to the native source tables."""
 from dataclasses import replace
-import itertools
 from pathlib import Path
 import random
 import shutil
@@ -13,220 +13,478 @@ import pytest
 
 import compile_nds_stage_gx as gx
 
+TRIANGLES = {'castle': 136, 'sector': 299, 'jungle': 182, 'zebes': 151,
+             'hyrule': 206, 'yoster': 164, 'dreamland': 202,
+             'yamabuki': 243, 'inishie': 176,
+             'pupupusmall': 124, 'yostersmall': 160, 'metal': 153,
+             'zako': 138, 'last': 198, 'bonus3': 325,
+             'bonus1_mario': 166, 'bonus1_fox': 172, 'bonus1_donkey': 170,
+             'bonus1_samus': 124, 'bonus1_luigi': 154, 'bonus1_link': 182,
+             'bonus1_yoshi': 268, 'bonus1_captain': 130, 'bonus1_kirby': 166,
+             'bonus1_pikachu': 222, 'bonus1_purin': 174, 'bonus1_ness': 246,
+             'bonus2_mario': 291, 'bonus2_fox': 267, 'bonus2_donkey': 304,
+             'bonus2_samus': 188, 'bonus2_luigi': 272, 'bonus2_link': 396,
+             'bonus2_yoshi': 226, 'bonus2_captain': 365, 'bonus2_kirby': 267,
+             'bonus2_pikachu': 305, 'bonus2_purin': 451, 'bonus2_ness': 288}
+
+
+def s16(value):
+    return struct.unpack('<h', struct.pack('<H', value & 0xFFFF))[0]
+
+
+def run_program(segment, bindings, run_words, patches, words):
+    """The corners one segment submits: (run, binding, x, y, z, depth step,
+    colour, texture coordinate), the position in the engine's 1/4096 units and
+    the attributes as ('baked', word) or ('patch', dense index). A small model
+    of the engine: matrix mode, both current matrices as symbols, the stack
+    levels, and the position, colour and coordinate registers."""
+    first, count, camera_word, depth_word = segment[:4]
+    worlds = {row[0]: b for b, row in enumerate(bindings)}
+    runs = {word: r for r, word in enumerate(run_words)}
+    patch_at = dict(patches)
+    mode, projection, position, levels = None, None, None, {}
+    at, colour, coordinate, run, begun, corners = None, None, None, None, False, []
+    for op, where, args in gx.commands(words[first:first + count]):
+        where += first
+        if op == 0x10:
+            assert args[0] in (0, 1, 2)
+            mode = args[0]
+        elif op == 0x15:
+            assert mode == 0
+            projection = 0  # painter depths stepped since the segment's base
+        elif op == 0x1C:
+            assert mode == 0 and args[:2] == (0, 0) and projection is not None
+            if where + 2 == depth_word:
+                assert args[2] == 0 and projection == 0 and not corners
+            else:
+                assert depth_word != gx.NO_WORD and args[2] == 0xFFFFFFFF
+                projection += 1
+        elif op == 0x16:
+            assert mode == 1 and where == camera_word and position is None and not any(args)
+            position = 'camera'
+        elif op == 0x13:
+            assert mode == 1 and position is not None and args[0] not in levels
+            assert gx.LOWEST_LEVEL <= args[0] <= gx.CAMERA_LEVEL
+            assert (args[0] == gx.CAMERA_LEVEL) == (position == 'camera')
+            levels[args[0]] = position
+        elif op == 0x14:
+            assert mode == 1
+            position = levels[args[0]]
+        elif op == 0x19:
+            assert mode == 1 and position == 'camera' and not any(args)
+            position = worlds.pop(where)
+        elif op == 0x29:
+            assert words[where - 1] == 0x402B2A29 and args[0] == 0
+            run, begun = runs.pop(where), False
+        elif op in (0x2A, 0x2B):
+            assert run is not None and args[0] == 0
+        elif op == 0x40:
+            assert args[0] == 0 and run is not None
+            begun = True
+        elif op in (0x20, 0x22):
+            value = ('patch', patch_at.pop(where)) if where in patch_at else ('baked', args[0])
+            if op == 0x20:
+                colour = value
+            else:
+                coordinate = value
+        elif op in gx.VERTEX_OPS:
+            a, b = s16(args[0]), s16(args[0] >> 16)
+            if op == 0x23:
+                at = (a, b, s16(args[1]))
+            elif op == 0x28:
+                delta = [((args[0] >> (10 * i)) & 0x3FF) for i in range(3)]
+                at = tuple(p + (d - 1024 if d & 512 else d) for p, d in zip(at, delta))
+            else:
+                x, y, z = at
+                at = {0x25: (a, b, z), 0x26: (a, y, b), 0x27: (x, a, b)}[op]
+            assert begun and isinstance(position, int) and projection is not None
+            corners.append((run, position) + at + (projection, colour, coordinate))
+        else:
+            assert op == 0
+    assert mode == 2  # what every other owner expects
+    return corners, set(worlds.values()), set(runs.values())
+
 
 @pytest.mark.parametrize('name', gx.STAGES)
-def test_compiled_corners_patch_coverage_and_stack(name):
+def test_program_draws_every_source_corner(name):
     packet = gx.stage.generate(gx.stage._paths.REPO_ROOT, name)
     blob = gx.compile_packet(packet, name)
-    header, runs, patches, words = gx.decode(blob)
-    assert header[8] <= gx.body_max(name)
-    # v9's segment trailer: consecutive slices, one per packet segment.
-    table = gx.decode_segments(blob)
-    assert [t[:2] for t in table] == [(s.first_run, s.run_count) for s in packet.segments]
-    assert header[2] == gx.stage.blob_gkind(name)
-    assert header[6] == (1 << len(packet.segments)) - 1 and header[7] == gx.signature(packet)
-    static_mask = header[10] | (header[11] << 32)
+    header, segments, bindings, runs, patches, words = gx.decode(blob)
+    assert header[2] == gx.stage.blob_gkind(name) and header[3] == gx.signature(packet)
+    assert header[4:7] == (len(packet.segments), len(packet.bindings), len(packet.runs))
+    assert header[10] + 4 * len(words) <= gx.body_max(name)
     attributes = gx.vertex_attributes(packet, name)
+    # The segments' words follow one another in presentation (link) order.
+    order = sorted(range(len(segments)), key=lambda i: segments[i][0])
+    assert [packet.segments[i].link for i in order] == sorted(s.link for s in packet.segments)
+    assert [segments[i][0] for i in order] == [0] + [sum(segments[i][1] for i in order[:n + 1])
+                                                    for n in range(len(order) - 1)]
+    assert sum(s[1] for s in segments) == len(words)
+
+    submitted, unplaced, undrawn = {}, set(range(len(bindings))), set(range(len(runs)))
+    placed_binding_rows = [row for row in bindings if row[0] != gx.NO_WORD]
+    assert len({row[0] for row in placed_binding_rows}) == len(placed_binding_rows)
+    for segment_id, segment in enumerate(segments):
+        native = packet.segments[segment_id]
+        in_segment = lambda word: segment[0] <= word < segment[0] + segment[1]
+        corners, no_world, no_run = run_program(
+            segment, [row if in_segment(row[0]) else (-1 - b, row[1]) for b, row in enumerate(bindings)],
+            [word if in_segment(word) else -1 - r for r, word in enumerate(runs)],
+            [p for p in patches if in_segment(p[0])], words)
+        unplaced -= set(range(len(bindings))) - no_world
+        undrawn -= set(range(len(runs))) - no_run
+        painter = segment[3] != gx.NO_WORD
+        ids = range(native.first_run, native.first_run + native.run_count)
+        assert all((packet.runs[r].submit_class == gx.stage.SUBMIT_PROJECTED_NO_Z) == painter for r in ids)
+        # A painter triangle's depth is one nearer than the one before it,
+        # from the segment's first; its three corners share it.
+        assert [c[5] for c in corners] == [(i // 3 + 1 if painter else 0) for i in range(len(corners))]
+        assert segment[4] * 3 == len(corners) and segment[5] == 0
+        drawn = list(dict.fromkeys(c[0] for c in corners))
+        heads = packet.binding_heads
+        assert drawn == (sorted(ids, key=lambda r: ((0, 2, 1, 3).index(heads[packet.runs[r].binding_index]), r))
+                         if heads else list(ids))
+        for corner in corners:
+            submitted.setdefault(corner[0], []).append(corner)
+    assert not unplaced - {b for b, row in enumerate(bindings) if row[0] == gx.NO_WORD}
+    assert not undrawn
+
     triangles = 0
-    for index, record in enumerate(runs):
-        first, count, pf, pc, nt, segment = record[:6]
-        if not count:
-            continue
-        assert segment in range(len(packet.segments))
-        run = packet.runs[index]
-        assert nt == run.triangle_count
-        cross = bool(run.flags & gx.stage.RUN_FLAG_PROJECTED_CROSS_MATRIX)
-        scope = patches[pf:pf + pc]
-        is_noz = run.submit_class == gx.stage.SUBMIT_PROJECTED_NO_Z
-        composed = cross or not static_mask & (1 << run.binding_index)
-        source_corner = cross and not is_noz
-        shifts = [max(gx.stage.stage_vertex_coordinate_shift(packet.vertices[i]) for i in
-                      packet.corners[run.first_corner + 3*t:run.first_corner + 3*t + 3])
-                  for t in range(nt)]
-        translated = (is_noz and not cross and
-                      not packet.policies[run.state_policy].geometry_mode & gx.G_TEXTURE_GEN and
-                      (not composed or max(shifts) - min(shifts) <= gx.SHIFT_SPAN_MAX))
-        assert sum(p[1] == gx.VIEW for p in scope) == (0 if composed or translated else 1)
-        assert sum(p[1] in (gx.NOZ, gx.COMPOSED_NOZ) for p in scope) == (nt if is_noz and not cross and not translated else 0)
-        # The translated painter: one matrix a run, aux = the depths it takes,
-        # and an MTX_TRANS(0, 0, -1) before every later triangle.
-        assert [p[2:] for p in scope if p[1] == gx.NOZ_VIEW_RUN] == ([(0, nt)] if translated and not composed else [])
-        assert [p[2:] for p in scope if p[1] == gx.NOZ_COMPOSED_RUN] == (
-            [(run.binding_index, max(shifts) | (nt << 3))] if translated and composed else [])
-        assert [args for op, args in gx.commands(words[first:first + count]) if op == 0x1C] == (
-            [tuple(gx.DEPTH_STEP_WORDS)] * (nt - 1) if translated else [])
-        assert sum(p[1] == gx.CORNER_NOZ for p in scope) == (nt*3 if cross and is_noz else 0)
-        if cross and is_noz:
-            assert [p[3] >> 3 for p in scope if p[1] == gx.CORNER_NOZ] == [t for t in range(nt) for _ in range(3)]
-        assert sum(p[1] == gx.PROJECTION for p in scope) == (0 if is_noz or composed else 1)
-        assert sum(p[1] == gx.COMPOSED for p in scope) == (1 if composed and not is_noz and not cross else 0)
-        assert not any(p[1] == gx.WORLD for p in scope)
-        indices = packet.corners[run.first_corner:run.first_corner + nt*3]
-        assert [p[2] for p in scope if p[1] == gx.CORNER_SOURCE] == (list(indices) if source_corner else [])
-        assert [p[3] for p in scope if p[1] == gx.CORNER_SOURCE] == ([t for t in range(nt) for _ in range(3)] if source_corner else [])
-        assert record[12] | (record[13] << 32) == sum(1 << b for b in {packet.vertices[i].matrix_binding for i in indices})
-        assert sum(p[1] == gx.COLOR for p in scope) == sum(attributes[i][0] is None for i in indices)
-        assert sum(p[1] == gx.UV for p in scope) == sum(attributes[i][1] is None for i in indices)
-        assert scope[0] == (first + 1, gx.MATERIAL, index, 0)
-        assert words[first] == 0x002B2A29
-        assert all(first <= p[0] and p[0] + (3 if p[1] == gx.MATERIAL else 1 if p[1] in (gx.COLOR, gx.UV) else 16) <= first + count for p in scope)
-        actual, depth, mode = [], 0, 2
-        for op, args in gx.commands(words[first:first + count]):
-            # Stack and world ops act on the position matrix, the depth step
-            # on the projection; every run leaves position mode current.
-            if op == 0x10:
-                mode = args[0]
-            assert mode == (0 if op == 0x1C else 2) or op not in (0x11, 0x12, 0x18, 0x19, 0x1C)
-            if op == 0x11:
-                depth += 1
-            elif op == 0x12:
-                depth -= args[0]
-                assert depth >= 0
-            elif op in (0x20, 0x22):
-                baked = attributes[indices[len(actual)]][0 if op == 0x20 else 1]
-                assert args[0] == (0 if baked is None else baked)
-            elif op in gx.VERTEX_OPS:
-                assert depth == 1
-                a, b = (struct.unpack('<h', struct.pack('<H', n))[0]
-                        for n in (args[0] & 65535, args[0] >> 16))
-                if op == 0x23:
-                    actual.append((a, b, struct.unpack('<h', struct.pack('<H', args[1] & 65535))[0]))
-                else:
-                    # Format 10: the other coordinate is the previous corner's,
-                    # never a run's first corner.
-                    x, y, z = actual[-1]
-                    actual.append({0x25: (a, b, z), 0x26: (a, y, b), 0x27: (x, a, b)}[op])
-        # COLOR and TEXCOORD persist in the geometry engine and a run sends a
-        # baked value only when it changes: every vertex must still see its
-        # own attribute, baked or patched for that very vertex.
-        patch_at = {p[0]: p for p in scope}
-        held, cursor, vertex = {}, first, 0
-        while cursor < first + count:
-            ops = words[cursor]
-            cursor += 1
-            for lane in range(4):
-                op = (ops >> (8 * lane)) & 255
-                if op in (0x20, 0x22):
-                    q = patch_at.get(cursor)
-                    held[op] = ('patch', q[2]) if q else ('baked', words[cursor])
-                elif op in gx.VERTEX_OPS:
-                    dense = indices[vertex]
-                    vertex += 1
-                    for a, attr_op in ((0, 0x20), (1, 0x22)):
-                        want = attributes[dense][a]
-                        assert held.get(attr_op) == (('patch', dense) if want is None else ('baked', want))
-                cursor += gx.PARAMS[op]
-        expected = []
-        for t in range(nt):
-            vertices = [packet.vertices[i] for i in packet.corners[run.first_corner + 3*t:run.first_corner + 3*t + 3]]
-            shift = max(gx.stage.stage_vertex_coordinate_shift(v) for v in vertices)
+    for index, run in enumerate(packet.runs):
+        indices = packet.corners[run.first_corner:run.first_corner + run.triangle_count * 3]
+        vertices = [packet.vertices[i] for i in indices]
+        shifts = [gx.stage.stage_vertex_coordinate_shift(v) for v in vertices]
+        assert len(submitted[index]) == len(vertices)
+        for i, (corner, dense, v) in enumerate(zip(submitted[index], indices, vertices)):
+            t = i - i % 3
             if run.submit_class == gx.stage.SUBMIT_RAW_CURRENT:
                 shift = 0
+            elif len({w.matrix_binding for w in vertices[t:t + 3]}) != 1:
+                shift = shifts[i]
             elif run.submit_class == gx.stage.SUBMIT_PROJECTED_RANGE_OR_MATRIX:
-                shift = max(gx.stage.stage_vertex_coordinate_shift(packet.vertices[i]) for i in
-                            packet.corners[run.first_corner:run.first_corner + nt*3])
-            for v in vertices:
-                vertex_shift = gx.stage.stage_vertex_coordinate_shift(v) if cross and len({v.matrix_binding for v in vertices}) != 1 else shift
-                # Format 10: a composed translated run's one matrix carries
-                # its largest shift; a corner keeps its triangle's rounding,
-                # scaled exactly into it (at most four bits).
-                matrix_shift = max(shifts) if translated and composed else vertex_shift
-                assert 0 <= matrix_shift - vertex_shift <= 4
-                assert all(record[6+a] <= getattr(v, axis) <= record[9+a] for a, axis in enumerate(('x', 'y', 'z')))
-                # Independent nearest/away-from-zero arithmetic, not the compiler helper.
-                expected.append((0, 0, 0) if source_corner else tuple(
-                    (((-1 if n < 0 else 1) * ((abs(n) + (1 << (vertex_shift-1))) >> vertex_shift) if vertex_shift else n) * 16)
-                    >> (matrix_shift - vertex_shift)
-                    for n in (v.x, v.y, v.z)))
-        assert actual == expected and depth == 0 and mode == 2
-        triangles += nt
-    assert triangles == {'castle':136, 'sector':299, 'jungle':182, 'zebes':151,
-                         'hyrule':206, 'yoster':164, 'dreamland':202,
-                         'yamabuki':243, 'inishie':176,
-                         'pupupusmall':124, 'yostersmall':160, 'metal':153,
-                         'zako':138, 'last':198, 'bonus3':325,
-                         'bonus1_mario':166, 'bonus1_fox':172, 'bonus1_donkey':170,
-                         'bonus1_samus':124, 'bonus1_luigi':154, 'bonus1_link':182,
-                         'bonus1_yoshi':268, 'bonus1_captain':130, 'bonus1_kirby':166,
-                         'bonus1_pikachu':222, 'bonus1_purin':174, 'bonus1_ness':246,
-                         'bonus2_mario':291, 'bonus2_fox':267, 'bonus2_donkey':304,
-                         'bonus2_samus':188, 'bonus2_luigi':272, 'bonus2_link':396,
-                         'bonus2_yoshi':226, 'bonus2_captain':365, 'bonus2_kirby':267,
-                         'bonus2_pikachu':305, 'bonus2_purin':451, 'bonus2_ness':288}[name]
+                shift = max(shifts)
+            else:
+                shift = max(shifts[t:t + 3])
+            # Independent nearest/away-from-zero arithmetic, not the
+            # compiler's helper.
+            rounded = tuple(((-1 if n < 0 else 1) * ((abs(n) + (1 << shift >> 1)) >> shift)) << shift
+                            for n in (v.x, v.y, v.z))
+            scale = bindings[v.matrix_binding][1]
+            assert corner[1] == v.matrix_binding
+            assert tuple(c * scale for c in corner[2:5]) == rounded
+            for have, want, bit in ((corner[6], attributes[dense][0], gx.PATCH_COLOR),
+                                    (corner[7], attributes[dense][1], 0)):
+                assert have == (('patch', dense | bit) if want is None else ('baked', want))
+        triangles += run.triangle_count
+    assert triangles == TRIANGLES[name]
+
     damaged = bytearray(blob)
-    damaged[-1] ^= 1
+    damaged[gx.HEADER.size + header[10] + 4] ^= 1
     with pytest.raises(ValueError):
-        gx.decode(damaged)
+        gx.decode(bytes(damaged))
     bad = list(packet.runs)
     first = packet.segments[0].first_run
-    bad[first] = replace(bad[first], submit_class=255)
-    with pytest.raises(ValueError):
-        gx.compile_packet(replace(packet, runs=tuple(bad)), name)
+    for submit_class in (255, gx.stage.SUBMIT_RAW_CURRENT if bad[first].submit_class ==
+                         gx.stage.SUBMIT_PROJECTED_NO_Z else gx.stage.SUBMIT_PROJECTED_NO_Z):
+        # An unknown class, and (with a second run) a segment of both.
+        if submit_class != 255 and packet.segments[0].run_count < 2:
+            continue
+        bad[first] = replace(bad[first], submit_class=submit_class)
+        with pytest.raises(ValueError):
+            gx.compile_packet(replace(packet, runs=tuple(bad)), name)
 
 
-def test_live_near_bounds_are_conservative():
-    sys.path.insert(0, str(gx.stage._paths.REPO_ROOT / 'scripts/menus'))
-    from source_test_helpers import braced, function
-    source = (gx.stage._paths.REPO_ROOT / 'src/nds/nds_stage_gx.exec.inc').read_text()
-    # The box test the run wrapper calls: its head carries
-    # __attribute__((always_inline)), which function() does not match.
-    box = braced(source, r'^[\w *]*(?:__attribute__\(\([^()]*\)\)\s*)*[\w *]*'
-                         r'\bndsStageGxInsideNearBox\([^;]*?\)\s*\{')
-    code = r'''
-#include <stdint.h>
-#include <limits.h>
-#include <stdio.h>
-#include <nds/nds_stage_gx.h>
-typedef int16_t s16; typedef int32_t s32; typedef int64_t s64; typedef uint32_t u32; typedef int sb32;
-typedef struct { s32 m[4][4]; } NDSRendererMatrix20p12;
-static s32 ndsRendererClampS64ToS32(s64 n) {
-    return n < INT32_MIN ? INT32_MIN : n > INT32_MAX ? INT32_MAX : (s32)n;
-}
-''' + box + '\n' + function(source, 'ndsStageGxInsideNear') + r'''
-int main(void) {
-    NDSStageGxRun r = {0}; NDSRendererMatrix20p12 m;
-    while (scanf("%hd", &r.minimum[0]) == 1) {
-        for (int i=1; i<3; i++) if (scanf("%hd", &r.minimum[i]) != 1) return 2;
-        for (int i=0; i<3; i++) if (scanf("%hd", &r.maximum[i]) != 1) return 2;
-        for (int i=0; i<16; i++) if (scanf("%d", &m.m[i/4][i%4]) != 1) return 2;
-        printf("%d\n", ndsStageGxInsideNear(&r, &m));
-    }
-}
-'''
+def test_a_layer_that_draws_nothing_has_no_words():
+    """The Remix stages have some; the others' words close up over it."""
+    packet = gx.stage.generate(gx.stage._paths.REPO_ROOT, 'hyrule')
+    whole = gx.decode(gx.compile_packet(packet, 'hyrule'))
+    last = packet.segments[-1]
+    empty = replace(last, first_run=last.first_run + last.run_count, run_count=0,
+                    first_binding=last.first_binding + last.binding_count, binding_count=0)
+    for at in (0, len(packet.segments)):
+        segments = list(packet.segments)
+        segments.insert(at, empty)
+        header, rows, bindings, runs, patches, words = gx.decode(
+            gx.compile_packet(replace(packet, segments=tuple(segments)), 'hyrule'))
+        assert rows.pop(at)[1:6] == (0, gx.NO_WORD, gx.NO_WORD, 0, 0)
+        assert (rows, bindings, runs, patches, words) == whole[1:]
+
+
+def test_vertex_commands_reach_every_position():
+    """Whatever form a corner takes, the engine lands on its coordinates."""
     rng = random.Random(6404)
-    cases, inside = [], []
-    clamp = lambda n: max(-(1 << 31), min((1 << 31) - 1, n))
-    for i in range(256):
-        lo = [rng.randint(-32768, 30000) for _ in range(3)]
-        hi = [rng.randint(n, 32767) for n in lo]
-        m = [0] * 16
-        limit = 8 if i < 64 else 0x7FFFFFFF
-        for axis in range(3):
-            m[axis*4+2] = rng.randint(-limit, limit)
-            m[axis*4+3] = rng.randint(-limit, limit)
-        m[14] = 1000000 if i < 64 else rng.randint(-0x80000000, 0x7FFFFFFF)
-        m[15] = 1000000 if i < 64 else rng.randint(-0x80000000, 0x7FFFFFFF)
-        if i == 64:  # exactly on the eye plane
-            m[3] = m[7] = m[11] = m[15] = 0
-        points = itertools.product(*zip(lo, hi))
-        inside.append(all((w := clamp(sum(m[a*4+3]*v[a] for a in range(3)) + m[15])) > 0 and
-                          clamp(sum(m[a*4+2]*v[a] for a in range(3)) + m[14]) + w >= 0
-                          for v in points))
-        cases.append(' '.join(map(str, lo + hi + m)))
+    last = None
+    for _ in range(20000):
+        spread = rng.choice((3, 511, 700, 32767))
+        base = last if last and rng.random() < 0.9 else (0, 0, 0)
+        position = tuple(max(-32768, min(32767, b + rng.choice((0, rng.randint(-spread, spread)))))
+                         for b in base)
+        op, args = gx.vertex_command(position, last)
+        a, b = s16(args[0]), s16(args[0] >> 16)
+        if op == 0x23:
+            got = (a, b, s16(args[1]))
+        elif op == 0x28:
+            delta = [((args[0] >> (10 * i)) & 0x3FF) for i in range(3)]
+            got = tuple(p + (d - 1024 if d & 512 else d) for p, d in zip(last, delta))
+        else:
+            x, y, z = last
+            got = {0x25: (a, b, z), 0x26: (a, y, b), 0x27: (x, a, b)}[op]
+        assert got == position and len(args) == gx.PARAMS[op]
+        last = position
+    with pytest.raises(ValueError):
+        gx.vertex_command((32768, 0, 0), None)
+
+
+def host_run(code, name, data=None, args=()):
     with tempfile.TemporaryDirectory() as directory:
-        path = Path(directory) / 'near.c'
+        path = Path(directory) / f'{name}.c'
         binary = path.with_suffix('.exe')
         path.write_text(code)
         built = subprocess.run([shutil.which('gcc'), '-std=c11', '-O2', '-I',
-                                str(gx.stage._paths.REPO_ROOT / 'include'), str(path), '-o', str(binary)],
+                                str(gx.stage._paths.REPO_ROOT / 'include'), str(path), '-o', str(binary), '-lm'],
                                capture_output=True, text=True)
         assert built.returncode == 0, built.stderr
-        run = subprocess.run([str(binary)], input='\n'.join(cases), capture_output=True, text=True)
+        run = subprocess.run([str(binary), *args], input=data, capture_output=True, text=True)
         assert run.returncode == 0, run.stderr
-        actual = list(map(int, run.stdout.split()))
-    assert len(actual) == len(cases) and sum(actual) >= 64
-    assert actual[64] == 0
-    assert all(not admit or expected for admit, expected in zip(actual, inside))
+        return run.stdout
+
+
+def test_material_words_and_the_segment_queue():
+    """A run's three material words; a segment's painter depth against the
+    renderer's own counter; and the queue: neighbours leave as one transfer,
+    a stranger or a FIFO writer sends what waits first."""
+    sys.path.insert(0, str(gx.stage._paths.REPO_ROOT / 'scripts/menus'))
+    from source_test_helpers import function
+    source = (gx.stage._paths.REPO_ROOT / 'src/nds/nds_stage_gx.exec.inc').read_text()
+    depth = (gx.stage._paths.REPO_ROOT / 'src/nds/nds_renderer_submit.c').read_text()
+    code = r'''
+#include <stdint.h>
+#include <assert.h>
+#include <stddef.h>
+#include <string.h>
+typedef uint32_t u32; typedef uint16_t u16; typedef uint8_t u8; typedef int32_t s32; typedef int sb32;
+#include <nds/nds_stage_gx.h>
+#define FALSE 0
+#define TRUE 1
+#define NDS_DIAG(x) ((void)(x))
+#define NDS_TICK_HUD 0
+#define NDS_RENDERER_COLD
+#define NDS_RENDERER_TEXTURE_PARAM_MUTABLE_MASK 0xc00f0000u
+#define NDS_RENDERER_HW_SUBMIT_PROJECTED_NO_Z 3u
+#define NDS_RENDERER_NATIVE_STAGE_STATIC_OWNER_COUNT 4u
+#define NDS_NATIVE_STAGE_GKIND_PUPUPU 6u
+#define NDS_RENDERER_HW_PROJECTED_DEPTH_BACKGROUND_START (0x1000 * 6)
+#define NDS_RENDERER_HW_PROJECTED_DEPTH_FOREGROUND_START ((128 - 0x1000) * 6)
+#define NDS_RENDERER_HW_PROJECTED_DEPTH_STEP 6
+#define NDS_FTR_LEAN_FRONT_DEPTH_BAND 32
+static struct { u32 gkind; } packet = {6}, *sNdsNativeStagePacketActive = &packet;
+#define POLY_CULL_NONE 0xc0u
+#define POLY_CULL_BACK 0x80u
+#define NDS_RENDERER_GX_STATE_ALL 7u
+#define GL_TEXTURE_2D 1
+#define GL_ALPHA_TEST 4
+#define GL_FOG 0x80
+#define DMA_FIFO 0x80000000u
+#define DMA_BUSY 0x40000000u
+typedef struct { void **data; u32 cur_size; } DynamicArray;
+typedef struct { u32 texFormat; int palIndex; } gl_texture_data;
+typedef struct { uint16_t addr; } gl_palette_data;
+static struct { DynamicArray texturePtrs, palettePtrs; int activeTexture, activePalette; } glGlobalData;
+typedef struct { u32 poly_fmt, textured, texture_name, texture_params, alpha_test, alpha_ref; } NDSNativeStagePreparedRun;
+NDSStageGxProgram gNdsStageGxProgram;
+u32 gNdsStageGxQueuedWords;
+static u32 sNdsStageGxQueuedFirst;
+static u32 sNdsFighterPacketDmaPending, gNdsStageProgDmas, gNdsStageProgDraws, gNdsStageProgWords;
+static u32 sNdsRendererHardwareBoundTextureName, sNdsRendererHardwareMatrixLoaded, sNdsRendererHardwareSubmitted;
+static void *sNdsRendererHardwareActiveTextureEntry, *sNdsGxLastProjection;
+static s32 sNdsRendererHardwareProjectedDepth;
+static u32 sNdsRendererHardwareProjectedBackground;
+static u32 source_, dest_, count_, GFX_FIFO, GFX_CONTROL = GL_ALPHA_TEST | GL_FOG | 0x40, GFX_ALPHA_TEST, waits, drains, ended;
+#define DMA_SRC(i) source_
+#define DMA_DEST(i) dest_
+#define DMA_CR(i) count_
+static void ndsGxDma0WaitSlow(u32 site) { (void)site; waits++; count_ = 0; }
+static void armDrainWriteBuffer(void) { drains++; }
+static void ndsRendererHardwareInvalidateGXState(u32 mask) { assert(mask==7); }
+static void ndsRendererHardwareEndBatch(void) { ended++; }
+static u32 words[400];
+''' + '\n'.join([function(depth, 'ndsRendererHardwareNextProjectedDepth'),
+                  function(depth, 'ndsRendererHardwareEnterProjectedForeground')] +
+                 [function(source, name) for name in ('ndsStageGxMaterial', 'ndsStageGxKick', 'ndsStageGxCommit')]) + r'''
+static u32 sent(void) { u32 n = count_ & 0xffffu; assert((count_ & DMA_FIFO) != 0u); return n; }
+static void counter(s32 depth, u32 background) {
+    sNdsRendererHardwareProjectedDepth = depth; sNdsRendererHardwareProjectedBackground = background;
+}
+int main(void) {
+    gl_texture_data texture = {0x12345678u,1}; gl_palette_data palette = {0x321};
+    void *textures[] = {0,&texture,0}, *palettes[] = {0,&palette,0};
+    glGlobalData.texturePtrs = (DynamicArray){textures,3};
+    glGlobalData.palettePtrs = (DynamicArray){palettes,3};
+    NDSNativeStagePreparedRun p = {0xc0,1,1,0xc00a0000u,1,3}; u32 w[3];
+    assert(ndsStageGxMaterial(w,&p,3,0) && w[0]==0x80 && w[1]==0xd23a5678 && w[2]==0x321);
+    assert(ndsStageGxMaterial(w,&p,3,4) && w[0]==0xc0); /* Actors stay two-sided. */
+    packet.gkind=0;
+    assert(ndsStageGxMaterial(w,&p,3,0) && w[0]==0xc0); /* Other stages keep source culling. */
+    packet.gkind=6;
+    assert(ndsStageGxMaterial(w,&p,0,0) && w[0]==0xc0); /* Source Z keeps its cull state. */
+    texture.palIndex=2; assert(!ndsStageGxMaterial(w,&p,3,0));
+    texture.palIndex=-1; assert(!ndsStageGxMaterial(w,&p,3,0));
+    texture.palIndex=0; assert(ndsStageGxMaterial(w,&p,3,0) && w[2]==0);
+    p.texture_name=3; assert(!ndsStageGxMaterial(w,&p,3,0));
+    p.texture_name=2; assert(!ndsStageGxMaterial(w,&p,3,0));
+    p.textured=0; assert(ndsStageGxMaterial(w,&p,3,0) && w[1]==0 && w[2]==0);
+
+    static const NDSStageGxSegment segments[] = {
+        { .first_word=0,   .word_count=100, .depth_word=5,   .triangles=40, .alpha=0x107 },
+        { .first_word=100, .word_count=50,  .depth_word=NDS_STAGE_GX_NO_WORD, .triangles=9 },
+        { .first_word=200, .word_count=30,  .depth_word=205, .triangles=20 },
+        { .first_word=300, .word_count=30,  .depth_word=305, .triangles=0x1000 } };
+    gNdsStageGxProgram = (NDSStageGxProgram){ .words=words, .segments=segments };
+    glGlobalData.activeTexture = glGlobalData.activePalette = 5;
+    counter(NDS_RENDERER_HW_PROJECTED_DEPTH_BACKGROUND_START, TRUE);
+    ndsStageGxCommit(0);
+    /* Queued, not sent; every FIFO writer now has to drain first. */
+    assert(gNdsStageGxQueuedWords==100 && gNdsStageProgDmas==0 && sNdsFighterPacketDmaPending==1);
+    assert(GFX_CONTROL==(GL_TEXTURE_2D|GL_ALPHA_TEST|0x40) && GFX_ALPHA_TEST==7 && ended==1);
+    assert(glGlobalData.activeTexture==0 && glGlobalData.activePalette==0 && sNdsRendererHardwareSubmitted);
+    ndsStageGxCommit(1);                /* the neighbour joins it */
+    assert(gNdsStageGxQueuedWords==150 && gNdsStageProgDmas==0 && GFX_CONTROL==(GL_TEXTURE_2D|0x40));
+    ndsStageGxCommit(2);                /* a stranger sends it */
+    assert(gNdsStageProgDmas==1 && sent()==150 && source_==(u32)(uintptr_t)&words[0] && waits==0);
+    assert(gNdsStageGxQueuedWords==30 && drains==1);
+    count_ |= DMA_BUSY; ndsStageGxKick();       /* after the running transfer */
+    assert(waits==1 && gNdsStageProgDmas==2 && sent()==30 && source_==(u32)(uintptr_t)&words[200]);
+    ndsStageGxKick(); assert(gNdsStageProgDmas==2);
+
+    /* The painter depths are the renderer's counter's: background and
+     * foreground, from wherever it stands. */
+    for (u32 ground = 0; ground < 2; ground++) for (s32 used = 0; used < 40; used += 3) {
+        s32 start = (ground ? NDS_RENDERER_HW_PROJECTED_DEPTH_BACKGROUND_START
+                            : NDS_RENDERER_HW_PROJECTED_DEPTH_FOREGROUND_START) - used * 6;
+        counter(start, ground); ndsStageGxCommit(2);
+        s32 first = (s32)words[205], after = sNdsRendererHardwareProjectedDepth;
+        counter(start, ground);
+        for (s32 i = 0; i < 20; i++) assert(ndsRendererHardwareNextProjectedDepth() == first - 1 - i);
+        assert(sNdsRendererHardwareProjectedDepth == after);
+    }
+    /* Source Z opens the foreground band; a segment past its end takes the
+     * band's last depths, short of the fighters' own. */
+    counter(NDS_RENDERER_HW_PROJECTED_DEPTH_BACKGROUND_START, TRUE); ndsStageGxCommit(1);
+    assert(!sNdsRendererHardwareProjectedBackground &&
+           sNdsRendererHardwareProjectedDepth == NDS_RENDERER_HW_PROJECTED_DEPTH_FOREGROUND_START);
+    counter((60 - 0x1000) * 6, FALSE); ndsStageGxCommit(0);
+    assert((s32)words[5] == 32 - 0x1000 + 40 && sNdsRendererHardwareProjectedDepth == (32 - 0x1000) * 6);
+    return 0;
+}
+'''
+    host_run(code, 'stage_queue')
+
+
+def test_a_short_heap_loads_the_best_range():
+    """The loader against real programs and every heap size: the segments it
+    reports hold the file's words, they are the neighbours with the most
+    triangles that fit, and a binding whose words stayed out has none."""
+    sys.path.insert(0, str(gx.stage._paths.REPO_ROOT / 'scripts/menus'))
+    from source_test_helpers import function
+    source = (gx.stage._paths.REPO_ROOT / 'src/nds/nds_stage_gx.exec.inc').read_text()
+    for name in ('dreamland', 'yamabuki'):
+        packet = gx.stage.generate(gx.stage._paths.REPO_ROOT, name)
+        blob = gx.compile_packet(packet, name)
+        header, segments, bindings, _, _, words = gx.decode(blob)
+        order = sorted(range(len(segments)), key=lambda i: segments[i][0])
+        expected = []
+        extra = 100
+        for limit in range(0, header[10] + 4 * len(words) + 4096, 512):
+            # Every range of neighbours that fits, by triangles; the first of equals.
+            best = (0, 0)
+            for a in range(len(order)):
+                for b in range(a, len(order)):
+                    lo, hi = segments[order[a]][0], segments[order[b]][0] + segments[order[b]][1]
+                    size = (((hi - lo) * 4 + 31) & ~31) + ((extra + 7) & ~7) + header[10]
+                    tris = sum(segments[i][4] for i in order[a:b + 1])
+                    if size <= limit and tris > best[0]:
+                        best = (tris, sum(1 << i for i in order[a:b + 1]))
+            expected.append((limit, best[1]))
+        code = r'''
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <assert.h>
+typedef uint32_t u32; typedef uint16_t u16; typedef uint8_t u8; typedef int32_t s32; typedef int sb32;
+#include <nds/nds_stage_gx.h>
+#define TRUE 1
+#define FALSE 0
+#define NDS_RENDERER_COLD
+#define NDS_STAGE_GX_MAX_SEGMENTS 8u
+#define NDS_STAGE_GX_MAX_WORDS 16384u
+#define NDS_STAGE_GX_CACHE_LINE 32u
+''' + f'''
+#define NDS_NATIVE_STAGE_SEGMENT_COUNT {len(segments)}u
+#define NDS_NATIVE_STAGE_BINDING_COUNT {len(bindings)}u
+#define NDS_NATIVE_STAGE_RUN_COUNT {header[6]}u
+#define GKIND {header[2]}u
+#define SOURCE_HASH {header[3]}u
+''' + r'''
+typedef struct { void *file; } NdsRelocAssetStream;
+static struct { u32 gkind; } packet = {GKIND}, *sNdsNativeStagePacketActive = &packet;
+static u8 file[1 << 17]; static u32 file_bytes, limit, flushed;
+static u32 gNdsTaskmanHeapGeneration, sNdsStageGxGeneration = 9, sNdsStageGxAttempted;
+static u32 gNdsStageProgLoads, gNdsStageProgBytes, gNdsStageProgSegments, gNdsStageProgDeclines, gNdsStageProgReason;
+static u32 sNdsStageGxBodyBytes, sNdsStageGxExtraBytes, sNdsStageGxPatchCount, sNdsStageGxPatchAt;
+static u8 *sNdsStageGxBody; static void *sNdsStageGxExtra;
+NDSStageGxProgram gNdsStageGxProgram;
+static const char *ndsStageGxPath(void) { return "x"; }
+static u32 ndsStageGxSourceHash(void) { return SOURCE_HASH; }
+static s32 ndsRelocAssetStreamOpen(NdsRelocAssetStream *s, const char *p) { (void)p; s->file = file; return TRUE; }
+static s32 ndsRelocAssetStreamRead(NdsRelocAssetStream *s, u32 at, void *dst, u32 n) {
+    assert(s->file && at + n <= file_bytes); memcpy(dst, file + at, n); return TRUE; }
+static void ndsRelocAssetStreamClose(NdsRelocAssetStream *s) { s->file = NULL; }
+static void DC_FlushRange(const void *p, u32 n) { assert(((uintptr_t)p & 31) == 0 && (n & 31) == 0); flushed += n; }
+static u8 arena[1 << 17] __attribute__((aligned(32)));
+static u8 *ndsStageGxAllocBody(u32 bytes) { if (bytes > limit) return NULL; memset(arena, 0xEE, sizeof(arena)); return arena; }
+static s32 ndsStageGxWriteMaterials(NdsRelocAssetStream *s) { return s->file != NULL; }
+''' + '\n'.join(function(source, n) for n in ('ndsStageGxHashBytes', 'ndsStageGxBestRange', 'ndsStageGxLoad')) + r'''
+int main(int argc, char **argv) {
+    unsigned n, want;
+    FILE *f = fopen(argv[1], "rb"); assert(argc == 2 && f);
+    file_bytes = (u32)fread(file, 1, sizeof(file), f); fclose(f);
+    const NDSStageGxHeader *h = (const void *)file;
+    const u32 *words = (const void *)(file + sizeof(*h) + h->table_bytes);
+    const NDSStageGxSegment *rows = (const void *)(h + 1);
+    const NDSStageGxBinding *binds = (const void *)(rows + h->segment_count);
+    u32 all = 0;
+    for (u32 i = 0; i < h->segment_count; i++) if (rows[i].word_count) all |= 1u << i;
+    while (scanf("%u %u", &n, &want) == 2) {
+        void *extra = NULL;
+        limit = n; gNdsTaskmanHeapGeneration++;     /* a new battle */
+        u32 mask = ndsStageGxLoad(100, &extra);
+        if (mask != want) { fprintf(stderr, "limit %u: %x want %x\n", n, mask, want); return 1; }
+        assert(mask == gNdsStageGxProgram.segment_mask);
+        void *again = NULL; assert(ndsStageGxLoad(100, &again) == mask && again == extra);
+        if (!mask) { assert(gNdsStageProgReason == 3); continue; }
+        assert(gNdsStageGxProgram.whole == (mask == all) && sNdsStageGxBodyBytes <= limit);
+        assert(((uintptr_t)extra & 3) == 0 && (u8 *)extra + 100 <= (u8 *)gNdsStageGxProgram.segments);
+        for (u32 i = 0; i < h->segment_count; i++) if (mask >> i & 1)
+            assert(!memcmp(&gNdsStageGxProgram.words[rows[i].first_word], &words[rows[i].first_word],
+                           rows[i].word_count * 4u) &&
+                   (u8 *)&gNdsStageGxProgram.words[rows[i].first_word + rows[i].word_count] <= (u8 *)extra);
+        for (u32 b = 0; b < h->binding_count; b++) {
+            u32 in = 0, at = binds[b].world_word;
+            for (u32 i = 0; i < h->segment_count; i++)
+                if ((mask >> i & 1) && at - rows[i].first_word < rows[i].word_count) in = 1;
+            assert(gNdsStageGxProgram.bindings[b].world_word == at ? in || at == NDS_STAGE_GX_NO_WORD
+                                                                  : gNdsStageGxProgram.bindings[b].world_word == NDS_STAGE_GX_NO_WORD && !in);
+            assert(gNdsStageGxProgram.bindings[b].scale == binds[b].scale);
+        }
+    }
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'stage.gxp'
+            path.write_bytes(blob)
+            host_run(code, 'stage_load', '\n'.join(f'{a} {b}' for a, b in expected), (str(path),))
 
 
 def test_attribute_decisions_match_renderer():
@@ -297,133 +555,6 @@ int main(void) {
             assert color_mode != -1
             assert baked == (packed if color_mode else 0x7FFF)
         assert gx.texture_used(policy) == bool(texture)
-
-
-def test_material_words_and_submission_boundaries():
-    sys.path.insert(0, str(gx.stage._paths.REPO_ROOT / 'scripts/menus'))
-    from source_test_helpers import function
-    source = (gx.stage._paths.REPO_ROOT / 'src/nds/nds_stage_gx.exec.inc').read_text()
-    code = r'''
-#include <stdint.h>
-#include <assert.h>
-#include <stddef.h>
-#include <string.h>
-#include <nds/nds_stage_gx.h>
-typedef uint32_t u32; typedef int sb32;
-#define FALSE 0
-#define TRUE 1
-#define NDS_DIAG(x) ((void)(x))
-#define NDS_LAB_STAGE_GX_HASH 0
-#define NDS_RENDERER_TEXTURE_PARAM_MUTABLE_MASK 0xc00f0000u
-#define NDS_RENDERER_HW_SUBMIT_PROJECTED_NO_Z 3u
-#define NDS_RENDERER_NATIVE_STAGE_STATIC_OWNER_COUNT 4u
-#define NDS_NATIVE_STAGE_GKIND_PUPUPU 6u
-static struct { u32 gkind; } packet = {6}, *sNdsNativeStagePacketActive = &packet;
-#define POLY_CULL_NONE 0xc0u
-#define POLY_CULL_BACK 0x80u
-#define NDS_RENDERER_GX_STATE_ALL 7u
-#define GL_TEXTURE_2D 1
-#define GL_ALPHA_TEST 2
-#define GL_FOG 4
-#define DMA_FIFO 0x80000000u
-typedef struct { void **data; u32 cur_size; } DynamicArray;
-typedef struct { u32 texFormat; int palIndex; } gl_texture_data;
-typedef struct { uint16_t addr; } gl_palette_data;
-static struct { DynamicArray texturePtrs, palettePtrs; int activeTexture, activePalette; } glGlobalData;
-typedef struct { u32 poly_fmt, textured, texture_name, texture_params, alpha_test, alpha_ref; } NDSNativeStagePreparedRun;
-static struct { sb32 hw_segment_active; } sNdsNativeStageOwnerExecution;
-static u32 storage[100], *sNdsStageGxWords = storage;
-static u32 sNdsStageGxFirstWord, sNdsStageGxWordCount, sNdsStageGxAlpha;
-static u32 sNdsStageGxDmaFirst, sNdsStageGxDmaEnd;
-static u32 sNdsFighterPacketDmaPending, gNdsStageProgDmas;
-static u32 sNdsRendererHardwareBoundTextureName, sNdsRendererHardwareMatrixLoaded, sNdsRendererHardwareTriangleBatchOpen;
-static void *sNdsRendererHardwareActiveTextureEntry, *sNdsGxLastProjection;
-static u32 regs[3], GFX_FIFO, spans[8][2], waits, alphas;
-/* The call order: S a span's state, W a wait on the DMA, D a DMA armed,
- * E the Task 36 segment end, B the batch end. */
-static char order[64];
-static u32 order_len;
-static void mark(char c) { assert(order_len + 1 < sizeof order); order[order_len++] = c; }
-#define DMA_SRC(i) regs[0]
-#define DMA_DEST(i) regs[1]
-#define DMA_CR(i) regs[2]
-#define NDS_FIGHTER_PACKET_DMA_WAIT() do { if (sNdsFighterPacketDmaPending) { waits++; mark('W'); } sNdsFighterPacketDmaPending=0; } while (0)
-static void DC_FlushRange(const u32 *p, u32 bytes) {
-    assert(!sNdsFighterPacketDmaPending); /* never two transfers at once */
-    spans[gNdsStageProgDmas][0] = (u32)(p-storage);
-    spans[gNdsStageProgDmas][1] = bytes/4;
-    mark('D');
-}
-static void ndsRendererHardwareInvalidateGXState(u32 mask) { assert(mask==7); }
-/* Ending an open Task 36 segment writes the FIFO, so it must follow the
- * previous span's DMA; with no segment (or batch) open these write nothing. */
-static void ndsRendererNativeStageHwEndSegment(void) {
-    if (sNdsNativeStageOwnerExecution.hw_segment_active) {
-        assert(!sNdsFighterPacketDmaPending);
-        sNdsNativeStageOwnerExecution.hw_segment_active = FALSE;
-    }
-    mark('E');
-}
-static void ndsRendererHardwareEndBatch(void) { mark('B'); }
-static void glEnable(u32 mode) { if (mode == GL_TEXTURE_2D) mark('S'); }
-static void glDisable(u32 mode) { (void)mode; }
-static void glAlphaFunc(u32 ref) { (void)ref; alphas++; }
-''' + '\n'.join(function(source, name) for name in ('ndsStageGxMaterial', 'ndsStageGxFlush',
-                                                     'ndsStageGxSetSpanState', 'ndsStageGxAppend')) + r'''
-int main(void) {
-    gl_texture_data texture = {0x12345678u,1}; gl_palette_data palette = {0x321};
-    void *textures[] = {0,&texture,0}, *palettes[] = {0,&palette,0};
-    glGlobalData.texturePtrs = (DynamicArray){textures,3};
-    glGlobalData.palettePtrs = (DynamicArray){palettes,3};
-    NDSNativeStagePreparedRun p = {0xc0,1,1,0xc00a0000u,1,3}; u32 w[3];
-    assert(ndsStageGxMaterial(w,&p,3,0) && w[0]==0x80 && w[1]==0xd23a5678 && w[2]==0x321);
-    assert(ndsStageGxMaterial(w,&p,3,4) && w[0]==0xc0); /* Actors stay two-sided. */
-    packet.gkind=0;
-    assert(ndsStageGxMaterial(w,&p,3,0) && w[0]==0xc0); /* Other stages keep source culling. */
-    packet.gkind=6;
-    assert(ndsStageGxMaterial(w,&p,0,0) && w[0]==0xc0); /* Source Z keeps its cull state. */
-    texture.palIndex=2; assert(!ndsStageGxMaterial(w,&p,3,0));
-    texture.palIndex=-1; assert(!ndsStageGxMaterial(w,&p,3,0));
-    texture.palIndex=0; assert(ndsStageGxMaterial(w,&p,3,0) && w[2]==0);
-    p.texture_name=3; assert(!ndsStageGxMaterial(w,&p,3,0));
-    p.texture_name=2; assert(!ndsStageGxMaterial(w,&p,3,0));
-    p.textured=0; assert(ndsStageGxMaterial(w,&p,3,0) && w[1]==0 && w[2]==0);
-    NDSStageGxRun a = {.first_word=0,.word_count=10};
-    NDSStageGxRun b = {.first_word=10,.word_count=20};
-    ndsStageGxAppend(&a,&p); ndsStageGxAppend(&b,&p); /* Contiguous, one state: one span. */
-    assert(gNdsStageProgDmas==0 && sNdsStageGxWordCount==30 && !strcmp(order,"EBS"));
-    a.first_word=40; /* A hidden run leaves a gap: do not submit its words. */
-    glGlobalData.activeTexture = glGlobalData.activePalette = 5;
-    ndsStageGxAppend(&a,&p);
-    /* The next span's state goes out before the flush arms the DMA (P2-2p8). */
-    assert(gNdsStageProgDmas==1 && spans[0][0]==0 && spans[0][1]==30 && waits==0);
-    assert(sNdsStageGxDmaFirst==0 && sNdsStageGxDmaEnd==30 && !strcmp(order,"EBSSDEB"));
-    /* libnds forgets the names the packet's registers replaced. */
-    assert(glGlobalData.activeTexture==0 && glGlobalData.activePalette==0);
-    a.first_word=50; p.alpha_ref=7; ndsStageGxAppend(&a,&p); /* Contiguous, an alpha edge. */
-    assert(gNdsStageProgDmas==2 && spans[1][0]==40 && spans[1][1]==10 && waits==1);
-    assert(!strcmp(order,"EBSSDEBSWDEB"));
-    ndsStageGxFlush(); /* Segment/cold-clip boundary must drain the queued span. */
-    assert(gNdsStageProgDmas==3 && spans[2][0]==50 && spans[2][1]==10 && waits==2);
-    assert(sNdsFighterPacketDmaPending && !sNdsStageGxWordCount && alphas==3);
-    ndsStageGxFlush(); assert(gNdsStageProgDmas==3); /* Nothing queued, nothing sent. */
-    /* An open Task 36 segment ends only after the previous span's DMA. */
-    sNdsNativeStageOwnerExecution.hw_segment_active = TRUE;
-    a.first_word=60; ndsStageGxAppend(&a,&p);
-    assert(waits==3 && !sNdsNativeStageOwnerExecution.hw_segment_active && alphas==4);
-    assert(!strcmp(order,"EBSSDEBSWDEBWDWEBS"));
-}
-'''
-    with tempfile.TemporaryDirectory() as directory:
-        path = Path(directory) / 'stage_submit.c'
-        binary = path.with_suffix('.exe')
-        path.write_text(code)
-        built = subprocess.run([shutil.which('gcc'), '-std=c11', '-O2',
-                                '-I', str(gx.stage._paths.REPO_ROOT / 'include'), str(path), '-o', str(binary)],
-                               capture_output=True, text=True)
-        assert built.returncode == 0, built.stderr
-        run = subprocess.run([str(binary)], capture_output=True, text=True)
-        assert run.returncode == 0, run.stderr
 
 
 def test_cross_binding_preserves_source_depth_mode():

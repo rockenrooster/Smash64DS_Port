@@ -260,8 +260,9 @@ void ndsMatchConfigLoadMarioFoxDreamLand(NdsMatchConfig *cfg)
     cfg->item_appearance_rate = nSCBattleItemSwitchMiddle;
 #if defined(NDS_LAB_FOURCPU_WORDS) && NDS_LAB_FOURCPU_WORDS
     /* LAB ONLY (Makefile NDS_LAB_FOURCPU_SWEEP or _WORDS): boot-poked stage,
-     * a VS stage or a landed P5 stage (the worst-case search covers both). */
-    if ((gNdsLabFourCpuGkind < 9u)
+     * a VS stage or a landed P5 stage (the worst-case search covers both), or
+     * the 1P team stage a VS match can play on (12, small Yoshi's Island). */
+    if ((gNdsLabFourCpuGkind < 9u) || (gNdsLabFourCpuGkind == 12u)
 #if NDS_P5
         || (ndsP5StageAdmitted(gNdsLabFourCpuGkind) != FALSE)
 #endif

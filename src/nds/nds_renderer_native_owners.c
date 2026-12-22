@@ -1,8 +1,3 @@
-/* Bumped each time the stage owner takes a frame's camera and binding
- * matrices (and when it drops them): nds_stage_gx.exec.inc memoizes values
- * derived only from those matrices for one generation. */
-static u32 sNdsNativeStageMatrixGen = 1u;
-
 #if NDS_STAGE_YOSTER
 #include <nds/nds_native_actor_yoster_cloud.h>
 #include "generated/nds_native_actor_yoster_cloud.generated.inc"
@@ -3231,7 +3226,6 @@ s32 ndsRendererPrepareNativeStageOwner(
 
     sNdsNativeStageOwnerExecution.binding_composed = frame->binding_composed;
     sNdsNativeStageOwnerExecution.hidden_binding_mask = frame->hidden_binding_mask;
-    sNdsNativeStageMatrixGen++;
     sNdsNativeStageOwnerExecution.projection = frame->projection;
     sNdsNativeStageOwnerExecution.camera_modelview = frame->camera_modelview;
     sNdsNativeStageOwnerExecution.binding_world = frame->binding_world;
@@ -3353,17 +3347,6 @@ s32 ndsRendererCommitNativeStageSegment(u32 segment_index)
     NDSRendererStats *stats = sNdsNativeStageOwnerExecution.stats;
     const NDSNativeStageSegment *segment;
 
-    /* No DMA0 wait at entry (2026-12-21): nothing below writes the FIFO before
-     * its own wait. The fast commit patches this segment's words, which no
-     * running DMA reads, and ndsStageGxFlush waits before it arms DMA0 again;
-     * a CPU-emitted run waits right before its BeginRun. Waiting here made
-     * the CPU sit out the previous segment's whole transfer and only then
-     * start patching (9.3K ticks a frame on Hyrule Temple). Only an open
-     * Task 36 segment's matrix pop is a FIFO write with no wait of its own. */
-    if (sNdsNativeStageOwnerExecution.hw_segment_active != FALSE)
-    {
-        NDS_FIGHTER_PACKET_DMA_WAIT();
-    }
     u32 run_offset;
     u32 segment_triangles = 0u;
     /* P2-4n1 step 7. A DLLink packet's runs sit in DObj preorder with each
@@ -3381,8 +3364,8 @@ s32 ndsRendererCommitNativeStageSegment(u32 segment_index)
     const u8 *binding_heads = NDS_NATIVE_STAGE_BINDING_HEADS;
     const u32 head_pass_count = (binding_heads != NULL) ? 4u : 1u;
     u32 head_pass;
-    u32 stage_gx_segment;
 
+    NDS_FIGHTER_PACKET_DMA_WAIT();
     if (sNdsNativeStageOwnerExecution.active == FALSE)
     {
         return FALSE;
@@ -3420,25 +3403,7 @@ s32 ndsRendererCommitNativeStageSegment(u32 segment_index)
     {
         return FALSE;
     }
-    stage_gx_segment = ndsStageGxEligible(segment_index);
     sNdsRendererRuntimeOwner = NDS_RENDERER_PROFILE_OWNER_STAGE;
-#if NDS_STAGE_GX_FAST_LIVE
-    /* The whole segment in one patch pass and one DMA when it qualifies
-     * (ndsStageGxCommitFast); the per-run loop below otherwise, which then
-     * owns the segment's memos until the fast path re-proves them. */
-    if (stage_gx_segment != FALSE)
-    {
-        /* A DLLink segment too: its program's words are laid out in the
-         * head passes' order (compile_nds_stage_gx.py format 7). */
-        if (
-            (ndsStageGxCommitFast(segment_index, segment, stats,
-                                  &segment_triangles) != FALSE))
-        {
-            goto stage_gx_fast_done;
-        }
-        ndsStageGxFastForget(segment_index);
-    }
-#endif
     for (head_pass = 0u; head_pass < head_pass_count; head_pass++)
     for (run_offset = 0u; run_offset < segment->run_count; run_offset++)
     {
@@ -3458,23 +3423,9 @@ s32 ndsRendererCommitNativeStageSegment(u32 segment_index)
             continue;
         }
 
-        if ((stage_gx_segment != FALSE) &&
-            (ndsStageGxRunOutsideView(run_index) != FALSE))
-        {
-            continue;
-        }
-        if (stage_gx_segment != FALSE && ndsStageGxDraw(run_index, segment->owner, stats) != FALSE)
-        {
-            emitted_triangles = run->triangle_count;
-            goto stage_account_run;
-        }
-        /* A cold clipped run follows all earlier compiled runs in source order. */
-        ndsStageGxFlush();
-        NDS_FIGHTER_PACKET_DMA_WAIT();
         if (ndsRendererNativeStageBeginRun(
                 run, prepared_run, run->submit_class, segment->owner, stats) == FALSE)
         {
-            sNdsStageGxInSegment = 0u;
             return TRUE;
         }
         for (triangle_offset = 0u;
@@ -3526,7 +3477,6 @@ s32 ndsRendererCommitNativeStageSegment(u32 segment_index)
             }
         }
         ndsRendererHardwareEndBatch();
-stage_account_run:
         if (gNdsNativeStageRunWitness != 0u)
         {
             ndsRendererNativeStagePublishRunEmission(run_index, emitted_triangles);
@@ -3541,21 +3491,6 @@ stage_account_run:
         stats->triangle_count += run->triangle_count;
         segment_triangles += run->triangle_count;
     }
-#if NDS_STAGE_GX_FAST_LIVE
-stage_gx_fast_done:
-#endif
-    ndsStageGxFlush();
-    sNdsStageGxInSegment = 0u;
-#if NDS_LAB_STAGE_GX_HASH
-    /* LAB: the segment's closing painter state and counters (see
-     * gNdsLabStageGxHash). */
-    ndsLabStageGxHashWord((u32)sNdsRendererHardwareProjectedDepth);
-    ndsLabStageGxHashWord(sNdsRendererHardwareProjectedBackground);
-    ndsLabStageGxHashWord(segment_triangles);
-    ndsLabStageGxHashWord(stats->hardware_triangle_count);
-    ndsLabStageGxHashWord(stats->hardware_zbuffer_triangle_count);
-    ndsLabStageGxHashWord(stats->hardware_texture_ready_count);
-#endif
     ndsRendererNativeStageHwEndSegment();
     sNdsRendererFastRunCount += segment->run_count;
     sNdsRendererFastTriangleCount += segment_triangles;

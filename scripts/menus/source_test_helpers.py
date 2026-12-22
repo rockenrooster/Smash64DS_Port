@@ -76,6 +76,7 @@ SPLIT_SOURCES = {
         "reloc_backend_force_load.c",
     )),
     "port/renderer_adapter_stage.c": ("port/reloc_backend_renderer_dl.c", (
+        "renderer_adapter_stage_live.c",
         "renderer_adapter_stage_packet.c",
         "renderer_adapter_stage_lanes.c",
         "renderer_adapter_stage_submit.c",

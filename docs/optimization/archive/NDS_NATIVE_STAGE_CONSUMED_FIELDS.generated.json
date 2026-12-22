@@ -1529,18 +1529,6 @@
           "classification": "immutable_generation"
         },
         {
-          "access": "stats.hardware_texture_ready_count",
-          "classification": "callback_visible_mutation_output"
-        },
-        {
-          "access": "stats.hardware_triangle_count",
-          "classification": "callback_visible_mutation_output"
-        },
-        {
-          "access": "stats.hardware_zbuffer_triangle_count",
-          "classification": "callback_visible_mutation_output"
-        },
-        {
           "access": "stats.triangle_count",
           "classification": "callback_visible_mutation_output"
         }
@@ -3375,34 +3363,6 @@
       "closure": "ndsRendererAdapterPrepareNativeStageOwnerBody",
       "fields": [
         {
-          "access": "cobj.vec.at.x",
-          "classification": "live_camera_dependent"
-        },
-        {
-          "access": "cobj.vec.at.y",
-          "classification": "live_camera_dependent"
-        },
-        {
-          "access": "cobj.vec.at.z",
-          "classification": "live_camera_dependent"
-        },
-        {
-          "access": "cobj.vec.eye.x",
-          "classification": "live_camera_dependent"
-        },
-        {
-          "access": "cobj.vec.eye.y",
-          "classification": "live_camera_dependent"
-        },
-        {
-          "access": "cobj.vec.eye.z",
-          "classification": "live_camera_dependent"
-        },
-        {
-          "access": "gSCManagerBattleState.gkind",
-          "classification": "immutable_generation"
-        },
-        {
           "access": "workspace.active",
           "classification": "callback_visible_mutation_output"
         },
@@ -3547,6 +3507,10 @@
           "classification": "callback_visible_mutation_output"
         },
         {
+          "access": "workspace.packet_active",
+          "classification": "callback_visible_mutation_output"
+        },
+        {
           "access": "workspace.projection",
           "classification": "live_camera_dependent"
         },
@@ -3586,6 +3550,92 @@
       "path": "src/port/reloc_backend_renderer_dl.c"
     },
     {
+      "closure": "ndsRendererAdapterDrawStageWallpaper",
+      "fields": [
+        {
+          "access": "cobj.vec.at.x",
+          "classification": "live_camera_dependent"
+        },
+        {
+          "access": "cobj.vec.at.y",
+          "classification": "live_camera_dependent"
+        },
+        {
+          "access": "cobj.vec.at.z",
+          "classification": "live_camera_dependent"
+        },
+        {
+          "access": "cobj.vec.eye.x",
+          "classification": "live_camera_dependent"
+        },
+        {
+          "access": "cobj.vec.eye.y",
+          "classification": "live_camera_dependent"
+        },
+        {
+          "access": "cobj.vec.eye.z",
+          "classification": "live_camera_dependent"
+        },
+        {
+          "access": "gSCManagerBattleState.gkind",
+          "classification": "immutable_generation"
+        }
+      ],
+      "path": "src/port/reloc_backend_renderer_dl.c"
+    },
+    {
+      "closure": "ndsStageLiveWatch",
+      "fields": [
+        {
+          "access": "dobj.flags",
+          "classification": "live_camera_independent"
+        },
+        {
+          "access": "dobj.rotate.vec.f",
+          "classification": "live_camera_independent"
+        },
+        {
+          "access": "dobj.scale.vec.f",
+          "classification": "live_camera_independent"
+        },
+        {
+          "access": "dobj.translate.vec.f",
+          "classification": "live_camera_independent"
+        },
+        {
+          "access": "node.dobj",
+          "classification": "immutable_generation"
+        },
+        {
+          "access": "node.flags",
+          "classification": "live_camera_independent"
+        },
+        {
+          "access": "node.key",
+          "classification": "live_camera_independent"
+        },
+        {
+          "access": "node.parent",
+          "classification": "immutable_generation"
+        }
+      ],
+      "path": "src/port/reloc_backend_renderer_dl.c"
+    },
+    {
+      "closure": "ndsStageLiveReady",
+      "fields": [
+        {
+          "access": "workspace.steady_admission_generation",
+          "classification": "live_camera_independent"
+        },
+        {
+          "access": "workspace.topology_valid",
+          "classification": "immutable_generation"
+        }
+      ],
+      "path": "src/port/reloc_backend_renderer_dl.c"
+    },
+    {
       "closure": "ndsRendererAdapterCommitNativeStageDisplay",
       "fields": [
         {
@@ -3593,7 +3643,7 @@
           "classification": "callback_visible_mutation_output"
         },
         {
-          "access": "workspace.next_segment",
+          "access": "workspace.packet_active",
           "classification": "callback_visible_mutation_output"
         },
         {
@@ -3602,6 +3652,14 @@
         },
         {
           "access": "workspace.segments",
+          "classification": "immutable_generation"
+        },
+        {
+          "access": "workspace.steady_admission_generation",
+          "classification": "live_camera_independent"
+        },
+        {
+          "access": "workspace.steady_segment_roots",
           "classification": "immutable_generation"
         }
       ],
@@ -3616,6 +3674,10 @@
         },
         {
           "access": "workspace.next_segment",
+          "classification": "callback_visible_mutation_output"
+        },
+        {
+          "access": "workspace.packet_active",
           "classification": "callback_visible_mutation_output"
         }
       ],

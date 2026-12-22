@@ -631,14 +631,10 @@ SOURCE_CLOSURE_POLICIES = (
                 segment.first_run segment.owner segment.run_count
                 """,
             ),
-            # The three hardware counters are read only by the lab GX hash
-            # (NDS_LAB_STAGE_GX_HASH, fa35dd61607): the callbacks' outputs.
             **_classified(
                 FIELD_CLASS_CALLBACK,
                 """
-                stats.hardware_texture_ready_count
-                stats.hardware_triangle_count
-                stats.hardware_zbuffer_triangle_count stats.triangle_count
+                stats.triangle_count
                 """,
             ),
         },
@@ -1185,12 +1181,11 @@ SOURCE_CLOSURE_POLICIES = (
         "path": "src/port/reloc_backend_renderer_dl.c",
         # The body the DTCM hot-stack wrapper runs (2026-09-27).
         "closure": "ndsRendererAdapterPrepareNativeStageOwnerBody",
-        "tracked_bases": ("cobj", "workspace"),
+        "tracked_bases": ("workspace",),
         "fields": {
             **_classified(
                 FIELD_CLASS_IMMUTABLE,
                 """
-                gSCManagerBattleState.gkind
                 workspace.binding_count workspace.binding_display_lists
                 workspace.binding_dobjs
                 workspace.binding_world
@@ -1207,8 +1202,6 @@ SOURCE_CLOSURE_POLICIES = (
             **_classified(
                 FIELD_CLASS_CAMERA,
                 """
-                cobj.vec.at.x cobj.vec.at.y cobj.vec.at.z
-                cobj.vec.eye.x cobj.vec.eye.y cobj.vec.eye.z
                 workspace.binding_composed workspace.camera_modelview
                 workspace.frame.binding_composed workspace.frame.camera_modelview
                 workspace.frame.projection workspace.projection
@@ -1234,8 +1227,47 @@ SOURCE_CLOSURE_POLICIES = (
             ),
             **_classified(
                 FIELD_CLASS_CALLBACK,
-                "workspace.active workspace.next_segment",
+                "workspace.active workspace.next_segment "
+                "workspace.packet_active",
             ),
+        },
+    },
+    {
+        "path": "src/port/reloc_backend_renderer_dl.c",
+        "closure": "ndsRendererAdapterDrawStageWallpaper",
+        "tracked_bases": ("cobj",),
+        "fields": {
+            **_classified(FIELD_CLASS_IMMUTABLE, "gSCManagerBattleState.gkind"),
+            **_classified(
+                FIELD_CLASS_CAMERA,
+                "cobj.vec.at.x cobj.vec.at.y cobj.vec.at.z "
+                "cobj.vec.eye.x cobj.vec.eye.y cobj.vec.eye.z",
+            ),
+        },
+    },
+    # A stage whose GX program is live (renderer_adapter_stage_live.c): what
+    # its frames read of the DObj tree.
+    {
+        "path": "src/port/reloc_backend_renderer_dl.c",
+        "closure": "ndsStageLiveWatch",
+        "tracked_bases": ("dobj", "node"),
+        "fields": {
+            **_classified(FIELD_CLASS_IMMUTABLE, "node.dobj node.parent"),
+            **_classified(
+                FIELD_CLASS_LIVE,
+                "dobj.flags dobj.rotate.vec.f dobj.scale.vec.f "
+                "dobj.translate.vec.f node.flags node.key",
+            ),
+        },
+    },
+    {
+        "path": "src/port/reloc_backend_renderer_dl.c",
+        "closure": "ndsStageLiveReady",
+        "tracked_bases": ("workspace",),
+        "fields": {
+            **_classified(FIELD_CLASS_IMMUTABLE, "workspace.topology_valid"),
+            **_classified(FIELD_CLASS_LIVE,
+                          "workspace.steady_admission_generation"),
         },
     },
     {
@@ -1245,10 +1277,13 @@ SOURCE_CLOSURE_POLICIES = (
         "fields": {
             # `segment_bloom` is rebuilt whenever `segments` is written.
             **_classified(FIELD_CLASS_IMMUTABLE,
-                          "workspace.segment_bloom workspace.segments"),
+                          "workspace.segment_bloom workspace.segments "
+                          "workspace.steady_segment_roots"),
+            **_classified(FIELD_CLASS_LIVE,
+                          "workspace.steady_admission_generation"),
             **_classified(
                 FIELD_CLASS_CALLBACK,
-                "workspace.active workspace.next_segment",
+                "workspace.active workspace.packet_active",
             ),
         },
     },
@@ -1258,7 +1293,7 @@ SOURCE_CLOSURE_POLICIES = (
         "tracked_bases": ("workspace",),
         "fields": _classified(
             FIELD_CLASS_CALLBACK,
-            "workspace.active workspace.next_segment",
+            "workspace.active workspace.next_segment workspace.packet_active",
         ),
     },
 )
@@ -5090,16 +5125,14 @@ _BLOB_RIGID_MASKS = {
     # (NDS_LAB_STAGE_BINDING_CENSUS) over 1,900 frames of a four-CPU match on
     # each, seen & ~moved, less the billboards and less every binding a
     # cross-matrix run reads: a rigid binding's composed matrix is never
-    # built (the adapter skips it), and ndsStageGxComposedFor reads it for
-    # those runs' corners. That second rule is why Dream Land's row above
-    # stops short of its census (bindings 25-27 and 33-37 feed its five cross
-    # runs), and why Mushroom Kingdom keeps 16-19. Hyrule moved nothing but
-    # keeps bindings 0 and 4 live, and Saffron pins two of its eight static
-    # bindings: their baked worlds would take the stage GX body past
-    # BODY_MAX (Hyrule 40,444 B, Saffron 46,124 B against 36,992 B). Sector
-    # Z leaves its static binding 10 (the 194-triangle ship) live: its baked
-    # world costs 4,224 B of body on the venue with the least free heap
-    # (41.5 KB low-water with it; the world caches want 48 KB at GO).
+    # built (the adapter skips it), and those runs' corners read it. That
+    # second rule is why Dream Land's row above stops short of its census
+    # (bindings 25-27 and 33-37 feed its five cross runs), and why Mushroom
+    # Kingdom keeps 16-19. Hyrule's bindings 0 and 4, six of Saffron's eight
+    # static ones and Sector Z's 10 stay live though they never move: up to
+    # format 10 the stage GX program held a baked world for every run of a
+    # rigid binding, and theirs did not fit. Only the per-run path reads
+    # these masks now (format 11 writes every world once, at the load).
     "castle": 0xC39,
     "sector": 0x60,
     "jungle": 0x2139C383,

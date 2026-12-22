@@ -319,7 +319,6 @@ SECTIONS {
 		 * them: 31 residents that looked cheap by the same measure cost ~24K ticks
 		 * a frame once in main RAM (each runs once a fighter tick and misses every
 		 * time), and the stage commit that took their 5 KB returned less. */
-		*(.text.ndsStageGxComposedFor)
 		*(.text.func_ovl2_800F8FFC)
 		*(.text.ndsFixedToF32)
 		*.itcm.* (.text .stub .text.* .gnu.linkonce.t.*)

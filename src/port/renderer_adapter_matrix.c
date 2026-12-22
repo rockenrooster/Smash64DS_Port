@@ -1916,6 +1916,7 @@ typedef struct NDSRendererAdapterNativeStageWorkspace
     u32 binding_count;
     u32 next_segment;
     u32 active;
+    u32 packet_active;          /* the full preparation stands this frame */
     u32 topology_generation;
     u32 topology_stamp;
     u32 topology_valid;
