@@ -53,8 +53,6 @@ static void __attribute__((noinline)) ndsRendererAdapterSubmitStageDLBody(
     sb32 damage_slash_native_candidate = FALSE;
     sb32 damage_slash_native_handled = FALSE;
     sb32 damage_slash_native_settled = FALSE;
-    sb32 damage_fly_mdust_native_seen = FALSE;
-    sb32 damage_fly_mdust_native_settled = FALSE;
     NDSRendererNativeMaterial ness_pkfire_materials[2];
     sb32 ness_pkfire_native_candidate = FALSE;
     sb32 ness_pkfire_native_handled = FALSE;
@@ -278,8 +276,7 @@ static void __attribute__((noinline)) ndsRendererAdapterSubmitStageDLBody(
     }
     else
 #endif
-    if ((damage_slash_native_candidate != FALSE) ||
-        (damage_fly_mdust_native_seen != FALSE))
+    if (damage_slash_native_candidate != FALSE)
     {
         /* The native owner consumes the typed live MObj snapshot directly at
          * the source segment-E position.  Building a Gfx material branch here

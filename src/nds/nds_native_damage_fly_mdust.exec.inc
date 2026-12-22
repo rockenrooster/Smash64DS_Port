@@ -1,21 +1,15 @@
-/* BattleShip EFCommonEffects1 DamageFlyMDust native quad owner.
- * TEXTUAL INCLUDE ONLY, after nds_native_textured_quad.exec.inc.
+/* BattleShip EFCommonEffects1 DamageFlyMDust: the smoke a flying fighter
+ * leaves, one quad that shows seven images in turn. TEXTUAL INCLUDE ONLY.
  *
- * This replaces execution of the one source DObjDLLink root.  BattleShip's
- * MObj animation and effect lifetime still run normally. Seven integer TEXID
- * steps select resident source frames. Four disjoint A5I3 intensity bands keep
- * full native RGB5/alpha5 precision; there is no binary-alpha substitute. */
+ * It goes out as an entry part (nds_renderer_native_entry_parts.c), which finds
+ * the image by the MObj's TEXID and loads the matrices. Four A5I3 layers, a
+ * quarter of the intensities each, keep the image's five bits of grey and of
+ * alpha; there is no binary-alpha substitute. The list takes no colour from
+ * the display proc: white, and the texture's alpha. */
 #if NDS_RENDERER_HW_TRIANGLES
 #include <nds/nds_damage_fly_mdust_texture.h>
 extern volatile u32 gNdsTaskmanHeapGeneration;
 
-volatile u32 gNdsDamageFlyMDustNativeSubmitCount;
-volatile u32 gNdsDamageFlyMDustNativeRejectCount;
-volatile u32 gNdsDamageFlyMDustNativeAlphaZeroCount;
-volatile u32 gNdsDamageFlyMDustNativeTriangleCount;
-volatile u32 gNdsDamageFlyMDustNativeCurrentFrameMask;
-volatile u32 gNdsDamageFlyMDustNativeFirstFrame;
-volatile u32 gNdsDamageFlyMDustNativeLastFrame;
 volatile u32 gNdsDamageFlyMDustTexturePrepareCount;
 volatile u32 gNdsDamageFlyMDustTexturePrepareFailCount;
 volatile u32 gNdsDamageFlyMDustTextureBytes;
@@ -101,142 +95,20 @@ NDS_RENDERER_COLD s32 ndsRendererHardwarePrepareDamageFlyMDustTextures(u32 limit
     return TRUE;
 }
 
-static s32 ndsDamageFlyMDustFrameIndex(
-    const u8 *asset_base, u32 asset_bytes, u32 image, u32 *index_out)
+/* Every layer of an image is resident. */
+static s32 ndsRendererDamageFlyMDustReady(u32 frame)
 {
-    uintptr_t base;
-    uintptr_t address;
-    u32 i;
-
-    if ((asset_base == NULL) || (image == 0u) || (index_out == NULL))
-    {
-        return FALSE;
-    }
-    base = (uintptr_t)asset_base;
-    address = (uintptr_t)image;
-    if ((address < base) ||
-        ((size_t)(address - base) >= (size_t)asset_bytes))
-    {
-        return FALSE;
-    }
-    for (i = 0u; i < NDS_NATIVE_DAMAGE_FLY_MDUST_FRAME_COUNT; i++)
-    {
-        if ((u32)(address - base) == sNdsDamageFlyMDustFrameOffsets[i])
-        {
-            *index_out = i;
-            return TRUE;
-        }
-    }
-    return FALSE;
-}
-
-static void ndsDamageFlyMDustGeometryMode(
-    NDSRendererStats *stats, u32 command_index)
-{
-    const u32 *words = &sNdsDamageFlyMDustRootWords[command_index * 2u];
-
-    stats->geometry_mode = (stats->geometry_mode & words[0]) | words[1];
-    stats->geometry_clear_mask = words[0];
-    stats->geometry_set_mask = words[1];
-    stats->geometry_command_count++;
-}
-
-static void ndsDamageFlyMDustRootSetupBeforeMaterial(
-    NDSRendererStats *stats)
-{
-    const u32 *words;
-
-    /* Source E7, D9, FC. The material DE branch is applied by the typed
-     * NativeApplyMaterial call between this setup and the remaining commands. */
-    ndsRendererHardwareEndBatch();
-    stats->command_count++;
-    stats->sync_command_count++;
-
-    ndsDamageFlyMDustGeometryMode(stats, 1u);
-    stats->command_count++;
-
-    words = &sNdsDamageFlyMDustRootWords[2u * 2u];
-    ndsRendererRecordSetCombine(stats, words[0], words[1]);
-    stats->command_count++;
-}
-
-static void ndsDamageFlyMDustRootSetupAfterMaterial(
-    NDSRendererStats *stats)
-{
-    const u32 *words;
-
-    /* Source F5, E6, F3, E7, F5 after the live current-image material. */
-    words = &sNdsDamageFlyMDustRootWords[4u * 2u];
-    ndsRendererRecordSetTile(stats, words[0], words[1]);
-    stats->command_count++;
-
-    ndsRendererHardwareEndBatch();
-    stats->command_count++;
-    stats->sync_command_count++;
-
-    words = &sNdsDamageFlyMDustRootWords[6u * 2u];
-    ndsRendererRecordLoadBlock(stats, words[0], words[1]);
-    stats->command_count++;
-
-    ndsRendererHardwareEndBatch();
-    stats->command_count++;
-    stats->sync_command_count++;
-
-    words = &sNdsDamageFlyMDustRootWords[8u * 2u];
-    ndsRendererRecordSetTile(stats, words[0], words[1]);
-    stats->command_count++;
-}
-
-static void ndsDamageFlyMDustRootFinish(NDSRendererStats *stats)
-{
-    /* Source E7, D9, DF. The textured-quad kernel closes its batch before
-     * returning; keep the source pipe boundary here for alpha-zero frames too. */
-    ndsRendererHardwareEndBatch();
-    stats->command_count++;
-    stats->sync_command_count++;
-
-    ndsDamageFlyMDustGeometryMode(stats, 12u);
-    stats->command_count++;
-
-    stats->command_count++;
-    stats->end_command_count++;
-}
-
-sb32 ndsRendererPreflightNativeDamageFlyMDust(
-    const void *asset_base_ptr, u32 asset_bytes, u32 root_offset,
-    const NDSRendererNativeMaterial *material,
-    const NDSRendererConfig *config)
-{
-    const u8 *asset_base = (const u8 *)asset_base_ptr;
-    u32 current_frame;
     u32 band;
 
-    if ((asset_base == NULL) || (material == NULL) || (config == NULL) ||
-        (config->initial_projection == NULL) ||
-        (config->initial_modelview == NULL) ||
-        (config->texture_data_layout !=
-         NDS_RENDERER_TEXTURE_DATA_O2R_WORD_SWAPPED) ||
-        (root_offset != NDS_NATIVE_DAMAGE_FLY_MDUST_ROOT) ||
-        (root_offset > asset_bytes) ||
-        (NDS_NATIVE_DAMAGE_FLY_MDUST_ROOT_BYTES >
-         asset_bytes - root_offset) ||
-        ((u32)NDS_NATIVE_DAMAGE_FLY_MDUST_MOBJ_SUB +
-         NDS_NATIVE_DAMAGE_FLY_MDUST_MOBJ_SUB_BYTES > asset_bytes) ||
-        (material->effects != NDS_NATIVE_DAMAGE_FLY_MDUST_MATERIAL_EFFECTS))
-    {
-        return FALSE;
-    }
-    if ((ndsDamageFlyMDustFrameIndex(
-             asset_base, asset_bytes, material->current_image,
-             &current_frame) == FALSE) ||
+    if ((frame >= NDS_NATIVE_DAMAGE_FLY_MDUST_FRAME_COUNT) ||
         (sNdsDamageFlyMDustTextureGeneration != gNdsTaskmanHeapGeneration))
     {
         return FALSE;
     }
     for (band = 0u; band < 4u; band++)
     {
-        if (((sNdsDamageFlyMDustBandMasks[current_frame] & (1u << band)) != 0u) &&
-            (sNdsDamageFlyMDustTextureNames[current_frame][band] == 0u))
+        if (((sNdsDamageFlyMDustBandMasks[frame] & (1u << band)) != 0u) &&
+            (sNdsDamageFlyMDustTextureNames[frame][band] == 0u))
         {
             return FALSE;
         }
@@ -244,91 +116,36 @@ sb32 ndsRendererPreflightNativeDamageFlyMDust(
     return TRUE;
 }
 
-sb32 ndsRendererSubmitNativeDamageFlyMDust(
-    const void *asset_base_ptr, u32 asset_bytes, u32 root_offset,
-    const NDSRendererNativeMaterial *material,
-    const NDSRendererConfig *config, NDSRendererStats *stats)
+static void __attribute__((noinline, target("arm")))
+ndsRendererDamageFlyMDustDraw(u32 frame)
 {
-    const u8 *asset_base = (const u8 *)asset_base_ptr;
-    NDSRendererTraversalState state;
-    NDSRendererInputVertex vertices[NDS_NATIVE_DAMAGE_FLY_MDUST_VERTEX_COUNT];
-    u32 current_frame;
-    u32 band;
-    u32 triangles_before;
-    s32 result;
-    u32 i;
+    u32 bands = sNdsDamageFlyMDustBandMasks[frame];
+    const u32 *name = sNdsDamageFlyMDustTextureNames[frame];
 
-    if ((stats == NULL) ||
-        (ndsRendererPreflightNativeDamageFlyMDust(
-             asset_base, asset_bytes, root_offset, material,
-             config) == FALSE))
+    /* TEXEL0 x SHADE over white, translucent by the texture alone. */
+    GFX_POLY_FORMAT = POLY_ALPHA(31) | POLY_CULL_BACK | POLY_ID(1);
+    GFX_COLOR = 0x7fffu;
+    for (; bands != 0u; bands >>= 1, name++)
     {
-        gNdsDamageFlyMDustNativeRejectCount++;
-        return FALSE;
-    }
-    if (ndsDamageFlyMDustFrameIndex(
-            asset_base, asset_bytes, material->current_image, &current_frame) == FALSE)
-    {
-        gNdsDamageFlyMDustNativeRejectCount++;
-        return FALSE;
-    }
-    gNdsDamageFlyMDustNativeCurrentFrameMask |= 1u << current_frame;
+        const gl_texture_data *image;
+        u32 corner;
 
-    for (i = 0u; i < NDS_NATIVE_DAMAGE_FLY_MDUST_VERTEX_COUNT; i++)
-    {
-        const s16 *v = &sNdsDamageFlyMDustVertices[i * 5u];
-
-        vertices[i] = (NDSRendererInputVertex){
-            v[0], v[1], v[2], v[3], v[4], 0xffu, 0xffu, 0xffu, 0xffu
-        };
-    }
-    ndsRendererInitTraversalState(&state, config, stats, NULL, NULL, 0u);
-    ndsDamageFlyMDustRootSetupBeforeMaterial(stats);
-    ndsRendererNativeApplyMaterial(material, stats, &state);
-    ndsDamageFlyMDustRootSetupAfterMaterial(stats);
-
-    /* Source VTX and TRI2 command accounting; the shared quad kernel emits the
-     * exact two source triangles and owns all six hardware vertex writes. */
-    stats->vertex_command_count++;
-    stats->command_count++;
-    stats->triangle_command_count++;
-    stats->command_count++;
-    triangles_before = stats->hardware_triangle_count;
-    result = 0;
-    for (band = 0u; band < 4u; band++)
-    {
-        if ((sNdsDamageFlyMDustBandMasks[current_frame] & (1u << band)) == 0u)
+        if ((bands & 1u) == 0u)
         {
             continue;
         }
-        result = ndsRendererNativeTexturedQuadGraded(
-            vertices, sNdsDamageFlyMDustTriIndices, NULL, NULL,
-            config, stats, &state, sNdsDamageFlyMDustTextureNames[current_frame][band]);
-        if (result < 0) { break; }
+        image = (const gl_texture_data *)glGlobalData.texturePtrs.data[*name];
+        GFX_TEX_FORMAT = image->texFormat & ~NDS_RENDERER_TEXTURE_PARAM_MUTABLE_MASK;
+        GFX_PAL_FORMAT = ((const gl_palette_data *)
+            glGlobalData.palettePtrs.data[image->palIndex])->addr;
+        GFX_BEGIN = GL_TRIANGLES;
+        for (corner = 0u; corner < NDS_NATIVE_DAMAGE_FLY_MDUST_CORNER_COUNT; corner++)
+        {
+            GFX_TEX_COORD = sNdsDamageFlyMDustCorners[corner][0];
+            GFX_VERTEX16 = sNdsDamageFlyMDustCorners[corner][1];
+            GFX_VERTEX16 = 0u;
+        }
     }
-    ndsDamageFlyMDustRootFinish(stats);
-    if (result < 0)
-    {
-        gNdsDamageFlyMDustNativeRejectCount++;
-        return FALSE;
-    }
-
-    gNdsDamageFlyMDustNativeSubmitCount++;
-    if (gNdsDamageFlyMDustNativeFirstFrame == 0u)
-    {
-        gNdsDamageFlyMDustNativeFirstFrame = sNdsRendererHardwareFrameSerial;
-    }
-    gNdsDamageFlyMDustNativeLastFrame = sNdsRendererHardwareFrameSerial;
-    if (result == 0)
-    {
-        gNdsDamageFlyMDustNativeAlphaZeroCount++;
-    }
-    else
-    {
-        gNdsDamageFlyMDustNativeTriangleCount +=
-            stats->hardware_triangle_count - triangles_before;
-    }
-    return TRUE;
 }
 
 #endif /* NDS_RENDERER_HW_TRIANGLES */

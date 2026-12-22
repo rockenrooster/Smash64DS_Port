@@ -830,11 +830,6 @@
      * single segment-E material hook; the live MObj supplies CURRENT_IMAGE,
      * PRIM and both light colours.  Asset+root is source-complete: each root has
      * exactly one referrer in file 83, its own DObjDLLink slot. */
-    damage_fly_mdust_native_seen =
-        ((loaded != NULL) &&
-         (loaded->asset_id == NDS_NATIVE_DAMAGE_FLY_MDUST_ASSET) &&
-         (ndsRelocNativeRootOffset(loaded, dl) ==
-          NDS_NATIVE_DAMAGE_FLY_MDUST_ROOT)) ? TRUE : FALSE;
     if ((loaded != NULL) &&
         (loaded->asset_id == NDS_NATIVE_DAMAGE_SLASH_ASSET))
     {

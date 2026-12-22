@@ -158,6 +158,37 @@ static inline sb32 ndsFxMaterials(const DObj *dobj, const NDSEntryPart *part,
     return (mobj == NULL) ? TRUE : FALSE;
 }
 
+/* The lists that have tables of their own: the rebirth halo's three in
+ * EFCommonEffects3, the smoke of a flying fighter in EFCommonEffects1. */
+static sb32 ndsFxFixedList(const DObj *dobj, const Gfx *dl, u32 *owner_asset_id,
+                           u32 *root_offset)
+{
+    const uintptr_t at = (uintptr_t)dl;
+
+    if (dobj->parent_gobj->id != nGCCommonKindEffect)
+    {
+        return FALSE;
+    }
+    if (gEFManagerFiles[2] != NULL)
+    {
+        *root_offset = (u32)(at - (uintptr_t)gEFManagerFiles[2]);
+        if ((*root_offset == 0x2378u) || (*root_offset == 0x2a88u) ||
+            (*root_offset == 0x27e8u))
+        {
+            *owner_asset_id = 85u;
+            return TRUE;
+        }
+    }
+    if ((gEFManagerFiles[0] != NULL) &&
+        (at == (uintptr_t)gEFManagerFiles[0] + NDS_NATIVE_DAMAGE_FLY_MDUST_ROOT))
+    {
+        *root_offset = NDS_NATIVE_DAMAGE_FLY_MDUST_ROOT;
+        *owner_asset_id = NDS_NATIVE_DAMAGE_FLY_MDUST_ASSET;
+        return TRUE;
+    }
+    return FALSE;
+}
+
 /* A list's first draw in this battle: which root it is and what it draws
  * with, kept for the ones after it. NULL: no short way. */
 NDS_COLD static const NDSEntryPart *ndsRendererAdapterEntryPartLearn(
@@ -168,14 +199,11 @@ NDS_COLD static const NDSEntryPart *ndsRendererAdapterEntryPartLearn(
     u32 owner_asset_id;
     u32 root_offset;
     u32 content;
+    sb32 fixed;
 
-    root_offset = (gEFManagerFiles[2] != NULL) ?
-        (u32)((const u8 *)dl - (const u8 *)gEFManagerFiles[2]) : 0u;
-    if ((dobj->parent_gobj->id == nGCCommonKindEffect) &&
-        ((root_offset == 0x2378u) || (root_offset == 0x2a88u) ||
-         (root_offset == 0x27e8u)))
+    fixed = ndsFxFixedList(dobj, dl, &owner_asset_id, &root_offset);
+    if (fixed != FALSE)
     {
-        owner_asset_id = 85u;           /* the rebirth halo */
         content = 0u;
     }
     else if ((ndsRendererAdapterEntryEffectAdmit(dobj, dl, &owner_asset_id, &root_offset,
@@ -192,7 +220,7 @@ NDS_COLD static const NDSEntryPart *ndsRendererAdapterEntryPartLearn(
     for (mobj = dobj->mobj; mobj != NULL; mobj = mobj->next)
     {
         if ((source.material_count == NDS_ENTRY_PART_MATERIALS) ||
-            (mobj->sub.flags == MOBJ_FLAG_NONE) ||
+            ((mobj->sub.flags == MOBJ_FLAG_NONE) && (fixed == FALSE)) ||
             ((mobj->sub.flags & ~NDS_FX_MOBJ_FLAGS) != 0u) ||
             ((source.material_count != 0u) && (mobj->sub.flags != source.mobj_flags)))
         {
@@ -200,6 +228,18 @@ NDS_COLD static const NDSEntryPart *ndsRendererAdapterEntryPartLearn(
         }
         source.mobj_flags = mobj->sub.flags;
         source.material_count++;
+    }
+    if ((fixed != FALSE) && (owner_asset_id == NDS_NATIVE_DAMAGE_FLY_MDUST_ASSET))
+    {
+        /* One MObj, whose TEXID is the smoke's image; without flags of its
+         * own it also sets the tile, which the draw has at rest. */
+        if (source.material_count != 1u)
+        {
+            return ndsRendererEntryPartMake(dl, 0u, 0u, NULL);
+        }
+        source.variants = NDS_NATIVE_DAMAGE_FLY_MDUST_FRAME_COUNT;
+        source.flags = NDS_ENTRY_PART_TILE;
+        return ndsRendererEntryPartMake(dl, owner_asset_id, root_offset, &source);
     }
     source.variants = (u8)ndsRendererEntryPartVariants(owner_asset_id, root_offset);
     if (source.variants != 0u)

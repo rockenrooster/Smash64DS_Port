@@ -419,21 +419,6 @@
             NDS_DIAG(gNdsThunderJoltFxSubmitFailCount++);
         }
     }
-    if (damage_fly_mdust_native_seen != FALSE)
-    {
-        if (ndsRendererAdapterSubmitDamageFlyMDust(
-                dobj, loaded, &config, render_stats) == FALSE)
-        {
-            ndsStageRejectNativeRender(dobj, dl,
-                NDS_NATIVE_FAILURE_REJECTED_PROGRAM, render_stats);
-        }
-        else
-        {
-            ndsStageDLRouteRecord(dl, loaded, NDS_NATIVE_DAMAGE_FLY_MDUST_ROOT,
-                                  NDS_SDL_ROUTE_DAMAGE_FLY_MDUST);
-        }
-        damage_fly_mdust_native_settled = TRUE;
-    }
     if (damage_slash_native_seen != FALSE)
     {
         if (damage_slash_native_candidate != FALSE)
@@ -1616,7 +1601,6 @@
         (thunder_ground_native_handled == FALSE) &&
         (thunder_fx_native_handled == FALSE) &&
         (damage_slash_native_settled == FALSE) &&
-        (damage_fly_mdust_native_settled == FALSE) &&
         (ness_pkfire_native_handled == FALSE) &&
         (ness_pkthunder_native_handled == FALSE) &&
         (yoshi_entryegg_native_handled == FALSE) &&
@@ -1703,7 +1687,6 @@
         (thunder_ground_native_handled == FALSE) &&
         (thunder_fx_native_handled == FALSE) &&
         (damage_slash_native_settled == FALSE) &&
-        (damage_fly_mdust_native_settled == FALSE) &&
         (ness_pkfire_native_handled == FALSE) &&
         (ness_pkthunder_native_handled == FALSE) &&
         (yoshi_entryegg_native_handled == FALSE) &&
