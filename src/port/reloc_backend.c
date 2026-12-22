@@ -11,6 +11,7 @@
 #include <nds/nds_fcmp.h>
 #include <nds/nds_gbi_decode.h>
 #include <nds/nds_fighter_display.h>
+#include <nds/nds_fighter_preview.h>
 #include <nds/nds_mp_topology.h>
 #include <nds/nds_renderer.h>
 #include <nds/nds_scene_harness.h>
