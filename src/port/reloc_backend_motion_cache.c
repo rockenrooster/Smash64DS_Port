@@ -2839,7 +2839,10 @@ static sb32 ndsAnimPrefetchIssue(u32 next)
 
 void ndsAnimPrefetchIdle(void)
 {
-    if ((sNdsAnimPrefetchQueueCount == 0u) &&
+    /* The clip reads went ahead of a cue's sample: it starts here. */
+    s32 cues = ndsAudioFgmIdle();
+
+    if ((cues == FALSE) && (sNdsAnimPrefetchQueueCount == 0u) &&
         (sNdsAnimPrefetchSlots[0].busy == 0u) &&
         (sNdsAnimPrefetchSlots[1].busy == 0u))
     {
@@ -2857,6 +2860,7 @@ void ndsAnimPrefetchIdle(void)
             NDS_DIAG(gNdsAnimPrefetchIdleStops++);
             return;
         }
+        cues = ndsAudioFgmIdle();
         ndsAnimPrefetchPoll(0u);
         next = (ndsPlatformTicksToPresentVBlank() >=
                 NDS_ANIM_PREFETCH_ISSUE_MARGIN) ?
@@ -2872,7 +2876,16 @@ void ndsAnimPrefetchIdle(void)
         }
         if ((busy == FALSE) && (next == 0u))
         {
-            return;
+            const u32 at = (u32)tickGetCount();
+
+            if (cues == FALSE)
+            {
+                return;
+            }
+            /* Only a sample is waited for: the bus is the ARM7's meanwhile. */
+            while (((u32)tickGetCount() - at) < 32u)
+            {
+            }
         }
         if ((busy == FALSE) && (next != 0u))
         {

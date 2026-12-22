@@ -18,6 +18,8 @@
 
 _Static_assert(PxiChannel_User0 == NDS_AUDIO_STORAGE_CHANNEL,
                "A8 storage PXI channel changed");
+_Static_assert(PxiChannel_User3 == NDS_AUDIO_STORAGE_GAME_CHANNEL,
+               "game storage PXI channel changed");
 
 /* Capture public mount metadata rather than depending on FatFs's private FIL
  * layout. SDK callers are in separate archive objects, so the linker wrapper
@@ -233,9 +235,9 @@ static uint32_t ndsAudioStorageNextSequence(void)
  * writes into the request line, and the game thread polls that line; a read
  * not answered within half a second is sent again on the next line, three
  * times at most (gNdsAudioStorageResends), and the last send is waited for.
- * The ARM7 answers in order, so no earlier send can land after the one that
- * returns. A dropped request is answered by its resend; a stalled service
- * keeps the report counting, which tells the two apart. */
+ * The ARM7 answers the game's reads in order, so no earlier send can land after
+ * the one that returns. A dropped request is answered by its resend; a stalled
+ * service keeps the report counting, which tells the two apart. */
 static int ndsAudioStorageReadSync(uint32_t offset, void *destination,
                                    uint32_t bytes)
 {
@@ -264,7 +266,7 @@ static int ndsAudioStorageReadSync(uint32_t offset, void *destination,
             .destination = (uint32_t)(uintptr_t)destination, .bytes = bytes
         };
         DC_FlushRange(line, sizeof(*line));
-        pxiSend((PxiChannel)NDS_AUDIO_STORAGE_CHANNEL,
+        pxiSend((PxiChannel)NDS_AUDIO_STORAGE_GAME_CHANNEL,
                 (uint32_t)(uintptr_t)line >> 5);
         sent = (uint32_t)tickGetCount();
         done = 0u;
@@ -486,7 +488,9 @@ static int ndsAudioStorageReadQueue(NdsAudioStorageRequest *request,
     DC_FlushRange(request, sizeof(*request));
     gNdsAudioStorageRequests++;
     gNdsAudioStorageAsyncRequests++;
-    pxiSend((PxiChannel)NDS_AUDIO_STORAGE_CHANNEL,
+    pxiSend((PxiChannel)((operation == NDS_AUDIO_STORAGE_READ_CARD_LANDING) ?
+                         NDS_AUDIO_STORAGE_GAME_CHANNEL :
+                         NDS_AUDIO_STORAGE_CHANNEL),
             (uint32_t)(uintptr_t)request >> 5);
     return 1;
 }
@@ -525,7 +529,8 @@ __attribute__((used)) volatile uint32_t gNdsLabLandingTicks;
  * and is done with the request's line. -1 when the read failed, or was not
  * answered within half a second of `sent` (its tickGetCount; see
  * ndsAudioStorageReadSync). A synchronous read of the same bytes is safe then:
- * the ARM7 answers in order, so nothing sent before it can land after it.
+ * the ARM7 answers the game's reads in order, and both are, so nothing sent
+ * before it can land after it.
  *
  * WHY THE BYTES ARE READ RIGHT. The ARM7 counts a part once it is in main
  * memory (ndsAudioStorageReadRomParts, nds_audio_main.c). On this side only
@@ -670,6 +675,7 @@ NitroRom *__wrap_nitroromGetSelf(void)
             if (!sRomBytes) ndsAudioStorageInitHalt(8u);
         }
         pxiWaitRemote((PxiChannel)NDS_AUDIO_STORAGE_CHANNEL);
+        pxiWaitRemote((PxiChannel)NDS_AUDIO_STORAGE_GAME_CHANNEL);
         mutexLock(&sStorageMutex);
         sStorageFntPageReady = 0;
         int opened = argv0 ?

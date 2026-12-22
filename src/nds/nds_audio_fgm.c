@@ -1326,6 +1326,17 @@ static s32 ndsAudioFgmReadEntryBody(const NDSAudioFgmPackEntry *entry, void *dst
     return ndsAudioFgmReadRange(entry->data_offset, dst, entry->data_bytes);
 }
 
+#if defined(NDS_LAB_FOURCPU_WORDS) && NDS_LAB_FOURCPU_WORDS
+/* LAB: the sound fills and how long each was asked for before an update found it
+ * landed, in tickGetCount units (/64): their sum, the longest, and how many took
+ * more than a VBlank, which is when a cue starts a frame late. */
+__attribute__((used)) volatile u32 gNdsLabFgmFills;
+__attribute__((used)) volatile u32 gNdsLabFgmFillTicks64;
+__attribute__((used)) volatile u32 gNdsLabFgmFillMaxTicks64;
+__attribute__((used)) volatile u32 gNdsLabFgmFillsLate;
+static u32 sNdsLabFgmFillSent[NDS_AUDIO_FGM_CACHE_SLOT_COUNT];
+#endif
+
 /* Queue the ARM7 read of `entry` into `slot` (32 KiB per part, line-rounded:
  * every capacity is a multiple of 1 KiB). FALSE sends nothing, and the caller
  * falls back to the synchronous read. */
@@ -1382,6 +1393,9 @@ static s32 ndsAudioFgmFillAsync(u32 index, const NDSAudioFgmPackEntry *entry)
     slot->fill_parts = (u8)part;
     sNdsAudioFgmFillPartsInFlight += part;
     slot->fill_state = NDS_AUDIO_FGM_FILL_PENDING;
+#if defined(NDS_LAB_FOURCPU_WORDS) && NDS_LAB_FOURCPU_WORDS
+    sNdsLabFgmFillSent[index] = (u32)tickGetCount();
+#endif
     NDS_DIAG(gNdsAudioFgmAsyncFillCount++);
     return TRUE;
 }
@@ -1434,6 +1448,16 @@ static void ndsAudioFgmPollFills(void)
             slot->fill_state = NDS_AUDIO_FGM_FILL_READY;
             gNdsAudioFgmDirectReadCount++;
             NDS_DIAG(gNdsAudioFgmReadBytes += slot->data_bytes);
+#if defined(NDS_LAB_FOURCPU_WORDS) && NDS_LAB_FOURCPU_WORDS
+            {
+                const u32 took = (u32)tickGetCount() - sNdsLabFgmFillSent[i];
+
+                gNdsLabFgmFills++;
+                gNdsLabFgmFillTicks64 += took;
+                if (took > gNdsLabFgmFillMaxTicks64) gNdsLabFgmFillMaxTicks64 = took;
+                if (took > (560190u >> 6)) gNdsLabFgmFillsLate++;
+            }
+#endif
         }
     }
 }
@@ -2738,6 +2762,25 @@ void ndsAudioFgmUpdate(void)
      * which had no byte to spare, and a cue only waits while a playing one
      * pins the arena -- or until the tail comes back (ndsAudioFgmReclaimTail). */
     ndsAudioFgmRetryDeferred();
+}
+
+/* In a frame's idle time (ndsAnimPrefetchIdle): a cue whose sample has landed
+ * starts now, not at the next tick. -> whether a sample is still on its way.
+ * The update runs only for one that has: a releasing voice sends its volume at
+ * every update. */
+s32 ndsAudioFgmIdle(void)
+{
+    const u32 parts = sNdsAudioFgmFillPartsInFlight;
+
+    if (parts != 0u)
+    {
+        ndsAudioFgmPollFills();
+        if (sNdsAudioFgmFillPartsInFlight != parts)
+        {
+            ndsAudioFgmUpdate();
+        }
+    }
+    return (sNdsAudioFgmFillPartsInFlight != 0u) ? TRUE : FALSE;
 }
 
 /* 2026-09-30 (owner, r58: "menu navigation sounds ... play after the next
