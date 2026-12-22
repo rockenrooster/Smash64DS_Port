@@ -328,3 +328,16 @@ u32 ndsRendererHardwareConsumeSubmittedFrame(void)
     return submitted;
 }
 
+/* A frame whose 3D another owner sends by DMA 0 itself (the stage select's
+ * previews, nds_stage_preview.c). The present flushes it like any other once
+ * that DMA is through, and nothing trusts what its words leave in the
+ * engine. */
+NDS_RENDERER_COLD void ndsRendererHardwareForeignFrame(void)
+{
+    sNdsGxLastProjection = NULL;
+    glGlobalData.activeTexture = 0;
+    glGlobalData.activePalette = 0;
+    sNdsFighterPacketDmaPending = 1u;
+    sNdsRendererHardwareSubmitted = TRUE;
+}
+

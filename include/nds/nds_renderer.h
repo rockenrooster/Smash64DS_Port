@@ -1808,6 +1808,7 @@ void ndsRendererHardwareSetNoOracle(u32 enabled);
 u32 ndsRendererHardwareNoOracleEnabled(void);
 void ndsRendererHardwareSetTexelAlphaGraded(u32 enabled);
 u32 ndsRendererHardwareConsumeSubmittedFrame(void);
+void ndsRendererHardwareForeignFrame(void);
 void ndsRendererCommitDeferredPalettes(void);
 void ndsRendererProfileSetOwner(NDSRendererProfileOwner owner);
 void ndsRendererProfileSetSourceProvenance(u32 owner_occurrence,
