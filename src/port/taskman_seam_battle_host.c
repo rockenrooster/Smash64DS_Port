@@ -1810,8 +1810,107 @@ u32 ndsHostBattleUpdateOnce(u32 update_index)
     return (sSYTaskmanStatus == nSYTaskmanStatusLoadScene) ? 1u : 0u;
 }
 
+#if NDS_PLAYTEST_LINES
+#include <nds/nds_audio_storage.h>
+#include <nds/nds_net_ui.h>
+
+const NdsAudioStorageHealth *ndsAudioStorageHealth(void);
+
+/* Playtest ROMs (make NDS_PLAYTEST_LINES=1), on the lower screen once a second,
+ * under the play build's own FPS row:
+ *
+ *   LOW 41  AVG 58.7           frames shown in the slowest second and on average
+ *                              since GO, pauses left out
+ *   SD 310+180us WHOLE         what the card's driver takes to start a read (it
+ *                              is capped at two sectors) and for a sector, and
+ *                              whether clips are read in parts
+ *   NET DELAY 2 WAITS 14 MAX 3 a wireless match: this console's input delay in
+ *                              ticks, the ticks that found a record missing, and
+ *                              the longest wait in VBlanks */
+static void ndsBattlePlaytestLines(void)
+{
+    extern volatile u32 gNdsNetSessionState;
+    extern volatile u32 gNdsNetWaits;
+    extern volatile u32 gNdsNetStallMaxVBlanks;
+    static struct
+    {
+        u32 on;
+        u32 held;               /* 1: paused or over */
+        u32 vblank;             /* the running second's start */
+        u32 frames;
+        u32 vblanks_all;
+        u32 frames_all;
+        u32 low;
+    } s;
+    const u32 now = ndsPlatformVBlankCount();
+    const u32 frames = gNdsBattlePlayablePacingPresentedFrames;
+    const u32 status = (gSCManagerBattleState != NULL) ?
+        (u32)gSCManagerBattleState->game_status : (u32)nSCBattleGameStatusWait;
+    const NdsAudioStorageHealth *card;
+    u32 vblanks;
+    u32 fps;
+    u32 average;
+
+    if ((status == (u32)nSCBattleGameStatusWait) || (frames < s.frames))
+    {
+        s.on = 0u;
+        s.frames = 0u;
+        return;
+    }
+    if ((status != (u32)nSCBattleGameStatusGo) || (s.on == 0u) ||
+        (s.held != 0u))
+    {
+        if (s.on == 0u)
+        {
+            s.on = 1u;
+            s.vblanks_all = 0u;
+            s.frames_all = 0u;
+            s.low = 60u;
+        }
+        s.held = (status != (u32)nSCBattleGameStatusGo) ? 1u : 0u;
+        s.vblank = now;
+        s.frames = frames;
+        return;
+    }
+    vblanks = now - s.vblank;
+    if (vblanks < 60u)
+    {
+        return;
+    }
+    s.vblanks_all += vblanks;
+    s.frames_all += frames - s.frames;
+    fps = (((frames - s.frames) * 60u) + (vblanks >> 1)) / vblanks;
+    s.vblank = now;
+    s.frames = frames;
+    if (fps < s.low)
+    {
+        s.low = fps;
+    }
+    average = ((s.frames_all * 600u) + (s.vblanks_all >> 1)) / s.vblanks_all;
+    ndsNetUiLine(1u, "LOW %lu  AVG %lu.%lu", (unsigned long)s.low,
+                 (unsigned long)(average / 10u), (unsigned long)(average % 10u));
+    /* (Eighths of a tick of 1.91 us.) */
+    card = ndsAudioStorageHealth();
+    ndsNetUiLine(5u, "SD %lu+%luus %s",
+                 (unsigned long)((card->start_ticks8 * 61u) >> 8),
+                 (unsigned long)((card->sector_ticks8 * 61u) >> 8),
+                 ((card->start_ticks8 != 0u) &&
+                  (card->start_ticks8 <= card->sector_ticks8 + 8u)) ?
+                     "PARTS" : "WHOLE");
+    if (gNdsNetSessionState == NDS_NET_SESSION_RUNNING)
+    {
+        ndsNetUiLine(6u, "NET DELAY %lu WAITS %lu MAX %lu",
+                     (unsigned long)gNdsNetDelay, (unsigned long)gNdsNetWaits,
+                     (unsigned long)gNdsNetStallMaxVBlanks);
+    }
+}
+#endif
+
 void ndsHostBattlePresent(void)
 {
+#if NDS_PLAYTEST_LINES
+    ndsBattlePlaytestLines();
+#endif
     ndsBattlePlayablePresentRealtimeFrame();
     /* Count only updates committed to a presented frame; the source-faithful
      * LoadScene terminal update remains undrawn. */
@@ -1825,6 +1924,11 @@ NDS_COLD void ndsHostBattleFinish(void)
     /* The last led frame swaps in before the scene moves on. */
     ndsBattlePlayableRetireLed();
     ndsPlatformPresentLeadEnable(FALSE);
+#if NDS_PLAYTEST_LINES
+    ndsNetUiLine(1u, "");
+    ndsNetUiLine(5u, "");
+    ndsNetUiLine(6u, "");
+#endif
     ndsBattlePlayableRecordLifecycleTaskmanExit();
     ndsBattlePlayablePacingFinish();
 }

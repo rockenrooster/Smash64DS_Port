@@ -42,6 +42,7 @@ $(NDS_BUILD_CONFIG): FORCE
 		echo '#define NDS_NET_LAB_DROP $(NDS_NET_LAB_DROP)'; \
 		echo '#define NDS_NET_LAB_SWEEP $(NDS_NET_LAB_SWEEP)'; \
 		echo '#define NDS_NET_LAB_SWEEP_REPRO $(NDS_NET_LAB_SWEEP_REPRO)'; \
+		echo '#define NDS_PLAYTEST_LINES $(NDS_PLAYTEST_LINES)'; \
 		echo '#define NDS_FOUR_CPU_ROSTER $(NDS_FOUR_CPU_ROSTER)'; \
 		echo '#define NDS_FOUR_CPU_KIND0 $(NDS_FOUR_CPU_KIND0)'; \
 		echo '#define NDS_FOUR_CPU_KIND1 $(NDS_FOUR_CPU_KIND1)'; \

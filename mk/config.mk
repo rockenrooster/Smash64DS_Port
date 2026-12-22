@@ -289,6 +289,10 @@ NDS_NET_LAB_DROP ?= 0
 # P3 lab: with the autopilot, ten matches whose descriptor the host fills in:
 # each VS stage in turn, two level-9 CPUs, every item at the highest rate.
 NDS_NET_LAB_SWEEP ?= 0
+# Playtest ROMs: 1 prints the frame rate, the SD card's speed and, in a wireless
+# match, the input delay and the waits on the lower screen, once a second
+# (ndsBattlePlaytestLines, src/port/taskman_seam_battle_host.c).
+NDS_PLAYTEST_LINES ?= 0
 # P3 lab: with the sweep, NDS_NET_LAB_SWEEP_REPRO=N replays reported setup N
 # instead (nds_net_lobby.c, ndsNetLabSweepDescriptor). 0 = the sweep.
 NDS_NET_LAB_SWEEP_REPRO ?= 0
