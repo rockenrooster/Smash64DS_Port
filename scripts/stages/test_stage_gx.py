@@ -113,7 +113,7 @@ def test_program_draws_every_source_corner(name):
     assert header[2] == gx.stage.blob_gkind(name) and header[3] == gx.signature(packet)
     # The ground actors with packets of their own come last: a segment a
     # display GObj, a binding and a run a drawable.
-    actor_link, drawables, _ = gx.ACTORS.get(name, (0, (), None))
+    actor_link, drawables, *_ = gx.ACTORS.get(name, (0, (), None))
     counts = (len(packet.segments), len(packet.bindings), len(packet.runs))
     assert header[4:8] == tuple(c + more for c, more in zip(counts, (
         len(drawables), sum(drawables), sum(drawables)))) + (len(drawables),)
@@ -625,24 +625,28 @@ int main(void) {
 
 
 def test_actor_words_are_their_renderers():
-    """The baked colours and coordinates of the clouds and the barrel against
-    the renderer's own arithmetic (ndsRendererHardwarePackedVertexColor over a
-    white material, ndsRendererHardwareTexCoord), whose generated packets stay
-    the way they draw without a program."""
+    """The baked colours and coordinates of the clouds, the barrel and the
+    plants against the renderer's own arithmetic
+    (ndsRendererHardwarePackedVertexColor over a white material,
+    ndsRendererHardwareTexCoord), whose generated packets stay the way they
+    draw without a program."""
     import re
-    root = gx.stage._paths.REPO_ROOT / 'src/nds/generated'
-    for name, table, count in (('yoster', 'yoster_cloud', 'YosterCloud'), ('jungle', 'tarucann', 'TaruCann')):
-        text = (root / f'nds_native_actor_{table}.generated.inc').read_text()
+    root = gx.stage._paths.REPO_ROOT / 'src/nds'
+    for name, path, symbol in (('yoster', 'generated/nds_native_actor_yoster_cloud', 'ActorYosterCloud'),
+                               ('jungle', 'generated/nds_native_actor_tarucann', 'ActorTaruCann'),
+                               ('inishie', 'nds_native_inishie_pakkun', 'InishiePakkun')):
+        text = (root / f'{path}.generated.inc').read_text()
         rows = {key: [int(v.rstrip('u'), 0) for v in re.findall(r'-?(?:0x[0-9a-fA-F]+|\d+)u?', re.search(
-            rf'sNdsNativeActor{count}{key}\[\d+\] =\s*\{{(.*?)\}};', text, re.S).group(1))]
+            rf'sNdsNative{symbol}{key}\[\d+\] =\s*\{{(.*?)\}};', text, re.S).group(1))]
             for key in ('Verts', 'VertColors', 'TriIndices')}
         assert 'ndsRendererRecordTextureState(stats, 0xd7000002u, 0xffffffffu)' in text
-        assert 'ndsRendererRecordSetTileSize(stats, 0xf2000000u,' in text
+        tile = int(re.search(r'ndsRendererRecordSetTileSize\(stats, 0xf2([0-9a-f]{6})u,', text).group(1), 16)
         want = []
         for i in rows['TriIndices']:
             x, y, z, s, t = rows['Verts'][i * 5:i * 5 + 5]
             rgba = rows['VertColors'][i]
             shaded = [((((rgba >> shift) & 255) * 255 + 127) // 255) >> 3 for shift in (24, 16, 8)]
+            s, t = (((c * 0xFFFF) >> 17) - (origin << 2) + 16 for c, origin in ((s, tile >> 12), (t, tile & 0xFFF)))
             want.append(((x, y, z), shaded[0] | shaded[1] << 5 | shaded[2] << 10,
-                         ((((s * 0xFFFF) >> 17) + 16) & 0xFFFF) | ((((t * 0xFFFF) >> 17) + 16) & 0xFFFF) << 16))
+                         (s & 0xFFFF) | (t & 0xFFFF) << 16))
         assert gx.actor_corners(name) == want

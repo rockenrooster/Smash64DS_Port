@@ -18,7 +18,7 @@ _Static_assert(sizeof(NDSStageGxPatch) == 4, "stage GX patch ABI");
  * a gate window). A Kirby copy hat (7.6 KB) or a five-minute match's object
  * pools (15-20 KB) end in a yield (ndsStageGxYield). */
 #define NDS_STAGE_GX_HEAP_KEEP_FREE (25600u + 8192u)
-#define NDS_STAGE_GX_MAX_SEGMENTS 8u
+#define NDS_STAGE_GX_MAX_SEGMENTS 9u
 #define NDS_STAGE_GX_MAX_WORDS 16384u
 #define NDS_STAGE_GX_CACHE_LINE 32u
 
@@ -387,31 +387,41 @@ failed:
     return 0u;
 }
 
-#if NDS_STAGE_YOSTER || NDS_STAGE_JUNGLE
-/* The ground actors' textures, one a stage: the two owners' own state words
- * and binder (nds_renderer_native_owners.c), which stay the way an actor
- * draws in a battle with no program. */
-NDS_RENDERER_COLD s32 ndsStageGxActorMaterial(u32 count, const void *asset, u32 asset_bytes,
-                                              u32 **polygons, u32 *opaque)
+#if NDS_STAGE_YOSTER || NDS_STAGE_JUNGLE || NDS_STAGE_INISHIE
+/* The ground actors' textures: their owners' own state words and binder
+ * (ndsRendererNativeActorBind), which stay the way an actor draws in a battle
+ * with no program. */
+NDS_RENDERER_COLD u32 ndsStageGxActorMaterial(u32 count, const NDSStageGxActorAsset *asset, u32 **polygons,
+                                              u32 *opaque, NDSStageGxActorFace *faces)
 {
     NDSStageGxSegment *segments = (NDSStageGxSegment *)gNdsStageGxProgram.segments;
+    const u32 images = (sNdsNativeStagePacketActive->gkind == NDS_NATIVE_STAGE_GKIND_INISHIE) ?
+        NDS_STAGE_GX_ACTOR_FACES : 1u;
     NDSNativeStagePreparedRun run;
     NDSRendererStats stats;
     u32 material[3], i;
 
-    ndsRendererInitStats(&stats);
     NDS_FIGHTER_PACKET_DMA_WAIT();
     ndsRendererHardwareEndBatch();
-    if (ndsRendererNativeActorBind(asset, asset_bytes, &stats) == FALSE) { return FALSE; }
-    memset(&run, 0, sizeof(run));
-    run.poly_fmt = ndsRendererHardwarePolyFmt(&stats, 31u);
-    run.textured = 1u;
-    run.texture_name = sNdsRendererHardwareBoundTextureName;
-    run.texture_params = sNdsRendererGXStateShadow.texture_params;
-    if (!ndsStageGxMaterial(material, &run, NDS_RENDERER_HW_SUBMIT_RAW_Z_CURRENT_MATRIX, 0u)) { return FALSE; }
-    if ((sNdsNativeActorTextureMemo.valid != 0u) && (sNdsNativeActorTextureMemo.dedicated == 0u))
+    for (i = images; i-- != 0u; )
     {
-        sNdsRendererHardwareTextureCache[sNdsNativeActorTextureMemo.slot].stage_warm = TRUE;
+        const NDSRendererOwnerTextureMemo *memo;
+
+        ndsRendererInitStats(&stats);
+        memo = ndsRendererNativeActorBind(asset, i, &faces[i].image, &stats);
+        if (memo == NULL) { return 0u; }
+        memset(&run, 0, sizeof(run));
+        run.poly_fmt = ndsRendererHardwarePolyFmt(&stats, 31u);
+        run.textured = 1u;
+        run.texture_name = sNdsRendererHardwareBoundTextureName;
+        run.texture_params = sNdsRendererGXStateShadow.texture_params;
+        if (!ndsStageGxMaterial(material, &run, NDS_RENDERER_HW_SUBMIT_RAW_Z_CURRENT_MATRIX, 0u)) { return 0u; }
+        faces[i].texture = material[1];
+        faces[i].palette = material[2];
+        if ((memo->valid != 0u) && (memo->dedicated == 0u))
+        {
+            sNdsRendererHardwareTextureCache[memo->slot].stage_warm = TRUE;
+        }
     }
     for (i = 0u; i < gNdsStageGxProgram.actor_segments; i++)
     {
@@ -429,12 +439,22 @@ NDS_RENDERER_COLD s32 ndsStageGxActorMaterial(u32 count, const void *asset, u32 
         polygons[i] = words;
     }
     *opaque = material[0];
-    return TRUE;
+    return images;
 }
 
 s32 ndsStageGxActorTextureStands(void)
 {
+#if NDS_STAGE_INISHIE
+    if (sNdsNativeStagePacketActive->gkind == NDS_NATIVE_STAGE_GKIND_INISHIE)
+    {
+        return ndsNativeInishiePakkunFacesStand();
+    }
+#endif
+#if NDS_STAGE_YOSTER || NDS_STAGE_JUNGLE
     return ndsRendererOwnerTextureMemoStands(&sNdsNativeActorTextureMemo);
+#else
+    return FALSE;
+#endif
 }
 #endif
 

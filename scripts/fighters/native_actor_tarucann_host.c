@@ -17,6 +17,7 @@ typedef s16 v16;
 #define FALSE 0
 #define NDS_STAGE_JUNGLE 1
 #define NDS_STAGE_YOSTER 0
+#define NDS_STAGE_INISHIE 0
 #define NDS_NATIVE_STAGE_GKIND_JUNGLE 2u
 #define NDS_RENDERER_HW_TRIANGLES 1
 /* Setup-only code is Thumb -Os on the DS (P8 R1); plain code on the host. */
@@ -94,6 +95,8 @@ static s32 ndsRendererHardwareBindTextureOwnerMemo(
     NDSRendererOwnerTextureMemo *m,u32 site,NDSRendererStats *s,
     const NDSRendererConfig *c,NDSRendererTraversalState *t)
 { (void)m;(void)site; return ndsRendererHardwareBindTexture(s,c,t); }
+/* nds_stage_gx.h's */
+typedef struct { const void *data, *palette; uint32_t bytes; } NDSStageGxActorAsset;
 static struct { u32 gkind; } active_stage={ 2 };
 #define sNdsNativeStagePacketActive (&active_stage)
 static u32 ndsRendererHardwareColorSource(NDSRendererStats *s) { (void)s;return 0; }
@@ -170,18 +173,20 @@ int main(void)
       assert(ndsNativeTaruCannResolveData(asset+48,2048,&r)==asset+48);
       assert(!ndsNativeTaruCannResolveData(asset+3290,16,&r)); }
     /* The stage's GX program takes its material from the same state words. */
-    { NDSRendererStats fresh={0};
+    { NDSRendererStats fresh={0}; const void *image=NULL;
+      NDSStageGxActorAsset actor={ asset,NULL,sizeof(asset) };
       reset();
-      assert(ndsRendererNativeActorBind(asset,sizeof(asset),&fresh));
+      assert(ndsRendererNativeActorBind(&actor,0,&image,&fresh)==&sNdsNativeActorTextureMemo);
+      assert(image==asset);
       assert(mode_count==3 && mode_words[0]==0x8000 && mode_words[1]==1);
       /* Unlit, as the setup leaves it for the corners. */
       assert(mode_words[2]==0x553078 && fresh.geometry_mode==1);
       assert(image_count==2 && images[0]==(u32)(uintptr_t)(asset+8));
       assert(images[1]==(u32)(uintptr_t)(asset+48) && vertices_emitted==0);
       reset(); texture_ok=0;
-      assert(!ndsRendererNativeActorBind(asset,sizeof(asset),&fresh));
+      assert(!ndsRendererNativeActorBind(&actor,0,&image,&fresh));
       reset(); texture_ok=1; active_stage.gkind=6;
-      assert(!ndsRendererNativeActorBind(asset,sizeof(asset),&fresh));
+      assert(!ndsRendererNativeActorBind(&actor,0,&image,&fresh));
       assert(mode_count==0 && image_count==0); }
     return 0;
 }

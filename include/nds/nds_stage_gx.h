@@ -71,12 +71,23 @@ uint32_t ndsStageGxLoad(uint32_t extra_bytes, void **extra);
 int32_t ndsStageGxRefreshMaterials(void);
 /* A binding's runs reach the screen, or not (POLYGON_ATTR's two face bits). */
 void ndsStageGxSetBindingHidden(uint32_t binding, int32_t hidden);
+/* One of a ground actor's images: the material words that show it. */
+typedef struct NDSStageGxActorFace {
+    const void *image;
+    uint32_t texture, palette;  /* TEXIMAGE_PARAM and PLTT_BASE */
+} NDSStageGxActorFace;
+#define NDS_STAGE_GX_ACTOR_FACES 3u     /* a Piranha Plant's mouth */
+typedef struct NDSStageGxActorAsset {
+    const void *data;           /* the actor's file */
+    const void *palette;        /* ... and its palette, where another has it */
+    uint32_t bytes;
+} NDSStageGxActorAsset;
 /* The ground actors' material, from the texture cache: written to the runs of
  * their `count` drawables, whose POLYGON_ATTR words and that word's opaque
- * value come back. FALSE: the texture was refused. */
-int32_t ndsStageGxActorMaterial(uint32_t count, const void *asset, uint32_t asset_bytes,
-                                uint32_t **polygons, uint32_t *opaque);
-/* The texture that material names is still the one it was resolved to. */
+ * value come back. -> the images they have, 0: a texture was refused. */
+uint32_t ndsStageGxActorMaterial(uint32_t count, const NDSStageGxActorAsset *asset, uint32_t **polygons,
+                                 uint32_t *opaque, NDSStageGxActorFace *faces);
+/* The textures that material names are still the ones it was resolved to. */
 int32_t ndsStageGxActorTextureStands(void);
 /* One display GObj's segment: queued with a neighbour committed just before
  * it, else sent. */

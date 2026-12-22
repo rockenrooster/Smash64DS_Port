@@ -17,9 +17,10 @@
  * matrix words: it wants them times 16, in 20.12.
  *
  * THE GROUND ACTORS the program carries (compile_nds_stage_gx.py, ACTORS) are
- * watched the same way: Yoshi's Island's three clouds and Congo Jungle's
- * barrel, whose GObjs draw right after the ground layer. */
+ * watched the same way: Yoshi's Island's three clouds, Congo Jungle's barrel
+ * and Mushroom Kingdom's two Piranha Plants. */
 
+#include <nds/nds_arm_fixed.h>
 #include <nds/nds_stage_gx.h>
 
 #if NDS_STAGE_SECTOR
@@ -31,7 +32,10 @@ extern void *ndsGRYosterCloudGObj(u32 index);
 #if NDS_STAGE_JUNGLE
 extern void *ndsGRJungleTaruCannGObj(void);
 #endif
-#define NDS_STAGE_LIVE_HAS_ACTORS (NDS_STAGE_YOSTER || NDS_STAGE_JUNGLE)
+#if NDS_STAGE_INISHIE
+extern void *ndsGRInishiePakkunGObj(u32 index);
+#endif
+#define NDS_STAGE_LIVE_HAS_ACTORS (NDS_STAGE_YOSTER || NDS_STAGE_JUNGLE || NDS_STAGE_INISHIE)
 extern void gmCameraDefaultProcDisplay(GObj *camera_gobj);
 static sb32 ndsRendererAdapterStageDObjHiddenInTree(const DObj *dobj);
 static sb32 ndsRendererAdapterNativeStageTransformFlags(const DObj *dobj, u16 *out_flags);
@@ -46,7 +50,8 @@ static sb32 ndsRendererAdapterNativeStageTransformFlags(const DObj *dobj, u16 *o
 #define NDS_STAGE_LIVE_TRA_ROT_SCA 2u   /* also Tra + RecalcRotRpyRSca */
 #define NDS_STAGE_LIVE_EYE 3u           /* kind 40 + RotRpyR: faces the eye */
 #define NDS_STAGE_LIVE_YAW 4u           /* Tra + kind 48: turns about Y only */
-#define NDS_STAGE_LIVE_SCREEN 5u        /* Tra + kind 46: faces the screen */
+#define NDS_STAGE_LIVE_SCREEN 5u        /* Tra + kind 46, or 0x46 which has no
+                                         * scale: faces the screen */
 #define NDS_STAGE_LIVE_KIND_EYE 40u     /* objdisplay.c case 40 */
 #define NDS_STAGE_LIVE_HIDE_FLAGS (DOBJ_FLAG_HIDDEN | DOBJ_FLAG_NOTEXTURE)
 #define NDS_STAGE_SEGMENT_BLOOM_BIT(gobj) \
@@ -98,13 +103,15 @@ typedef struct NDSStageLiveBoard
 } NDSStageLiveBoard;
 
 /* A ground actor's drawable: its polygon alpha is its material's live
- * primitive alpha (the clouds' Solid and Evaporate scripts). */
+ * primitive alpha (the clouds' Solid and Evaporate scripts); a plant's is
+ * opaque and its image its MObj's current one. */
 typedef struct NDSStageLiveActor
 {
     const DObj *dobj;
-    u32 *polygon;               /* its POLYGON_ATTR word */
+    u32 *polygon;               /* its POLYGON_ATTR word, the texture's behind */
     u32 shown;                  /* the alpha that word holds, 0: hidden */
     u32 hidden;                 /* by a DObj flag */
+    s32 image;                  /* the MObj image its texture words hold */
 } NDSStageLiveActor;
 #define NDS_STAGE_LIVE_ACTOR_GOBJS 3u
 #define NDS_STAGE_LIVE_ACTOR_DRAWS 9u
@@ -118,9 +125,12 @@ typedef struct NDSStageLive
     NDSStageLiveBoard *boards;
     NDSStageLiveActor *actors;
     const CObj *cobj;
+    const u16 *sines;           /* ndsFtrLeanSinTable */
     u32 row_count, first_watched, board_count, actor_count;
     u32 actor_opaque;           /* the actors' POLYGON_ATTR at full alpha */
-    const NDSRelocLoadedFile *actor_file;
+    u32 actor_images;           /* the images they have, 1 for an animated one */
+    NDSStageGxActorFace actor_faces[NDS_STAGE_GX_ACTOR_FACES];
+    NDSStageGxActorAsset actor_asset;
     GObj *actor_gobjs[NDS_STAGE_LIVE_ACTOR_GOBJS];
     u32 rolled;                 /* the boards' constant cells were rewritten */
     u32 segments;               /* the segments it draws; 0: not armed */
@@ -150,7 +160,8 @@ static u32 ndsStageLiveKind(const DObj *dobj)
         switch (dobj->xobjs[1]->kind)
         {
         case nGCMatrixKind48: return NDS_STAGE_LIVE_YAW;
-        case nGCMatrixKind46: return NDS_STAGE_LIVE_SCREEN;
+        case nGCMatrixKind46:
+        case NDS_RENDERER_ADAPTER_MVP_RECALC_Z_0X46_KIND: return NDS_STAGE_LIVE_SCREEN;
         default: return NDS_STAGE_LIVE_TRA_ROT_SCA;
         }
     }
@@ -162,26 +173,17 @@ static u32 ndsStageLiveKind(const DObj *dobj)
     }
 }
 
-/* An angle's sine and cosine, Q15, off the source's table: the float product
- * angle x 2048 / pi, rounded as the N64's, truncated to one of 4,096 steps
- * (ndsFighterMatrixAngleToIndexExact but for a tie of its last bit). */
+/* An angle's sine and cosine, Q15, off the source's table. */
 static void __attribute__((noinline, target("arm")))
 ndsStageLiveSinCos(const f32 *angle, s32 *sine, s32 *cosine)
 {
-    const u32 bits = *(const NDSStageLiveBits *)angle;
-    const u32 exponent = (bits >> 23) & 0xffu;
-    s32 index = 0;
+    ndsArmSinCos(sNdsStageLive.sines, ndsArmAngleIndex(ndsArmBits(*angle)), FALSE, sine, cosine);
+}
 
-    if ((exponent > 116u) && (exponent <= 140u))
-    {
-        const u64 product = (u64)((bits & 0x7fffffu) | 0x800000u) * 0xa2f983u;
-        const u32 half = (((u32)(product >> 32) & 0x8000u) != 0u) ? (1u << 23) : (1u << 22);
-
-        index = (s32)(u32)((product + half) >> (164u - exponent));
-    }
-    index = ((bits >> 31) != 0u) ? -index : index;
-    *sine = ndsRendererAdapterFighterSinFromIndex(index);
-    *cosine = ndsRendererAdapterFighterCosFromIndex(index);
+/* A coordinate in Q12, to the nearest. */
+NDS_ARM_FIXED_INLINE s32 ndsStageLiveQ12(f32 value)
+{
+    return (ndsArmFixed(ndsArmBits(value), NDS_ARM_BIAS(13u)) + 1) >> 1;
 }
 
 /* world = local x parent, in place, from row `first` on (3: a world whose
@@ -252,24 +254,24 @@ NDS_COLD static void ndsStageLiveFaceEye(NDSStageLiveWorld *world)
 }
 #endif
 
-static inline void ndsStageLivePlace(const DObj *dobj, NDSStageLiveWorld *out)
-{
-    out->cells[9] = ndsF32ToFixed(dobj->translate.vec.f.x, 12u);
-    out->cells[10] = ndsF32ToFixed(dobj->translate.vec.f.y, 12u);
-    out->cells[11] = ndsF32ToFixed(dobj->translate.vec.f.z, 12u);
-}
-
 /* The DObj's own matrix: syMatrixTraRotRpyRSca's and syMatrixTraRotRpyR's
  * integer cells before they are split into an N64 Mtx. A billboard's is its
- * translation (its rows are the camera's). */
+ * translation (its rows are the camera's). Without `basis` the translation
+ * alone. */
 static void __attribute__((noinline, target("arm")))
-ndsStageLiveLocal(const DObj *dobj, u32 kind, NDSStageLiveWorld *out)
+ndsStageLiveLocal(const DObj *dobj, u32 kind, NDSStageLiveWorld *out, u32 basis)
 {
     s32 sinr, cosr, sinp, cosp, siny, cosy;
     s32 *row = out->cells;
     u32 i;
 
-    ndsStageLivePlace(dobj, out);
+    out->cells[9] = ndsStageLiveQ12(dobj->translate.vec.f.x);
+    out->cells[10] = ndsStageLiveQ12(dobj->translate.vec.f.y);
+    out->cells[11] = ndsStageLiveQ12(dobj->translate.vec.f.z);
+    if (basis == 0u)
+    {
+        return;
+    }
     if ((kind == NDS_STAGE_LIVE_TRA) || (kind >= NDS_STAGE_LIVE_YAW))
     {
         for (i = 0u; i < 9u; i++)
@@ -304,9 +306,8 @@ ndsStageLiveLocal(const DObj *dobj, u32 kind, NDSStageLiveWorld *out)
     /* The source's row scales: 8.8, truncated. */
     for (i = 0u; i < 3u; i++, row += 3)
     {
-        s32 scale = 1 << 8;
+        const s32 scale = ndsArmFixed(ndsArmBits((&dobj->scale.vec.f.x)[i]), NDS_ARM_BIAS(8u));
 
-        (void)ndsRendererAdapterFloatPow2ToS32((&dobj->scale.vec.f.x)[i], 8u, &scale);
         if (scale != (1 << 8))
         {
             row[0] = (s32)(((s64)row[0] * scale) >> 8);
@@ -322,13 +323,13 @@ NDS_COLD static void ndsStageLiveChainWorld(const DObj *dobj, NDSStageLiveWorld 
 {
     const DObj *parent;
 
-    ndsStageLiveLocal(dobj, ndsStageLiveKind(dobj), world);
+    ndsStageLiveLocal(dobj, ndsStageLiveKind(dobj), world, 1u);
     for (parent = dobj->parent; (parent != NULL) && (parent != DOBJ_PARENT_NULL);
          parent = parent->parent)
     {
         NDSStageLiveWorld local;
 
-        ndsStageLiveLocal(parent, ndsStageLiveKind(parent), &local);
+        ndsStageLiveLocal(parent, ndsStageLiveKind(parent), &local, 1u);
         ndsStageLiveCompose(world, &local, 0u);
     }
 }
@@ -366,6 +367,10 @@ static void ndsStageLiveBoardScale(NDSStageLiveBoard *board, DObj *dobj, u32 kin
     (void)ndsRendererAdapterMvpParentScaleX(dobj, &parent_scale);
     sx = ndsF32ToFixed(parent_scale * dobj->scale.vec.f.x, 16u);
     sy = ndsF32ToFixed(parent_scale * dobj->scale.vec.f.y, 16u);
+    if (dobj->xobjs[1]->kind == NDS_RENDERER_ADAPTER_MVP_RECALC_Z_0X46_KIND)
+    {
+        sx = sy = 1 << 16;
+    }
     board->words = &gNdsStageGxProgram.words[gNdsStageGxProgram.bindings[binding].world_word];
     board->yaw = (kind == NDS_STAGE_LIVE_YAW) ? 1u : 0u;
     if (kind == NDS_STAGE_LIVE_SCREEN)
@@ -432,7 +437,7 @@ ndsStageLiveTurnMark(const DObj *dobj)
 
 /* The DObj (or its parent) moved: its world, and the words of what hangs on
  * it. A basis no turn or stretch reached stands. */
-static void __attribute__((noinline))
+static void __attribute__((noinline, target("arm")))
 ndsStageLiveMoveNode(u32 index, DObj *dobj, u32 parent_index, u32 turned)
 {
     NDSStageLiveNode *node = &sNdsStageLive.nodes[index];
@@ -440,14 +445,7 @@ ndsStageLiveMoveNode(u32 index, DObj *dobj, u32 parent_index, u32 turned)
         &sNdsStageLive.nodes[parent_index] : NULL;
     u32 i;
 
-    if (turned != 0u)
-    {
-        ndsStageLiveLocal(dobj, node->kind, &node->world);
-    }
-    else
-    {
-        ndsStageLivePlace(dobj, &node->world);
-    }
+    ndsStageLiveLocal(dobj, node->kind, &node->world, turned);
     if (parent != NULL)
     {
         /* Under an upright parent the translations only add. */
@@ -464,6 +462,9 @@ ndsStageLiveMoveNode(u32 index, DObj *dobj, u32 parent_index, u32 turned)
         {
             NDSStageLiveBoard *board = &sNdsStageLive.boards[board_index + i];
 
+            /* A plant's first blow turns it over and makes its second matrix
+             * 0x46 (itPakkunAppearProcDamage). */
+            node->kind = (u8)ndsStageLiveKind(dobj);
             ndsStageLiveBoardScale(board, dobj, node->kind, binding);
             board->words[4] = (u32)board->up_y;
         }
@@ -621,6 +622,27 @@ ndsStageLiveWriteCamera(const NDSRendererMatrix20p12 *camera)
     }
 }
 
+#if NDS_STAGE_INISHIE
+/* A plant opens and shuts its mouth with its MObj's image (itpakkun.c's
+ * matanim joints). */
+NDS_COLD static void ndsStageLiveShowPlant(NDSStageLiveActor *actor)
+{
+    const MObj *const mobj = actor->dobj->mobj;
+    const void *image = ndsRendererAdapterReadPointerEntry(mobj->sub.sprites, (s32)mobj->texture_id_curr);
+    u32 i;
+
+    actor->image = (s32)mobj->texture_id_curr;
+    for (i = 0u; i < sNdsStageLive.actor_images; i++)
+    {
+        if (sNdsStageLive.actor_faces[i].image == image)
+        {
+            actor->polygon[1] = sNdsStageLive.actor_faces[i].texture;
+            actor->polygon[2] = sNdsStageLive.actor_faces[i].palette;
+        }
+    }
+}
+#endif
+
 #if NDS_STAGE_LIVE_HAS_ACTORS
 /* The actors' polygon words: alpha 0 is a wireframe to the engine, so a puff
  * that has none shows neither face, and keeps its place in the list. */
@@ -632,9 +654,19 @@ static void ndsStageLiveShowActors(void)
     for (; actor != end; actor++)
     {
         const MObj *mobj = actor->dobj->mobj;
-        const u32 alpha = (actor->hidden != 0u) ? 0u :
+        u32 alpha = (actor->hidden != 0u) ? 0u :
             ((mobj != NULL) ? ((u32)mobj->sub.primcolor.s.a >> 3) : 31u);
 
+#if NDS_STAGE_INISHIE
+        if (sNdsStageLive.actor_images > 1u)
+        {
+            alpha = (actor->hidden != 0u) ? 0u : 31u;
+            if ((s32)mobj->texture_id_curr != actor->image)
+            {
+                ndsStageLiveShowPlant(actor);
+            }
+        }
+#endif
         if (alpha != actor->shown)
         {
             actor->shown = alpha;
@@ -654,11 +686,15 @@ NDS_COLD static void ndsStageLiveActorMaterial(void)
     u32 *polygons[NDS_STAGE_LIVE_ACTOR_DRAWS];
     u32 i;
 
-    if ((sNdsStageLive.actor_count == 0u) || (gNdsStageGxProgram.actor_segments == 0u) ||
-        ((gNdsStageGxProgram.segment_mask & wanted) != wanted) ||
-        (ndsStageGxActorMaterial(sNdsStageLive.actor_count, sNdsStageLive.actor_file->data,
-                                 sNdsStageLive.actor_file->data_size, polygons,
-                                 &sNdsStageLive.actor_opaque) == FALSE))
+    sNdsStageLive.actor_images = 0u;
+    if ((sNdsStageLive.actor_count != 0u) && (gNdsStageGxProgram.actor_segments != 0u) &&
+        ((gNdsStageGxProgram.segment_mask & wanted) == wanted))
+    {
+        sNdsStageLive.actor_images = ndsStageGxActorMaterial(
+            sNdsStageLive.actor_count, &sNdsStageLive.actor_asset, polygons,
+            &sNdsStageLive.actor_opaque, sNdsStageLive.actor_faces);
+    }
+    if (sNdsStageLive.actor_images == 0u)
     {
         sNdsStageLive.actor_count = 0u;
         return;
@@ -667,6 +703,7 @@ NDS_COLD static void ndsStageLiveActorMaterial(void)
     {
         sNdsStageLive.actors[i].polygon = polygons[i];
         sNdsStageLive.actors[i].shown = 0xffffffffu;
+        sNdsStageLive.actors[i].image = -1;
     }
 }
 #endif
@@ -844,6 +881,49 @@ typedef struct NDSStageLiveSource
 } NDSStageLiveSource;
 
 #if NDS_STAGE_LIVE_HAS_ACTORS
+/* The stages with ground actors: how many GObjs, the drawables of each, and
+ * the list one draws, by its file and offset. */
+static const struct
+{
+    u8 gkind, gobjs, draws, asset;
+    u16 list;
+} kNdsStageLiveActors[] = {
+    { (u8)nGRKindYoster, 3u, 3u, 154u, 0x580u },
+    { (u8)nGRKindJungle, 1u, 1u, 158u, 0xa08u },
+    { (u8)nGRKindInishie, 2u, 1u, 155u, 0xb40u }
+};
+#define NDS_STAGE_LIVE_PLANT_PALETTE_ASSET 107u
+#define NDS_STAGE_LIVE_PLANT_PALETTE 0x3620u
+
+static GObj *ndsStageLiveActorGObj(u32 gkind, u32 index)
+{
+    GObj *gobj = NULL;
+
+#if NDS_STAGE_YOSTER
+    if (gkind == (u32)nGRKindYoster)
+    {
+        gobj = (GObj *)ndsGRYosterCloudGObj(index);
+    }
+#endif
+#if NDS_STAGE_JUNGLE
+    if (gkind == (u32)nGRKindJungle)
+    {
+        gobj = (GObj *)ndsGRJungleTaruCannGObj();
+    }
+#endif
+#if NDS_STAGE_INISHIE
+    if (gkind == (u32)nGRKindInishie)
+    {
+        gobj = (GObj *)ndsGRInishiePakkunGObj(index);
+        return ((gobj != NULL) && (gobj->id == nGCCommonKindItem) && (DObjGetStruct(gobj) != NULL) &&
+                (DObjGetStruct(gobj)->mobj != NULL) && (DObjGetStruct(gobj)->mobj->next == NULL) &&
+                (ndsRendererAdapterMaterialFlags(DObjGetStruct(gobj)->mobj) == MOBJ_FLAG_ALPHA)) ?
+            gobj : NULL;
+    }
+#endif
+    return (ndsStageGCDrawAllLoopNdlGroundKind(gobj) != NDS_NDL_KIND_COUNT) ? gobj : NULL;
+}
+
 /* The stage's ground actors as the program expects them: their GObjs, their
  * trees behind the packet's sources, a drawable's list where the actor's own
  * renderer wants it. The DObjs found, 0 for no actors; the drawables in
@@ -852,35 +932,27 @@ NDS_COLD static u32 ndsStageLiveFindActors(NDSStageLiveSource *sources, u32 firs
                                            DObj *draws[NDS_STAGE_LIVE_ACTOR_DRAWS])
 {
     const u32 gkind = (gSCManagerBattleState != NULL) ? (u32)gSCManagerBattleState->gkind : 0xffu;
-    const u32 yoster = (gkind == (u32)nGRKindYoster) ? 1u : 0u;
-    const u32 gobjs = (yoster != 0u) ? 3u : 1u;
+    const NDSRelocLoadedFile *file = NULL;
     u32 found = first;
     u32 drawn = 0u;
+    u32 at = 0u;
     u32 g;
 
-    if ((yoster == 0u) && (gkind != (u32)nGRKindJungle))
+    while ((at < ARRAY_COUNT(kNdsStageLiveActors)) && (kNdsStageLiveActors[at].gkind != gkind))
+    {
+        at++;
+    }
+    if (at == ARRAY_COUNT(kNdsStageLiveActors))
     {
         return 0u;
     }
-    for (g = 0u; g < gobjs; g++)
+    for (g = 0u; g < kNdsStageLiveActors[at].gobjs; g++)
     {
-        GObj *gobj = NULL;
+        GObj *gobj = ndsStageLiveActorGObj(gkind, g);
         DObj *dobj;
         u32 parent = NDS_STAGE_LIVE_NONE;
 
-#if NDS_STAGE_YOSTER
-        if (yoster != 0u)
-        {
-            gobj = (GObj *)ndsGRYosterCloudGObj(g);
-        }
-#endif
-#if NDS_STAGE_JUNGLE
-        if (yoster == 0u)
-        {
-            gobj = (GObj *)ndsGRJungleTaruCannGObj();
-        }
-#endif
-        if (ndsStageGCDrawAllLoopNdlGroundKind(gobj) == NDS_NDL_KIND_COUNT)
+        if (gobj == NULL)
         {
             return 0u;
         }
@@ -903,17 +975,14 @@ NDS_COLD static u32 ndsStageLiveFindActors(NDSStageLiveSource *sources, u32 firs
             source->draws = (dobj->dv != NULL) ? 1u : 0u;
             if (dobj->dv != NULL)
             {
-                const NDSRelocLoadedFile *file =
-                    ndsRelocFindLoadedFileContaining(dobj->dv, sizeof(Gfx));
-
+                file = ndsRelocFindLoadedFileContaining(dobj->dv, sizeof(Gfx));
                 if ((drawn == NDS_STAGE_LIVE_ACTOR_DRAWS) || (file == NULL) ||
-                    (file->asset_id != ((yoster != 0u) ? 154u : 158u)) ||
-                    (dobj->dv != (void *)((u8 *)file->data + ((yoster != 0u) ? 0x580u : 0xa08u))) ||
-                    ((yoster != 0u) && (dobj->mobj == NULL)))
+                    (file->asset_id != kNdsStageLiveActors[at].asset) ||
+                    (dobj->dv != (void *)((u8 *)file->data + kNdsStageLiveActors[at].list)) ||
+                    ((gkind == (u32)nGRKindYoster) && (dobj->mobj == NULL)))
                 {
                     return 0u;
                 }
-                sNdsStageLive.actor_file = file;
                 draws[drawn++] = dobj;
             }
             if (dobj->child != NULL)
@@ -932,7 +1001,24 @@ NDS_COLD static u32 ndsStageLiveFindActors(NDSStageLiveSource *sources, u32 firs
             dobj = (dobj != NULL) ? dobj->sib_next : NULL;
         }
     }
-    return (drawn == ((yoster != 0u) ? 9u : 1u)) ? found - first : 0u;
+    if (drawn != (u32)kNdsStageLiveActors[at].gobjs * kNdsStageLiveActors[at].draws)
+    {
+        return 0u;
+    }
+    sNdsStageLive.actor_asset.data = file->data;
+    sNdsStageLive.actor_asset.bytes = file->data_size;
+    sNdsStageLive.actor_asset.palette = NULL;
+    if (gkind == (u32)nGRKindInishie)
+    {
+        const NDSRelocLoadedFile *palette =
+            ndsRelocFindLoadedFileByAsset(NDS_STAGE_LIVE_PLANT_PALETTE_ASSET);
+
+        if ((palette != NULL) && (palette->data_size >= NDS_STAGE_LIVE_PLANT_PALETTE + 32u))
+        {
+            sNdsStageLive.actor_asset.palette = (const u8 *)palette->data + NDS_STAGE_LIVE_PLANT_PALETTE;
+        }
+    }
+    return found - first;
 }
 #endif
 
@@ -1007,6 +1093,7 @@ NDS_COLD static void ndsStageLiveArm(NDSRendererAdapterNativeStageWorkspace *wor
     u32 i;
     void *storage = NULL;
 
+    sNdsStageLive.sines = ndsFtrLeanSinTable();
     sNdsStageLive.segments = 0u;
     sNdsStageLive.row_count = 0u;
     sNdsStageLive.board_count = 0u;
