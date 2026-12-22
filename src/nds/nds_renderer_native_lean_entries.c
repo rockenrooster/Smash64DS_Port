@@ -1998,7 +1998,7 @@ ndsFtrLeanEntryResetShade(u32 battle_slot, const NDSFtrLeanPatchView *view)
     packet->key[5] = ndsFtrLeanFenceNow();
 }
 
-u32 NDS_FTR_LEAN_DRAW_CODE
+u32
 ndsFtrLeanPacketModelviewSites(u32 battle_slot, u32 **sites,
                                    u32 root_count)
 {

@@ -26,6 +26,14 @@ jump into another function is a tail call; an interrupt is a frame of its own;
 a return to an address no frame holds has switched stacks (a coroutine or a
 thread) and takes that stack up again.
 
+Two recorders ride on the profiler, both for the profiled window only:
+
+- `MELONDS_ARM9_RUNS=FILE`: every straight run of main-RAM and ITCM code the ARM9
+  executed, in order, as two words, its first and its last instruction. The input of
+  a cache simulation (`scripts/tools/itcm_select.py`).
+- `MELONDS_ARM9_FLOW=CSV` with `MELONDS_ARM9_FLOW_TICKS=FIRST,COUNT`: which memory the
+  draw of a frame wrote and the next logic tick read, by the functions at both ends.
+
 Its source and build live in `D:\Stuff\DevFolder\Recomps_DS\melonDS-calltree`.
 To make it again, from PowerShell (not Git Bash: ccache needs USERPROFILE):
 
