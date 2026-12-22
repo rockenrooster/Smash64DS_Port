@@ -2390,9 +2390,12 @@ static unsigned int ndsRendererAdapterNdlDispatchEffectOnHotStack(void *arg)
         call->camera_gobj, call->gobj);
 }
 
-s32 ndsRendererAdapterNdlDispatchEffect(void *camera_gobj_ptr,
-                                        void *display_gobj_ptr,
-                                        s32 link_id)
+/* ITCM: every display GObj of every camera asks, ~40 a frame, and nearly all
+ * are told no here. */
+s32 NDS_ITCM_PACK2_CODE
+ndsRendererAdapterNdlDispatchEffect(void *camera_gobj_ptr,
+                                    void *display_gobj_ptr,
+                                    s32 link_id)
 {
     GObj *camera_gobj = camera_gobj_ptr;
     GObj *gobj = display_gobj_ptr;

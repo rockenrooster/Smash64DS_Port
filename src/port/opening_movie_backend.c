@@ -1585,34 +1585,33 @@ extern sb32 ndsResultsEmblemRecordCapturedDisplay(void *camera_gobj,
 extern volatile u32 gNdsRendererAdapterStagePreviewArmed;
 
 
-void __attribute__((section(".itcm")))
+/* ARM state for CLZ: the cameras' link masks are sparse and reach link 30 and
+ * more, so each set bit is gone to directly, lowest first (the source's
+ * order), instead of shifting a 64-bit mask to it a bit at a time. */
+void __attribute__((section(".itcm"), target("arm")))
 gcCaptureCameraGObj(GObj *camera_gobj, sb32 is_tag_mask_or_id)
 {
-    u64 camera_mask;
-    s32 link_id = 0;
+    u32 masks[2];
+    u32 word;
 
     if (camera_gobj == NULL)
     {
         return;
     }
 
-    camera_mask = camera_gobj->camera_mask;
-    while (camera_mask != 0)
+    masks[0] = (u32)camera_gobj->camera_mask;
+    masks[1] = (u32)(camera_gobj->camera_mask >> 32);
+    for (word = 0u; word < 2u; word++)
     {
-        /* Whole empty bytes of the link mask at once (P2-2p8, 2026-10-04):
-         * the cameras' masks are sparse and reach link 30+, and this is
-         * Thumb code (no CLZ), so the bit-at-a-time walk was most of the
-         * loop's own cost. Same links, same ascending order. */
-        if ((camera_mask & 0xffu) == 0u)
+        u32 camera_mask = masks[word];
+
+        while (camera_mask != 0u)
         {
-            camera_mask >>= 8;
-            link_id += 8;
-            continue;
-        }
-        if ((camera_mask & 1u) != 0)
-        {
+            const s32 link_id =
+                (s32)((word * 32u) + (u32)__builtin_ctz(camera_mask));
             GObj *current_gobj = gGCCommonDLLinks[link_id];
 
+            camera_mask &= camera_mask - 1u;
             while (current_gobj != NULL)
             {
                 if (((current_gobj->flags & GOBJ_FLAG_HIDDEN) == 0) &&
@@ -1690,8 +1689,6 @@ gcCaptureCameraGObj(GObj *camera_gobj, sb32 is_tag_mask_or_id)
                 current_gobj = current_gobj->dl_link_next;
             }
         }
-        camera_mask >>= 1;
-        link_id++;
     }
 }
 

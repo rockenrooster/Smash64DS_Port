@@ -28,17 +28,19 @@
  * wrapper below). The source's two deferred ejects inside this file call
  * the body directly; the request that deferred them came through here. */
 #define gcEjectGObj ndsBaseGcEjectGObj
-/* Campaign 01 re-knapsack, 2026-08-17. 120 bytes carrying 2,513 I-cache-fill
- * tk/fr on the gate's own rank-80 frames -- 20.9 per byte, the densest
- * placeable candidate on the v4-c238 census. The attribute rides a declaration
- * because the definition is the read-only decomp body, the same mechanism
- * battleship_sys_objanim.c uses for gcPlayDObjAnimJoint.
- *
- * This does NOT perturb .text.hot: its member pattern is
- * `*battleship_sys_objman.o(.text.gcRunAll)`, written before the rename above
- * existed, so it has been matching nothing and the symbol was measured in
- * .main. See docs/P1_EXECUTION_BOARD.md. */
-void ndsBaseGcRunAll(void) NDS_ITCM_PACK2_CODE;
+/* Every GObj joins and leaves its link through these two, so the run list
+ * below learns of each. The definitions' argument text (`GObj *this_gobj`)
+ * keeps the source bodies under base names; the calls take the hooks. */
+static void ndsGcLinkGObj(GObj *gobj, GObj *link_gobj);
+static void ndsGcUnlinkGObj(GObj *gobj);
+#define gcLinkGObjAfter(gobj, link) NDS_GC_LINK_##gobj, link)
+#define NDS_GC_LINK_GObj ndsBaseGcLinkGObjAfter(GObj
+#define NDS_GC_LINK_this_gobj ndsGcLinkGObj(this_gobj
+#define NDS_GC_LINK_new_gobj ndsGcLinkGObj(new_gobj
+#define gcRemoveGObjFromLinkedList(gobj) NDS_GC_UNLINK_##gobj)
+#define NDS_GC_UNLINK_GObj ndsBaseGcRemoveGObjFromLinkedList(GObj
+#define NDS_GC_UNLINK_gobj ndsGcUnlinkGObj(gobj
+#define NDS_GC_UNLINK_this_gobj ndsGcUnlinkGObj(this_gobj
 /* P2-6 (2026-10-02): the process dispatch gcRunAll calls once per process,
  * 160 B ranked first among the census's ITCM admissions (1p-pf14r-st11:
  * 6,945 non-memory stall cycles a byte in .text.hot), into the room the
@@ -49,6 +51,145 @@ GObjProcess *gcRunGObjProcess(GObjProcess *gobjproc) NDS_ITCM_PACK2_CODE;
 #undef gcRunAll
 #undef gcSetupObjman
 #undef gcMakeGObjSPAfter
+#undef gcLinkGObjAfter
+#undef NDS_GC_LINK_GObj
+#undef NDS_GC_LINK_this_gobj
+#undef NDS_GC_LINK_new_gobj
+#undef gcRemoveGObjFromLinkedList
+#undef NDS_GC_UNLINK_GObj
+#undef NDS_GC_UNLINK_gobj
+#undef NDS_GC_UNLINK_this_gobj
+
+/* The run list (2026-12-21). gcRunAll first visits every GObj of every link
+ * to run the few that have a run function: ~80 objects with four fighters, a
+ * cache line each, ~4,000 ticks a tick to find a handful. These are those, in
+ * the walk's own order. A run function is given when a GObj is made (the
+ * writes that replace one are to another, or to NULL, which the pass tests),
+ * so the list changes only when such a GObj joins a link or a listed one
+ * leaves; it is then made again from the links. */
+#define NDS_GC_RUN_LIST_MAX 32u
+static GObj *sNdsGcRunList[NDS_GC_RUN_LIST_MAX];
+static u32 sNdsGcRunListCount;
+static u32 sNdsGcRunListValid;
+
+static void ndsGcLinkGObj(GObj *gobj, GObj *link_gobj)
+{
+    ndsBaseGcLinkGObjAfter(gobj, link_gobj);
+    if (gobj->func_run != NULL)
+    {
+        sNdsGcRunListValid = FALSE;
+    }
+}
+
+static void ndsGcUnlinkGObj(GObj *gobj)
+{
+    u32 i;
+
+    ndsBaseGcRemoveGObjFromLinkedList(gobj);
+    for (i = 0u; i < sNdsGcRunListCount; i++)
+    {
+        if (sNdsGcRunList[i] == gobj)
+        {
+            sNdsGcRunListValid = FALSE;
+            break;
+        }
+    }
+}
+
+/* FALSE when the links hold more run functions than the list: the pass then
+ * walks the links, as the source does. */
+static s32 ndsGcRunListBuild(void)
+{
+    u32 count = 0u;
+    u32 i;
+
+    sNdsGcRunListCount = 0u;
+    for (i = 0u; i < GC_COMMON_MAX_LINKS; i++)
+    {
+        GObj *gobj;
+
+        for (gobj = gGCCommonLinks[i]; gobj != NULL; gobj = gobj->link_next)
+        {
+            if (gobj->func_run == NULL)
+            {
+                continue;
+            }
+            if (count >= NDS_GC_RUN_LIST_MAX)
+            {
+                return FALSE;
+            }
+            sNdsGcRunList[count++] = gobj;
+        }
+    }
+    sNdsGcRunListCount = count;
+    sNdsGcRunListValid = TRUE;
+    return TRUE;
+}
+
+/* objman.c:2203 gcRunAll, its first half over the run list. When a run
+ * function changes the list, the rest of the pass is the source's own walk
+ * from where it stands, so an object made ahead of it still runs this tick. */
+static void NDS_ITCM_PACK2_CODE ndsGcRunAll(void)
+{
+    GObjProcess *gobjproc;
+    GObj *gobj = NULL;
+    s32 link = -1;              /* the walk starts at link 0 */
+    s32 i;
+    u32 n;
+
+    sGCRunStatus = nGCRunStatusDefault;
+    gGCCurrentCommon = NULL;
+    gGCCurrentProcess = NULL;
+
+    if ((sNdsGcRunListValid != FALSE) || (ndsGcRunListBuild() != FALSE))
+    {
+        link = GC_COMMON_MAX_LINKS;
+        for (n = 0u; n < sNdsGcRunListCount; n++)
+        {
+            gobj = sNdsGcRunList[n];
+            if ((gobj->flags & GOBJ_FLAG_NORUN) || (gobj->func_run == NULL))
+            {
+                continue;
+            }
+            i = gobj->link_id;
+            gobj = gcRunGObj(gobj);
+            if (sNdsGcRunListValid == FALSE)
+            {
+                link = i;
+                break;
+            }
+        }
+    }
+    while (link < GC_COMMON_MAX_LINKS)
+    {
+        while ((link >= 0) && (gobj != NULL))
+        {
+            if (!(gobj->flags & GOBJ_FLAG_NORUN) && (gobj->func_run != NULL))
+            {
+                gobj = gcRunGObj(gobj);
+            }
+            else gobj = gobj->link_next;
+        }
+        link++;
+        if (link < GC_COMMON_MAX_LINKS)
+        {
+            gobj = gGCCommonLinks[link];
+        }
+    }
+    for (i = ARRAY_COUNT(sGCProcessQueue) - 1; i >= 0; i--)
+    {
+        gobjproc = sGCProcessQueue[i];
+
+        while (gobjproc != NULL)
+        {
+            if (gobjproc->is_paused == FALSE)
+            {
+                gobjproc = gcRunGObjProcess(gobjproc);
+            }
+            else gobjproc = gobjproc->priority_next;
+        }
+    }
+}
 
 #undef gcEjectGObj
 void ndsP4SonicOnEjectGObj(GObj *gobj);
@@ -633,6 +774,8 @@ void gcSetupObjman(GCSetup *setup)
         }
     }
     ndsBaseGcSetupObjman(&ds_setup);
+    sNdsGcRunListCount = 0u;
+    sNdsGcRunListValid = FALSE;
 }
 
 volatile u32 gNdsGcRunAllTapAliveCount;
@@ -668,7 +811,7 @@ void gcRunAll(void)
     u32 runall_start = cpuGetTiming();
 #endif
 
-    ndsBaseGcRunAll();
+    ndsGcRunAll();
 #if NDS_TICK_HUD
     gNdsTickHudSrcRunAllTicks += cpuGetTiming() - runall_start;
 #endif

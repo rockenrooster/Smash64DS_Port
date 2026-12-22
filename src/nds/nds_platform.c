@@ -3240,6 +3240,9 @@ void ndsPlatformClearBattleTextHud(void)
 }
 
 
+/* nds_battle.h, which this file stays out of: the logic ticks of this frame. */
+extern volatile u32 gNdsBattleFrameTicks;
+
 void ndsPlatformRenderDebugHud(void)
 {
 #if NDS_MENU_SHELL
@@ -3251,6 +3254,14 @@ void ndsPlatformRenderDebugHud(void)
 #endif
     if (gNdsBattlePlayablePacingDrawCalls != 0u)
     {
+        /* At one tick a frame the lower screen keeps the 30 looks a second it
+         * had at two: its digits move with seconds and hits, and a look that
+         * finds nothing new is 6,000 to 9,000 ticks. */
+        if ((gNdsBattleFrameTicks == 1u) &&
+            ((gNdsBattlePlayablePacingPresentedFrames & 1u) != 0u))
+        {
+            return;
+        }
         ndsPlatformRenderBattleFpsHud();
         ndsPlatformRenderBattleTextHud();
     }
