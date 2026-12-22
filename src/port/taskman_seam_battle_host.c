@@ -1903,7 +1903,7 @@ static void ndsBattlePlaytestLines(void)
     if (gNdsNetSessionState == NDS_NET_SESSION_RUNNING)
     {
         ndsNetUiLine(6u, "NET DELAY %lu WAITS %lu MAX %lu",
-                     (unsigned long)gNdsNetDelay, (unsigned long)gNdsNetWaits,
+                     (unsigned long)NDS_NET_DELAY_TICKS, (unsigned long)gNdsNetWaits,
                      (unsigned long)gNdsNetStallMaxVBlanks);
     }
 }
