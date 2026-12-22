@@ -58,7 +58,7 @@ void efManagerInitEffects(void);
 void gmRumbleMakeActor(void);
 void gmRumbleInitPlayers(void);
 void ndsSCVSBattleManagerFuncUpdate(SYTaskmanSetup *setup);
-void ndsRendererHardwareReleaseEntryStartupTextures(void);
+u32 ndsRendererHardwareReleaseEntryStartupTextures(u32 first, u32 limit);
 u32 ndsRendererEntryEffectStartupIdleFrames(void);
 /* Weak: the renderer defines them only in a build whose contents have
  * entry-only corners (generate_nds_entry_effects.py --p4). */
@@ -67,7 +67,20 @@ u32 ndsRendererEntryP4EntryIdleFrames(void) __attribute__((weak));
 static void ndsSCVSBattleBeginScenePlacement(void);
 static void ndsSCVSBattleStartPlayBGM(void);
 static void ndsSCVSBattlePrepareBeforeTimer(void);
-static u32 sNdsSCVSBattleEntryStartupTexturesRetired;
+/* Retiring the entry's textures is 750K ticks of work, a frame and a half in
+ * the second after "GO!", so each tick does a step of it. */
+enum
+{
+    nNdsEntryRetireWait = 0,
+    nNdsEntryRetireRelease,
+    nNdsEntryRetireGameplay,
+    nNdsEntryRetireDust,
+    nNdsEntryRetireDone
+};
+#define NDS_ENTRY_RETIRE_NAMES_A_TICK 6u
+#define NDS_ENTRY_RETIRE_IMAGES_A_TICK 3u
+static u32 sNdsSCVSBattleEntryRetire;
+static u32 sNdsSCVSBattleEntryRetireNext;
 static u32 sNdsSCVSBattleEntryRootsRetired;
 
 _Static_assert(nSCKindVSBattle == NDS_PLATFORM_SCENE_KIND_VS_BATTLE,
@@ -192,7 +205,8 @@ void ndsBattleWarmNativeStageTextures(void);
 
 void ndsBattlePrepareSceneTextures(void)
 {
-    sNdsSCVSBattleEntryStartupTexturesRetired = FALSE;
+    sNdsSCVSBattleEntryRetire = nNdsEntryRetireWait;
+    sNdsSCVSBattleEntryRetireNext = 0u;
     sNdsSCVSBattleEntryRootsRetired = FALSE;
     ndsIFCommonNativeOamReleaseCloudTextures();
     /* Before the reset, for the reason above: glResetTextures invalidates
@@ -253,7 +267,8 @@ void ndsBattlePrepareSceneTextures(void)
     (void)ndsRendererHardwarePrepareEntryEffectTextures();
     /* Allocate the small dust planes after the larger entry owners. Convert
      * once before GO; effect draws only bind these resident native names. */
-    (void)ndsRendererHardwarePrepareDamageFlyMDustTextures();
+    (void)ndsRendererHardwarePrepareDamageFlyMDustTextures(
+        NDS_DAMAGE_FLY_MDUST_ALL_BANDS);
     /* The source can reveal Fox's gun long after GO. Prepare its 256-byte
      * texels and 32-byte palette now, after the large scene allocations;
      * first use must only bind the resident name. */
@@ -416,6 +431,79 @@ void scVSBattleStartSuddenDeath(void)
     gNdsSCVSBattleSuddenDeathPrepareCount++;
 }
 
+static void ndsSCVSBattleEntryRetireStep(void)
+{
+    switch (sNdsSCVSBattleEntryRetire)
+    {
+    case nNdsEntryRetireWait:
+        /* An entry effect already playing at GO keeps drawing for a few frames
+         * (Samus's three on Jungle/Zebes/Hyrule/Dream Land found its textures
+         * gone, 2026-09-30), so the retirement waits for four ticks' presented
+         * frames in which no startup-texture root drew. */
+        if ((gSCManagerBattleState->game_status != nSCBattleGameStatusGo) ||
+            ((ndsRendererEntryEffectStartupIdleFrames() *
+              gNdsBattleFrameTicks) < 4u))
+        {
+            return;
+        }
+        {
+            /* Sector Z's fly-by draws Fox's entry Arwing list all match long
+             * (grsector.c loads FoxSpecial3 for it), so there its textures are
+             * not a startup lifetime. */
+            extern volatile u32 gNdsEntryEffectKeepFoxArwingTextures;
+
+            gNdsEntryEffectKeepFoxArwingTextures =
+                (gSCManagerBattleState->gkind == nGRKindSector) ? 1u : 0u;
+        }
+        sNdsSCVSBattleEntryRetire = nNdsEntryRetireRelease;
+        /* fall through */
+    case nNdsEntryRetireRelease:
+        sNdsSCVSBattleEntryRetireNext =
+            ndsRendererHardwareReleaseEntryStartupTextures(
+                sNdsSCVSBattleEntryRetireNext, NDS_ENTRY_RETIRE_NAMES_A_TICK);
+        if (sNdsSCVSBattleEntryRetireNext == 0u)
+        {
+            sNdsSCVSBattleEntryRetire = nNdsEntryRetireGameplay;
+        }
+        return;
+    case nNdsEntryRetireGameplay:
+        /* Gameplay entry images the scene start had no room for (28 in a
+         * four-content match on Dream Land) take the released names' room
+         * first; none of them can draw before GO. */
+        sNdsSCVSBattleEntryRetireNext =
+            ndsRendererHardwarePrepareEntryEffectGameplayTextures(
+                sNdsSCVSBattleEntryRetireNext, NDS_ENTRY_RETIRE_IMAGES_A_TICK);
+        if (sNdsSCVSBattleEntryRetireNext == 0u)
+        {
+            sNdsSCVSBattleEntryRetire = nNdsEntryRetireDust;
+        }
+        return;
+    case nNdsEntryRetireDust:
+        /* The flying-dust planes are 25 resident 1 KB bands, prepared at
+         * scene start after every larger owner. On Dream Land the pinned
+         * static corpus leaves room for nine (lab gate q48: 9 prepared, 1
+         * refused), and a dust frame whose bands are missing fails its
+         * preflight -- a recorded native failure, the dust not drawn (27 in
+         * a Poke Ball lab match). The startup names just released make room:
+         * the prepare keeps the bands it holds and fills only the missing
+         * ones, one a tick, within a second of GO. A band that finds no room
+         * ends the attempt, as it does at scene start. */
+        {
+            extern volatile u32 gNdsDamageFlyMDustTexturePrepareFailCount;
+            const u32 failed = gNdsDamageFlyMDustTexturePrepareFailCount;
+
+            if ((ndsRendererHardwarePrepareDamageFlyMDustTextures(1u) != FALSE) ||
+                (failed != gNdsDamageFlyMDustTexturePrepareFailCount))
+            {
+                sNdsSCVSBattleEntryRetire = nNdsEntryRetireDone;
+            }
+        }
+        return;
+    default:
+        return;
+    }
+}
+
 void scVSBattleFuncUpdate(void)
 {
     ndsBaseSCVSBattleFuncUpdate();
@@ -426,39 +514,10 @@ void scVSBattleFuncUpdate(void)
      * here so their direct GL allocations stop competing with gameplay items.
      * This stays VSBattle-local on purpose: 1P can introduce a new fighter
      * later in the same scene and therefore has a different lifetime. */
-    /* An entry effect already playing at GO keeps drawing for a few frames
-     * (Samus's three on Jungle/Zebes/Hyrule/Dream Land found its textures
-     * gone, 2026-09-30), so the retirement waits for four ticks' presented
-     * frames in which no startup-texture root drew. */
-    if ((sNdsSCVSBattleEntryStartupTexturesRetired == FALSE) &&
-        (gSCManagerBattleState != NULL) &&
-        (gSCManagerBattleState->game_status == nSCBattleGameStatusGo) &&
-        ((ndsRendererEntryEffectStartupIdleFrames() * gNdsBattleFrameTicks) >= 4u))
+    if ((sNdsSCVSBattleEntryRetire != nNdsEntryRetireDone) &&
+        (gSCManagerBattleState != NULL))
     {
-        {
-            /* Sector Z's fly-by draws Fox's entry Arwing list all match long
-             * (grsector.c loads FoxSpecial3 for it), so there its textures are
-             * not a startup lifetime. */
-            extern volatile u32 gNdsEntryEffectKeepFoxArwingTextures;
-
-            gNdsEntryEffectKeepFoxArwingTextures =
-                (gSCManagerBattleState->gkind == nGRKindSector) ? 1u : 0u;
-        }
-        ndsRendererHardwareReleaseEntryStartupTextures();
-        sNdsSCVSBattleEntryStartupTexturesRetired = TRUE;
-        /* Gameplay entry images the scene start had no room for (28 in a
-         * four-content match on Dream Land) take the released names' room
-         * first; none of them can draw before GO. */
-        (void)ndsRendererHardwarePrepareEntryEffectGameplayTextures();
-        /* The flying-dust planes are 25 resident 1 KB bands, prepared at
-         * scene start after every larger owner. On Dream Land the pinned
-         * static corpus leaves room for nine (lab gate q48: 9 prepared, 1
-         * refused), and a dust frame whose bands are missing fails its
-         * preflight -- a recorded native failure, the dust not drawn (27 in
-         * a Poke Ball lab match). The startup names just released make room:
-         * the prepare keeps the bands it holds and fills only the missing
-         * ones, two frames into GO. */
-        (void)ndsRendererHardwarePrepareDamageFlyMDustTextures();
+        ndsSCVSBattleEntryRetireStep();
     }
     /* The contents' entry roots retire the same way, by their own draws: an
      * entry effect still flying at GO keeps its corners until it has not

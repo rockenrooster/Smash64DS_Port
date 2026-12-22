@@ -52,7 +52,9 @@ static struct { int scene_curr, spgame_stage; } gSCManagerSceneData;
 /* No battle state yet: Dream Land's static set is prepared, as on Dream Land. */
 enum { nGRKindPupupu = 6 };
 static struct { int gkind; } *gSCManagerBattleState;
-static u32 sNdsSCVSBattleEntryStartupTexturesRetired, sNdsSCVSBattleEntryRootsRetired;
+enum { nNdsEntryRetireWait = 0 };
+#define NDS_DAMAGE_FLY_MDUST_ALL_BANDS 28u
+static u32 sNdsSCVSBattleEntryRetire, sNdsSCVSBattleEntryRetireNext, sNdsSCVSBattleEntryRootsRetired;
 static u32 gNdsSceneManagerCurrIsBattle;
 static int bank_registered, at_go, resets, sSC1PGameIsStartStage;
 static char order[64];
@@ -73,7 +75,7 @@ static int ndsRendererHardwarePrepareImpactWaveTextures(void) { step('I'); retur
 static int ndsRendererHardwarePrepareRebirthHaloTextures(void) { step('H'); return TRUE; }
 static int ndsRendererHardwarePrepareEntryEffectTextures(void) { step('E'); return TRUE; }
 static int ndsRendererHardwarePrepareDamageSlashTextures(void) { step('L'); return TRUE; }
-static int ndsRendererHardwarePrepareDamageFlyMDustTextures(void) { step('M'); return TRUE; }
+static int ndsRendererHardwarePrepareDamageFlyMDustTextures(u32 limit) { CHECK(limit == NDS_DAMAGE_FLY_MDUST_ALL_BANDS); step('M'); return TRUE; }
 static int ndsRendererHardwarePrepareFoxGunTexture(void) { step('G'); return TRUE; }
 static void ndsFtrLeanAdmitSceneTexturesReady(void) { step('A'); }
 static void ndsSCVSBattleBeginScenePlacement(void) {}

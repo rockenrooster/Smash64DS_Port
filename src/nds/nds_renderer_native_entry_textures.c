@@ -326,15 +326,38 @@ ndsRendererEntryTextureShare(u32 i, const NDSEntryEffectTexture *texture,
     return FALSE;
 }
 
+/* From step `first` of the two passes on, at most `limit` images; `next` is
+ * the step to go on from, 0 when it is through. */
 NDS_RENDERER_COLD static s32 __attribute__((noinline, cold, optimize("Os")))
-ndsRendererPrepareEntryEffectTextureSet(u32 skip_startup)
+ndsRendererPrepareEntryEffectTextureSet(u32 skip_startup, u32 first, u32 limit,
+                                        u32 *next)
 {
-    u8 late[NDS_ENTRY_EFFECT_TEXTURE_COUNT];
+    static u8 late[NDS_ENTRY_EFFECT_TEXTURE_COUNT];
     u32 k;
     s32 ok = TRUE;
 
-    ndsRendererEntryTextureMarkLate(late);
-    for (k = 0u; k < (2u * NDS_ENTRY_EFFECT_TEXTURE_COUNT); k++)
+    *next = 0u;
+    if ((skip_startup != 0u) && (first == 0u))
+    {
+        /* The retry at GO: most scenes had room for every image. */
+        for (k = 0u; k < NDS_ENTRY_EFFECT_TEXTURE_COUNT; k++)
+        {
+            if ((sNdsRendererEntryEffectTextureName[k] == 0u) &&
+                (sNdsEntryEffectTextureStartupOnly[k] == 0u))
+            {
+                break;
+            }
+        }
+        if (k == NDS_ENTRY_EFFECT_TEXTURE_COUNT)
+        {
+            return ndsRendererPrepareEntryKoPalettes();
+        }
+    }
+    if (first == 0u)
+    {
+        ndsRendererEntryTextureMarkLate(late);
+    }
+    for (k = first; k < (2u * NDS_ENTRY_EFFECT_TEXTURE_COUNT); k++)
     {
         u32 i = k % NDS_ENTRY_EFFECT_TEXTURE_COUNT;
         const NDSEntryEffectTexture *texture = &sNdsEntryEffectTextures[i];
@@ -346,6 +369,13 @@ ndsRendererPrepareEntryEffectTextureSet(u32 skip_startup)
         {
             continue;
         }
+        if (limit == 0u)
+        {
+            ndsRendererEntryTexelsClose();
+            *next = k;
+            return ok;
+        }
+        limit--;
         if ((texture->texels == NULL) ||
             (texture->width == 0u) || (texture->height == 0u))
         {
@@ -440,13 +470,20 @@ ndsRendererPrepareEntryEffectTextureSet(u32 skip_startup)
 
 NDS_RENDERER_COLD s32 ndsRendererHardwarePrepareEntryEffectTextures(void)
 {
+    u32 next;
+
 #ifdef NDS_ENTRY_EFFECT_P4_CORNER_BLOCKS
     ndsRendererEntryP4CornersLoad();
 #endif
-    return ndsRendererPrepareEntryEffectTextureSet(0u);
+
+    return ndsRendererPrepareEntryEffectTextureSet(0u, 0u, 0xffffffffu, &next);
 }
 
-NDS_RENDERER_COLD s32 ndsRendererHardwarePrepareEntryEffectGameplayTextures(void)
+NDS_RENDERER_COLD u32 ndsRendererHardwarePrepareEntryEffectGameplayTextures(
+    u32 first, u32 limit)
 {
-    return ndsRendererPrepareEntryEffectTextureSet(1u);
+    u32 next;
+
+    (void)ndsRendererPrepareEntryEffectTextureSet(1u, first, limit, &next);
+    return next;
 }

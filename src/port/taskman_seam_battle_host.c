@@ -1758,7 +1758,8 @@ u32 ndsHostBattleUpdateOnce(u32 update_index)
             extern void ndsFtrLeanAdmitCloseHoles(void);
             const s32 holes = ndsFtrLeanAdmitOpenHoles();
 
-            (void)ndsRendererHardwarePrepareEntryEffectGameplayTextures();
+            (void)ndsRendererHardwarePrepareEntryEffectGameplayTextures(
+                0u, 0xffffffffu);
             if (holes != FALSE)
             {
                 ndsFtrLeanAdmitCloseHoles();

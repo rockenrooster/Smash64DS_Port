@@ -1019,7 +1019,9 @@ s32 ndsRendererSubmitNativeImpactWave(
  * allocation/upload only, never source conversion. */
 s32 ndsRendererHardwarePrepareImpactWaveTextures(void);
 s32 ndsRendererHardwarePrepareDamageSlashTextures(void);
-s32 ndsRendererHardwarePrepareDamageFlyMDustTextures(void);
+#define NDS_DAMAGE_FLY_MDUST_ALL_BANDS 28u
+/* TRUE once every band is resident; prepares at most `limit` of the rest. */
+s32 ndsRendererHardwarePrepareDamageFlyMDustTextures(u32 limit);
 
 /* AOT EFCommonEffects3 RebirthHalo owner. root_offset is one of the three
  * immutable source wrapper offsets (main, beam, leaves); live DObj matrices
@@ -1204,7 +1206,9 @@ s32 ndsRendererSubmitNativeVisualEffect(
 s32 ndsRendererHardwarePrepareEntryEffectTextures(void);
 /* After the startup-only names retire: the gameplay images (P4 articles, KO
  * and its palettes, shield, catch...) the scene-start pass could not place. */
-s32 ndsRendererHardwarePrepareEntryEffectGameplayTextures(void);
+/* At most `limit` of the images that found no room before, from `first` on
+ * (0: all over); where to go on, 0 when it is through. */
+u32 ndsRendererHardwarePrepareEntryEffectGameplayTextures(u32 first, u32 limit);
 extern volatile u32 gNdsEntryEffectNativeTexturePrepareFailCount;
 s32 ndsRendererHardwarePrepareFoxGunTexture(void);
 extern volatile u32 gNdsEntryEffectNativeDrawCount;
