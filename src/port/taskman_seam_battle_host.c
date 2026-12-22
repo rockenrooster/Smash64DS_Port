@@ -2082,11 +2082,17 @@ const NdsAudioStorageHealth *ndsAudioStorageHealth(void);
  *   QUEUE ON                   whether frames wait in the queue (nds_platform.c);
  *                              SELECT switches it while the game is paused, and
  *                              LOW and AVG start again */
+static void ndsBattlePlaytestQueueLine(void)
+{
+    extern volatile u32 gNdsQueueOff;
+
+    ndsNetUiLine(7u, (gNdsQueueOff != 0u) ? "QUEUE OFF" : "QUEUE ON");
+}
+
 static u32 ndsBattlePlaytestQueueSwitch(u32 paused)
 {
     extern volatile u32 gNdsQueueOff;
     static u32 s_down;
-    static u32 s_shown;
     /* KEYINPUT, bit 2, down when 0. */
     const u32 down = ((*(volatile u16 *)0x04000130u >> 2) & 1u) ^ 1u;
     const u32 pressed = down & (s_down ^ 1u) & paused;
@@ -2095,11 +2101,7 @@ static u32 ndsBattlePlaytestQueueSwitch(u32 paused)
     if (pressed != 0u)
     {
         gNdsQueueOff ^= 1u;
-    }
-    if (s_shown != gNdsQueueOff + 1u)
-    {
-        s_shown = gNdsQueueOff + 1u;
-        ndsNetUiLine(7u, (gNdsQueueOff != 0u) ? "QUEUE OFF" : "QUEUE ON");
+        ndsBattlePlaytestQueueLine();
     }
     return pressed;
 }
@@ -2171,6 +2173,7 @@ static void ndsBattlePlaytestLines(void)
     average = ((s.frames_all * 600u) + (s.vblanks_all >> 1)) / s.vblanks_all;
     ndsNetUiLine(1u, "LOW %lu  AVG %lu.%lu", (unsigned long)s.low,
                  (unsigned long)(average / 10u), (unsigned long)(average % 10u));
+    ndsBattlePlaytestQueueLine();
     /* (Eighths of a tick of 1.91 us.) */
     card = ndsAudioStorageHealth();
     ndsNetUiLine(5u, "SD %lu+%luus %s",
@@ -2212,6 +2215,7 @@ NDS_COLD void ndsHostBattleFinish(void)
     ndsNetUiLine(1u, "");
     ndsNetUiLine(5u, "");
     ndsNetUiLine(6u, "");
+    ndsNetUiLine(7u, "");
 #endif
     ndsBattlePlayableRecordLifecycleTaskmanExit();
     ndsBattlePlayablePacingFinish();

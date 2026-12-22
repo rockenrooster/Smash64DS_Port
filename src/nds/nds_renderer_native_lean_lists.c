@@ -1966,9 +1966,23 @@ ndsFtrLeanMatShade(NDSFtrLeanMat *m, const NDSNativeEpoch *epoch,
             (policy->textured == 0u) &&
             (((material_color >> 8) & 0x00ffffffu) != 0x00ffffffu))
         {
-            /* The colour had no resident tile: the fold was drawn and the
-             * tile queued; the set generation moves when it is created. */
-            m->tint_pending++;
+            /* The colour's first sight: its tile is made here, and what it
+             * binds is forgotten again. (Left for the frame's end, as a live
+             * walk must leave it, the tile came a frame late: this list drew the
+             * fold and was built a second time, 430-680K ticks, whenever a
+             * fighter came onto the stage.) */
+            if (sNdsFighterTintQueueCount != 0u)
+            {
+                ndsRendererHardwareServiceFighterTintTiles();
+                ndsRendererHardwareForgetEngine();
+                shade = ndsRendererResolveEpochShade(
+                    stats->light_color_1, stats->light_color_2, material_color,
+                    use_material, state->color_modulate, policy->textured);
+                tinted = (sNdsEpochTintTexture != 0u) ? 1u : 0u;
+            }
+            /* No tile still (a full table, no room, a held frame): the fold is
+             * drawn; the set generation moves when one is created. */
+            m->tint_pending += tinted ^ 1u;
         }
         i = ndsFtrLeanPack(&m->pk, REG2ID(GFX_DIFFUSE_AMBIENT), 1u);
         if (m->pk.fault == 0u)
