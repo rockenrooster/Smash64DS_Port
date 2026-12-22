@@ -53,14 +53,40 @@ typedef struct NDSEntryPartGroup
 } NDSEntryPartGroup;
 
 #include <nds/generated/nds_native_damage_fly_mdust.generated.h>
+#include <nds/generated/nds_native_damage_slash.generated.h>
 
-/* nds_native_damage_fly_mdust.exec.inc */
+/* nds_native_damage_fly_mdust.exec.inc, nds_native_damage_slash.exec.inc */
 static s32 ndsRendererDamageFlyMDustReady(u32 frame);
 static void ndsRendererDamageFlyMDustDraw(u32 frame);
+static s32 ndsRendererDamageSlashReady(u32 arc, u32 frame);
+static void ndsRendererDamageSlashDraw(u32 arc, u32 frame);
+
+/* The lists with tables of their own, by NDS_ENTRY_PART_FIXED_* - 1. Nothing
+ * else can draw them, so each has a part of its own beside the table's. */
+static const struct
+{
+    u16 owner_asset_id;
+    u16 root_offset;
+    u8 triangle_count;          /* the most it draws */
+    u8 variants;
+    u8 flags;
+} sNdsEntryPartFixedLists[NDS_ENTRY_PART_FIXED_COUNT] = {
+    /* Of the halo's lists only the platform's body has lit groups. */
+    { 85u, 0x2378u, 33u, 0u, NDS_ENTRY_PART_LIT },
+    { 85u, 0x2a88u, 12u, 0u, 0u },
+    { 85u, 0x27e8u, 8u, 0u, 0u },
+    { NDS_NATIVE_DAMAGE_FLY_MDUST_ASSET, NDS_NATIVE_DAMAGE_FLY_MDUST_ROOT, 8u,
+      NDS_NATIVE_DAMAGE_FLY_MDUST_FRAME_COUNT, NDS_ENTRY_PART_TILE },
+    { NDS_NATIVE_DAMAGE_SLASH_ASSET, NDS_NATIVE_DAMAGE_SLASH_ROOT0, 2u,
+      NDS_NATIVE_DAMAGE_SLASH_CHILD0_TEXTURE_COUNT, 0u },
+    { NDS_NATIVE_DAMAGE_SLASH_ASSET, NDS_NATIVE_DAMAGE_SLASH_ROOT1, 2u,
+      NDS_NATIVE_DAMAGE_SLASH_CHILD1_TEXTURE_COUNT, 0u },
+    { 83u, 0x7c28u, NDS_IMPACT_WAVE_TRIANGLES, 0u, NDS_ENTRY_PART_TILE },
+};
 
 static const void *sNdsEntryPartDl[NDS_ENTRY_PART_WAYS];
 static u8 sNdsEntryPartOf[NDS_ENTRY_PART_WAYS];
-static NDSEntryPart sNdsEntryParts[NDS_ENTRY_PART_COUNT];
+static NDSEntryPart sNdsEntryParts[NDS_ENTRY_PART_COUNT + NDS_ENTRY_PART_FIXED_COUNT];
 static NDSEntryPartGroup sNdsEntryPartGroups[NDS_ENTRY_PART_GROUPS];
 static u32 sNdsEntryPartWaysUsed, sNdsEntryPartsUsed, sNdsEntryPartGroupsUsed;
 /* The battle the parts are of: its heap, and the entries retired since. */
@@ -337,17 +363,23 @@ NDS_RENDERER_COLD static s32 ndsRendererEntryPartGroup(
 /* A list with tables of its own (NDS_ENTRY_PART_FIXED_*), or 0. The smoke's
  * list leaves culling as it finds it, and its words cull backs, as the mode
  * every effect starts from does. */
-static u32 ndsRendererEntryPartFixed(u32 owner_asset_id, u32 root_offset,
-                                     u32 geometry_mode)
+NDS_RENDERER_COLD u32 ndsRendererEntryPartFixed(u32 owner_asset_id, u32 root_offset,
+                                                u32 geometry_mode)
 {
-    if ((owner_asset_id == NDS_NATIVE_DAMAGE_FLY_MDUST_ASSET) &&
-        (root_offset == NDS_NATIVE_DAMAGE_FLY_MDUST_ROOT))
+    u32 fixed;
+
+    for (fixed = 1u; fixed <= NDS_ENTRY_PART_FIXED_COUNT; fixed++)
     {
-        return ((geometry_mode & (NDS_RENDERER_GEOM_CULL_FRONT |
-                                  NDS_RENDERER_GEOM_CULL_BACK)) ==
-                NDS_RENDERER_GEOM_CULL_BACK) ? NDS_ENTRY_PART_FIXED_DUST : 0u;
+        if ((sNdsEntryPartFixedLists[fixed - 1u].owner_asset_id == owner_asset_id) &&
+            (sNdsEntryPartFixedLists[fixed - 1u].root_offset == root_offset))
+        {
+            return ((fixed == NDS_ENTRY_PART_FIXED_DUST) &&
+                    ((geometry_mode & (NDS_RENDERER_GEOM_CULL_FRONT |
+                                       NDS_RENDERER_GEOM_CULL_BACK)) !=
+                     NDS_RENDERER_GEOM_CULL_BACK)) ? 0u : fixed;
+        }
     }
-    return ndsRendererRebirthHaloList(owner_asset_id, root_offset);
+    return 0u;
 }
 
 /* The part `dl` is, a root of the entry packet drawn from `source`'s state,
@@ -369,16 +401,17 @@ NDS_RENDERER_COLD const NDSEntryPart *ndsRendererEntryPartMake(
     u32 way;
     u32 g;
 
-    full = ((sNdsEntryPartWaysUsed >= NDS_ENTRY_PART_WAYS * 3u / 4u) ||
-            (((root != NULL) || (fixed != 0u)) &&
-             (sNdsEntryPartsUsed >= NDS_ENTRY_PART_COUNT)) ||
-            ((root != NULL) &&
-             (sNdsEntryPartGroupsUsed + (u32)root->group_count >
-              NDS_ENTRY_PART_GROUPS))) ? TRUE : FALSE;
+    full = ((fixed == 0u) &&
+            ((sNdsEntryPartWaysUsed >= NDS_ENTRY_PART_WAYS * 3u / 4u) ||
+             ((root != NULL) &&
+              ((sNdsEntryPartsUsed >= NDS_ENTRY_PART_COUNT) ||
+               (sNdsEntryPartGroupsUsed + (u32)root->group_count >
+                NDS_ENTRY_PART_GROUPS))))) ? TRUE : FALSE;
     if ((sNdsEntryPartsHeap != gNdsTaskmanHeapGeneration + 1u) ||
 #if NDS_ENTRY_P4_RETIRE
         (sNdsEntryPartsRetires != sNdsEntryP4RetireCount) ||
 #endif
+        ((fixed != 0u) && (sNdsEntryPartWaysUsed >= NDS_ENTRY_PART_WAYS - 1u)) ||
         ((full != FALSE) &&
          (sNdsRendererHardwareFrameSerial - sNdsEntryPartsFlushSerial >=
           NDS_ENTRY_PARTS_FLUSH_FRAMES)))
@@ -404,9 +437,29 @@ NDS_RENDERER_COLD const NDSEntryPart *ndsRendererEntryPartMake(
         changes = (u32)sNdsEntryParts[sNdsEntryPartOf[way]].changes + 1u;
     }
     sNdsEntryPartOf[way] = NDS_ENTRY_PART_NONE;
+    if (fixed != 0u)
+    {
+        part = &sNdsEntryParts[NDS_ENTRY_PART_COUNT + fixed - 1u];
+        memset(part, 0, sizeof(*part));
+        part->fixed = (u8)fixed;
+        part->othermode_l = source->othermode_l;
+        part->geometry_mode = source->geometry_mode;
+        part->mobj_flags = source->mobj_flags;
+        part->owner_kind = source->owner_kind;
+        part->material_count = source->material_count;
+        part->triangle_count = sNdsEntryPartFixedLists[fixed - 1u].triangle_count;
+        part->variants = sNdsEntryPartFixedLists[fixed - 1u].variants;
+        part->flags = sNdsEntryPartFixedLists[fixed - 1u].flags;
+        part->group_count = 1u;         /* it draws */
+        sNdsEntryPartOf[way] = (u8)(NDS_ENTRY_PART_COUNT + fixed - 1u);
+#if NDS_TICK_HUD
+        gNdsEntryPartMakes++;
+#endif
+        return part;
+    }
     /* The shield keeps palettes of its own (sNdsEntryShieldTextureName). */
-    if (((root == NULL) && (fixed == 0u)) || (full != FALSE) ||
-        (owner_asset_id == 163u) || (changes > 4u))
+    if ((root == NULL) || (full != FALSE) || (owner_asset_id == 163u) ||
+        (changes > 4u))
     {
         return NULL;
     }
@@ -415,35 +468,6 @@ NDS_RENDERER_COLD const NDSEntryPart *ndsRendererEntryPartMake(
     part->changes = (u8)changes;
     part->othermode_l = source->othermode_l;
     part->geometry_mode = source->geometry_mode;
-    if (fixed != 0u)
-    {
-        part->fixed = (u8)fixed;
-        part->mobj_flags = source->mobj_flags;
-        part->owner_kind = source->owner_kind;
-        part->material_count = source->material_count;
-        part->variants = source->variants;
-        part->flags = source->flags;
-        part->group_count = 1u;         /* it draws */
-        if (fixed == NDS_ENTRY_PART_FIXED_DUST)
-        {
-            part->triangle_count = 8u;
-        }
-        else
-        {
-            part->flags |= NDS_ENTRY_PART_LIT;
-            for (g = sNdsRebirthHaloFirstGroup[fixed - 1u];
-                 g < sNdsRebirthHaloFirstGroup[fixed]; g++)
-            {
-                part->triangle_count = (u16)(part->triangle_count +
-                    sNdsRebirthHaloGroups[g].corner_count / 3u);
-            }
-        }
-        sNdsEntryPartOf[way] = (u8)sNdsEntryPartsUsed++;
-#if NDS_TICK_HUD
-        gNdsEntryPartMakes++;
-#endif
-        return part;
-    }
     part->root_index = (u8)(root - &sNdsEntryEffectRoots[0]);
     part->first_group = (u8)sNdsEntryPartGroupsUsed;
     part->group_count = root->group_count;
@@ -594,6 +618,22 @@ static inline const NDSEntryPartGroup *ndsRendererEntryPartGroups(
     return &sNdsEntryPartGroups[part->first_group];
 }
 
+static s32 ndsRendererEntryPartFixedReady(u32 fixed, u32 variant)
+{
+    switch (fixed)
+    {
+    case NDS_ENTRY_PART_FIXED_DUST:
+        return ndsRendererDamageFlyMDustReady(variant);
+    case NDS_ENTRY_PART_FIXED_SLASH:
+    case NDS_ENTRY_PART_FIXED_SLASH + 1u:
+        return ndsRendererDamageSlashReady(fixed - NDS_ENTRY_PART_FIXED_SLASH, variant);
+    case NDS_ENTRY_PART_FIXED_WAVE:
+        return ndsRendererImpactWaveReady(variant);
+    default:
+        return ndsRendererRebirthHaloReady(fixed);
+    }
+}
+
 /* Everything the draw needs stands: the images, a KO star's palette. Nothing
  * is written before every part of an effect has answered. */
 s32 ndsRendererEntryPartReady(const NDSEntryPart *part,
@@ -604,9 +644,7 @@ s32 ndsRendererEntryPartReady(const NDSEntryPart *part,
 
     if (part->fixed != 0u)
     {
-        return (part->fixed == NDS_ENTRY_PART_FIXED_DUST) ?
-            ndsRendererDamageFlyMDustReady(draw->variant) :
-            ndsRendererRebirthHaloReady(part->fixed);
+        return ndsRendererEntryPartFixedReady(part->fixed, draw->variant);
     }
     for (; group != end; group++)
     {
@@ -744,16 +782,22 @@ ndsRendererEntryPartDraw(const NDSEntryPart *part, const NDSEntryPartDraw *draw)
         ndsRendererHardwareFighterSetMatrixMode(GL_MODELVIEW);
     }
     ndsRendererHardwareFighterLoadModelviewWorldScaled(draw->modelview);
-    if (part->fixed != 0u)
+    switch (part->fixed)
     {
-        if (part->fixed == NDS_ENTRY_PART_FIXED_DUST)
-        {
-            ndsRendererDamageFlyMDustDraw(draw->variant);
-        }
-        else
-        {
-            ndsRendererRebirthHaloDraw(part->fixed, &direction);
-        }
+    case 0u:
+        break;
+    case NDS_ENTRY_PART_FIXED_DUST:
+        ndsRendererDamageFlyMDustDraw(draw->variant);
+        return;
+    case NDS_ENTRY_PART_FIXED_SLASH:
+    case NDS_ENTRY_PART_FIXED_SLASH + 1u:
+        ndsRendererDamageSlashDraw(part->fixed - NDS_ENTRY_PART_FIXED_SLASH, draw->variant);
+        return;
+    case NDS_ENTRY_PART_FIXED_WAVE:
+        ndsRendererImpactWaveDraw(draw->variant, draw->prim_color);
+        return;
+    default:
+        ndsRendererRebirthHaloDraw(part->fixed, &direction);
         return;
     }
     (void)ndsRendererEntryEffectCornersSelect(part->root_index);

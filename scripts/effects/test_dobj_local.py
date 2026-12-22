@@ -44,18 +44,20 @@ typedef struct { s32 m[4][4]; } NDSRendererMatrix20p12;
 MAIN = r'''
 int main(void)
 {
-    static f32 in[9]; u32 kind; static const u32 parts[4] = { 1u, 2u, 3u, 7u };
+    static f32 in[9]; u32 kind; static const u32 parts[5] = { 1u, 2u, 3u, 7u, 6u };
 #ifdef _WIN32
     _setmode(_fileno(stdin), _O_BINARY);
 #endif
     unsigned long count = 0, bad = 0;
     while (fread(in, 4, 9, stdin) == 9) {
-        for (kind = 0u; kind < 4u; kind++) {
+        for (kind = 0u; kind < 5u; kind++) {
             Mtx n64; NDSRendererMatrix20p12 was, is; const f32 *t = in, *r = in + 3, *s = in + 6;
             if (kind == 0u) syMatrixTra(&n64, t[0], t[1], t[2]);
             else if (kind == 1u) syMatrixRotRpyR(&n64, r[0], r[1], r[2]);
             else if (kind == 2u) syMatrixTraRotRpyR(&n64, t[0], t[1], t[2], r[0], r[1], r[2]);
-            else syMatrixTraRotRpyRSca(&n64, t[0], t[1], t[2], r[0], r[1], r[2], s[0], s[1], s[2]);
+            else if (kind == 3u) syMatrixTraRotRpyRSca(&n64, t[0], t[1], t[2], r[0], r[1], r[2], s[0], s[1], s[2]);
+            /* lbCommonRotScaFuncMatrix, matrix kind 0x45 */
+            else syMatrixTraRotRpyRSca(&n64, 0.0F, 0.0F, 0.0F, r[0], r[1], r[2], s[0], s[1], s[2]);
             ndsRendererMtxLoadN64ToDS20p12(&n64, &was);
             memset(&is, 0x55, sizeof(is));
             ndsDObjLocalBuild(t, r, s, parts[kind], is.m);
@@ -116,4 +118,4 @@ def test_local_is_the_source_matrix(tmp_path):
     run = subprocess.run([str(exe)], input=data, capture_output=True)
     print(run.stdout.decode())
     assert run.returncode == 0, run.stdout.decode()
-    assert b'400000 matrices, 0 differ' in run.stdout
+    assert b'500000 matrices, 0 differ' in run.stdout

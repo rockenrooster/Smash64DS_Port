@@ -135,7 +135,7 @@ try {
         'gNdsFtrRejectCountBySlot','gNdsFtrRejectStatusBySlot',
         'gNdsFtrRejectReasonBySlot','ndsControllerPlaybackSetEnabled',
         'ndsControllerPlaybackSetConnectedMask','ndsControllerPlaybackSetPad',
-        'ndsRendererSubmitNativeImpactWave')) {
+        'ndsRendererImpactWaveDraw')) {
         $symbolArguments += @('-ex',"info address $symbol")
     }
     $symbolOutput = & $gdb @symbolArguments 2>&1
@@ -329,7 +329,7 @@ try {
         # Keep this opt-in so unrelated action probes do not pay breakpoint
         # overhead for effects they never intend to exercise.
         $commands += @(
-            'break ndsRendererSubmitNativeImpactWave','commands','silent',
+            'break ndsRendererImpactWaveDraw','commands','silent',
             'set $impact_wave_hits = $impact_wave_hits + 1','continue','end')
     }
     if ($Condition -eq '') {
@@ -657,7 +657,7 @@ try {
     if (-not $impactWave.Success) { throw 'Missing native impact-wave witness marker.' }
     $result.impact_wave_hits = [uint32]$impactWave.Groups[1].Value
     if ($RequireImpactWave -and $result.impact_wave_hits -eq 0) {
-        throw 'Requested impact wave never reached ndsRendererSubmitNativeImpactWave.'
+        throw 'Requested impact wave never reached ndsRendererImpactWaveDraw.'
     }
     foreach ($marker in @('DIAG_FTDECLINE','DIAG_FTREJECT','DIAG_FTREJECT_SLOT','DIAG_FTROOTS','DIAG_ACTION')) {
         $hit = [regex]::Match($text,'(?m)^' + $marker + '=(.*)\r?$')

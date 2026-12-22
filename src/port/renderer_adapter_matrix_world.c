@@ -739,7 +739,6 @@ static void ndsRendererAdapterResetSceneCaches(void)
  * source matrix, two transforms -- goes through that form, ~2K ticks, and the
  * world it ends in stays for the lists that follow it in the frame: the parts
  * of a held item, or of an Arwing, all hang under one. */
-#include <nds/nds_dobj_local.h>
 
 #define NDS_DIRECT_WORLD_NOT 0xffu
 

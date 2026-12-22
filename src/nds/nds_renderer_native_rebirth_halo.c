@@ -3,14 +3,7 @@
  * They go out as entry parts (nds_renderer_native_entry_parts.c), which load
  * the matrices and the light. Only the light is live: the body turns in it. */
 
-/* 0x2378 the platform's body, 0x2a88 the beam, 0x27e8 the turning leaves:
- * which one, from 1; 0 for any other list. */
-static u32 ndsRendererRebirthHaloList(u32 owner_asset_id, u32 root_offset)
-{
-    return (owner_asset_id != 85u) ? 0u : (root_offset == 0x2378u) ? 1u :
-        (root_offset == 0x2a88u) ? 2u : (root_offset == 0x27e8u) ? 3u : 0u;
-}
-
+/* The platform's body, the beam, the turning leaves: lists 1 to 3. */
 static const u8 sNdsRebirthHaloFirstGroup[4] = { 0u, 4u, 5u, 6u };
 
 static s32 ndsRendererRebirthHaloReady(u32 list)

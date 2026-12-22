@@ -236,45 +236,6 @@ const LookAt *ndsRendererAdapterCurrentLookAt(void)
  * ndsRendererAdapterBuildJointAttachMtx. */
 #define NDS_RENDERER_ADAPTER_JOINT_ATTACH_MTX_KIND 0x4Fu
 
-/* EFCommonEffects1 file 83, ImpactWave Vtx block @ 0x7B08 and TRI2 commands
- * 20..27 of the display list @ 0x7C28. These are immutable source geometry,
- * compiled AOT instead of decoded from N64 VTX/TRI2 commands every draw. Source
- * Vtx alpha bytes are zero; ndsRendererDecodeInputVertex maps that legacy zero
- * to 0xFF, so the typed native copy stores the post-decode value directly. */
-static const NDSRendererInputVertex sNdsImpactWaveVertices[18] = {
-    {  125, 62, -125, 14976, 1024, 255, 255, 255, 255 },
-    {   97,  0,  -97, 14976,    0, 255, 255, 255, 255 },
-    {  177, 62,    0, 13824, 1024, 255, 255, 255, 255 },
-    {  137,  0,    0, 13824,    0, 255, 255, 255, 255 },
-    {  125, 62,  125, 12672, 1024, 255, 255, 255, 255 },
-    {   97,  0,   97, 12672,    0, 255, 255, 255, 255 },
-    {    0,  0,  137, 11520,    0, 255, 255, 255, 255 },
-    {    0, 62,  177, 11520, 1024, 255, 255, 255, 255 },
-    { -125, 62,  125, 10368, 1024, 255, 255, 255, 255 },
-    {  125, 62, -125,  5760, 1024, 255, 255, 255, 255 },
-    {  -97,  0,   97, 10368,    0, 255, 255, 255, 255 },
-    {   97,  0,  -97,  5760,    0, 255, 255, 255, 255 },
-    { -177, 62,    0,  9216, 1024, 255, 255, 255, 255 },
-    {    0,  0, -137,  6912,    0, 255, 255, 255, 255 },
-    {    0, 62, -177,  6912, 1024, 255, 255, 255, 255 },
-    { -137,  0,    0,  9216,    0, 255, 255, 255, 255 },
-    {  -97,  0,  -97,  8064,    0, 255, 255, 255, 255 },
-    { -125, 62, -125,  8064, 1024, 255, 255, 255, 255 }
-};
-
-static const u8 sNdsImpactWaveTriangles[16 * 3] = {
-    17,16,15, 16,17,14,
-    13,16,14, 12,17,15,
-    11,13,14, 12,15,10,
-     9,11,14,  8,12,10,
-     7, 8,10,  6, 7,10,
-     7, 6, 5,  4, 7, 5,
-     4, 5, 3,  2, 4, 3,
-     2, 3, 1,  0, 2, 1
-};
-
-static sb32 sNdsRendererAdapterImpactWaveNativeActive;
-static u32 sNdsRendererAdapterImpactWaveVariant;
 /* Kind 0x50 is 0x4F's NEIGHBOUR IN THE TABLE AND A DIFFERENT CALLBACK.
  * sGCMatrixFuncList entries are {proc_diff, proc_same} PAIRS (objdisplay.h:20),
  * so kind - 66 selects pair 14 of dLBCommonFuncMatrixList = func_ovl0_800C99CC

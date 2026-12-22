@@ -1,9 +1,8 @@
 /* The native renderer's common owners: the impact wave
- * (ndsRendererSubmitNativeImpactWave, called from the stage DL submit), the
- * procedural visual templates' geometry (ndsRendererVisualEffectDraw), and
- * the raw fast path's triangle decode and vertex emitters. A slice of
- * nds_renderer.c; its own slices (the rebirth halo through the hierarchy)
- * follow it there. */
+ * (ndsRendererImpactWaveDraw), the procedural visual templates' geometry
+ * (ndsRendererVisualEffectDraw), and the raw fast path's triangle decode and
+ * vertex emitters. A slice of nds_renderer.c; its own slices (the rebirth halo
+ * through the hierarchy) follow it there. */
 
 #include <nds/nds_preview_pack.h>
 
@@ -742,400 +741,87 @@ static void ndsRendererNativeApplyMaterialPreflight(
     sNdsRendererHardwareTriangleBatchOpen = batch_open;
 }
 
-static s32 ndsRendererHardwareBindImpactWaveTexture(
-    NDSRendererStats *stats, const NDSRendererTileState *render_tile,
-    u32 variant)
+/* The impact's wave: EFCommonEffects1's list 0x7C28, sixteen triangles over the
+ * vertices at 0x7B08, white under a texture through one of five palettes. Its
+ * MObj scrolls and scales the image by nothing, so live are the place, the
+ * alpha and the palette, which the effect's own display proc gives. It goes out
+ * as an entry part (nds_renderer_native_entry_parts.c).
+ *
+ * A corner in words: TEXCOORD at G_TEXTURE's 0xffff scale with the bilinear
+ * filter's half texel, then VTX_16's two. */
+#define NDS_IMPACT_WAVE_ST(v) ((((u32)(v) * 0xffffu) >> 17) + 16u)
+#define NDS_IMPACT_WAVE_XYZ(v) ((u32)((v) * 16) & 0xffffu)
+#define NDS_IMPACT_WAVE_CORNER(x, y, z, s, t) \
+    { NDS_IMPACT_WAVE_ST(s) | (NDS_IMPACT_WAVE_ST(t) << 16), \
+      NDS_IMPACT_WAVE_XYZ(x) | (NDS_IMPACT_WAVE_XYZ(y) << 16), NDS_IMPACT_WAVE_XYZ(z) }
+static const u32 sNdsImpactWaveCorners[18][3] = {
+    NDS_IMPACT_WAVE_CORNER( 125, 62, -125, 14976, 1024),
+    NDS_IMPACT_WAVE_CORNER(  97,  0,  -97, 14976,    0),
+    NDS_IMPACT_WAVE_CORNER( 177, 62,    0, 13824, 1024),
+    NDS_IMPACT_WAVE_CORNER( 137,  0,    0, 13824,    0),
+    NDS_IMPACT_WAVE_CORNER( 125, 62,  125, 12672, 1024),
+    NDS_IMPACT_WAVE_CORNER(  97,  0,   97, 12672,    0),
+    NDS_IMPACT_WAVE_CORNER(   0,  0,  137, 11520,    0),
+    NDS_IMPACT_WAVE_CORNER(   0, 62,  177, 11520, 1024),
+    NDS_IMPACT_WAVE_CORNER(-125, 62,  125, 10368, 1024),
+    NDS_IMPACT_WAVE_CORNER( 125, 62, -125,  5760, 1024),
+    NDS_IMPACT_WAVE_CORNER( -97,  0,   97, 10368,    0),
+    NDS_IMPACT_WAVE_CORNER(  97,  0,  -97,  5760,    0),
+    NDS_IMPACT_WAVE_CORNER(-177, 62,    0,  9216, 1024),
+    NDS_IMPACT_WAVE_CORNER(   0,  0, -137,  6912,    0),
+    NDS_IMPACT_WAVE_CORNER(   0, 62, -177,  6912, 1024),
+    NDS_IMPACT_WAVE_CORNER(-137,  0,    0,  9216,    0),
+    NDS_IMPACT_WAVE_CORNER( -97,  0,  -97,  8064,    0),
+    NDS_IMPACT_WAVE_CORNER(-125, 62, -125,  8064, 1024)
+};
+#undef NDS_IMPACT_WAVE_CORNER
+#undef NDS_IMPACT_WAVE_XYZ
+#undef NDS_IMPACT_WAVE_ST
+#define NDS_IMPACT_WAVE_TRIANGLES 16u
+static const u8 sNdsImpactWaveOrder[NDS_IMPACT_WAVE_TRIANGLES * 3u] = {
+    17,16,15, 16,17,14,
+    13,16,14, 12,17,15,
+    11,13,14, 12,15,10,
+     9,11,14,  8,12,10,
+     7, 8,10,  6, 7,10,
+     7, 6, 5,  4, 7, 5,
+     4, 5, 3,  2, 4, 3,
+     2, 3, 1,  0, 2, 1
+};
+
+static s32 ndsRendererImpactWaveReady(u32 colors)
 {
-    u32 name;
-    u32 params;
-
-    if ((stats == NULL) || (render_tile == NULL) ||
-        (variant >= NDS_RENDERER_IMPACT_WAVE_VARIANT_COUNT))
-    {
-        return FALSE;
-    }
-    name = sNdsRendererImpactWaveTextureName[variant];
-    if (name == 0u)
-    {
-        return FALSE;
-    }
-
-    params = ndsRendererHardwareTextureParams(
-        stats, render_tile, NDS_RENDERER_IMPACT_WAVE_TEX_WIDTH,
-        NDS_RENDERER_IMPACT_WAVE_TEX_HEIGHT);
-    ndsRendererHardwareBindTextureName(stats, name);
-    ndsRendererHardwareApplyTextureParams(
-        ndsRendererHardwareMergeTextureParams(params));
-    /* This owner never occupies a generic cache entry. The texel index stream
-     * and all five colour palettes are ROM constants uploaded at scene entry. */
-    sNdsRendererHardwareActiveTextureEntry = NULL;
-    stats->hardware_texture_ready_count++;
-    stats->hardware_texture_format = NDS_RENDERER_HW_TEXTURE_FMT_CI;
-    stats->hardware_texture_width = NDS_RENDERER_IMPACT_WAVE_TEX_WIDTH;
-    stats->hardware_texture_height = NDS_RENDERER_IMPACT_WAVE_TEX_HEIGHT;
-    NDS_DIAG(gNdsImpactWaveNativeTextureBindCount++);
-    return TRUE;
+    return ((colors < NDS_RENDERER_IMPACT_WAVE_VARIANT_COUNT) &&
+            (sNdsRendererImpactWaveTextureName[colors] != 0u)) ? TRUE : FALSE;
 }
 
-/* The wave's memo: its slot and key, for a draw whose stats are as they come
- * in. */
-static NDSFxWaveMemo *ndsImpactWaveMemo(
-    u32 key[2], const NDSRendererNativeMaterial *material, u32 variant,
-    const NDSRendererConfig *config, const NDSRendererStats *stats)
+static void __attribute__((noinline, target("arm")))
+ndsRendererImpactWaveDraw(u32 colors, u32 prim_color)
 {
-    ndsRendererFxMemoKey(
-        key, 0x57415645u + variant + (sNdsRendererImpactWaveTextureName[variant] << 8),
-        material, config, stats);
-    return &sNdsFxWaveMemos[key[0] % NDS_FX_MEMO_WAVES];
-}
-
-s32 ndsRendererReplayNativeImpactWave(
-    const NDSRendererInputVertex *vertices, u32 vertex_count,
-    const u8 *triangle_indices, u32 triangle_count,
-    const NDSRendererNativeMaterial *material, u32 variant,
-    const NDSRendererConfig *config, NDSRendererStats *stats)
-{
-    const NDSFxWaveMemo *memo;
-    u32 key[2];
+    const gl_texture_data *const image = (const gl_texture_data *)
+        glGlobalData.texturePtrs.data[sNdsRendererImpactWaveTextureName[colors]];
+    const u32 alpha = prim_color & 0xf8u;
     u32 i;
 
-    if ((variant >= NDS_RENDERER_IMPACT_WAVE_VARIANT_COUNT) ||
-        (vertex_count != 18u) || (triangle_count != 16u) ||
-        (config->initial_projection == NULL) ||
-        (config->initial_modelview == NULL))
+    /* Alpha 0 is a wire frame on the DS: a faded wave draws nothing. */
+    if (alpha == 0u)
     {
-        return FALSE;
+        return;
     }
-    memo = ndsImpactWaveMemo(key, material, variant, config, stats);
-    if (ndsRendererFxMemoFind(&memo->head, key, stats) == FALSE)
+    GFX_TEX_FORMAT = (image->texFormat & ~NDS_RENDERER_TEXTURE_PARAM_MUTABLE_MASK) |
+                     TEXGEN_TEXCOORD | GL_TEXTURE_WRAP_S | GL_TEXTURE_WRAP_T;
+    GFX_PAL_FORMAT = ((const gl_palette_data *)
+        glGlobalData.palettePtrs.data[image->palIndex])->addr;
+    GFX_POLY_FORMAT = (alpha << 13) | POLY_CULL_NONE | POLY_ID(1);
+    GFX_COLOR = 0x7fffu;
+    GFX_BEGIN = GL_TRIANGLES;
+    for (i = 0u; i < (NDS_IMPACT_WAVE_TRIANGLES * 3u); i++)
     {
-        return FALSE;
+        const u32 *const corner = sNdsImpactWaveCorners[sNdsImpactWaveOrder[i]];
+
+        GFX_TEX_COORD = corner[0];
+        NDS_GX_VERTEX16(corner[1], corner[2]);
     }
-    if (memo->head.texture_name == 0u)
-    {
-        return TRUE;
-    }
-    ndsRendererFxMemoOpen(&memo->head, config, stats);
-    for (i = 0u; i < (triangle_count * 3u); i++)
-    {
-        const u32 index = triangle_indices[i];
-        const NDSRendererInputVertex *v = &vertices[index];
-
-        ndsRendererFxMemoCorner(
-            memo->head.color, memo->tex[index],
-            ndsRendererHardwareVertexCoord(v->x, TRUE),
-            ndsRendererHardwareVertexCoord(v->y, TRUE),
-            ndsRendererHardwareVertexCoord(v->z, TRUE));
-    }
-    stats->triangle_count += triangle_count;
-    ndsRendererFxMemoClose(stats, triangle_count);
-    NDS_DIAG(gNdsImpactWaveNativeTextureBindCount++);
-    return TRUE;
-}
-
-s32 ndsRendererSubmitNativeImpactWave(
-    const NDSRendererInputVertex *vertices, u32 vertex_count,
-    const u8 *triangle_indices, u32 triangle_count,
-    const Gfx *source_setup,
-    const NDSRendererNativeMaterial *material,
-    u32 variant,
-    const NDSRendererConfig *config,
-    NDSRendererStats *stats)
-{
-    NDS_FIGHTER_PACKET_DMA_WAIT();
-    NDSFxWaveMemo *memo;
-    u32 memo_key[2];
-    NDSRendererTraversalVertexStorage vertex_storage;
-    NDSRendererTraversalState state;
-    const NDSRendererTileState *render_tile;
-    u32 required_mask;
-    u32 material_color;
-    u32 poly_alpha;
-    u32 texture_scale_s;
-    u32 texture_scale_t;
-    u32 use_material_color;
-    u32 use_vertex_color;
-    u32 implicit_texture_on;
-    u32 use_texture;
-    s32 texture_offset;
-    u32 matrix_generation;
-    u32 i;
-
-    /* This is deliberately a closed owner, not a general mesh API. Keeping the
-     * exact source cardinalities here means a bad AOT table falls back to the
-     * interpreter rather than emitting a partly-valid cosmetic. */
-    if ((vertices == NULL) || (vertex_count != 18u) ||
-        (triangle_indices == NULL) || (triangle_count != 16u) ||
-        (source_setup == NULL) || (material == NULL) ||
-        (variant >= NDS_RENDERER_IMPACT_WAVE_VARIANT_COUNT) ||
-        (sNdsRendererImpactWaveTextureName[variant] == 0u) ||
-        (config == NULL) || (stats == NULL))
-    {
-        return FALSE;
-    }
-    memo = ndsImpactWaveMemo(memo_key, material, variant, config, stats);
-    required_mask = (1u << vertex_count) - 1u;
-    for (i = 0u; i < (triangle_count * 3u); i++)
-    {
-        if ((u32)triangle_indices[i] >= vertex_count)
-        {
-            return FALSE;
-        }
-    }
-
-    ndsRendererInitTraversalState(
-        &state, config, stats, &vertex_storage, NULL, 0u);
-    if ((config->initial_projection == NULL) ||
-        (config->initial_modelview == NULL))
-    {
-        return FALSE;
-    }
-
-    /* Only the source vertices are kept: GX performs world/view/projection
-     * for the fixed body. The traversal still backs input/color/UV state. */
-    for (i = 0u; i < vertex_count; i++)
-    {
-        u32 mask = 1u << i;
-
-        state.input_vertices[i] = vertices[i];
-        state.input_vertex_valid_mask |= mask;
-        ndsRendererProfileRecordSourceVertexLoad();
-    }
-    if (stats->vertex_count < vertex_count)
-    {
-        stats->vertex_count = vertex_count;
-    }
-
-    /* The camera-loop interception may fall back to the source proc only
-     * before a GX write, so the hardware side-effect boundary waits for the
-     * admitted resident texture bind below. */
-    if (stats->first_opcode == 0u)
-    {
-        stats->first_opcode = source_setup[0].words.w0 >> 24;
-    }
-    stats->command_count += 35u;
-    stats->sync_command_count += 8u;
-
-#define NDS_IMPACT_INVALIDATE() NDS_RENDERER_INVALIDATE_TEXTURE_PREPARE(&state)
-
-    NDS_IMPACT_INVALIDATE();
-    ndsRendererRecordOtherMode(
-        stats, source_setup[1].words.w0 >> 24,
-        source_setup[1].words.w0, source_setup[1].words.w1);
-    NDS_IMPACT_INVALIDATE();
-    ndsRendererRecordOtherMode(
-        stats, source_setup[2].words.w0 >> 24,
-        source_setup[2].words.w0, source_setup[2].words.w1);
-    NDS_IMPACT_INVALIDATE();
-    ndsRendererRecordSetCombine(
-        stats, source_setup[3].words.w0, source_setup[3].words.w1);
-    stats->blend_color = source_setup[4].words.w1;
-    stats->color_command_count++;
-    NDS_IMPACT_INVALIDATE();
-    ndsRendererRecordSetTile(
-        stats, source_setup[6].words.w0, source_setup[6].words.w1);
-    NDS_IMPACT_INVALIDATE();
-    ndsRendererRecordSetTile(
-        stats, source_setup[7].words.w0, source_setup[7].words.w1);
-    NDS_IMPACT_INVALIDATE();
-    ndsRendererRecordSetTileSize(
-        stats, source_setup[8].words.w0, source_setup[8].words.w1);
-    NDS_IMPACT_INVALIDATE();
-    ndsRendererRecordSetImage(
-        stats, source_setup[9].words.w0, source_setup[9].words.w1);
-    NDS_IMPACT_INVALIDATE();
-    ndsRendererRecordLoadTlut(stats, source_setup[11].words.w1);
-    NDS_IMPACT_INVALIDATE();
-    ndsRendererRecordSetImage(
-        stats, source_setup[13].words.w0, source_setup[13].words.w1);
-
-    ndsRendererNativeApplyMaterialPreflight(material, stats, &state);
-
-    NDS_IMPACT_INVALIDATE();
-    ndsRendererRecordLoadBlock(
-        stats, source_setup[16].words.w0, source_setup[16].words.w1);
-    NDS_IMPACT_INVALIDATE();
-    stats->geometry_mode =
-        (stats->geometry_mode & source_setup[18].words.w0) |
-        source_setup[18].words.w1;
-    stats->geometry_clear_mask = source_setup[18].words.w0;
-    stats->geometry_set_mask = source_setup[18].words.w1;
-    stats->geometry_command_count++;
-
-    /* VTX command 19 observes lighting already cleared, so its shade result is
-     * simply the source's white RGBA. Compute through the shared helper anyway
-     * rather than baking a renderer-specific packed-colour convention. */
-    for (i = 0u; i < vertex_count; i++)
-    {
-        state.vertex_colors[i] = ndsRendererHardwareLitShadeColorPrepared(
-            stats, &state.input_vertices[i], NULL);
-    }
-    state.vertex_color_valid_mask = required_mask;
-
-    material_color = ndsRendererHardwareColorSource(stats);
-    use_material_color =
-        (ndsRendererHardwareUseMaterialColor(stats) != FALSE) ? TRUE : FALSE;
-    use_vertex_color =
-        (ndsRendererHardwareUseVertexColor(stats) != FALSE) ? TRUE : FALSE;
-    state.texture_prepare_material_color = material_color;
-    state.texture_prepare_vertex_flags =
-        ((use_material_color != FALSE) ?
-             NDS_RENDERER_VERTEX_CONTEXT_USE_MATERIAL : 0u) |
-        ((use_vertex_color != FALSE) ?
-             NDS_RENDERER_VERTEX_CONTEXT_USE_VERTEX : 0u);
-
-    poly_alpha = ndsRendererHardwareAlpha(stats, &state.input_vertices[0]);
-    state.texture_prepare_alpha_constant =
-        (ndsRendererHardwareAlphaUsesVertex(stats) == FALSE) ? TRUE : FALSE;
-    state.texture_prepare_poly_alpha = poly_alpha;
-    state.texture_prepare_poly_fmt = ndsRendererHardwarePolyFmt(stats, poly_alpha);
-    render_tile = &stats->texture_tiles[ndsRendererActiveTextureTile(stats)];
-    implicit_texture_on =
-        ndsRendererHardwareTextureImplicitStateOn(stats) ? TRUE : FALSE;
-    /* The source state above remains the oracle for UV/filter/alpha semantics,
-     * but PIXELS are no longer resolved from it. DL_0x7C28's 16x32 sampled CI4 indices and
-     * PRIM/ENV colour combine were compiled AOT into DS PAL16. A valid native
-     * ImpactWave therefore reaches a resident-name bind here and never enters
-     * ndsRendererHardwareBindTexture / the generic N64 conversion cache. */
-    use_texture =
-        (ndsRendererHardwareUseTexture(stats) != FALSE) ? TRUE : FALSE;
-    if ((use_texture == FALSE) ||
-        (ndsRendererHardwareBindImpactWaveTexture(
-             stats, render_tile, variant) == FALSE))
-    {
-        return FALSE;
-    }
-    state.texture_prepare_valid = TRUE;
-    state.texture_prepare_enabled = use_texture;
-    state.texture_prepare_name =
-        (use_texture != FALSE) ? sNdsRendererHardwareBoundTextureName : 0u;
-    ndsRendererProfileRecordTexturePrepare();
-
-    texture_scale_s = stats->texture_scale_s;
-    texture_scale_t = stats->texture_scale_t;
-    if ((use_texture != FALSE) && (implicit_texture_on != FALSE))
-    {
-        if ((stats->texture_state_flags &
-             NDS_RENDERER_TEXTURE_STATE_SCALE_S) == 0u)
-        {
-            texture_scale_s = NDS_RENDERER_HW_IMPLICIT_TEXTURE_SCALE;
-        }
-        if ((stats->texture_state_flags &
-             NDS_RENDERER_TEXTURE_STATE_SCALE_T) == 0u)
-        {
-            texture_scale_t = NDS_RENDERER_HW_IMPLICIT_TEXTURE_SCALE;
-        }
-    }
-    texture_offset = ndsRendererHardwareTextureFilterOffset(stats);
-    state.texture_prepare_scale_s = texture_scale_s;
-    state.texture_prepare_scale_t = texture_scale_t;
-    state.texture_prepare_origin_s = render_tile->uls;
-    state.texture_prepare_origin_t = render_tile->ult;
-    state.texture_prepare_offset = texture_offset;
-    if (use_texture != FALSE)
-    {
-        state.texture_prepare_vertex_flags |=
-            NDS_RENDERER_VERTEX_CONTEXT_USE_TEXTURE;
-    }
-    /* Raw-slot preparation supplies colour and UV only. GX receives source
-     * positions below and performs the world/view/projection work. */
-    ndsRendererFastPrepareRawSlots(
-        stats, &state, required_mask, use_texture);
-
-    if (poly_alpha != 0u)
-    {
-        matrix_generation = ndsRendererNextMatrixGeneration();
-        ndsRendererLoadHardwareSplitMatrices(
-            config->initial_projection, config->initial_modelview,
-            matrix_generation);
-        ndsRendererHardwareBeginTriangleBatch(
-            stats, use_texture, state.texture_prepare_name,
-            state.texture_prepare_poly_fmt,
-            sNdsRendererHardwareMatrixMode, matrix_generation);
-
-        for (i = 0u; i < triangle_count; i++)
-        {
-            const u8 *tri = &triangle_indices[i * 3u];
-            u32 corner;
-
-            for (corner = 0u; corner < 3u; corner++)
-            {
-                u32 index = (u32)tri[corner];
-                const NDSRendererInputVertex *v = &vertices[index];
-                v16 out_x = ndsRendererHardwareVertexCoord(v->x, TRUE);
-                v16 out_y = ndsRendererHardwareVertexCoord(v->y, TRUE);
-                v16 out_z = ndsRendererHardwareVertexCoord(v->z, TRUE);
-
-                glColor(state.prepared_vertex_colors[index]);
-                if (use_texture != FALSE)
-                {
-                    glTexCoord2t16(state.prepared_texcoord_s[index],
-                                  state.prepared_texcoord_t[index]);
-                }
-                ndsRendererProfileHWVertexRange(out_x, out_y, out_z);
-                glVertex3v16(out_x, out_y, out_z);
-            }
-            sNdsRendererHardwareSubmitted = TRUE;
-            stats->triangle_count++;
-            stats->hardware_triangle_count++;
-            stats->hardware_vertex_count += 3u;
-            stats->hardware_zbuffer_triangle_count++;
-            ndsRendererProfileRecordHardwareTriangle();
-        }
-        if (use_texture != FALSE)
-        {
-            u32 tex[18];
-            u32 same = TRUE;
-
-            for (i = 0u; i < vertex_count; i++)
-            {
-                same &= (state.prepared_vertex_colors[i] ==
-                         state.prepared_vertex_colors[0]) ? TRUE : FALSE;
-                tex[i] = TEXTURE_PACK(state.prepared_texcoord_s[i],
-                                      state.prepared_texcoord_t[i]);
-            }
-            if (same != FALSE)
-            {
-                ndsRendererFxMemoLearn(
-                    &memo->head, memo->tex, vertex_count, memo_key,
-                    state.texture_prepare_name,
-                    state.texture_prepare_poly_fmt,
-                    (u32)state.prepared_vertex_colors[0], tex, stats);
-            }
-        }
-    }
-    else
-    {
-        ndsRendererFxMemoLearn(&memo->head, memo->tex, 0u, memo_key, 0u, 0u,
-                               0u, NULL, stats);
-    }
-    ndsRendererHardwareEndBatch();
-
-    /* Source commands 28..34 restore the sticky state inherited by the next
-     * effect list. Preserve them even though they draw no geometry. */
-    NDS_IMPACT_INVALIDATE();
-    stats->geometry_mode =
-        (stats->geometry_mode & source_setup[30].words.w0) |
-        source_setup[30].words.w1;
-    stats->geometry_clear_mask = source_setup[30].words.w0;
-    stats->geometry_set_mask = source_setup[30].words.w1;
-    stats->geometry_command_count++;
-    NDS_IMPACT_INVALIDATE();
-    ndsRendererRecordOtherMode(
-        stats, source_setup[31].words.w0 >> 24,
-        source_setup[31].words.w0, source_setup[31].words.w1);
-    NDS_IMPACT_INVALIDATE();
-    ndsRendererRecordOtherMode(
-        stats, source_setup[32].words.w0 >> 24,
-        source_setup[32].words.w0, source_setup[32].words.w1);
-    NDS_IMPACT_INVALIDATE();
-    ndsRendererRecordOtherMode(
-        stats, source_setup[33].words.w0 >> 24,
-        source_setup[33].words.w0, source_setup[33].words.w1);
-    stats->end_command_count++;
-
-#undef NDS_IMPACT_INVALIDATE
-    return TRUE;
 }
 
 /* ------------------------------------------------------------------------

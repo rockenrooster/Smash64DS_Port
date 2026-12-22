@@ -962,28 +962,6 @@ typedef struct NDSRendererStats
     u32 fog_status;
 } NDSRendererStats;
 
-/* DS-native fixed-mesh effect submit. ImpactWave is the first owner: source
- * animation and live MObj state are retained, while immutable geometry is AOT
- * and the texture is a preconverted DS PAL16 asset selected by source variant.
- * source_setup remains only as the fixed state oracle for non-texture commands;
- * no N64 texture/TLUT decode is performed by the native draw. */
-/* The wave from what an earlier one of the same picture and colours came to
- * (nds_renderer_fx_memo.c); FALSE, and nothing sent, when there is none.
- * `stats` as the submit below would get it. */
-s32 ndsRendererReplayNativeImpactWave(
-    const NDSRendererInputVertex *vertices, u32 vertex_count,
-    const u8 *triangle_indices, u32 triangle_count,
-    const NDSRendererNativeMaterial *material, u32 variant,
-    const NDSRendererConfig *config, NDSRendererStats *stats);
-s32 ndsRendererSubmitNativeImpactWave(
-    const NDSRendererInputVertex *vertices, u32 vertex_count,
-    const u8 *triangle_indices, u32 triangle_count,
-    const Gfx *source_setup,
-    const NDSRendererNativeMaterial *material,
-    u32 variant,
-    const NDSRendererConfig *config,
-    NDSRendererStats *stats);
-
 /* Scene-entry upload of the five 16x32 PAL16 ImpactWave colour variants. The
  * texel indices and RGB555 palettes are already in DS format in ROM; this does
  * allocation/upload only, never source conversion. */
@@ -1017,9 +995,12 @@ s32 ndsRendererSubmitNativeEntryEffect(
 #define NDS_ENTRY_PART_PALETTE_0 0x40u  /* palette_id 0 */
 #define NDS_ENTRY_PART_PALETTE_ID 0x80u /* palette_id follows the TEXID */
 /* Lists with tables of their own: the rebirth halo's three from 1, the smoke
- * of a flying fighter. */
+ * of a flying fighter, a slash's two arcs, the wave of an impact. */
 #define NDS_ENTRY_PART_FIXED_HALO 1u
 #define NDS_ENTRY_PART_FIXED_DUST 4u
+#define NDS_ENTRY_PART_FIXED_SLASH 5u
+#define NDS_ENTRY_PART_FIXED_WAVE 7u
+#define NDS_ENTRY_PART_FIXED_COUNT 7u
 typedef struct NDSEntryPart {
     u32 othermode_l, geometry_mode;     /* what it was resolved under */
     u16 mobj_flags;             /* every MObj's */
@@ -1054,10 +1035,11 @@ typedef struct NDSEntryPartDraw {
     const NDSEntryPartMaterial *materials;      /* by segment-E slot */
     const s8 *light;
     u32 prim_color, env_color;  /* the display proc's */
-    u32 variant;                /* the MObj's TEXID */
+    u32 variant;                /* the MObj's TEXID, a wave's colours */
 } NDSEntryPartDraw;
 const NDSEntryPart *ndsRendererEntryPartFind(const void *dl, u32 *known);
 u32 ndsRendererEntryPartVariants(u32 owner_asset_id, u32 root_offset);
+u32 ndsRendererEntryPartFixed(u32 owner_asset_id, u32 root_offset, u32 geometry_mode);
 const NDSEntryPart *ndsRendererEntryPartMake(
     const void *dl, u32 owner_asset_id, u32 root_offset,
     const NDSEntryPartSource *source);

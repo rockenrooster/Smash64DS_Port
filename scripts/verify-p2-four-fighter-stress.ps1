@@ -102,7 +102,6 @@ $memoryGlobals = @(
     'gNdsRendererTextureScratchWhispyBytesHighWater',
     'gNdsRendererTextureScratchFoxGlowBytesHighWater',
     'gNdsRendererTextureScratchParticleAtlasBytesHighWater',
-    'gNdsRendererTextureScratchDamageSlashBytesHighWater',
     'gNdsRendererTextureScratchDynamicUploadBytesHighWater',
     'gNdsRendererTextureKeyPoolEntriesHighWater',
     'gNdsRendererAdapterOwnerSelectedRootsHighWater',
@@ -272,29 +271,12 @@ $memoryGlobals = @(
     'gNdsBattleCoreForeignImageLoadCount',
     'gNdsBattleCoreForeignImageBytes',
     'gNdsBattleCoreForeignImageRows',
-    # Native source-backed DamageSlash. The capacity recovery exposed file 83
-    # roots 0x75A0/0x7668 as the first all-ROM native-only failure. Both source
-    # children must engage naturally, emit real GX triangles, and never reject
-    # their live typed MObj material.
-    'gNdsDamageSlashRootMask',
-    'gNdsDamageSlashEffectsSeen',
-    'gNdsDamageSlashEffectsRejected',
-    'gNdsDamageSlashCandidateStep',
-    'gNdsDamageSlashSnapshotFailCount',
-    'gNdsDamageSlashDrawCount',
-    'gNdsDamageSlashTriangleDrawCount',
-    'gNdsDamageSlashSubmitFailCount',
-    'gNdsDamageSlashSubmitStep',
-    'gNdsDamageSlashAlphaZeroCount',
+    # The damage slash's thirteen images, all resident before the first frame.
     'gNdsDamageSlashTexturePrepareCount',
     'gNdsDamageSlashTexturePrepareFailCount',
-    'gNdsDamageSlashTextureUpdateCount',
-    'gNdsDamageSlashTextureBindCount',
-    'gNdsDamageSlashBadImageCount',
-    # P2-2p8 native draw-list engagement. M1 owns slots 0/1 (ImpactWave and
-    # DamageSlash); the first post-M1 efground batch appends Lakitu/Bronto in
-    # slots 2/3. Array elements are legal sampler expressions; its ELF
-    # preflight validates their base symbol.
+    # P2-2p8 native draw-list engagement. Slot 0 holds the effects drawn without
+    # their display proc; 1 to 3 are free. Array elements are legal sampler
+    # expressions; its ELF preflight validates their base symbol.
     'gNdsNdlDispatch[0]',
     'gNdsNdlDispatch[1]',
     'gNdsNdlDispatch[2]',
@@ -660,13 +642,11 @@ if ($true) {
         ($extra['gNdsNdlProcsSkipped'] -ne $ndlDispatch) -or
         ($ndlFallback -ne 0) -or
         ($extra['gNdsDamageSlashTexturePrepareCount'] -ne 13) -or
-        ($extra['gNdsDamageSlashTexturePrepareFailCount'] -ne 0) -or
-        ($extra['gNdsDamageSlashTextureUpdateCount'] -ne 0)) {
+        ($extra['gNdsDamageSlashTexturePrepareFailCount'] -ne 0)) {
         throw ("M1 NDL arm failed engagement/residency: " +
             "dispatch=$ndlDispatch skipped=$($extra['gNdsNdlProcsSkipped']) " +
             "fallback=$ndlFallback prep=$($extra['gNdsDamageSlashTexturePrepareCount']) " +
-            "prepFail=$($extra['gNdsDamageSlashTexturePrepareFailCount']) " +
-            "updates=$($extra['gNdsDamageSlashTextureUpdateCount']).")
+            "prepFail=$($extra['gNdsDamageSlashTexturePrepareFailCount']).")
     }
 }
 if (($leanDraws -eq 0) -or
@@ -951,7 +931,6 @@ $memory = [PSCustomObject]@{
     textureScratchWhispyBytesHighWater = $extra['gNdsRendererTextureScratchWhispyBytesHighWater']
     textureScratchFoxGlowBytesHighWater = $extra['gNdsRendererTextureScratchFoxGlowBytesHighWater']
     textureScratchParticleAtlasBytesHighWater = $extra['gNdsRendererTextureScratchParticleAtlasBytesHighWater']
-    textureScratchDamageSlashBytesHighWater = $extra['gNdsRendererTextureScratchDamageSlashBytesHighWater']
     textureScratchDynamicUploadBytesHighWater = $extra['gNdsRendererTextureScratchDynamicUploadBytesHighWater']
     textureKeyPoolEntriesHighWater = $extra['gNdsRendererTextureKeyPoolEntriesHighWater']
     ownerSelectedRootsHighWater = $extra['gNdsRendererAdapterOwnerSelectedRootsHighWater']
@@ -992,35 +971,15 @@ $memory = [PSCustomObject]@{
     aObjEvent32HashOverflowCount = $extra['gNdsAObjEvent32HashOverflowCount']
     syMallocOverflowCount = $extra['gNdsSyMallocOverflowCount']
     objmanPanicCount = $extra['gNdsObjmanPanicCount']
-    damageSlashRootMask = $extra['gNdsDamageSlashRootMask']
-    damageSlashEffectsSeen = $extra['gNdsDamageSlashEffectsSeen']
-    damageSlashEffectsRejected = $extra['gNdsDamageSlashEffectsRejected']
-    damageSlashCandidateStep = $extra['gNdsDamageSlashCandidateStep']
-    damageSlashSnapshotFailCount = $extra['gNdsDamageSlashSnapshotFailCount']
-    damageSlashDrawCount = $extra['gNdsDamageSlashDrawCount']
-    damageSlashTriangleDrawCount = $extra['gNdsDamageSlashTriangleDrawCount']
-    damageSlashSubmitFailCount = $extra['gNdsDamageSlashSubmitFailCount']
-    damageSlashSubmitStep = $extra['gNdsDamageSlashSubmitStep']
-    damageSlashAlphaZeroCount = $extra['gNdsDamageSlashAlphaZeroCount']
     damageSlashTexturePrepareCount = $extra['gNdsDamageSlashTexturePrepareCount']
     damageSlashTexturePrepareFailCount = $extra['gNdsDamageSlashTexturePrepareFailCount']
-    damageSlashTextureUpdateCount = $extra['gNdsDamageSlashTextureUpdateCount']
-    damageSlashTextureBindCount = $extra['gNdsDamageSlashTextureBindCount']
-    damageSlashBadImageCount = $extra['gNdsDamageSlashBadImageCount']
     p2Ndl = 1
-    ndlImpactWaveDispatch = $extra['gNdsNdlDispatch[0]']
-    ndlDamageSlashDispatch = $extra['gNdsNdlDispatch[1]']
-    ndlEfLakituDispatch = $extra['gNdsNdlDispatch[2]']
-    ndlEfBrontoDispatch = $extra['gNdsNdlDispatch[3]']
+    ndlEffectDispatch = $extra['gNdsNdlDispatch[0]']
     ndlGrYosterCloudDispatch = $extra['gNdsNdlDispatch[4]']
     ndlGrTaruCannDispatch = $extra['gNdsNdlDispatch[5]']
     ndlWpFireballDispatch = $extra['gNdsNdlDispatch[6]']
     ndlWpBlasterDispatch = $extra['gNdsNdlDispatch[7]']
     ndlItLinkBombDispatch = $extra['gNdsNdlDispatch[8]']
-    ndlImpactWaveFallback = $extra['gNdsNdlFallback[0]']
-    ndlDamageSlashFallback = $extra['gNdsNdlFallback[1]']
-    ndlEfLakituFallback = $extra['gNdsNdlFallback[2]']
-    ndlEfBrontoFallback = $extra['gNdsNdlFallback[3]']
     ndlGrYosterCloudFallback = $extra['gNdsNdlFallback[4]']
     ndlGrTaruCannFallback = $extra['gNdsNdlFallback[5]']
     ndlWpFireballFallback = $extra['gNdsNdlFallback[6]']
@@ -1088,74 +1047,6 @@ if (($extra['gNdsPreviewPackLoadCount'] -ne $coreWant.loads) -or
 }
 if (($memory.itemRateOverride -ne 0) -or ($memory.itemTogglesOverride -ne 0)) {
     throw 'Four-CPU final item overrides must remain zero; see the recorded runtime input values.'
-}
-
-# DamageSlash mixes two different claims, and only one of them is a property of
-# the build. COVERAGE -- did the effect occur at all -- depends on whether these
-# four CPUs actually landed the hit that spawns it inside the 1,972-frame
-# window, so a legal roster can legitimately produce zero (Captain/Luigi/Donkey/
-# Kirby measured effects=0 against the canonical roster's 540). CORRECTNESS --
-# did anything fail, reject or decode badly -- must hold on every roster.
-#
-# Splitting them keeps the canonical gate exactly as strict as it was while
-# letting a lab roster run to completion. Collapsing the two, as this check did,
-# is what made the any-roster contract unmeasurable: it reported a roster that
-# simply never landed the hit as a native-path failure.
-$rosterIsCanonical =
-    (($shieldPoseRosterKinds -join ',') -eq '2,3,5,8')
-$damageSlashBroken =
-    (([uint64]$memory.damageSlashSnapshotFailCount -ne 0) -or
-     ([uint64]$memory.damageSlashSubmitFailCount -ne 0) -or
-     ([uint64]$memory.damageSlashEffectsRejected -ne 0) -or
-     ([uint64]$memory.damageSlashTexturePrepareFailCount -ne 0) -or
-     ([uint64]$memory.damageSlashBadImageCount -ne 0))
-if ($ndlEnabled) {
-    # M1 consumes the source display proc before it enters the old stage-adapter
-    # candidate probe, so CandidateStep remains 0 by construction. All 13 CI4
-    # frames are resident at battle entry and no frame may be uploaded after GO.
-    $damageSlashUncovered =
-        (([uint64]$memory.damageSlashRootMask -ne 3) -or
-         ([uint64]$memory.damageSlashDrawCount -eq 0) -or
-         ([uint64]$memory.damageSlashTriangleDrawCount -eq 0) -or
-         ([uint64]$memory.damageSlashTexturePrepareCount -ne 13) -or
-         ([uint64]$memory.damageSlashTextureUpdateCount -ne 0) -or
-         ([uint64]$memory.damageSlashTextureBindCount -eq 0) -or
-         ([uint64]$memory.damageSlashSubmitStep -ne 9))
-} else {
-    # Same-ROM control: preserve the exact pre-M1 two-name mutable texture arm.
-    $damageSlashUncovered =
-        (([uint64]$memory.damageSlashRootMask -ne 3) -or
-         ([uint64]$memory.damageSlashCandidateStep -ne 5) -or
-         ([uint64]$memory.damageSlashDrawCount -eq 0) -or
-         ([uint64]$memory.damageSlashTriangleDrawCount -eq 0) -or
-         ([uint64]$memory.damageSlashTexturePrepareCount -ne 2) -or
-         ([uint64]$memory.damageSlashTextureUpdateCount -eq 0) -or
-         ([uint64]$memory.damageSlashTextureBindCount -eq 0) -or
-         ([uint64]$memory.damageSlashSubmitStep -ne 9))
-}
-if ($damageSlashUncovered -and -not $rosterIsCanonical -and -not $damageSlashBroken) {
-    Write-Host ("NOTE: DamageSlash was not exercised by this lab roster " +
-        "($shieldPoseRosterLabel) -- draws=$($memory.damageSlashDrawCount) " +
-        "effects=$($memory.damageSlashEffectsSeen). No failure counter is set, " +
-        "so the native path is unproven here rather than broken. The canonical " +
-        "roster still proves it.")
-}
-if ($damageSlashBroken -or ($damageSlashUncovered -and $rosterIsCanonical)) {
-    throw ("Four-fighter stress did not prove both native source DamageSlash " +
-        "children: roots=$($memory.damageSlashRootMask)/3 " +
-        "candidate=$($memory.damageSlashCandidateStep)/5 " +
-        "draws=$($memory.damageSlashDrawCount) " +
-        "triangleDraws=$($memory.damageSlashTriangleDrawCount) " +
-        "snapshotFail=$($memory.damageSlashSnapshotFailCount) " +
-        "submitFail=$($memory.damageSlashSubmitFailCount) " +
-        "texturePrepare=$($memory.damageSlashTexturePrepareCount)/$(if($ndlEnabled){13}else{2}) " +
-        "texturePrepareFail=$($memory.damageSlashTexturePrepareFailCount) " +
-        "textureUpdate=$($memory.damageSlashTextureUpdateCount) " +
-        "textureBind=$($memory.damageSlashTextureBindCount) " +
-        "badImage=$($memory.damageSlashBadImageCount) " +
-        "effects=0x$([Convert]::ToString([uint64]$memory.damageSlashEffectsSeen,16)) " +
-        "rejected=0x$([Convert]::ToString([uint64]$memory.damageSlashEffectsRejected,16)) " +
-        "submitStep=$($memory.damageSlashSubmitStep)/9.")
 }
 
 if ([uint64]$memory.nativeFailureCount -ne 0) {

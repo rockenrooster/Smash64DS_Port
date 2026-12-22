@@ -3089,7 +3089,6 @@ volatile u32 gNdsRendererTextureScratchStaticPayloadBytesHighWater;
 volatile u32 gNdsRendererTextureScratchWhispyBytesHighWater;
 volatile u32 gNdsRendererTextureScratchFoxGlowBytesHighWater;
 volatile u32 gNdsRendererTextureScratchParticleAtlasBytesHighWater;
-volatile u32 gNdsRendererTextureScratchDamageSlashBytesHighWater;
 volatile u32 gNdsRendererTextureScratchDynamicUploadBytesHighWater;
 #define NDS_RENDERER_CAPACITY_HIGH_WATER(name, value) \
     do \

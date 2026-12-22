@@ -3,14 +3,12 @@
 
 BattleShip's DamageSlash is a source-backed effect, not one of the port's
 procedural visual templates.  File 83 contains two drawable child roots
-(0x75A0 and 0x7668).  Each root is one textured quad.  Geometry, palette and
-the display-list shell are immutable; the segment-E material call is live and
-selects the current CI4 image while animating primitive/light colours.
+(0x75A0 and 0x7668).  Each root is one textured quad, white under a texture
+whose alpha the blend takes: only the image, which the segment-E material call
+selects, and the place are live.
 
-This generator pins the source object graph and emits only immutable data/state.
-The runtime owner consumes the live typed MObj snapshot between the generated
-setup and load-block steps, preserving BattleShip's command order without a
-display-list interpreter or software rasterizer.
+This generator pins the source object graph, the state words its corners rest
+on, and emits the corners as the engine takes them.
 """
 
 from __future__ import annotations
@@ -72,6 +70,14 @@ TEXTURE_SHAPES = (
     *((32, 32, 32, 32, 0) for _ in range(5)),
 )
 DL_WORDS = 25
+# What the corners below rest on: colour TEXEL0 x SHADE with lighting off over
+# white vertices, G_TEXTURE's whole scale, a render tile that starts at 0.
+STATE_WORDS = {
+    2: (0xFC121624, 0xFF2FFFFF),
+    11: (0xD7000002, 0xFFFFFFFF),
+    17: (0xD9DDFBFF, 0x00000000),
+}
+TILE_SIZE_WORDS = ((0xF2000000, 0x0007C0BC), (0xF2000000, 0x0007C07C))
 VERTEX_COUNT = 4
 TRIS = ((3, 2, 1), (0, 3, 1))
 OPS = (
@@ -133,6 +139,9 @@ def decode():
         ops = tuple(w0 >> 24 for w0, _ in raw)
         if ops != OPS:
             raise RuntimeError(f"DamageSlash root {root:#x} opcode census changed: {ops!r}")
+        for word, want in (*STATE_WORDS.items(), (12, TILE_SIZE_WORDS[index])):
+            if raw[word] != want:
+                raise RuntimeError(f"DamageSlash root {root:#x} state word {word} changed")
 
         # The only pointer to each root is its DObjDLLink slot.  Asset+root is
         # therefore sufficient to identify the two source children.
@@ -160,7 +169,7 @@ def decode():
         tris = tuple(sm.decode_triangles(0x06, *raw[19]))
         if tris != TRIS:
             raise RuntimeError(f"DamageSlash root {root:#x} triangles changed: {tris!r}")
-        decoded.append((raw, verts))
+        decoded.append(verts)
 
     # Both lists deliberately share the same source palette values even though
     # they reference two source offsets.  Keep that relationship explicit.
@@ -181,7 +190,26 @@ def decode():
     return decoded
 
 
-def render_header(decoded) -> str:
+def corner_words(vertices) -> list[tuple[int, int]]:
+    """(TEXCOORD, VTX_16's first word) a corner. The tile is the image at
+    G_TEXTURE's 0xFFFF scale: S10.5 to 1/16 texel, half a texel on for the
+    bilinear filter's centre. z is 0 on every corner."""
+    def texcoord(value: int) -> int:
+        return (((value * 0xFFFF) >> 16) >> 1) + 16
+
+    words = []
+    for index in (i for triangle in TRIS for i in triangle):
+        x, y, z, s, t = vertices[index][:5]
+        if z != 0:
+            raise RuntimeError("DamageSlash quad left its plane")
+        words.append((
+            (texcoord(s) & 0xFFFF) | ((texcoord(t) & 0xFFFF) << 16),
+            ((x << 4) & 0xFFFF) | (((y << 4) & 0xFFFF) << 16),
+        ))
+    return words
+
+
+def render_header() -> str:
     lines = [
         "/* DamageSlash native constants (generated).",
         " * Do not hand-edit; regenerate with generate_nds_damage_slash.py. */",
@@ -191,20 +219,12 @@ def render_header(decoded) -> str:
         f"#define NDS_NATIVE_DAMAGE_SLASH_ASSET {ASSET}u",
         f"#define NDS_NATIVE_DAMAGE_SLASH_ROOT0 0x{ROOTS[0]:04x}u",
         f"#define NDS_NATIVE_DAMAGE_SLASH_ROOT1 0x{ROOTS[1]:04x}u",
-        f"#define NDS_NATIVE_DAMAGE_SLASH_DL_BYTES {DL_WORDS * 8}u",
-        f"#define NDS_NATIVE_DAMAGE_SLASH_PALETTE0_OFFSET 0x{PALETTE_OFFSETS[0]:04x}u",
-        f"#define NDS_NATIVE_DAMAGE_SLASH_PALETTE1_OFFSET 0x{PALETTE_OFFSETS[1]:04x}u",
-        f"#define NDS_NATIVE_DAMAGE_SLASH_PALETTE_END 0x{max(PALETTE_OFFSETS) + 32:04x}u",
-        f"#define NDS_NATIVE_DAMAGE_SLASH_VERTEX0_OFFSET 0x{VERTEX_OFFSETS[0]:04x}u",
-        f"#define NDS_NATIVE_DAMAGE_SLASH_VERTEX1_OFFSET 0x{VERTEX_OFFSETS[1]:04x}u",
-        f"#define NDS_NATIVE_DAMAGE_SLASH_VERTEX_COUNT {VERTEX_COUNT}u",
-        f"#define NDS_NATIVE_DAMAGE_SLASH_TRIANGLE_COUNT {len(TRIS)}u",
         f"#define NDS_NATIVE_DAMAGE_SLASH_CORNER_COUNT {len(TRIS) * 3}u",
+        "/* The images: the first arc's, then the second's, each by its MObj's TEXID. */",
         f"#define NDS_NATIVE_DAMAGE_SLASH_TEXTURE_COUNT {len(TEXTURE_OFFSETS)}u",
-        f"#define NDS_NATIVE_DAMAGE_SLASH_CHILD0_TEXTURE_FIRST {CHILD_TEXTURE_RANGES[0][0]}u",
-        f"#define NDS_NATIVE_DAMAGE_SLASH_CHILD0_TEXTURE_END {CHILD_TEXTURE_RANGES[0][1]}u",
-        f"#define NDS_NATIVE_DAMAGE_SLASH_CHILD1_TEXTURE_FIRST {CHILD_TEXTURE_RANGES[1][0]}u",
-        f"#define NDS_NATIVE_DAMAGE_SLASH_CHILD1_TEXTURE_END {CHILD_TEXTURE_RANGES[1][1]}u",
+        f"#define NDS_NATIVE_DAMAGE_SLASH_CHILD0_TEXTURE_COUNT {CHILD_TEXTURE_RANGES[0][1]}u",
+        f"#define NDS_NATIVE_DAMAGE_SLASH_CHILD1_TEXTURE_COUNT "
+        f"{CHILD_TEXTURE_RANGES[1][1] - CHILD_TEXTURE_RANGES[1][0]}u",
         "",
         "#endif",
         "",
@@ -212,22 +232,12 @@ def render_header(decoded) -> str:
     return "\n".join(lines)
 
 
-def _othermode(lines, raw, index):
-    lines.append(
-        f"    ndsRendererRecordOtherMode(stats, 0x{raw[index][0] >> 24:02x}u, "
-        f"0x{raw[index][0]:08x}u, 0x{raw[index][1]:08x}u);")
-
-
 def render(decoded) -> str:
     lines = [
-        "/* DamageSlash native packet (generated from EFCommonEffects1).",
-        " * Two source-backed quads; segment-E live material is applied by the executor.",
+        "/* DamageSlash native packet (generated from EFCommonEffects1): two quads as",
+        " * the engine takes them.",
         " * Do not hand-edit; regenerate with generate_nds_damage_slash.py. */",
         "#include <nds/generated/nds_native_damage_slash.generated.h>",
-        "",
-        "static const u16 sNdsDamageSlashTriIndices[6] = {",
-        "    3u, 2u, 1u,  0u, 3u, 1u,",
-        "};",
         "",
         "static const u16 sNdsDamageSlashPalette[16] = {",
         "    " + ", ".join(f"0x{n64_rgba5551_to_ds(v):04x}u" for v in PALETTE[:8]) + ",",
@@ -248,49 +258,20 @@ def render(decoded) -> str:
     lines.extend([
         "};",
         "",
+        "/* TEXCOORD and VTX_16's first word (x, y); z is 0. */",
+        f"static const u32 sNdsDamageSlashCorners[{len(ROOTS)}][{len(TRIS) * 3}][2] = {{",
     ])
-    for child, (_raw, verts) in enumerate(decoded):
-        lines.append(f"static const s16 sNdsDamageSlashVerts{child}[{VERTEX_COUNT * 5}] = {{")
-        for v in verts:
-            lines.append(f"    {v[0]}, {v[1]}, {v[2]}, {v[3]}, {v[4]},")
-        lines.extend(["};", ""])
-
-    for child, (raw, _verts) in enumerate(decoded):
-        pal_macro = f"NDS_NATIVE_DAMAGE_SLASH_PALETTE{child}_OFFSET"
-        lines.extend([
-            f"static void ndsDamageSlashSetup{child}(NDSRendererStats *stats, const void *palette)",
-            "{",
-        ])
-        _othermode(lines, raw, 1)
-        lines.append(f"    ndsRendererRecordSetCombine(stats, 0x{raw[2][0]:08x}u, 0x{raw[2][1]:08x}u);")
-        for i in (4, 5, 6):
-            lines.append(f"    ndsRendererRecordSetTile(stats, 0x{raw[i][0]:08x}u, 0x{raw[i][1]:08x}u);")
-        lines.append(f"    ndsRendererRecordSetImage(stats, 0x{raw[7][0]:08x}u, (u32)(uintptr_t)palette);")
-        lines.append(f"    ndsRendererRecordLoadTlut(stats, 0x{raw[9][1]:08x}u);")
-        lines.append(f"    ndsRendererRecordTextureState(stats, 0x{raw[11][0]:08x}u, 0x{raw[11][1]:08x}u);")
-        lines.append(f"    ndsRendererRecordSetTileSize(stats, 0x{raw[12][0]:08x}u, 0x{raw[12][1]:08x}u);")
-        lines.extend(["}", ""])
-        lines.extend([
-            f"static void ndsDamageSlashAfterMaterial{child}(NDSRendererStats *stats)",
-            "{",
-            f"    ndsRendererRecordLoadBlock(stats, 0x{raw[15][0]:08x}u, 0x{raw[15][1]:08x}u);",
-            f"    stats->geometry_mode = (stats->geometry_mode & 0x{raw[17][0]:08x}u) | 0x{raw[17][1]:08x}u;",
-            "    stats->geometry_command_count++;",
-            "}",
-            "",
-            f"static void ndsDamageSlashFinish{child}(NDSRendererStats *stats)",
-            "{",
-            f"    stats->geometry_mode = (stats->geometry_mode & 0x{raw[22][0]:08x}u) | 0x{raw[22][1]:08x}u;",
-            "    stats->geometry_command_count++;",
-        ])
-        _othermode(lines, raw, 23)
-        lines.extend(["}", ""])
-        # Keep the macro referenced in generated text so drift in the public
-        # header is caught by compilation as well as the generator check.
-        lines.append(f"/* child {child}: palette={pal_macro} root=0x{ROOTS[child]:04x} */")
-        lines.append("")
-    lines.append("/* census: asset=83 roots=0x75a0,0x7668 verts=4+4 tris=2+2 live=typed-MObj */")
-    lines.append("")
+    for verts in decoded:
+        lines.append("    {")
+        for uv, xy in corner_words(verts):
+            lines.append(f"        {{ 0x{uv:08x}u, 0x{xy:08x}u }},")
+        lines.append("    },")
+    lines.extend([
+        "};",
+        "",
+        "/* census: asset=83 roots=0x75a0,0x7668 verts=4+4 tris=2+2 live=typed-MObj */",
+        "",
+    ])
     return "\n".join(lines)
 
 
@@ -300,7 +281,7 @@ def main() -> int:
     ap.add_argument("--check", action="store_true")
     args = ap.parse_args()
     decoded = decode()
-    outputs = ((OUT, render(decoded)), (OUT_HEADER, render_header(decoded)))
+    outputs = ((OUT, render(decoded)), (OUT_HEADER, render_header()))
     if args.emit:
         for path, body in outputs:
             path.parent.mkdir(parents=True, exist_ok=True)
