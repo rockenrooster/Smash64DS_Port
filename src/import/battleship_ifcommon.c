@@ -113,6 +113,13 @@ static void ndsIFCommonAddGObjDisplay(GObj *gobj,
 #define ifCommonEntryAllMakeInterface ndsIFCommonEntryAllMakeInterfaceOriginal
 #define ifCommonBattleUpdateInterfaceAll ndsIFCommonBattleUpdateInterfaceAllOriginal
 #define ifCommonPlayerTagMakeInterface ndsIFCommonPlayerTagMakeInterfaceOriginal
+/* A tag draws natively (nds_ifcommon_oam_sobjs.c). The definition's argument
+ * text keeps the source body under a base name, which nothing calls; the bare
+ * name the maker registers stays the native one, declared here because the
+ * source's own header is renamed with the definition. */
+void ifCommonPlayerTagProcDisplay(GObj *interface_gobj);
+#define ifCommonPlayerTagProcDisplay(gobj) \
+    ndsBaseIFCommonPlayerTagProcDisplay(gobj)
 #define ifCommonItemArrowSetAttr ndsIFCommonItemArrowSetAttrOriginal
 #define ifCommonSuddenDeathMakeInterface ndsIFCommonSuddenDeathMakeInterfaceOriginal
 #if NDS_P5
@@ -143,6 +150,7 @@ static void ndsIFCommonAddGObjDisplay(GObj *gobj,
 #undef sySchedulerSetTicCount
 #undef sySchedulerGetTicCount
 #undef ifCommonPlayerTagMakeInterface
+#undef ifCommonPlayerTagProcDisplay
 #undef ifCommonBattleUpdateInterfaceAll
 #undef ifCommonEntryAllMakeInterface
 #undef ifCommonItemArrowSetAttr

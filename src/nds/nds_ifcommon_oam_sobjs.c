@@ -74,17 +74,6 @@ ndsIFCommonBattleScreenYQ22(int64_t projected_y_q22)
            ndsHwMathDivideFast(projected_y_q22 * 4, 5);
 }
 
-/* gmCameraCheckTargetInBounds at Q22: the half extents are the source's
- * integer quotients. */
-static s32 ndsIFCommonInBoundsQ22(int64_t x_q22, int64_t y_q22)
-{
-    const int64_t half_w = (int64_t)(gGMCameraStruct.viewport_width / 2) << 22;
-    const int64_t half_h = (int64_t)(gGMCameraStruct.viewport_height / 2) << 22;
-
-    return ((x_q22 < -half_w) || (x_q22 > half_w) || (y_q22 < -half_h) ||
-            (y_q22 > half_h)) ? FALSE : TRUE;
-}
-
 /* A battle point the source projects (func_ovl2_800EB924: x, y about the
  * viewport centre, in source pixels) on the DS screen. The battle's 3D fills
  * the screen, so the camera's 300 x 220 viewport maps onto 256 x 192: x
@@ -584,6 +573,68 @@ static s32 ndsIFCommonReadTagI8(const Sprite *sprite, u32 source_x,
     return FALSE;
 }
 
+/* x / 15 for x < 2^16 (checked exhaustively): the palette ramps below divide
+ * by 15 per channel per entry, and Thumb code has no UMULL, so GCC called
+ * __udivsi3 for each (~55 calls a frame between this file and the HUD). */
+static inline u32 ndsIFCommonDiv15(u32 x)
+{
+    return (x * 34953u) >> 19;
+}
+
+/* The five tag ramps, made with a battle's first tag. Other owners of the
+ * main OBJ palettes may write 11-15 between tags, so a drawn tag puts its own
+ * back; working the ramp out again for each cost 600 ticks a tag. */
+static u32 sNdsIFCommonPlayerTagPalettes[NDS_IFCOMMON_TAG_PRIM_COUNT][8];
+
+static void ndsIFCommonPlayerTagPalettesBuild(void)
+{
+    u32 color_id;
+
+    for (color_id = 0u; color_id < NDS_IFCOMMON_TAG_PRIM_COUNT; color_id++)
+    {
+        u32 red = (u32)dIFCommonPlayerTagPrimColorsR[color_id];
+        u32 green = (u32)dIFCommonPlayerTagPrimColorsG[color_id];
+        u32 blue = (u32)dIFCommonPlayerTagPrimColorsB[color_id];
+        u16 *palette = (u16 *)sNdsIFCommonPlayerTagPalettes[color_id];
+        u32 i;
+
+        palette[0] = 0u;
+        for (i = 1u; i < 16u; i++)
+        {
+            palette[i] = (u16)((1u << 15) |
+                               ((ndsIFCommonDiv15(red * i + 7u) >> 3) & 31u) |
+                               (((ndsIFCommonDiv15(green * i + 7u) >> 3) & 31u)
+                                << 5) |
+                               (((ndsIFCommonDiv15(blue * i + 7u) >> 3) & 31u)
+                                << 10));
+        }
+        /* Intensity 0 with kept alpha maps to entry 1 in the bake; the source
+         * lerps prim over an all-zero env there, so entry 1 is black, not
+         * prim/15 (review, 2026-09-06). Intensity-1 texels share it, one 5-bit
+         * step below their true value. */
+        palette[1] = (u16)(1u << 15);
+    }
+}
+
+/* The baked cell that holds a sprite's glyph, or -1. */
+static s32 ndsIFCommonPlayerTagSlot(const Sprite *sprite)
+{
+    u32 slot;
+
+    for (slot = 0u; slot < NDS_IFCOMMON_TAG_COUNT; slot++)
+    {
+        const NDSIFCommonPlayerTag *tag = &sNdsIFCommonPlayerTags[slot];
+
+        if ((tag->baked != FALSE) && (tag->bitmap == sprite->bitmap) &&
+            (tag->width == (u32)(u16)sprite->width) &&
+            (tag->height == (u32)(u16)sprite->height))
+        {
+            return (s32)slot;
+        }
+    }
+    return -1;
+}
+
 s32 ndsIFCommonNativeOamBakePlayerTag(const Sprite *sprite)
 {
     u32 slot;
@@ -609,15 +660,9 @@ s32 ndsIFCommonNativeOamBakePlayerTag(const Sprite *sprite)
     {
         return FALSE;
     }
-    for (slot = 0u; slot < NDS_IFCOMMON_TAG_COUNT; slot++)
+    if (ndsIFCommonPlayerTagSlot(sprite) >= 0)
     {
-        if ((sNdsIFCommonPlayerTags[slot].baked != FALSE) &&
-            (sNdsIFCommonPlayerTags[slot].bitmap == sprite->bitmap) &&
-            (sNdsIFCommonPlayerTags[slot].width == width) &&
-            (sNdsIFCommonPlayerTags[slot].height == height))
-        {
-            return TRUE;
-        }
+        return TRUE;
     }
     if (sNdsIFCommonPrepared == FALSE)
     {
@@ -638,6 +683,7 @@ s32 ndsIFCommonNativeOamBakePlayerTag(const Sprite *sprite)
     {
         sNdsIFCommonPlayerTagCursor = NDS_IFCOMMON_TAG_BANK_BASE;
         sNdsIFCommonPlayerTagCursorValid = TRUE;
+        ndsIFCommonPlayerTagPalettesBuild();
     }
     if ((sNdsIFCommonPlayerTagCursor + NDS_IFCOMMON_TAG_CELL_BYTES) >
         NDS_IFCOMMON_OBJ_VRAM_BYTES)
@@ -705,40 +751,6 @@ s32 ndsIFCommonNativeOamBakePlayerTag(const Sprite *sprite)
     return TRUE;
 }
 
-/* x / 15 for x < 2^16 (checked exhaustively): the palette ramps below divide
- * by 15 per channel per entry, and Thumb code has no UMULL, so GCC called
- * __udivsi3 for each (~55 calls a frame between this file and the HUD). */
-static inline u32 ndsIFCommonDiv15(u32 x)
-{
-    return (x * 34953u) >> 19;
-}
-
-static void ndsIFCommonPlayerTagPalette(u32 color_id)
-{
-    u32 red = (u32)dIFCommonPlayerTagPrimColorsR[color_id];
-    u32 green = (u32)dIFCommonPlayerTagPrimColorsG[color_id];
-    u32 blue = (u32)dIFCommonPlayerTagPrimColorsB[color_id];
-    u16 *palette = &SPRITE_PALETTE[
-        (NDS_IFCOMMON_TAG_PALETTE_BASE + color_id) * 16u];
-    u32 i;
-
-    palette[0] = 0u;
-    for (i = 1u; i < 16u; i++)
-    {
-        palette[i] = (u16)((1u << 15) |
-                           ((ndsIFCommonDiv15(red * i + 7u) >> 3) & 31u) |
-                           (((ndsIFCommonDiv15(green * i + 7u) >> 3) & 31u)
-                            << 5) |
-                           (((ndsIFCommonDiv15(blue * i + 7u) >> 3) & 31u)
-                            << 10));
-    }
-    /* Intensity 0 with kept alpha maps to entry 1 in the bake; the source
-     * lerps prim over an all-zero env there, so entry 1 is black, not
-     * prim/15 (review, 2026-09-06). Intensity-1 texels share it, one 5-bit
-     * step below their true value. */
-    palette[1] = (u16)(1u << 15);
-}
-
 static s32 ndsIFCommonPlayerTagMiss(u32 reason)
 {
     gNdsIFCommonNativeOamFrameFallbackCalls++;
@@ -752,8 +764,8 @@ static s32 ndsIFCommonPlayerTagRecognized(void)
     return TRUE;
 }
 
-/* Source ifCommonPlayerTagProcDisplay:1821-1850 replayed for OAM: TopN joint
- * plus camera_zoom_base, the source projection helper, in-bounds clipping,
+/* Source ifCommonPlayerTagProcDisplay:1821-1850 for OAM: TopN joint plus
+ * camera_zoom_base, the source projection helper, in-bounds clipping,
  * the wait==1 / eye.z>6000 gate, the hide and bossend flags, SObj centering
  * by sprite width/height. TRUE means handled (drawn, or the source draws
  * nothing this frame); FALSE records a native-render failure. */
@@ -766,13 +778,13 @@ static s32 ndsIFCommonEmitPlayerTag(struct GObj *gobj)
     DObj *topn;
     CObj *cobj;
     int32_t pos_q12[3];
-    int64_t projected_x;
-    int64_t projected_y;
+    int64_t x_q22;
+    int64_t y_q22;
     s32 screen_x;
     s32 screen_y;
+    s32 slot;
     u32 tag;
     u32 color_id;
-    u32 slot;
 
     if ((sobj == NULL) || (sobj->next != NULL) ||
         (sobj->sprite.bitmap == NULL))
@@ -873,9 +885,12 @@ static s32 ndsIFCommonEmitPlayerTag(struct GObj *gobj)
     pos_q12[1] = ndsF32ToFixed(topn->translate.vec.f.y, 12u) +
                  ndsF32ToFixed(fp->attr->camera_zoom_base, 12u);
     pos_q12[2] = ndsF32ToFixed(topn->translate.vec.f.z, 12u);
-    ndsProjectToViewportQ22(cobj, gGMCameraMatrix, pos_q12,
-                            &projected_x, &projected_y);
-    if (ndsIFCommonInBoundsQ22(projected_x, projected_y) == FALSE)
+    /* In half viewports, which the battle's viewport and the DS screen it
+     * fills agree on: the source's bounds are one either way, and the point's
+     * place on the screen (ndsIFCommonBattleScreenX) needs no division. */
+    ndsProjectToNdcQ22(gGMCameraMatrix, pos_q12, &x_q22, &y_q22);
+    if ((x_q22 < -(INT64_C(1) << 22)) || (x_q22 > (INT64_C(1) << 22)) ||
+        (y_q22 < -(INT64_C(1) << 22)) || (y_q22 > (INT64_C(1) << 22)))
     {
         return ndsIFCommonPlayerTagRecognized();
     }
@@ -883,10 +898,10 @@ static s32 ndsIFCommonEmitPlayerTag(struct GObj *gobj)
      * point. The OAM tag is the sprite's own size, so it is centred on the
      * point's DS position rather than scaled with it. */
     screen_x = ndsIFCommonRoundQ22HalfUp(
-        ndsIFCommonBattleScreenXQ22(projected_x) -
+        (INT64_C(128) << 22) + (x_q22 * 128) -
         ((int64_t)sobj->sprite.width << 21));
     screen_y = ndsIFCommonRoundQ22HalfUp(
-        ndsIFCommonBattleScreenYQ22(projected_y) -
+        (INT64_C(96) << 22) - (y_q22 * 96) -
         ((int64_t)sobj->sprite.height << 22));
     if ((screen_x <= -32) || (screen_x >= 256) ||
         (screen_y <= -32) || (screen_y >= 192))
@@ -905,29 +920,31 @@ static s32 ndsIFCommonEmitPlayerTag(struct GObj *gobj)
     {
         return ndsIFCommonPlayerTagMiss(nNDSIFCommonFallbackBadAsset);
     }
-    if (ndsIFCommonNativeOamBakePlayerTag(&sobj->sprite) == FALSE)
+    slot = ndsIFCommonPlayerTagSlot(&sobj->sprite);
+    if (slot < 0)
     {
         /* Format was checked above, so a bake miss is slot or VRAM
          * exhaustion. */
-        return ndsIFCommonPlayerTagMiss(nNDSIFCommonFallbackObjectLimit);
-    }
-    for (slot = 0u; slot < NDS_IFCOMMON_TAG_COUNT; slot++)
-    {
-        if ((sNdsIFCommonPlayerTags[slot].baked != FALSE) &&
-            (sNdsIFCommonPlayerTags[slot].bitmap == sobj->sprite.bitmap))
+        if ((ndsIFCommonNativeOamBakePlayerTag(&sobj->sprite) == FALSE) ||
+            ((slot = ndsIFCommonPlayerTagSlot(&sobj->sprite)) < 0))
         {
-            break;
+            return ndsIFCommonPlayerTagMiss(nNDSIFCommonFallbackObjectLimit);
         }
-    }
-    if (slot >= NDS_IFCOMMON_TAG_COUNT)
-    {
-        return ndsIFCommonPlayerTagMiss(nNDSIFCommonFallbackBadAsset);
     }
     if (sNdsIFCommonNextOamID < 0)
     {
         return ndsIFCommonPlayerTagMiss(nNDSIFCommonFallbackObjectLimit);
     }
-    ndsIFCommonPlayerTagPalette(color_id);
+    {
+        u32 *palette = (u32 *)(void *)&SPRITE_PALETTE[
+            (NDS_IFCOMMON_TAG_PALETTE_BASE + color_id) * 16u];
+        u32 i;
+
+        for (i = 0u; i < 8u; i++)
+        {
+            palette[i] = sNdsIFCommonPlayerTagPalettes[color_id][i];
+        }
+    }
     oamSet(&oamMain, sNdsIFCommonNextOamID, screen_x, screen_y, 0,
            (int)(NDS_IFCOMMON_TAG_PALETTE_BASE + color_id),
            SpriteSize_32x32, SpriteColorFormat_16Color,
@@ -939,6 +956,21 @@ static s32 ndsIFCommonEmitPlayerTag(struct GObj *gobj)
     NDS_DIAG(gNdsIFCommonNativeOamFrameDrawCalls++);
     gNdsIFCommonNativeOamFrameObjectCount++;
     return TRUE;
+}
+
+/* The tag's display procedure (ifCommonPlayerTagMakeInterface registers it).
+ * The source's projected the fighter in float, clipped it, placed the SObj and
+ * called the sprite drawer, whose native route ended in the emitter above,
+ * which did all of it again: 4,900 ticks a tag (2026-12-21). The emitter alone
+ * is the whole display. What it cannot draw goes the long way, which records
+ * it. */
+void ifCommonPlayerTagProcDisplay(GObj *gobj)
+{
+    if ((ndsSObjFrameForegroundBegin() == FALSE) ||
+        (ndsIFCommonEmitPlayerTag(gobj) == FALSE))
+    {
+        lbCommonDrawSObjAttr(gobj);
+    }
 }
 
 static s32 ndsIFCommonItemArrowMiss(u32 reason)

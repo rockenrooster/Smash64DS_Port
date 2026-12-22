@@ -119,11 +119,11 @@ extern void func_ovl2_800EB924(CObj *cobj, Mtx44f matrix, Vec3f *pos,
                                f32 *dist_x, f32 *dist_y);
 extern sb32 gmCameraCheckTargetInBounds(f32 pos_x, f32 pos_y);
 /* renderer_adapter_fighter.c: func_ovl2_800EB924's fixed projection, its two
- * results left at Q22 (the HUD anchors below stay integers end to end). */
-extern void ndsProjectToViewportQ22(CObj *cobj, Mtx44f matrix,
-                                    const int32_t p_q12[3],
-                                    int64_t *dist_x_q22,
-                                    int64_t *dist_y_q22);
+ * results at Q22 in half viewports (the anchors stay integers end to end). */
+extern void ndsProjectToNdcQ22(Mtx44f matrix, const int32_t p_q12[3],
+                               int64_t *x_q22, int64_t *y_q22);
+/* sprite_preview_backend.c */
+extern s32 ndsSObjFrameForegroundBegin(void);
 
 #ifndef CObjGetStruct
 #define CObjGetStruct(gobj) ((CObj *)((gobj)->obj))

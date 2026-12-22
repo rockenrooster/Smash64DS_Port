@@ -746,6 +746,24 @@ static void ndsSObjPreviewCommitLayer(void)
     }
 }
 
+/* For a battle foreground object that draws itself instead of coming through
+ * lbCommonDrawSObjAttr: TRUE while the frame's 2D pass is open. The pass's
+ * first foreground object closes the wallpaper's layer, whoever draws it. */
+s32 ndsSObjFrameForegroundBegin(void)
+{
+    if ((sNdsSObjFrameActive == FALSE) ||
+        (gNdsSceneManagerCurrIsBattle == 0u))
+    {
+        return FALSE;
+    }
+    if (sNdsSObjFrameForeground == FALSE)
+    {
+        ndsSObjPreviewCommitLayer();
+        sNdsSObjFrameForeground = TRUE;
+    }
+    return TRUE;
+}
+
 static void ndsDrawLayeredSObjFrame(GObj *gobj,
                                     u32 wallpaper_combine)
 {
