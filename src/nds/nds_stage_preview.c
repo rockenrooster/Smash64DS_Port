@@ -15,6 +15,7 @@
 
 #include <ssb_types.h>
 #include <nds/nds_card_read.h>
+#include <nds/nds_gx_stream.h>
 #include <nds/nds_hwmath_unit.h>
 #include <nds/nds_platform.h>
 #include <nds/nds_reloc_assets.h>
@@ -237,7 +238,8 @@ static void ndsStagePreviewReadNext(void)
             sView.cells[best].surfaces[sView.reading], &offset);
 
         ndsCardReadStart(&sView.read, &sView.surfaces, offset,
-                         sView.pictures[best][sView.reading].bytes, bytes);
+                         sView.pictures[best][sView.reading].bytes, bytes,
+                         FALSE);
         return;
     }
     row = ndsStagePreviewRowOf(best);
@@ -250,13 +252,13 @@ static void ndsStagePreviewReadNext(void)
             NDS_STAGE_PREVIEW_STAGING;
         ndsCardReadStart(&sView.read, &sView.file,
                          r->offset + sView.placed[row], sView.staging,
-                         sView.staged);
+                         sView.staged, FALSE);
     }
     else
     {
         ndsCardReadStart(&sView.read, &sView.file,
                          r->offset + r->texture_bytes, sView.words[row],
-                         r->words * 4u);
+                         r->words * 4u, FALSE);
     }
 }
 
@@ -376,25 +378,28 @@ static void ndsStagePreviewSendCamera(const NDSStagePreviewRow *r)
         { -r->side[0], -ndsStagePreviewTurn(r->side[1], tip),
           ndsStagePreviewTurn(r->side[1], flat) }
     };
+    u32 matrix[16];
     u32 i;
 
-    /* VIEWPORT, MTX_MODE projection, MTX_IDENTITY, MTX_MODE position. */
-    GFX_FIFO = FIFO_COMMAND_PACK(0x60u, 0x10u, 0x15u, 0x10u);
-    GFX_FIFO = (255u << 16) | (191u << 24);
-    GFX_FIFO = GL_PROJECTION;
-    GFX_FIFO = GL_POSITION;
-    GFX_FIFO = 0x16u; /* MTX_LOAD_4x4 */
     for (i = 0u; i < 3u; i++)
     {
-        GFX_FIFO = (u32)ndsStagePreviewAxis(p[0], axes[i][0], r->unit);
-        GFX_FIFO = (u32)ndsStagePreviewAxis(p[1], axes[i][1], r->unit);
-        GFX_FIFO = (u32)ndsStagePreviewAxis(p[2], axes[i][2], r->unit);
-        GFX_FIFO = (u32)ndsStagePreviewAxis(-(1 << 12), axes[i][2], r->unit);
+        matrix[i * 4u] = (u32)ndsStagePreviewAxis(p[0], axes[i][0], r->unit);
+        matrix[(i * 4u) + 1u] =
+            (u32)ndsStagePreviewAxis(p[1], axes[i][1], r->unit);
+        matrix[(i * 4u) + 2u] =
+            (u32)ndsStagePreviewAxis(p[2], axes[i][2], r->unit);
+        matrix[(i * 4u) + 3u] =
+            (u32)ndsStagePreviewAxis(-(1 << 12), axes[i][2], r->unit);
     }
-    GFX_FIFO = (u32)ndsStagePreviewPlace(p[0], r->right);
-    GFX_FIFO = (u32)ndsStagePreviewPlace(p[1], up);
-    GFX_FIFO = (u32)(ndsStagePreviewPlace(p[2], -depth) + (p[3] >> 8));
-    GFX_FIFO = (u32)ndsStagePreviewPlace(1 << 12, depth);
+    matrix[12] = (u32)ndsStagePreviewPlace(p[0], r->right);
+    matrix[13] = (u32)ndsStagePreviewPlace(p[1], up);
+    matrix[14] = (u32)(ndsStagePreviewPlace(p[2], -depth) + (p[3] >> 8));
+    matrix[15] = (u32)ndsStagePreviewPlace(1 << 12, depth);
+    ndsGxs1(NDS_GX_CMD_VIEWPORT, (255u << 16) | (191u << 24));
+    ndsGxs1(NDS_GX_CMD_MTX_MODE, GL_PROJECTION);
+    ndsGxs1(NDS_GX_CMD_MTX_IDENTITY, 0u);
+    ndsGxs1(NDS_GX_CMD_MTX_MODE, GL_POSITION);
+    ndsGxsWords(NDS_GX_CMD_MTX_LOAD4X4, matrix, 16u);
 }
 
 static void ndsStagePreviewDraw(u32 row)
@@ -403,12 +408,10 @@ static void ndsStagePreviewDraw(u32 row)
 
     /* The flush waits for the DMA and nothing trusts what the engine holds. */
     ndsRendererHardwareForeignFrame();
-    GFX_CONTROL = (GFX_CONTROL & ~(u32)(GL_ALPHA_TEST | GL_FOG)) |
-        GL_TEXTURE_2D | GL_BLEND;
+    ndsGxsSetControl((ndsGxsControl() & ~(u32)(GL_ALPHA_TEST | GL_FOG)) |
+                     GL_TEXTURE_2D | GL_BLEND);
     ndsStagePreviewSendCamera(r);
-    DMA_SRC(0) = (u32)(uintptr_t)sView.words[row];
-    DMA_DEST(0) = (u32)(uintptr_t)&GFX_FIFO;
-    DMA_CR(0) = DMA_FIFO | r->words;
+    ndsGxsCall(sView.words[row], r->words);
     /* A stage's textures lie in one bank (Memory.place, the generator). */
     ndsPlatformSetForeignTextureBanks(1u << (r->texture_place >> 17));
     gNdsStagePreviewShownGkind = r->gkind;
