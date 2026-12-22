@@ -35,17 +35,8 @@ volatile u32 gNdsNativeWallpaperLoadCount;
 volatile u32 gNdsNativeWallpaperReuseCount;
 volatile u32 gNdsNativeWallpaperReadFailureCount;
 
-/* P2-4 stage-background proof. These are shipping-path observations, not
- * selectors: the stage owner writes the source-derived transform before the
- * existing BG2 affine queue consumes it. They make one captured frame directly
- * comparable with grwallpaper.c without retaining an SObj or N64 renderer. */
-__attribute__((used)) volatile u32 gNdsNativeBattleWallpaperDrawCount;
 __attribute__((used)) volatile u32 gNdsNativeBattleWallpaperFailureCount;
 __attribute__((used)) volatile u32 gNdsNativeBattleWallpaperDeferCount;
-__attribute__((used)) volatile u32 gNdsNativeBattleWallpaperGKind = 0xffffffffu;
-__attribute__((used)) volatile s32 gNdsNativeBattleWallpaperOriginX;
-__attribute__((used)) volatile s32 gNdsNativeBattleWallpaperOriginY;
-__attribute__((used)) volatile u32 gNdsNativeBattleWallpaperScaleQ16;
 __attribute__((used)) volatile s32 gNdsNativeWallpaperAffinePa;
 __attribute__((used)) volatile s32 gNdsNativeWallpaperAffinePd;
 __attribute__((used)) volatile s32 gNdsNativeWallpaperAffineDx;
@@ -278,54 +269,6 @@ ndsWallpaperPerspCompute(u32 motion, const Vec3f *eye, const Vec3f *at,
         return TRUE;
     }
     return FALSE;
-}
-
-/* Native transcription of grWallpaperCalcPersp / grWallpaperSectorProcUpdate
- * plus grWallpaperMakeStatic. The final 9/8 centre stretch is the existing DS
- * overscan correction already used by the SObj preview path. */
-static s32 ndsNativeBattleWallpaperTransform(
-    const NDSNativeBattleWallpaperBinding *binding,
-    f32 eye_x, f32 eye_y, f32 eye_z,
-    f32 at_x, f32 at_y, f32 at_z,
-    s32 *origin_x, s32 *origin_y, u32 *scale_q16)
-{
-    Vec3f eye;
-    Vec3f at;
-    s32 pos_x;
-    s32 pos_y;
-    s32 scale;
-
-    if ((binding == NULL) || (origin_x == NULL) || (origin_y == NULL) ||
-        (scale_q16 == NULL))
-    {
-        return FALSE;
-    }
-    eye.x = eye_x;
-    eye.y = eye_y;
-    eye.z = eye_z;
-    at.x = at_x;
-    at.y = at_y;
-    at.z = at_z;
-    if (ndsWallpaperPerspQ(binding->motion, &eye, &at, &pos_x, &pos_y,
-                           &scale) == FALSE)
-    {
-        return FALSE;
-    }
-    if ((scale < (1 << 16)) || (scale > (2 << 16)))
-    {
-        return FALSE;
-    }
-    /* (s32)pos: the cast truncates toward zero. */
-    *origin_x = (pos_x >= 0) ? (pos_x >> 16) : -((-pos_x) >> 16);
-    *origin_y = (pos_y >= 0) ? (pos_y >> 16) : -((-pos_y) >> 16);
-    *scale_q16 = (u32)scale;
-
-    /* Existing port presentation law: compensate for N64 overscan while
-     * preserving the source camera transform itself. */
-    *origin_x = 160 + ndsNativeWallpaperMul9Div8Signed(*origin_x - 160);
-    *origin_y = 120 + ndsNativeWallpaperMul9Div8Signed(*origin_y - 120);
-    *scale_q16 += (*scale_q16 + 4u) >> NDS_NATIVE_WALLPAPER_STRETCH_SHIFT;
-    return TRUE;
 }
 
 void ndsNativeWallpaperInvalidate(void)
@@ -713,9 +656,9 @@ s32 ndsNativeBattleWallpaperPreload(u32 gkind)
     }
 
     /* Match the source constructor's first pose closely enough to make the
-     * load legal. The first native-stage prepare overwrites this affine from
-     * the live camera before the first battle present; the purpose here is to
-     * pay the NitroFS read during scene setup rather than inside that frame. */
+     * load legal. The wallpaper's sprite overwrites this affine before the
+     * first battle present; the purpose here is to pay the NitroFS read during
+     * scene setup rather than inside that frame. */
     scale_q16 = (binding->motion == NDS_NATIVE_BATTLE_WALLPAPER_COMMON) ?
         (u32)(1.004F * 65536.0F + 0.5F) : (1u << 16);
     origin_x = 160 + ndsNativeWallpaperMul9Div8Signed(origin_x - 160);
@@ -729,55 +672,5 @@ s32 ndsNativeBattleWallpaperPreload(u32 gkind)
         gNdsNativeBattleWallpaperFailureCount++;
         return FALSE;
     }
-    return TRUE;
-}
-
-s32 ndsNativeBattleWallpaperDraw(u32 gkind,
-                                 f32 eye_x, f32 eye_y, f32 eye_z,
-                                 f32 at_x, f32 at_y, f32 at_z)
-{
-    const NDSNativeBattleWallpaperBinding *binding;
-    s32 origin_x;
-    s32 origin_y;
-    u32 scale_q16;
-
-    if ((gkind >= (sizeof(sBattleWallpaperBindings) /
-                   sizeof(sBattleWallpaperBindings[0]))) ||
-        (gkind == 6u))
-    {
-        return TRUE;
-    }
-    binding = &sBattleWallpaperBindings[gkind];
-    if ((binding->motion == NDS_NATIVE_BATTLE_WALLPAPER_NONE) ||
-        (ndsNativeBattleWallpaperTransform(binding,
-            eye_x, eye_y, eye_z, at_x, at_y, at_z,
-            &origin_x, &origin_y, &scale_q16) == FALSE))
-    {
-        gNdsNativeBattleWallpaperFailureCount++;
-        return FALSE;
-    }
-
-    gNdsNativeBattleWallpaperGKind = gkind;
-    gNdsNativeBattleWallpaperOriginX = origin_x;
-    gNdsNativeBattleWallpaperOriginY = origin_y;
-    gNdsNativeBattleWallpaperScaleQ16 = scale_q16;
-    /* Not yet the presented draw while a held frame owns BG2's bank: the
-     * stage owner's prepare runs before the frame's own wallpaper commit,
-     * which ends the hold (ndsPlatformTransitionSnapshotHoldsBg2). A VS
-     * battle's tiles only record the frame's affine here. */
-    if ((ndsPlatformTransitionSnapshotHoldsBg2() != FALSE) &&
-        (ndsNativeWallpaperTilesScene() == FALSE))
-    {
-        NDS_DIAG(gNdsNativeBattleWallpaperDeferCount++);
-        return TRUE;
-    }
-    if (ndsNativeWallpaperDraw(binding->asset_id, binding->bitmap_offset,
-                               origin_x, origin_y, scale_q16, scale_q16,
-                               NULL) == FALSE)
-    {
-        gNdsNativeBattleWallpaperFailureCount++;
-        return FALSE;
-    }
-    gNdsNativeBattleWallpaperDrawCount++;
     return TRUE;
 }

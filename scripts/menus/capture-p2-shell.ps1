@@ -247,14 +247,9 @@ $required = @('ndsPlatformEndFrame') +
 if ($StageKind -ge 0) {
     $required += @(
         'gNdsMenuShellSssWalkTargetGkind', 'ndsSceneManagerEnter',
-        'gNdsNativeBattleWallpaperDrawCount',
         'gNdsNativeBattleWallpaperFailureCount',
         'gNdsNativeWallpaperLoadCount', 'gNdsNativeWallpaperReuseCount',
         'gNdsNativeWallpaperReadFailureCount',
-        'gNdsNativeBattleWallpaperGKind',
-        'gNdsNativeBattleWallpaperOriginX',
-        'gNdsNativeBattleWallpaperOriginY',
-        'gNdsNativeBattleWallpaperScaleQ16',
         'gNdsNativeWallpaperAffinePa', 'gNdsNativeWallpaperAffinePd',
         'gNdsNativeWallpaperAffineDx', 'gNdsNativeWallpaperAffineDy',
         'gGMCameraGObj'
@@ -433,12 +428,9 @@ try {
         if ($StageKind -ge 0) {
             $commands += @(
                 ('printf "SHELLWALL ' + $state.Name +
-                 ' gkind=%u draws=%u fail=%u load=%u reuse=%u readfail=%u origin=%d,%d scale=%u affine=%d,%d,%d,%d eye=%f,%f,%f at=%f,%f,%f\n", ' +
-                 'gNdsNativeBattleWallpaperGKind, gNdsNativeBattleWallpaperDrawCount, ' +
+                 ' fail=%u load=%u reuse=%u readfail=%u affine=%d,%d,%d,%d eye=%f,%f,%f at=%f,%f,%f\n", ' +
                  'gNdsNativeBattleWallpaperFailureCount, gNdsNativeWallpaperLoadCount, ' +
                  'gNdsNativeWallpaperReuseCount, gNdsNativeWallpaperReadFailureCount, ' +
-                 'gNdsNativeBattleWallpaperOriginX, ' +
-                 'gNdsNativeBattleWallpaperOriginY, gNdsNativeBattleWallpaperScaleQ16, ' +
                  'gNdsNativeWallpaperAffinePa, gNdsNativeWallpaperAffinePd, ' +
                  'gNdsNativeWallpaperAffineDx, gNdsNativeWallpaperAffineDy, ' +
                  '((CObj*)gGMCameraGObj->obj)->vec.eye.x, ' +
