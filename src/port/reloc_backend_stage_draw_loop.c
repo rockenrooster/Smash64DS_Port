@@ -2102,6 +2102,7 @@ static void ndsStageGCDrawAllLoopSubmitForeignSubtrees(GObj *display)
     DObj *root;
 
     platforms.parent = NULL;
+    platforms.combines = 0u;
     /* A Board the Platforms board, the source's or a content's (P7 C2). */
     if ((sNdsStageGCDrawAllLoopPlatformBoard == FALSE) || (display == NULL) ||
         (sNdsStageGCDrawAllLoopHardwareSubmitActive == FALSE))

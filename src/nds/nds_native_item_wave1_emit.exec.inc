@@ -220,6 +220,7 @@ static sb32 ndsNativeItemWave1Emit(
     tile = &stats->texture_tiles[ndsRendererActiveTextureTile(stats)];
     texture_offset = ndsRendererHardwareTextureFilterOffset(stats);
     *alpha_witness = poly_alpha;
+    sNdsListRecording.faded |= (poly_alpha == 0u) ? 1u : 0u;
 
     if (poly_alpha != 0u)
     {

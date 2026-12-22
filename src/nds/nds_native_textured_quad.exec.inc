@@ -513,6 +513,7 @@ static s32 __attribute__((noinline, noclone)) ndsRendererNativeTexturedQuadGrade
                                     (NDS_NATIVE_QUAD_TEXMEMO_COUNT - 1u)],
              (u32)(uintptr_t)indices, stats, config, state) == FALSE)) return -1;
     alpha = ndsRendererHardwareAlpha(stats, &vertices[0]);
+    sNdsListRecording.faded |= (alpha == 0u) ? 1u : 0u;
     if (alpha == 0u) return 0;
     material_color = ndsRendererHardwareColorSource(stats);
     use_material = ndsRendererHardwareUseMaterialColor(stats);

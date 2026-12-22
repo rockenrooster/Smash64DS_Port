@@ -1036,6 +1036,7 @@ typedef struct NDSEntryPartDraw {
     const s8 *light;
     u32 prim_color, env_color;  /* the display proc's */
     u32 variant;                /* the MObj's TEXID, a wave's colours */
+    u32 combines;           /* a record's: that the lists before it set */
 } NDSEntryPartDraw;
 const NDSEntryPart *ndsRendererEntryPartFind(const void *dl, u32 *known);
 u32 ndsRendererEntryPartVariants(u32 owner_asset_id, u32 root_offset);

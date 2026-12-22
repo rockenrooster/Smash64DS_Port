@@ -49,6 +49,7 @@ typedef struct NDSFxTree
     const NDSRendererMatrix20p12 *base; /* the parent's world: the root's
                                  * siblings are not drawn; NULL: it has none */
     f32 base_scale_x;           /* gGCScaleX there */
+    u32 combines;               /* before it and, once drawn, behind it */
     u32 triangles;
     DObj *unknown_dobj;
     const Gfx *unknown_dl;
@@ -67,7 +68,7 @@ typedef struct NDSFxItem
     const NDSEntryPart *part;           /* NULL: `record` */
     const NDSListRecord *record;
     u8 material;
-    u8 variant;
+    u8 variant;                         /* a record's: ndsFxListAlpha */
 } NDSFxItem;
 
 /* The colours and the blend mode a list inherits
@@ -318,7 +319,8 @@ static inline void ndsFxDrawItem(const NDSFxItem *item,
 {
     if (item->part == NULL)
     {
-        ndsRendererListRecordDraw(item->record, draw);
+        ndsRendererListRecordDraw(item->record, draw, item->variant);
+        draw->combines += item->record->combines;
         return;
     }
     draw->materials = &materials[item->material];
@@ -348,6 +350,7 @@ ndsRendererAdapterFxTreeOnHotStack(void *arg)
     u32 i;
 
     ndsFxSeeds(&draw);
+    draw.combines = tree->combines;
     tree->triangles = 0u;
     /* Every list, in the order ndsRendererAdapterSubmitStageDObjTreeDepth
      * submits them. Nothing is written before all of them have answered. */
@@ -422,6 +425,7 @@ ndsRendererAdapterFxTreeOnHotStack(void *arg)
                         }
                         items[item_count].part = NULL;
                         items[item_count].record = record;
+                        items[item_count].variant = (u8)ndsFxListAlpha(dobj);
                         state = record->state;
                         item_count++;
                         node->items++;
@@ -611,6 +615,7 @@ ndsRendererAdapterFxTreeOnHotStack(void *arg)
         }
     }
     ndsRendererEntryPartsEnd();
+    tree->combines = draw.combines;
     return NDS_FX_DREW;
 }
 
@@ -654,6 +659,7 @@ static sb32 ndsRendererAdapterFxTree(DObj *root, u32 kind, GObj *camera_gobj,
     }
     tree.base = NULL;
     tree.base_scale_x = 1.0F;
+    tree.combines = 0u;
     tree.root = root;
     tree.cobj = (camera_gobj != NULL) ? CObjGetStruct(camera_gobj) :
         ((gGCCurrentCamera != NULL) ? CObjGetStruct(gGCCurrentCamera) : NULL);
@@ -669,6 +675,7 @@ typedef struct NDSFxPlatforms
 {
     const DObj *parent;
     f32 scale_x;
+    u32 combines;               /* of the layer's props so far */
     NDSRendererMatrix20p12 world;
 } NDSFxPlatforms;
 
@@ -677,6 +684,7 @@ static sb32 ndsRendererAdapterFxPlatform(NDSFxPlatforms *platforms, DObj *root,
                                          u32 initial_geometry_mode)
 {
     NDSFxTree tree;
+    sb32 drew;
 
     if ((root->parent == NULL) || (root->parent == DOBJ_PARENT_NULL) ||
         (camera_gobj == NULL))
@@ -698,11 +706,14 @@ static sb32 ndsRendererAdapterFxPlatform(NDSFxPlatforms *platforms, DObj *root,
     tree.variant = 0u;
     tree.base = &platforms->world;
     tree.base_scale_x = platforms->scale_x;
+    tree.combines = platforms->combines;
     tree.root = root;
     tree.cobj = CObjGetStruct(camera_gobj);
     tree.kind = NDS_OPENING_ROOM_DRAW_CALLBACK_DOBJ_TREE_DLLINKS;
     tree.geometry_mode = initial_geometry_mode;
-    return ndsFxTreeDraw(&tree);
+    drew = ndsFxTreeDraw(&tree);
+    platforms->combines = tree.combines;
+    return drew;
 }
 #endif
 

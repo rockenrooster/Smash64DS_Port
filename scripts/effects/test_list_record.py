@@ -39,9 +39,12 @@ enum { ID_GFX_COLOR = 0x20, ID_GFX_TEX_COORD = 0x22, ID_GFX_VERTEX16 = 0x23, ID_
 #define NDS_FTR_CARVE_IS_NAME(n) ((n) == 63u)
 #define NDS_RENDERER_HW_TEXTURE_CACHE_COUNT 8u
 #define DC_FlushRange(a, n) ((void)0)
+#define POLY_ALPHA(n) ((u32)(n) << 16)
+#define POLY_ID(n) ((u32)(n) << 24)
+#define NDS_RENDERER_POLY_ID_MASK 63u
 typedef struct { s32 m[4][4]; } NDSRendererMatrix20p12;
-typedef struct NDSEntryPartDraw { const NDSRendererMatrix20p12 *projection, *modelview; } NDSEntryPartDraw;
-typedef struct { u32 othermode_l, blend_color, fog; } NDSRendererStats;
+typedef struct NDSEntryPartDraw { const NDSRendererMatrix20p12 *projection, *modelview; u32 combines; } NDSEntryPartDraw;
+typedef struct { u32 othermode_l, blend_color, fog, prim_color, alpha_mode; } NDSRendererStats;
 typedef struct { u32 name, key_generation, last_used_frame; u8 ready; } NDSRendererHardwareTextureCacheEntry;
 typedef struct { u32 texFormat, palette; } gl_texture_data;
 static NDSRendererHardwareTextureCacheEntry sNdsRendererHardwareTextureCache[NDS_RENDERER_HW_TEXTURE_CACHE_COUNT];
@@ -55,6 +58,9 @@ static void *image_ptrs[64];
 static struct { struct { void **data; } texturePtrs; } glGlobalData = { { image_ptrs } };
 #define ndsRendererEntryPartPalette(image) ((image)->palette)
 #define ndsRendererHardwareFogStateKey(stats) ((stats)->fog)
+/* The combiner's alpha: none, PRIM's, or something no draw can give. */
+#define ndsRendererHardwareAlpha(stats, vertex) (((stats)->alpha_mode == 0u) ? 31u : \
+    ((stats)->alpha_mode == 1u) ? ((stats)->prim_color & 0xffu) >> 3 : ((stats)->prim_color & 0xffu) >> 4)
 #define ndsRendererEntryPartLoadProjection(draw) ((void)(draw))
 #define ndsRendererHardwareFighterSetMatrixMode(m) ((void)0)
 static const NDSRendererMatrix20p12 *loaded;
@@ -62,6 +68,8 @@ static NDSRendererMatrix20p12 loaded_copy;
 #define ndsRendererHardwareFighterLoadModelviewWorldScaled(m) (loaded = (m), loaded_copy = *(m))
 static u32 port[8192], port_words;
 #define GFX_FIFO port[port_words++]
+static u32 polygon[32], polygons;
+#define GFX_POLY_FORMAT polygon[polygons++]
 '''
 MAIN = r'''
 static u32 graded_serial = 5u, graded_used;
@@ -94,7 +102,7 @@ static void decode(void)
             case 0x25: now.x = (s16)a; now.y = (s16)(a >> 16); break;
             case 0x26: now.x = (s16)a; now.z = (s16)(a >> 16); break;
             case 0x27: now.y = (s16)a; now.z = (s16)(a >> 16); break;
-            default: attr[(command == 0x40u) ? 3u : command - 0x29u] = a; vertex = 0u; break;
+            default: assert(command != 0x29u); attr[(command == 0x40u) ? 3u : command - 0x29u] = a; vertex = 0u; break;
             }
             if (vertex != 0u) out[outs++] = now;
         }
@@ -115,12 +123,12 @@ static void emit(u32 triangles, u32 textured, u32 poly)
     sNdsListRecording.calls++;
     ndsRendererListRecordEmit(indices, triangles * 3u, triangles, textured, poly, colors, tex, xy, z, &stats);
 }
-static const NDSListRecord *draw(const NDSListRecord *record)
+static void show(const NDSListRecord *record, u32 alpha, u32 combines)
 {
-    static NDSRendererMatrix20p12 view; const NDSEntryPartDraw d = { NULL, &view };
-    port_words = 0u; loaded = NULL; ndsRendererListRecordDraw(record, &d); decode();
-    return record;
+    static NDSRendererMatrix20p12 view; const NDSEntryPartDraw d = { NULL, &view, combines };
+    port_words = 0u; polygons = 0u; loaded = NULL; ndsRendererListRecordDraw(record, &d, alpha); decode();
 }
+#define draw(record) show((record), 0u, 5u)
 static void bind(u32 slot, u32 name)
 {
     sNdsRendererHardwareTextureCache[slot].ready = 1u; sNdsRendererHardwareTextureCache[slot].name = name;
@@ -135,22 +143,23 @@ int main(void)
     for (i = 0u; i < 64u; i++) { images[i].texFormat = 0x1000u + i; images[i].palette = 0x100u + i; image_ptrs[i] = &images[i]; }
 
     /* Kept from its second sight on, and as it was sent. */
-    assert(ndsRendererListRecordFind(key) == NULL && ndsRendererListRecordOpen(key) == FALSE);
-    assert(ndsRendererListRecordClose(TRUE, &never) == NULL && never == FALSE);
+    assert(ndsRendererListRecordFind(key) == NULL && ndsRendererListRecordOpen(key, 0u, 5u) == FALSE);
+    assert(ndsRendererListRecordClose(TRUE, 7u, &never) == NULL && never == FALSE);
     for (t = 0u; t < 400u; t++) {
         const u32 triangles = 1u + (u32)rand() % 8u, textured = (u32)rand() & 1u;
         key[0] += 0x9e3779b1u; key[1] += 0x3c6ef372u;
         if (NDS_LIST_RECORD_POOL - sNdsListWordsUsed < 200u) sNdsListRecordsFull = 1u;
         sNdsRendererHardwareFrameSerial += 200u;    /* a full table is emptied here */
-        (void)ndsRendererListRecordFind(key); (void)ndsRendererListRecordOpen(key);
-        assert(ndsRendererListRecordOpen(key) != FALSE);
+        (void)ndsRendererListRecordFind(key); (void)ndsRendererListRecordOpen(key, 0u, 5u);
+        assert(ndsRendererListRecordOpen(key, 0u, 5u) != FALSE);
         bind(t & 7u, 1u + (t & 31u)); sNdsRendererHardwareTextureCache[t & 7u].key_generation = t + 1u;
         stats.othermode_l = t & 1u; stats.blend_color = 0x90u;
         emit(triangles, textured, 0x1f0080u + t);
-        made = ndsRendererListRecordClose(TRUE, &never);
+        made = ndsRendererListRecordClose(TRUE, 7u, &never);
         assert(made != NULL && made->triangle_count == triangles && made->guard == 0u && ndsRendererListRecordFind(key) == made);
         draw(made);
-        assert(outs == triangles * 3u && attr[0] == 0x1f0080u + t && attr[3] == GL_TRIANGLES);
+        assert(outs == triangles * 3u && polygons == 1u && polygon[0] == 0x1f0080u + t && attr[3] == GL_TRIANGLES);
+        assert(made->combines == 2u); show(made, 0u, 5u + t); assert(polygon[0] == (((t & 63u) << 24) | (0x1f0080u + t)));
         assert(attr[1] == (textured ? 0x1001u + (t & 31u) : 0u) && attr[2] == (textured ? 0x101u + (t & 31u) : 0u));
         assert(sNdsEntryPartsAlphaTest == ((t & 1u) ? 9u : NDS_ENTRY_PARTS_NO_ALPHA_TEST));
         for (i = 0u; i < outs; i++) {
@@ -161,20 +170,20 @@ int main(void)
     }
     /* Its picture went: the owner draws, and the next record takes the key. */
     key[0] ^= 1u; key[1] ^= 1u; sNdsRendererHardwareFrameSerial += 200u;
-    (void)ndsRendererListRecordFind(key); (void)ndsRendererListRecordOpen(key); assert(ndsRendererListRecordOpen(key) != FALSE);
-    bind(2u, 9u); emit(2u, TRUE, 1u); record = ndsRendererListRecordClose(TRUE, &never);
+    (void)ndsRendererListRecordFind(key); (void)ndsRendererListRecordOpen(key, 0u, 5u); assert(ndsRendererListRecordOpen(key, 0u, 5u) != FALSE);
+    bind(2u, 9u); emit(2u, TRUE, 1u); record = ndsRendererListRecordClose(TRUE, 7u, &never);
     assert(ndsRendererListRecordFind(key) == record);
     sNdsRendererHardwareTextureCache[2].key_generation++;
-    assert(ndsRendererListRecordFind(key) == NULL && ndsRendererListRecordOpen(key) != FALSE);
-    emit(1u, TRUE, 1u); made = ndsRendererListRecordClose(TRUE, &never);
+    assert(ndsRendererListRecordFind(key) == NULL && ndsRendererListRecordOpen(key, 0u, 5u) != FALSE);
+    emit(1u, TRUE, 1u); made = ndsRendererListRecordClose(TRUE, 7u, &never);
     assert(made != record && ndsRendererListRecordFind(key) == made);
     /* The two kinds of picture outside the cache; the quads that stand in front. */
     key[0] ^= 2u; key[1] ^= 0x10000u; sNdsRendererHardwareFrameSerial += 200u;
-    (void)ndsRendererListRecordFind(key); (void)ndsRendererListRecordOpen(key); assert(ndsRendererListRecordOpen(key) != FALSE);
+    (void)ndsRendererListRecordFind(key); (void)ndsRendererListRecordOpen(key, 0u, 5u); assert(ndsRendererListRecordOpen(key, 0u, 5u) != FALSE);
     sNdsRendererHardwareActiveTextureEntry = NULL; sNdsRendererHardwareBoundTextureName = 30u;
     sNdsRendererHardwarePrimRgbTexel0AlphaName = 30u; sNdsRendererPrimRgbTexel0AlphaGen = 4u; emit(1u, TRUE, 1u);
     sNdsRendererHardwareBoundTextureName = 40u; emit(1u, TRUE, 1u); sNdsListRecording.guard = 77u;
-    record = ndsRendererListRecordClose(TRUE, &never);
+    record = ndsRendererListRecordClose(TRUE, 7u, &never);
     assert(record != NULL && record->texture_count == 2u && record->guard == 77u && ndsRendererListRecordFind(key) == record);
     draw(record); assert(outs == 6u && graded_used == 3u && loaded_copy.m[3][2] == 77);
     sNdsRendererPrimRgbTexel0AlphaParked.gen = 4u; sNdsRendererPrimRgbTexel0AlphaParked.name = 30u; sNdsRendererPrimRgbTexel0AlphaGen = 5u;
@@ -182,34 +191,46 @@ int main(void)
     sNdsRendererPrimRgbTexel0AlphaParked.gen = 6u; assert(ndsRendererListRecordFind(key) == NULL);
     sNdsRendererPrimRgbTexel0AlphaParked.gen = 4u; graded_serial++; assert(ndsRendererListRecordFind(key) == NULL);
     /* Alpha 0: a record that draws nothing. */
-    key[0] ^= 4u; key[1] ^= 0x20000u; (void)ndsRendererListRecordOpen(key); assert(ndsRendererListRecordOpen(key) != FALSE);
-    sNdsListRecording.calls++; record = ndsRendererListRecordClose(TRUE, &never);
+    key[0] ^= 4u; key[1] ^= 0x20000u; (void)ndsRendererListRecordOpen(key, 0u, 5u); assert(ndsRendererListRecordOpen(key, 0u, 5u) != FALSE);
+    sNdsListRecording.calls++; record = ndsRendererListRecordClose(TRUE, 7u, &never);
     assert(record != NULL && record->word_count == 0u); draw(record); assert(port_words == 0u && loaded == NULL);
+    /* A colour that fades: kept once, whatever its alpha is, but not while it
+     * cannot be seen; the alpha of another piece, and one the draw could not
+     * give, stay as they were. */
+    key[0] ^= 1u << 21; key[1] ^= 1u << 26; stats.prim_color = 0x11223300u;
+    (void)ndsRendererListRecordOpen(key, 1u, 5u); assert(ndsRendererListRecordOpen(key, 1u, 5u) != FALSE);
+    sNdsListRecording.calls++; sNdsListRecording.faded = 1u;
+    assert(ndsRendererListRecordClose(TRUE, 7u, &never) == NULL && never == FALSE && ndsRendererListRecordOpen(key, 1u, 5u) != FALSE);
+    stats.prim_color = 0x11223388u; stats.alpha_mode = 1u; emit(1u, FALSE, 0x07110080u); stats.alpha_mode = 0u; emit(2u, FALSE, 0x081f0040u);
+    stats.alpha_mode = 2u; emit(3u, FALSE, 0x08080040u); stats.alpha_mode = 0u; assert(stats.prim_color == 0x11223388u);
+    record = ndsRendererListRecordClose(TRUE, 8u, &never); assert(record != NULL && record->combines == 3u);
+    show(record, 9u, 62u); assert(outs == 18u && polygons == 3u && polygon[0] == 0x00090080u && polygon[1] == 0x011f0040u && polygon[2] == 0x01080040u);
+    show(record, 0u, 5u); assert(outs == 15u && polygons == 2u && polygon[0] == 0x081f0040u);
     /* No record will hold these: one that never reached an emitter, a picture
      * nobody can prove, fog. A declined draw says nothing about the list. */
     for (t = 0u; t < 4u; t++) {
-        key[0] ^= 8u << t; key[1] ^= 0x40000u << t; (void)ndsRendererListRecordOpen(key); assert(ndsRendererListRecordOpen(key) != FALSE);
+        key[0] ^= 8u << t; key[1] ^= 0x40000u << t; (void)ndsRendererListRecordOpen(key, 0u, 5u); assert(ndsRendererListRecordOpen(key, 0u, 5u) != FALSE);
         sNdsRendererHardwareActiveTextureEntry = NULL; sNdsRendererHardwareBoundTextureName = (t == 1u) ? 12u : 0u;
         stats.fog = (t == 2u); if (t != 0u) emit(1u, (t == 1u), 1u);
-        assert(ndsRendererListRecordClose(t != 3u, &never) == NULL && never == (t != 3u)); stats.fog = 0u;
+        assert(ndsRendererListRecordClose(t != 3u, 7u, &never) == NULL && never == (t != 3u)); stats.fog = 0u;
         assert(ndsRendererListRecordFind(key) == NULL);
     }
     /* Another battle: nothing of this one stands. */
-    key[0] ^= 1u << 20; key[1] ^= 1u << 25; (void)ndsRendererListRecordOpen(key); assert(ndsRendererListRecordOpen(key) != FALSE);
-    emit(1u, FALSE, 1u); assert(ndsRendererListRecordClose(TRUE, &never) != NULL && ndsRendererListRecordFind(key) != NULL);
+    key[0] ^= 1u << 20; key[1] ^= 1u << 25; (void)ndsRendererListRecordOpen(key, 0u, 5u); assert(ndsRendererListRecordOpen(key, 0u, 5u) != FALSE);
+    emit(1u, FALSE, 1u); assert(ndsRendererListRecordClose(TRUE, 7u, &never) != NULL && ndsRendererListRecordFind(key) != NULL);
     gNdsTaskmanHeapGeneration++; assert(ndsRendererListRecordFind(key) == NULL);
     /* A full table is emptied two seconds later, not sooner. */
-    (void)ndsRendererListRecordOpen(key);
+    (void)ndsRendererListRecordOpen(key, 0u, 5u);
     for (i = 0u; i < NDS_LIST_RECORDS; i++) {
-        key[0] += 0x9e3779b1u; key[1] += 0x3c6ef372u; (void)ndsRendererListRecordOpen(key); assert(ndsRendererListRecordOpen(key) != FALSE);
-        emit(1u, FALSE, 1u); assert(ndsRendererListRecordClose(TRUE, &never) != NULL);
+        key[0] += 0x9e3779b1u; key[1] += 0x3c6ef372u; (void)ndsRendererListRecordOpen(key, 0u, 5u); assert(ndsRendererListRecordOpen(key, 0u, 5u) != FALSE);
+        emit(1u, FALSE, 1u); assert(ndsRendererListRecordClose(TRUE, 7u, &never) != NULL);
     }
-    key[0] += 0x9e3779b1u; key[1] += 0x3c6ef372u; (void)ndsRendererListRecordOpen(key);
-    assert(ndsRendererListRecordOpen(key) == FALSE);
+    key[0] += 0x9e3779b1u; key[1] += 0x3c6ef372u; (void)ndsRendererListRecordOpen(key, 0u, 5u);
+    assert(ndsRendererListRecordOpen(key, 0u, 5u) == FALSE);
     sNdsRendererHardwareFrameSerial += NDS_LIST_RECORD_FLUSH_FRAMES - 1u; (void)ndsRendererListRecordFind(key);
-    assert(ndsRendererListRecordOpen(key) == FALSE);
+    assert(ndsRendererListRecordOpen(key, 0u, 5u) == FALSE);
     sNdsRendererHardwareFrameSerial += 1u; (void)ndsRendererListRecordFind(key);
-    assert(ndsRendererListRecordOpen(key) != FALSE);
+    assert(ndsRendererListRecordOpen(key, 0u, 5u) != FALSE);
     puts("ok");
     return 0;
 }

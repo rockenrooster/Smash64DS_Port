@@ -8,11 +8,18 @@
 
 #define NDS_LIST_RECORD_WAYS 128u
 #define NDS_LIST_RECORDS 64u
-#define NDS_LIST_RECORD_TEXTURES 96u
-#define NDS_LIST_RECORD_POOL 2560u      /* words */
+#define NDS_LIST_RECORD_TEXTURES 64u
+#define NDS_LIST_RECORD_POOL 1536u      /* words: the platforms of the boards take 1,264 */
 #define NDS_LIST_RECORD_ASKED 64u       /* keys that came once, a power of 2 */
 #define NDS_LIST_RECORD_NONE 0xffu
 #define NDS_LIST_RECORD_FLUSH_FRAMES 120u
+
+/* A record's words are its pieces: the polygon word, how many words of packed
+ * GX commands follow, those. The polygon's ID is counted from the record's
+ * begin. Bit 31, which POLYGON_ATTR leaves free: the alpha is the draw's. */
+#define NDS_LIST_PIECE_WORDS 2u
+#define NDS_LIST_PIECE_FADES 0x80000000u
+#define NDS_LIST_PIECE_FORMAT 0x00ffffffu
 
 /* A picture as it was, by where it is kept: a cache entry, whose generation is
  * a count of every key and release, the upload the PRIM x TEXEL0-alpha
@@ -45,6 +52,9 @@ static struct
     u32 triangle_count;
     u32 alpha_test;
     u32 guard;                  /* the radius ndsRendererNativeQuadGuardDepth had */
+    u32 combines;               /* before it: where its polygon IDs begin */
+    u32 fades;                  /* the key leaves PRIM's alpha out ... */
+    u32 faded;                  /* ... and it was 0: nothing was sent */
     u32 calls;                  /* of an emitter, alpha 0 ones as well */
     u32 open;
     u32 failed;                 /* something no record can hold */
@@ -157,7 +167,7 @@ const NDSListRecord *ndsRendererListRecordFind(const u32 key[2])
 }
 
 /* The owner draws the key's list now. Only a key that came before is recorded. */
-u32 ndsRendererListRecordOpen(const u32 key[2])
+u32 ndsRendererListRecordOpen(const u32 key[2], u32 fades, u32 combines)
 {
     u32 *const asked = &sNdsListRecordAsked[
         (key[1] >> 16) & (NDS_LIST_RECORD_ASKED - 1u)];
@@ -182,12 +192,14 @@ u32 ndsRendererListRecordOpen(const u32 key[2])
     sNdsListRecording.key[1] = key[1];
     sNdsListRecording.lane = 4u;
     sNdsListRecording.alpha_test = NDS_ENTRY_PARTS_NO_ALPHA_TEST;
+    sNdsListRecording.fades = fades;
+    sNdsListRecording.combines = combines;
     sNdsListRecording.open = TRUE;
     return TRUE;
 }
 
 /* `drew` FALSE: the owner declined, another draws the list. */
-NDSListRecord *ndsRendererListRecordClose(u32 drew, u32 *never)
+NDSListRecord *ndsRendererListRecordClose(u32 drew, u32 combines, u32 *never)
 {
     NDSListRecord *record;
     u32 way;
@@ -198,6 +210,10 @@ NDSListRecord *ndsRendererListRecordClose(u32 drew, u32 *never)
         return NULL;
     }
     sNdsListRecording.open = FALSE;
+    if ((sNdsListRecording.fades != FALSE) && (sNdsListRecording.faded != FALSE))
+    {
+        return NULL;            /* once it can be seen */
+    }
     if ((drew == FALSE) || (sNdsListRecording.failed != FALSE) ||
         (sNdsListRecording.calls == 0u))
     {
@@ -223,6 +239,7 @@ NDSListRecord *ndsRendererListRecordClose(u32 drew, u32 *never)
     record->triangle_count = (u8)sNdsListRecording.triangle_count;
     record->alpha_test = (u8)sNdsListRecording.alpha_test;
     record->guard = (u16)sNdsListRecording.guard;
+    record->combines = (u8)(combines - sNdsListRecording.combines);
     /* For a DMA; a list begins on a cache line of its own. */
     DC_FlushRange(&sNdsListWords[sNdsListWordsUsed], sNdsListRecording.words * 4u);
     sNdsListRecordOf[way] = (u8)sNdsListRecordsUsed++;
@@ -283,22 +300,38 @@ static u32 ndsListTextureBound(NDSListTexture *texture)
             (ndsListTextureStands(texture) != FALSE)) ? TRUE : FALSE;
 }
 
+/* Whether the polygon's alpha is the PRIM colour's, whatever that is. */
+static u32 ndsListAlphaIsPrim(NDSRendererStats *stats)
+{
+    const u32 prim = stats->prim_color;
+    u32 thin;
+    u32 thick;
+
+    stats->prim_color = (prim & ~0xffu) | (8u << 3);
+    thin = ndsRendererHardwareAlpha(stats, NULL);
+    stats->prim_color = (prim & ~0xffu) | (25u << 3);
+    thick = ndsRendererHardwareAlpha(stats, NULL);
+    stats->prim_color = prim;
+    return ((thin == 8u) && (thick == 25u)) ? TRUE : FALSE;
+}
+
 /* One emit into the open list. `colors`, `tex`, `xy` and `z` are its vertices'
  * words. A vertex that shares a coordinate with the one before it needs one
  * parameter instead of two. */
 static void ndsRendererListRecordEmit(
     const u16 *indices, u32 corner_count, u32 triangle_count, u32 textured,
     u32 poly_fmt, const u32 *colors, const u32 *tex, const u32 *xy, const s32 *z,
-    const NDSRendererStats *stats)
+    NDSRendererStats *stats)
 {
     u32 format = 0u;
     u32 palette = 0u;
     u32 color = 0u;
     u32 last_xy = 0u;
     u32 last_z = 0u;
+    u32 first;
     u32 corner;
 
-    /* At most two words a corner's commands and four parameters. */
+    /* At most one word a corner's commands and four parameters. */
     if ((sNdsListWordsUsed + sNdsListRecording.words + 8u + (corner_count * 5u) >
          NDS_LIST_RECORD_POOL) ||
         (sNdsListTexturesUsed + sNdsListRecording.textures >=
@@ -330,12 +363,21 @@ static void ndsRendererListRecordEmit(
         format = image->texFormat;
         palette = ndsRendererEntryPartPalette(image);
     }
+    poly_fmt = (poly_fmt & NDS_LIST_PIECE_FORMAT) |
+        ((poly_fmt - (sNdsListRecording.combines << 24)) &
+         POLY_ID(NDS_RENDERER_POLY_ID_MASK));
+    if ((sNdsListRecording.fades != FALSE) && (ndsListAlphaIsPrim(stats) != FALSE))
+    {
+        poly_fmt = (poly_fmt & ~(u32)POLY_ALPHA(31)) | NDS_LIST_PIECE_FADES;
+    }
+    ndsListParameter(poly_fmt);
+    ndsListParameter(0u);
+    first = sNdsListRecording.words;
+    sNdsListRecording.lane = 4u;
     ndsListCommand(REG2ID(GFX_TEX_FORMAT));
     ndsListParameter(format);
     ndsListCommand(REG2ID(GFX_PAL_FORMAT));
     ndsListParameter(palette);
-    ndsListCommand(REG2ID(GFX_POLY_FORMAT));
-    ndsListParameter(poly_fmt);
     ndsListCommand(REG2ID(GFX_BEGIN));
     ndsListParameter(GL_TRIANGLES);
     for (corner = 0u; corner < corner_count; corner++)
@@ -379,6 +421,7 @@ static void ndsRendererListRecordEmit(
         last_xy = xy[k];
         last_z = zz;
     }
+    sNdsListWords[sNdsListWordsUsed + first - 1u] = sNdsListRecording.words - first;
     sNdsListRecording.alpha_test =
         ((stats->othermode_l & NDS_RENDERER_ALPHA_COMPARE_MASK) ==
          NDS_RENDERER_ALPHA_COMPARE_THRESHOLD) ?
@@ -389,7 +432,7 @@ static void ndsRendererListRecordEmit(
 /* A record's list under the draw's matrices. */
 void __attribute__((target("arm")))
 ndsRendererListRecordDraw(const NDSListRecord *record,
-                          const struct NDSEntryPartDraw *draw)
+                          const struct NDSEntryPartDraw *draw, u32 alpha)
 {
     const u32 *word = &sNdsListWords[record->first_word];
     const NDSListTexture *texture = &sNdsListTextures[record->first_texture];
@@ -427,8 +470,29 @@ ndsRendererListRecordDraw(const NDSListRecord *record,
     ndsRendererHardwareFighterLoadModelviewWorldScaled(modelview);
     do
     {
-        GFX_FIFO = *word++;
-    } while (--left != 0u);
+        u32 poly_fmt = word[0];
+        u32 count = word[1];
+
+        word += NDS_LIST_PIECE_WORDS;
+        left -= NDS_LIST_PIECE_WORDS + count;
+        if ((poly_fmt & NDS_LIST_PIECE_FADES) != 0u)
+        {
+            /* Alpha 0 is a wire frame on the DS: it draws nothing. */
+            if (alpha == 0u)
+            {
+                word += count;
+                continue;
+            }
+            poly_fmt |= POLY_ALPHA(alpha);
+        }
+        GFX_POLY_FORMAT = (poly_fmt & NDS_LIST_PIECE_FORMAT) |
+            ((poly_fmt + (draw->combines << 24)) &
+             POLY_ID(NDS_RENDERER_POLY_ID_MASK));
+        do
+        {
+            GFX_FIFO = *word++;
+        } while (--count != 0u);
+    } while (left != 0u);
     sNdsEntryPartsAlphaTest = record->alpha_test;
 #if NDS_TICK_HUD
     gNdsListRecordDraws++;

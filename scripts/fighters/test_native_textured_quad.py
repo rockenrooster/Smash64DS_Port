@@ -98,7 +98,7 @@ u32 gx_color, gx_tex, gx_vertex[12], gx_words;
 #define GFX_VERTEX16 gx_vertex[gx_words++]
 #define NDS_LAB_BAKED_ADD(i,v) ((void)0)
 #define NDS_LAB_BAKED_MARK(v) ((void)0)
-struct { u32 open, calls, guard; } sNdsListRecording;
+struct { u32 open, calls, guard, faded; } sNdsListRecording;
 #define ndsRendererListRecordEmit(a,b,c,d,e,f,g,h,i,j) ((void)0)
 #define ndsRendererProfileRecordHardwareTriangle() ((void)0)
 #define ndsRendererHardwareEnterProjectedForeground() (foreground++)

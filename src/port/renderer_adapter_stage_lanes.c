@@ -1534,8 +1534,8 @@ static inline __attribute__((always_inline)) void ndsFxKeyMix(u32 key[2], u32 wo
 
 /* An owner may build on what the lists before it in the tree left set: the
  * Fire Flower's head takes its stem's texture state. That state's hash, 0
- * before the first list. (A baked root sets all that it reads.) */
-#define NDS_FX_STATE_UNKNOWN 1u         /* a baked list was before it */
+ * before the first list. */
+#define NDS_FX_STATE_UNKNOWN 1u         /* behind a list that does not say */
 static u32 __attribute__((noinline, target("arm"))) ndsFxListState(void)
 {
     const NDSRendererStats *const stats = &sNdsRendererAdapterStagePersistentStats;
@@ -1562,12 +1562,31 @@ static inline sb32 ndsStageDLRouteIsBaked(u32 route_kind)
             (route_kind == NDS_SDL_ROUTE_BAKED_WEAPON)) ? TRUE : FALSE;
 }
 
-/* Whether the list's owner is taken to read what came before it: any but a
- * baked root, and those too in an item, whose lists come in one order. */
+/* Whether the list's owner may read what the lists before it left set: any but
+ * a ground or scene display's baked root, which sets all that it reads
+ * (check_own_state in scripts/stages/generate_nds_native_item_baked.py). */
 static inline sb32 ndsFxListInherits(const GObj *owner, u32 route_kind)
 {
-    return ((owner->id == nGCCommonKindItem) ||
-            (ndsStageDLRouteIsBaked(route_kind) == FALSE)) ? TRUE : FALSE;
+    return ((route_kind == NDS_SDL_ROUTE_BAKED_ROOM) ||
+            ((route_kind == NDS_SDL_ROUTE_BAKED) &&
+             (owner->id == nGCCommonKindGroundDisplay))) ? FALSE : TRUE;
+}
+
+/* Whether the list's record leaves the alpha of its PRIM colour to the draw:
+ * such a root with one material, which gives that colour (check_fading there). */
+static inline sb32 ndsFxListFades(const DObj *dobj, u32 route_kind)
+{
+    const MObj *const mobj = dobj->mobj;
+
+    return ((mobj != NULL) && (mobj->next == NULL) &&
+            ((mobj->sub.flags & MOBJ_FLAG_PRIMCOLOR) != 0u) &&
+            (ndsFxListInherits(dobj->parent_gobj, route_kind) == FALSE)) ? TRUE : FALSE;
+}
+
+/* That alpha; a record that has its own does not ask. */
+static inline u32 ndsFxListAlpha(const DObj *dobj)
+{
+    return (dobj->mobj != NULL) ? (u32)dobj->mobj->sub.primcolor.s.a >> 3 : 0u;
 }
 
 /* The key of a recorded list (include/nds/nds_list_record.h): all that the fast
@@ -1641,12 +1660,19 @@ ndsFxListKey(const DObj *dobj, const Gfx *dl, u32 head, u32 initial_geometry_mod
     for (mobj = dobj->mobj; mobj != NULL; mobj = mobj->next)
     {
         const NDSFxWord *word = (const NDSFxWord *)&mobj->sub;
+        const NDSFxWord *const prim = (const NDSFxWord *)&mobj->sub.primcolor;
         const NDSFxWord *const end = (const NDSFxWord *)&mobj->unk_mobj_0x8C;
 
         do
         {
             ndsFxKeyMix(k, *word);
-        } while (++word != end);
+        } while (++word != prim);
+        /* Its bytes are r, g, b, a. */
+        ndsFxKeyMix(k, *word & (ndsFxListFades(dobj, route->route) ? 0x00ffffffu : ~0u));
+        while (++word != end)
+        {
+            ndsFxKeyMix(k, *word);
+        }
     }
     key[0] = k[0];
     key[1] = k[1];
@@ -1674,7 +1700,10 @@ static const NDSListRecord *ndsFxListRecordFor(const DObj *dobj, const Gfx *dl,
     {
         record = ndsRendererListRecordFind(key);
         *recording = ((record == NULL) &&
-                      (ndsRendererListRecordOpen(key) != FALSE)) ? TRUE : FALSE;
+                      (ndsRendererListRecordOpen(
+                           key, ndsFxListFades(dobj, route_kind),
+                           sNdsRendererAdapterStagePersistentStats
+                               .texture_combine_count) != FALSE)) ? TRUE : FALSE;
     }
     return (inherits != FALSE) ? NULL : record;
 }
@@ -1684,7 +1713,9 @@ static void ndsFxListRecorded(const DObj *dobj, const Gfx *dl, u32 route_kind,
                               sb32 handled)
 {
     u32 never;
-    NDSListRecord *const record = ndsRendererListRecordClose(handled, &never);
+    NDSListRecord *const record = ndsRendererListRecordClose(
+        handled, sNdsRendererAdapterStagePersistentStats.texture_combine_count,
+        &never);
 
     if (record != NULL)
     {
@@ -2251,12 +2282,16 @@ static sb32 __attribute__((noinline)) ndsRendererAdapterSubmitStageDLFast(
     if ((record != NULL) && (modelview_ptr != NULL))
     {
         /* Its tree has a list without one, or no walk of its own. */
+        u32 *const combines =
+            &sNdsRendererAdapterStagePersistentStats.texture_combine_count;
         const NDSEntryPartDraw draw = {
-            .projection = projection_ptr, .modelview = modelview_ptr
+            .projection = projection_ptr, .modelview = modelview_ptr,
+            .combines = *combines
         };
 
         ndsRendererEntryPartsBegin();
-        ndsRendererListRecordDraw(record, &draw);
+        ndsRendererListRecordDraw(record, &draw, ndsFxListAlpha(dobj));
+        *combines += record->combines;
         ndsRendererEntryPartsEnd();
         gSYTaskmanGraphicsHeap.ptr = saved_graphics_heap_ptr;
         gNdsStageGCDrawAllLoopHardwareTriangleCount += record->triangle_count;
