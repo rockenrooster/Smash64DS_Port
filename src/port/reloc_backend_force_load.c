@@ -190,6 +190,7 @@ static void *ndsRelocForceLoadFighterAObj16File(u32 token, u32 asset_id,
                     return (void *)(uintptr_t)payload;
                 }
             }
+            ndsAnimClipLandTo((const u8 *)cached->payload + cached->size);
             /* K0 line 6, "raw animation-file cache copies". */
             NDS_K0_MARK(gNdsK0AfterGoCacheCopies, asset_id);
             ndsRelocPrepareFighterAnimHeapOverwrite(asset_id, heap);
@@ -537,6 +538,10 @@ void *lbRelocGetForceExternHeapFile(const void *file_id, void *heap)
         }
         file = (file != NULL) ? file : heap;
         ndsRelocRecordAuthoritativeForceFile(heap, file);
+        if ((gNdsAnimLandings != 0u) && (sNdsAnimLandingWanted == FALSE))
+        {
+            ndsAnimClipLandTo(ndsAnimClipLandingEnd(file));
+        }
         return file;
     }
 
@@ -554,6 +559,18 @@ void *lbRelocGetForceExternHeapFile(const void *file_id, void *heap)
 
     ndsRelocSetForceStatusBufferFile(token, file);
     ndsRelocRecordAuthoritativeForceFile(heap, file);
+    return file;
+}
+
+/* ftMainSetStatus's clip, which may still be landing: the bind that follows
+ * reads it, and knows (reloc_backend_motion_cache.c). */
+void *ndsRelocGetMotionClip(const void *file_id, void *heap)
+{
+    void *file;
+
+    sNdsAnimLandingWanted = TRUE;
+    file = lbRelocGetForceExternHeapFile(file_id, heap);
+    sNdsAnimLandingWanted = FALSE;
     return file;
 }
 

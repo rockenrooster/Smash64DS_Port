@@ -463,6 +463,11 @@ static u32 sNdsAnimCacheArenaUsed;
  * landing in the ring, and nothing may take those bytes until it has. */
 void ndsAnimPrefetchDrain(void);
 static void ndsAnimPrefetchRetire(const u8 *lo, const u8 *hi);
+static const NDSAnimCacheEntry *ndsAnimLandingEntry(u32 asset_id, u8 *slot,
+                                                    u32 head, u32 size,
+                                                    u32 span);
+/* The fetch under way may be handed a clip that is still landing. */
+static sb32 sNdsAnimLandingWanted;
 /* Prefetched clips dropped before any fetch used them, and first uses. */
 __attribute__((used)) volatile u32 gNdsAnimPrefetchWasted;
 __attribute__((used)) volatile u32 gNdsAnimPrefetchUsed;
@@ -2256,6 +2261,16 @@ static const NDSAnimCacheEntry *ndsAnimDirectReadEntry(u32 asset_id)
         return NULL;
     }
     slot = (u8 *)ndsAnimCacheRawRingAllocAligned(span, 32u);
+    if ((slot != NULL) && (sNdsAnimLandingWanted != FALSE))
+    {
+        const NDSAnimCacheEntry *landing =
+            ndsAnimLandingEntry(asset_id, slot, head, size, span);
+
+        if (landing != NULL)
+        {
+            return landing;
+        }
+    }
     if ((slot == NULL) ||
         (ndsRelocAssetReadFighterStreamClipSpan(asset_id, slot, span) ==
          FALSE))
@@ -2309,8 +2324,154 @@ typedef struct NDSAnimPrefetch {
     u32 span;
     u32 generation;
     u32 busy;
+    u32 sent;                           /* a landing's tickGetCount; its `busy`
+                                         * is 1 and the bytes seen landed */
 } NDSAnimPrefetch;
 static NDSAnimPrefetch sNdsAnimPrefetchSlots[NDS_ANIM_PREFETCH_SLOTS];
+
+/* THE CLIP LANDS UNDER THE STATUS CHANGE (2026-12-22).
+ *
+ * A clip the ring does not hold takes ~30K ticks to come from the card, and
+ * four fighters with contents miss on four fetches of five: the ring has room
+ * for eleven clips. The status change that asks for one has as much work of its
+ * own to do: it resets the joints, binds the slot table, and parses the joints'
+ * streams one after the other, in the order they lie in the clip. So
+ * ftMainSetStatus gets the clip's address while it lands (ndsRelocGetMotionClip)
+ * and the pose engine waits for the bytes it is about to read, no more: the slot
+ * table at the bind, a joint's stream at its first parse, the whole clip at
+ * anything later (nds_ft_pose.c). Every other reader waits for the whole clip:
+ * the generic bind, the copy to the fighter's heap, a caller of
+ * lbRelocGetForceExternHeapFile, and whoever takes the bytes (Retire, Drain).
+ *
+ * What is computed, and in which order, is what it was with the clip there from
+ * the start, and no byte is read before it has landed: the result cannot depend
+ * on when it lands (bench.py --set gNdsLabLandingTicks=N).
+ *
+ * A landing owns its whole sectors in the ring, the spare bytes of the last one
+ * too, until the ARM7 has replied. */
+#define NDS_ANIM_LANDINGS 2u
+static NDSAnimPrefetch sNdsAnimLandings[NDS_ANIM_LANDINGS];
+static u32 sNdsAnimLandingNext;
+u32 gNdsAnimLandings;
+
+/* Wait for `need` bytes of a landing; with the last of them it is over. */
+static void ndsAnimLandingWait(NDSAnimPrefetch *p, u32 need)
+{
+    const s32 landed =
+        ndsAudioStorageLandingWait(&p->request, need, p->sent);
+
+    if ((landed >= 0) && ((u32)landed < p->span))
+    {
+        p->busy = (u32)landed | 1u;
+        return;
+    }
+    if ((landed < 0) &&
+        (ndsRelocAssetReadFighterStreamClipSpan(p->asset_id, p->slot,
+                                                p->span) == FALSE))
+    {
+        /* The card does not give it: no joint has a script, every stream
+         * ends. */
+        memset(p->slot, 0, p->span);
+    }
+    p->busy = 0u;
+    gNdsAnimLandings--;
+    if ((p->generation == gNdsTaskmanHeapGeneration) &&
+        (sNdsAnimCacheArenaUsed ==
+         (u32)(p->slot - sNdsAnimCacheArena) + p->span))
+    {
+        /* Nothing was placed after it: the spare sector bytes go back. */
+        sNdsAnimCacheArenaUsed =
+            (u32)(p->slot - sNdsAnimCacheArena) + p->head + p->size;
+        gNdsAnimCacheArenaUsedBytes = sNdsAnimCacheArenaUsed;
+    }
+}
+
+/* Every landing that has bytes in [lo, hi) is waited for as a whole. */
+static void ndsAnimLandingsFinish(const u8 *lo, const u8 *hi)
+{
+    u32 i;
+
+    for (i = 0u; i < NDS_ANIM_LANDINGS; i++)
+    {
+        NDSAnimPrefetch *p = &sNdsAnimLandings[i];
+
+        if ((p->busy != 0u) && (p->slot < hi) && (lo < p->slot + p->span))
+        {
+            ndsAnimLandingWait(p, p->span);
+        }
+    }
+}
+
+/* The clip's bytes below `end` have landed when this returns. */
+void ndsAnimClipLandTo(const void *end)
+{
+    const u8 *at = end;
+    u32 i;
+
+    for (i = 0u; i < NDS_ANIM_LANDINGS; i++)
+    {
+        NDSAnimPrefetch *p = &sNdsAnimLandings[i];
+
+        if ((p->busy != 0u) && (at > p->slot) && (at <= p->slot + p->span) &&
+            ((u32)(at - p->slot) > (p->busy & ~31u)))
+        {
+            ndsAnimLandingWait(p, (u32)(at - p->slot));
+        }
+    }
+}
+
+/* Where the clip at `clip` ends if it is still landing, else NULL. */
+const void *ndsAnimClipLandingEnd(const void *clip)
+{
+    u32 i;
+
+    for (i = 0u; (gNdsAnimLandings != 0u) && (i < NDS_ANIM_LANDINGS); i++)
+    {
+        const NDSAnimPrefetch *p = &sNdsAnimLandings[i];
+
+        if ((p->busy != 0u) && (clip == (const void *)(p->slot + p->head)))
+        {
+            return p->slot + p->head + p->size;
+        }
+    }
+    return NULL;
+}
+
+/* Send for the clip's sectors, to `slot`, and enter the clip as if it were
+ * there. NULL: nothing was sent. */
+static const NDSAnimCacheEntry *ndsAnimLandingEntry(u32 asset_id, u8 *slot,
+                                                    u32 head, u32 size,
+                                                    u32 span)
+{
+    NDSAnimPrefetch *p = &sNdsAnimLandings[sNdsAnimLandingNext];
+
+    if ((head & 15u) != 0u)
+    {
+        /* It would have to be moved. */
+        return NULL;
+    }
+    if (p->busy != 0u)
+    {
+        /* The older of the two; the ARM7 reads them in turn. */
+        ndsAnimLandingWait(p, p->span);
+    }
+    p->sent = (u32)tickGetCount();
+    if (ndsRelocAssetLandFighterStreamClipSpan(asset_id, &p->request, slot,
+                                               span) == FALSE)
+    {
+        return NULL;
+    }
+    sNdsAnimLandingNext = (sNdsAnimLandingNext + 1u) % NDS_ANIM_LANDINGS;
+    p->slot = slot;
+    p->asset_id = asset_id;
+    p->head = head;
+    p->size = size;
+    p->span = span;
+    p->generation = gNdsTaskmanHeapGeneration;
+    p->busy = 1u;
+    gNdsAnimLandings++;
+    return ndsAnimCacheAddStreamEntry(asset_id, slot + head, size);
+}
 __attribute__((used)) volatile u32 gNdsAnimPrefetchIssued;
 __attribute__((used)) volatile u32 gNdsAnimPrefetchLanded;
 __attribute__((used)) volatile u32 gNdsAnimPrefetchWaits;
@@ -2348,11 +2509,24 @@ static void ndsAnimPrefetchRetire(const u8 *lo, const u8 *hi)
             NDS_DIAG(gNdsAnimPrefetchRetired++);
         }
     }
+    if (gNdsAnimLandings != 0u)
+    {
+        ndsAnimLandingsFinish(lo, hi);
+    }
 }
 
 NDS_COLD void ndsAnimPrefetchDrain(void)
 {
     u32 i;
+
+    for (i = 0u; i < NDS_ANIM_LANDINGS; i++)
+    {
+        if (sNdsAnimLandings[i].busy != 0u)
+        {
+            ndsAnimLandingWait(&sNdsAnimLandings[i],
+                               sNdsAnimLandings[i].span);
+        }
+    }
 
     for (i = 0u; i < NDS_ANIM_PREFETCH_SLOTS; i++)
     {
@@ -2373,6 +2547,14 @@ static void ndsAnimPrefetchPoll(u32 wanted)
 {
     u32 i;
 
+    for (i = 0u; (gNdsAnimLandings != 0u) && (i < NDS_ANIM_LANDINGS); i++)
+    {
+        /* Nobody may be waiting for the end of one. */
+        if (sNdsAnimLandings[i].busy != 0u)
+        {
+            ndsAnimLandingWait(&sNdsAnimLandings[i], 0u);
+        }
+    }
     for (i = 0u; i < NDS_ANIM_PREFETCH_SLOTS; i++)
     {
         NDSAnimPrefetch *p = &sNdsAnimPrefetchSlots[i];

@@ -171,6 +171,10 @@ s32 ndsRelocAssetFighterStreamClipSpan(u32 asset_id, u32 *out_head,
                                        u32 *out_size, u32 *out_span,
                                        u32 *out_sector);
 s32 ndsRelocAssetReadFighterStreamClipSpan(u32 asset_id, void *dst, u32 span);
+struct NdsAudioStorageRequest;
+s32 ndsRelocAssetLandFighterStreamClipSpan(u32 asset_id,
+                                           struct NdsAudioStorageRequest *request,
+                                           void *dst, u32 span);
 s32 ndsRelocGetLoadedAssetView(u32 asset_id, const void **out_data,
                                u32 *out_size);
 /* Lend `count` dead byte ranges [lo, hi) of a loaded file (16-aligned offsets

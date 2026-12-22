@@ -4269,6 +4269,8 @@ extern u8 gSC1PGameBonusGiantImpact;
 void ftManagerSetPrevPartsAlloc(FTParts *parts);
 FTParts *ftManagerGetNextPartsAlloc(void);
 void *lbRelocGetForceExternHeapFile(const void *file_id, void *heap);
+/* The same for ftMainSetStatus, whose clip may still be landing. */
+void *ndsRelocGetMotionClip(const void *file_id, void *heap);
 void lbCommonInitDObj(DObj *dobj, u8 tk1, u8 tk2, u8 tk3, u8 arg4);
 void lbCommonInitDObj3Transforms(DObj *dobj, u8 tk1, u8 tk2, u8 tk3);
 void lbCommonSetupFighterPartsDObjs(DObj *root_dobj,

@@ -30,7 +30,7 @@ def run_c(text, extra_flags=()):
 
 
 def function(source, name):
-    m = re.search(r"^(?:static )?(?:bool|int|uint32_t) " + name + r"\([^;]*?\)\s*\{", source, re.M)
+    m = re.search(r"^(?:static )?(?:bool|int|int32_t|uint32_t|void) " + name + r"\([^;]*?\)\s*\{", source, re.M)
     assert m
     depth, end = 1, source.index("{", m.start()) + 1
     while depth:
@@ -133,18 +133,25 @@ def test_actual_arm7_mapped_reader_across_fragments():
 #include <stdint.h>
 #include <string.h>
 #include <nds/nds_audio_extent.h>
+#include <nds/nds_audio_storage.h>
 typedef unsigned BlkDevice;
 static struct { uintptr_t extents; unsigned extent_count, device; } sFileMap;
 static uint8_t sSectorBuffer[512] __attribute__((aligned(4)));
 static uint8_t disk[32*512], expected[8*512], result[8*512+32];
 static unsigned calls, fail_at;
+static uint32_t sStartTicks8, sSectorTicks8, now, start_ticks = 5, sector_ticks = 50;
+static uint32_t tickGetCount(void) { return now; }
 static bool blkDevReadSectors(unsigned dev, void *out, uint32_t sector, uint32_t count) {
     assert(dev == 0 && ((uintptr_t)out & 3) == 0 && count > 0 && sector + count <= 32);
+    now += start_ticks + count * sector_ticks;
     if (++calls == fail_at) return false;
     memcpy(out, disk + sector * 512, count * 512);
     return true;
 }
 ''' + f'\n#include "{(ROOT / "src/nds/nds_audio_extent.c").as_posix()}"\n' + function(
+        source, "ndsAudioStorageNoteCall") + "\n" + function(
+        source, "ndsAudioStorageStartsQuickly") + "\n" + function(
+        source, "ndsAudioStorageLandingPart") + "\n" + function(
         source, "ndsAudioStorageReadMap") + r'''
 int main(void) {
     const NdsAudioExtent map[3] = {{0,10,3},{3,2,4},{7,25,1}};
@@ -166,6 +173,37 @@ int main(void) {
     assert(!ndsAudioStorageReadMap(0, result, sizeof(expected)) && calls == 2);
     fail_at = 0;
     assert(!ndsAudioStorageReadMap(sizeof(expected), result, 32));
+
+    /* A landing is whole until the card is known to start a call quickly. */
+    const NdsAudioExtent whole[1] = {{0,0,32}};
+    sFileMap.extents = (uintptr_t)whole; sFileMap.extent_count = 1;
+    static uint8_t long_read[16*512];
+    sStartTicks8 = sSectorTicks8 = 0;
+    assert(ndsAudioStorageLandingPart() == 8192u);
+    assert(ndsAudioStorageReadMap(0, result, 512));            /* nothing to hold it against */
+    assert(ndsAudioStorageLandingPart() == 8192u);
+    assert(ndsAudioStorageReadMap(0, long_read, sizeof(long_read)));
+    assert(ndsAudioStorageLandingPart() == 8192u);
+    assert(ndsAudioStorageReadMap(0, result, 512));
+    assert(ndsAudioStorageLandingPart() == NDS_AUDIO_STORAGE_LANDING_PART);
+    /* One slow call does not undo it; a card that is slow to start does. */
+    start_ticks = 100; assert(ndsAudioStorageReadMap(0, result, 1024));
+    assert(ndsAudioStorageLandingPart() == NDS_AUDIO_STORAGE_LANDING_PART);
+    for (unsigned i = 0; i < 40; ++i) {
+        assert(ndsAudioStorageReadMap(0, long_read, sizeof(long_read)));
+        assert(ndsAudioStorageReadMap(0, result, 1024));
+    }
+    assert(ndsAudioStorageLandingPart() == 8192u);
+    /* From the start, too, and however quick its sectors are. */
+    sStartTicks8 = sSectorTicks8 = 0; sector_ticks = 20;
+    for (unsigned i = 0; i < 40; ++i) {
+        assert(ndsAudioStorageReadMap(0, long_read, sizeof(long_read)));
+        assert(ndsAudioStorageReadMap(0, result, 512));
+        assert(ndsAudioStorageLandingPart() == 8192u);
+    }
+    /* On the card bus a sector is a command anyway. */
+    sFileMap.extent_count = 0;
+    assert(ndsAudioStorageLandingPart() == NDS_AUDIO_STORAGE_LANDING_PART);
     return 0;
 }
 ''')
@@ -344,7 +382,10 @@ def test_media_owner_chunk_bounds_and_close_generation():
 #include <stdint.h>
 #include <string.h>
 static uint32_t sMediaMutex, sMediaGeneration=1, sRomBytes=40000, calls, close_after, fail_at;
-static bool sCardOpen;
+static bool sCardOpen, counting;
+static volatile uint32_t landed;
+static uint8_t sSectorBuffer[1024];
+static void armCopyMem32(void *to,const void *from,size_t bytes) { assert(sMediaMutex&&!(bytes&3)); memcpy(to,from,bytes); }
 static struct { uint32_t extent_count; } sFileMap={1};
 static void mutexLock(uint32_t *m) { assert((*m)++==0); }
 static void mutexUnlock(uint32_t *m) {
@@ -353,13 +394,15 @@ static void mutexUnlock(uint32_t *m) {
 }
 static bool ndsAudioStorageReadMap(uint32_t offset,uint8_t *out,uint32_t bytes) {
     assert(sMediaMutex&&bytes<=8192&&offset<=40000&&bytes<=40000-offset);
+    if(counting)assert(landed==offset-8192); /* what the count covers has been read */
     if(++calls==fail_at)return false;
     memset(out,(int)(offset/8192),bytes);return true;
 }
 static bool ntrcardRomRead(int dma,uint32_t offset,void *out,uint32_t bytes) {
     assert(dma==-1);return ndsAudioStorageReadMap(offset,out,bytes);
 }
-''' + function(source, "ndsAudioStorageReadRom") + r'''
+''' + function(source, "ndsAudioStorageReadRomParts") + "\n" +
+          function(source, "ndsAudioStorageReadRom") + r'''
 int main(void) {
     uint8_t output[20000];
     assert(ndsAudioStorageReadRom(0,output,sizeof(output))&&calls==3&&!sMediaMutex);
@@ -370,6 +413,12 @@ int main(void) {
     assert(!ndsAudioStorageReadRom(0,output,sizeof(output))&&calls==2&&!sMediaMutex);
     assert(!ndsAudioStorageReadRom(UINT32_MAX,output,10));
     assert(!ndsAudioStorageReadRom(0,NULL,10));
+    /* A landing counts each part once it is read, and none that failed. */
+    counting=true;calls=0;fail_at=0;memset(output,0xff,sizeof(output));
+    assert(ndsAudioStorageReadRomParts(8192,output,4608,1024u,&landed)&&calls==5&&landed==4608);
+    for(unsigned i=0;i<sizeof(output);i++)assert(output[i]==(i<4608?1:0xff));
+    landed=0;calls=0;fail_at=3;
+    assert(!ndsAudioStorageReadRomParts(8192,output,4608,1024u,&landed)&&landed==2048);
     return 0;
 }
 ''')
@@ -402,7 +451,9 @@ static void pxiSend(PxiChannel channel, uint32_t imm) {
     assert(channel == NDS_AUDIO_STORAGE_CHANNEL && flushes == 2);
     last_packet = imm; ++sends;
 }
-''' + function(source, "ndsAudioStorageReadAsync") + "\n" +
+''' + function(source, "ndsAudioStorageReadQueue") + "\n" +
+          function(source, "ndsAudioStorageReadAsync") + "\n" +
+          function(source, "ndsAudioStorageReadLanding") + "\n" +
           function(source, "ndsAudioStorageReadAsyncPoll") + r'''
 int main(void) {
     NdsAudioStorageRequest r = {NDS_AUDIO_STORAGE_ABI, NDS_AUDIO_STORAGE_READ_CARD_ASYNC,
@@ -447,6 +498,90 @@ int main(void) {
         ndsAudioStorageReply(line.sequence + 1u, NDS_AUDIO_STORAGE_OK);
     assert(ndsAudioStorageReadAsyncPoll(&line) == -1);
     assert(gNdsAudioStorageFailures == 2 && gNdsAudioStorageAsyncRequests == 3);
+
+    /* A landing is the same request under its own operation. */
+    flushes = 0;
+    assert(ndsAudioStorageReadLanding(&line, 0x800, (void *)0x02001000, 4608));
+    assert(line.operation == NDS_AUDIO_STORAGE_READ_CARD_LANDING && line.offset == 0x800);
+    assert(ndsAudioStorageValidate(&line, 0x02000000, sRomBytes));
+    return 0;
+}
+''')
+
+
+def test_landing_wait_needs_the_bytes_and_the_reply():
+    """ndsAudioStorageLandingWait: no more than has landed is let on, the read is
+    over only with the ARM7's reply, and an error or half a second's silence
+    is told apart from both. The peer moves at each look."""
+    source = (ROOT / "src/nds/nds_audio_storage.c").read_text(encoding="utf-8")
+    peer = r'''
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <string.h>
+#include <nds/nds_audio_storage.h>
+#define NDS_STORAGE_RESEND_TICKS 5000u
+#if defined(NDS_LAB_FOURCPU_WORDS) && NDS_LAB_FOURCPU_WORDS
+static volatile uint32_t gNdsLabLandingTicks;
+#endif
+static uint32_t gNdsAudioStorageReads, gNdsAudioStorageBytes, gNdsAudioStorageFailures;
+static uint32_t gNdsAudioStorageResends, gNdsAudioStorageWaitTicks64;
+static NdsAudioStorageRequest line;
+static uint32_t now, step, reply_at, reply;
+static uint32_t tickGetCount(void) { return now; }
+/* A look: the ARM7 lands `step` more bytes, and replies at `reply_at`. */
+static void DC_InvalidateRange(void *address, size_t bytes)
+{
+    assert(address == &line && bytes == 32u);
+    now++;
+    if (line.reserved[0] + step <= line.bytes) line.reserved[0] += step;
+    if (reply_at && now >= reply_at) line.reserved[1] = reply;
+}
+static void start(uint32_t bytes, uint32_t part, uint32_t at, uint32_t status)
+{
+    line = (NdsAudioStorageRequest){NDS_AUDIO_STORAGE_ABI,
+        NDS_AUDIO_STORAGE_READ_CARD_LANDING, 7, 0, 0x02001000, bytes, {0, 0}};
+    now = 100; step = part; reply_at = at;
+    reply = NDS_AUDIO_STORAGE_ASYNC_DONE | ndsAudioStorageReply(7, status);
+}
+''' + function(source, "ndsAudioStorageLandingWait") + "\n"
+    run_c(peer + r'''
+int main(void) {
+    /* A part at a time, and only as long as it takes. */
+    start(4608, 1024, 0, 0);
+    assert(ndsAudioStorageLandingWait(&line, 0, now) == 1024 && now == 101);
+    assert(ndsAudioStorageLandingWait(&line, 1000, 100) == 2048 && now == 102);
+    assert(ndsAudioStorageLandingWait(&line, 2049, 100) == 3072 && now == 103);
+    /* All counted, no reply: the line is still the ARM7's. */
+    start(4096, 1024, 0, 0);
+    assert(ndsAudioStorageLandingWait(&line, 4064, now) == 4064 && now == 104);
+    assert(gNdsAudioStorageReads == 0);
+    start(4096, 1024, 150, NDS_AUDIO_STORAGE_OK);
+    assert(ndsAudioStorageLandingWait(&line, 4096, now) == 4096 && now == 150);
+    assert(gNdsAudioStorageReads == 1 && gNdsAudioStorageBytes == 4096);
+    /* More than there is means all of it. */
+    start(4096, 1024, 120, NDS_AUDIO_STORAGE_OK);
+    assert(ndsAudioStorageLandingWait(&line, 9000, now) == 4096);
+    /* A failed read, a reply to another request, and silence. */
+    start(4096, 1024, 102, NDS_AUDIO_STORAGE_IO_ERROR);
+    assert(ndsAudioStorageLandingWait(&line, 4096, now) == -1);
+    start(4096, 1024, 102, NDS_AUDIO_STORAGE_OK); reply += 0x100u;
+    assert(ndsAudioStorageLandingWait(&line, 4096, now) == -1);
+    assert(gNdsAudioStorageFailures == 2 && gNdsAudioStorageResends == 0);
+    start(4096, 0, 0, 0);
+    assert(ndsAudioStorageLandingWait(&line, 32, now) == -1);
+    assert(now >= 5100 && gNdsAudioStorageResends == 1);
+    return 0;
+}
+''')
+    # The lab's slow landing: evenly, never ahead of the real one, all at the end.
+    run_c("#define NDS_LAB_FOURCPU_WORDS 1\n" + peer + r'''
+int main(void) {
+    gNdsLabLandingTicks = 1000u * 64u;
+    start(4096, 4096, 101, NDS_AUDIO_STORAGE_OK);
+    assert(ndsAudioStorageLandingWait(&line, 0, now) == 0);
+    assert(ndsAudioStorageLandingWait(&line, 1024, 100) == 1024 && now >= 350 && now < 360);
+    assert(ndsAudioStorageLandingWait(&line, 4096, 100) == 4096 && now >= 1100 && now < 1105);
     return 0;
 }
 ''')
