@@ -2459,6 +2459,10 @@
           "classification": "live_camera_independent"
         },
         {
+          "access": "out.m",
+          "classification": "live_camera_independent"
+        },
+        {
           "access": "rotate.a",
           "classification": "live_camera_independent"
         },

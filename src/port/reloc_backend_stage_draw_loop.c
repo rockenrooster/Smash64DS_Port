@@ -131,7 +131,9 @@ static sb32 ndsStageGCDrawAllLoopIsItemDisplay(GObj *gobj, s32 link_id)
  * gates had to open for any of these to draw. */
 #define NDS_EFFECT_DISPLAY_LINK_TEMPLATE 18
 
-static sb32 ndsStageGCDrawAllLoopIsEffectDisplay(GObj *gobj, s32 link_id)
+/* (Inlined: out of line it would take 84 bytes of ITCM.) */
+static inline __attribute__((always_inline)) sb32
+ndsStageGCDrawAllLoopIsEffectDisplay(GObj *gobj, s32 link_id)
 {
     if ((gobj == NULL) || (gobj->id != nGCCommonKindEffect) ||
         (gobj->dl_link_id != link_id))
