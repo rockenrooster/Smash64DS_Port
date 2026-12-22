@@ -913,25 +913,34 @@ static void ndsRendererHardwarePainterSlotFoldFrame(void)
 }
 #endif
 
+/* EVERY CORNER IS SENT. A polygon left with a corner missing locks the real
+ * engine up at the next BEGIN or SWAP, for good: only 2D goes on, and every wait
+ * for the engine runs into its limit (a frame takes a second). Emulators do not
+ * show it. These two used to leave out a corner on the eye's plane (w 0), where
+ * the division has no answer: its triangle went out with two. Such a corner lies
+ * infinitely far off, and the division by the smallest w puts it at the edge of
+ * the range. */
+static inline s32 ndsRendererHardwareCornerW(
+    const NDSRendererClipVertex20p12 *vtx)
+{
+    return (vtx->w != 0) ? vtx->w : 1;
+}
+
 static void ndsRendererHardwareClipVertex(
     const NDSRendererClipVertex20p12 *vtx, s32 z
     )
 {
+    const s32 w = ndsRendererHardwareCornerW(vtx);
     v16 x;
     v16 y;
     v16 out_z;
 
-    if ((vtx == NULL) || (vtx->w == 0))
-    {
-        return;
-    }
-
     x = ndsRendererHardwareProjectToV16(
-        (s64)vtx->x * NDS_RENDERER_HW_PROJECTED_VERTEX, vtx->w);
+        (s64)vtx->x * NDS_RENDERER_HW_PROJECTED_VERTEX, w);
     y = ndsRendererHardwareProjectToV16(
-        (s64)vtx->y * NDS_RENDERER_HW_PROJECTED_VERTEX, vtx->w);
+        (s64)vtx->y * NDS_RENDERER_HW_PROJECTED_VERTEX, w);
     out_z = ndsRendererHardwareSourceDepthToV16(
-        (s64)z * NDS_RENDERER_HW_PROJECTED_VERTEX, vtx->w);
+        (s64)z * NDS_RENDERER_HW_PROJECTED_VERTEX, w);
     ndsRendererProfileHWVertexRange(x, y, out_z);
     glVertex3v16(x, y, out_z);
 }
@@ -940,18 +949,15 @@ static void ndsRendererHardwareClipVertexNdcDepth(
     const NDSRendererClipVertex20p12 *vtx, s32 z
     )
 {
+    const s32 w = ndsRendererHardwareCornerW(vtx);
     v16 x;
     v16 y;
     v16 out_z;
 
-    if ((vtx == NULL) || (vtx->w == 0))
-    {
-        return;
-    }
     x = ndsRendererHardwareProjectToV16(
-        (s64)vtx->x * NDS_RENDERER_HW_PROJECTED_VERTEX, vtx->w);
+        (s64)vtx->x * NDS_RENDERER_HW_PROJECTED_VERTEX, w);
     y = ndsRendererHardwareProjectToV16(
-        (s64)vtx->y * NDS_RENDERER_HW_PROJECTED_VERTEX, vtx->w);
+        (s64)vtx->y * NDS_RENDERER_HW_PROJECTED_VERTEX, w);
     out_z = ndsRendererHardwareClampS64ToV16(z);
     ndsRendererProfileHWVertexRange(x, y, out_z);
     glVertex3v16(x, y, out_z);
