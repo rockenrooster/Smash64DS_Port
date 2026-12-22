@@ -534,6 +534,11 @@ typedef struct NDSIFCommonItemArrow
 
 static NDSIFCommonPlayerTag sNdsIFCommonPlayerTags[
     NDS_IFCOMMON_TAG_COUNT];
+/* The retrace count (never 0) when GO was last drawn, and whether its bank, and
+ * the end bank behind it, are lent (ndsIFCommonNativeOamLendBanks). */
+static u32 sNdsIFCommonGoShownAt;
+static u32 sNdsIFCommonGoLent;
+static u32 sNdsIFCommonEndLent;
 static u32 sNdsIFCommonPlayerTagCursor;
 static u32 sNdsIFCommonPlayerTagCursorValid;
 static NDSIFCommonItemArrow sNdsIFCommonItemArrow;
@@ -595,6 +600,8 @@ static f32 ndsIFCommonBattleScreenY(f32 projected_y);
 static void ndsIFCommonResetPlayerTags(void);
 static void ndsIFCommonResetItemArrow(void);
 static void ndsIFCommonResetCommonLetters(void);
+static void ndsIFCommonTakeEndBank(void);
+static u32 ndsIFCommonEndBankIdle(void);
 
 static u32 ndsIFCommonHashMix(u32 hash, u32 value)
 {

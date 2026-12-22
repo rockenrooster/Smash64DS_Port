@@ -489,6 +489,9 @@ void ndsIFCommonNativeOamDiscardTextures(void)
     sNdsIFCommonPrepared = FALSE;
     sNdsIFCommonPreparedFile = NULL;
     sNdsIFCommonPreparedFileSize = 0u;
+    sNdsIFCommonGoShownAt = 0u;
+    sNdsIFCommonGoLent = FALSE;
+    sNdsIFCommonEndLent = FALSE;
     /* Scene reset returns GO ownership and drops the end phase with it; the
      * next scene re-bakes GO and the source-selected ending from scratch. */
     sNdsIFCommonAnnounceActive = FALSE;
@@ -638,6 +641,9 @@ s32 ndsIFCommonNativeOamPrepareGameStatus(void *file_data,
     sNdsIFCommonPrepared = FALSE;
     sNdsIFCommonPreparedFile = NULL;
     sNdsIFCommonPreparedFileSize = 0u;
+    sNdsIFCommonGoShownAt = 0u;
+    sNdsIFCommonGoLent = FALSE;
+    sNdsIFCommonEndLent = FALSE;
     sNdsIFCommonAnnounceActive = FALSE;
     sNdsIFCommonAnnounceGameSet = NDS_IFCOMMON_ANNOUNCE_TIME_UP;
     /* A new load is the full file again; the previous scene's compact image
@@ -689,6 +695,44 @@ s32 ndsIFCommonNativeOamPrepareGameStatus(void *file_data,
     return TRUE;
 }
 
+/* A battle announces GO once, and nothing draws its tiles again: half a second
+ * after the last frame with it, long after the queue has shown that frame, the
+ * 17 KB of its bank are lent for the rest of the scene, and with them the 20 KB of
+ * the end bank until that is wanted (ndsIFCommonTakeEndBank). NULL before, and in
+ * a scene that never drew GO (Training lays its own display there). The next
+ * scene bakes GO again (ndsIFCommonNativeOamDiscardTextures). */
+#define NDS_IFCOMMON_GO_REST_VBLANKS 30
+_Static_assert(NDS_IFCOMMON_END_BANK_BASE ==
+                   (NDS_IFCOMMON_GO_BANK_BASE + NDS_IFCOMMON_GO_BANK_BYTES),
+               "the end bank follows GO's");
+u32 *ndsIFCommonNativeOamLendBanks(u32 *bytes)
+{
+    if ((sNdsIFCommonPrepared == FALSE) || (sNdsIFCommonGoLent != FALSE) ||
+        (sNdsIFCommonGoShownAt == 0u) ||
+        ((s32)(ndsPlatformVBlankCount() - sNdsIFCommonGoShownAt) <
+         NDS_IFCOMMON_GO_REST_VBLANKS))
+    {
+        return NULL;
+    }
+    sNdsIFCommonGoLent = TRUE;
+    sNdsIFCommonEndLent = ((sNdsIFCommonAnnounceActive == FALSE) &&
+                           (ndsIFCommonEndBankIdle() != FALSE)) ? TRUE : FALSE;
+    *bytes = NDS_IFCOMMON_GO_BANK_BYTES +
+        ((sNdsIFCommonEndLent != FALSE) ? NDS_IFCOMMON_END_BANK_BYTES : 0u);
+    return (u32 *)(void *)((u8 *)SPRITE_GFX + NDS_IFCOMMON_GO_BANK_BASE);
+}
+
+/* TIME UP and GAME SET, the pause display and the common letters take the end
+ * bank: what the queue recorded there is sent first, and it goes on in GO's. */
+static void ndsIFCommonTakeEndBank(void)
+{
+    if (sNdsIFCommonEndLent != FALSE)
+    {
+        sNdsIFCommonEndLent = FALSE;
+        ndsPlatformQueueShrink(NDS_IFCOMMON_GO_BANK_BYTES / sizeof(u32));
+    }
+}
+
 /* Bake the source-selected ending into the end bank. The source SObj
  * creation seam calls this before adding the first end-message glyph, so
  * GO can still be live: GO bytes are never touched here. TIME UP (0) and
@@ -723,6 +767,7 @@ s32 ndsIFCommonNativeOamPrepareAnnouncement(u32 game_set)
     }
     start = cpuGetTiming();
     /* TIME UP / GAME SET take the end bank the common letters live in. */
+    ndsIFCommonTakeEndBank();
     ndsIFCommonResetCommonLetters();
     slots = (game_set != FALSE) ? sNdsIFCommonGameSetSlots :
                                   sNdsIFCommonTimeUpSlots;

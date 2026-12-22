@@ -3945,6 +3945,17 @@ void ndsPlatformQueueRelease(void)
 #endif
 }
 
+/* The owner of the recording's memory wants all but its first words back. */
+void ndsPlatformQueueShrink(u32 words)
+{
+#if NDS_PRESENT_LEAD_LIVE
+    ndsPlatformQueueRelease();
+    ndsGxsShrinkBuffer(words);
+#else
+    (void)words;
+#endif
+}
+
 /* Idle until `vblank` is `ticks` away: the prefetch's time, then asleep to the
  * scanline. */
 void ndsPlatformIdleUntil(u32 vblank, u32 ticks)
