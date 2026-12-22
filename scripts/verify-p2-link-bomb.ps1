@@ -120,7 +120,7 @@ try {
         'continue',
         'printf "LINK_BOMB_STOPPED=%u\n", $link_stop',
         'printf "LINK_FAST_PRESENT=%u,%u\n", gNdsHarnessFastPresentRequestCount, gNdsHarnessFastPresentConsumeCount',
-        'printf "NDL_LINK=%u,%u,%u,%u\n", gNdsNdlDispatch[8], gNdsNdlFallback[8], gNdsNdlItemRejectStep, gNdsNdlProcsSkipped',
+        'printf "LINK_BOMB_OWNER=%u,%u\n", gNdsLinkBombDrawCount, gNdsLinkBombSubmitFailCount',
         'printf "NDL_LIFETIME=%u,%u,%#x,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n", gNdsGcNdlLifetimeStampCount, gNdsGcNdlLifetimeReuseCount, gNdsGcNdlLifetimeReuseGObj, gNdsGcNdlLifetimeReuseOldSerial, gNdsGcNdlLifetimeReuseNewSerial, gNdsGcNdlLifetimeStampKindCount[0], gNdsGcNdlLifetimeStampKindCount[1], gNdsGcNdlLifetimeStampKindCount[2], gNdsGcNdlLifetimeStampKindCount[3], gNdsGcNdlLifetimeReuseKindCount[0], gNdsGcNdlLifetimeReuseKindCount[1], gNdsGcNdlLifetimeReuseKindCount[2], gNdsGcNdlLifetimeReuseKindCount[3]',
         'printf "LINK_BOMB_TOUR=%u,%u,%u,%#x,%u,%u,%u,%u,%u,%u,%u,%u,%u,%d,%d,%#x,%#x,%u,%u,%d,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%#x,%u,%u,%u,%u,%u\n",gNdsLinkBombTourPhase,gNdsLinkBombTourFrames,gNdsLinkBombTourInputCount,gNdsLinkBombTourStatusMask,gNdsLinkBombTourAttrValidCount,gNdsLinkBombTourHoldObserved,gNdsLinkBombTourThrowObserved,gNdsLinkBombTourColAnimObserved,gNdsLinkBombTourExplodeObserved,gNdsLinkBombTourDestroyObserved,gNdsLinkBombTourHoldKind,gNdsLinkBombTourHoldLifetime,gNdsLinkBombTourThrowLifetime,gNdsLinkBombTourThrowVelXMilli,gNdsLinkBombTourThrowVelYMilli,gNdsLinkBombTourColAnimRGBA,gNdsLinkBombTourRenderEnvRGBA,gNdsLinkBombTourExplodeDamage,gNdsLinkBombTourExplodeSize,gNdsLinkBombTourExplodeAngle,gNdsLinkBombTourExplodeElement,gNdsLinkBombTourExplodeEventID,gNdsLinkBombTourExplodeMulti,gNdsLinkBombTourDestroyMulti,gNdsItemRendererCaptureCount,gNdsItemRendererDObjDrawCount,gNdsItemRendererSubmitCount,gNdsItemRendererVisibleDrawCount,gNdsItemRendererTriangleCount,gNdsItemRendererTextureReadyCount,gNdsItemRendererTextureRejectCount,gNdsItemRendererKindMask,gNdsItemRendererRejectedDrawCount,gNdsItemRendererAttach52BuildCount,gNdsFighterNaturalCombatStallCount,gNdsFtPoseTrackOverflow,gNdsLinkBombTourFixtureCount',
         'detach',
@@ -132,18 +132,13 @@ try {
 
     $stdoutPath = Join-Path $env:SMASH64DS_VERIFY_TEMP_DIR 'p2-link-bomb.gdb.out'
     $stdout = Get-Content -LiteralPath $stdoutPath -Raw
-    $ndlDiag = [regex]::Match(
-        $stdout, 'NDL_LINK=([0-9]+),([0-9]+),([0-9]+),([0-9]+)')
-    Assert-LinkBomb $ndlDiag.Success 'LinkBomb NDL diagnostics are missing.' $stdout
-    $ndlDispatch = [uint32]$ndlDiag.Groups[1].Value
-    $ndlFallback = [uint32]$ndlDiag.Groups[2].Value
-    $ndlRejectStep = [uint32]$ndlDiag.Groups[3].Value
-    $ndlSkipped = [uint32]$ndlDiag.Groups[4].Value
-    Assert-LinkBomb (($ndlDispatch -gt 0u) -and ($ndlFallback -eq 0u) -and
-        ($ndlRejectStep -eq 10u) -and ($ndlSkipped -ge $ndlDispatch)) `
-        'LinkBomb NDL did not dispatch cleanly through the fully validated item record.' `
-        $ndlDiag.Value
-    Write-Output $ndlDiag.Value
+    $ownerDiag = [regex]::Match($stdout, 'LINK_BOMB_OWNER=([0-9]+),([0-9]+)')
+    Assert-LinkBomb $ownerDiag.Success 'LinkBomb owner diagnostics are missing.' $stdout
+    Assert-LinkBomb (([uint32]$ownerDiag.Groups[1].Value -gt 0u) -and
+        ([uint32]$ownerDiag.Groups[2].Value -eq 0u)) `
+        'LinkBomb did not draw cleanly through its item owner.' `
+        $ownerDiag.Value
+    Write-Output $ownerDiag.Value
     $lifetimeDiag = [regex]::Match(
         $stdout, 'NDL_LIFETIME=([0-9]+),([0-9]+),(0x[0-9a-fA-F]+|0),([0-9]+),([0-9]+),([0-9]+),([0-9]+),([0-9]+),([0-9]+),([0-9]+),([0-9]+),([0-9]+),([0-9]+)')
     Assert-LinkBomb $lifetimeDiag.Success 'NDL pooled-GObj lifetime diagnostics are missing.' $stdout

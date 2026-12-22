@@ -1664,10 +1664,8 @@ static sb32 ndsRendererAdapterBuildNativeMaterial(
 #define NDS_NDL_OWNER_EFFECT 1u
 #define NDS_NDL_OWNER_GROUND 4u
 #define NDS_NDL_OWNER_WEAPON 5u
-#define NDS_NDL_OWNER_ITEM 6u
 #define NDS_NDL_OWNER_NEGATIVE 0xffffu
 #define NDS_NDL_FLAG_BOUND 1u
-#define NDS_NDL_DOBJ_MAX 2u
 
 typedef struct NDSNdlRecord
 {
@@ -1676,12 +1674,6 @@ typedef struct NDSNdlRecord
     u16 owner;
     u8 kind;
     u8 flags;
-    /* Link's Bomb. */
-    DObj *dobj[NDS_NDL_DOBJ_MAX];
-    const Gfx *body[NDS_NDL_DOBJ_MAX];
-    u32 hdr[NDS_NDL_DOBJ_MAX];
-    u8 body_count;
-    u8 pad[3];
 } NDSNdlRecord;
 
 volatile u32 gNdsNdlDispatch[NDS_NDL_KIND_COUNT];
@@ -1689,7 +1681,6 @@ volatile u32 gNdsNdlFallback[NDS_NDL_KIND_COUNT];
 volatile u32 gNdsNdlProcsSkipped;
 volatile u32 gNdsNdlBindCount;
 volatile u32 gNdsNdlNegativeBindCount;
-volatile u32 gNdsNdlItemRejectStep;
 
 static NDSNdlRecord sNdsNdlRecords[NDS_NDL_RECORD_COUNT];
 
@@ -1699,172 +1690,6 @@ static u32 ndsNdlRecordIndex(u32 serial)
 {
     return serial & (NDS_NDL_RECORD_COUNT - 1u);
 }
-
-static sb32 ndsNdlDObjVisible(const DObj *dobj)
-{
-    const DObj *walk = dobj;
-    u32 depth = 0u;
-
-    if ((dobj == NULL) || ((dobj->flags & DOBJ_FLAG_NOTEXTURE) != 0u))
-    {
-        return FALSE;
-    }
-    /*
-     * BattleShip roots end at DOBJ_PARENT_NULL ((DObj *)1), not at C NULL.
-     * The source tree walkers stop on that sentinel; dereferencing it here
-     * faults on the first direct ImpactWave draw.
-     */
-    while ((walk != NULL) && (walk != DOBJ_PARENT_NULL) &&
-           (depth++ < NDS_RENDERER_ADAPTER_DOBJ_PARENT_MAX))
-    {
-        if ((walk->flags & DOBJ_FLAG_HIDDEN) != 0u)
-        {
-            return FALSE;
-        }
-        walk = walk->parent;
-    }
-    return (walk == DOBJ_PARENT_NULL) ? TRUE : FALSE;
-}
-
-#if NDS_LINK
-extern void itDisplayColAnimXLUProcDisplay(GObj *item_gobj);
-
-static void ndsNdlScanLinkBombTree(DObj *dobj, const u8 *asset_base,
-                                     NDSNdlRecord *record, u32 depth)
-{
-    DObj *sibling;
-
-    if ((dobj == NULL) || (asset_base == NULL) || (record == NULL) ||
-        (depth >= NDS_RENDERER_ADAPTER_DOBJ_PARENT_MAX))
-    {
-        return;
-    }
-    if (dobj->dl_link != NULL)
-    {
-        DObjDLLink *link = dobj->dl_link;
-        u32 i;
-
-        for (i = 0u; i < GC_COMMON_MAX_DLLINKS; i++, link++)
-        {
-            u32 root = 0u;
-            u32 j;
-
-            if (link->list_id == NDS_RENDERER_STAGE_DL_HEADS)
-            {
-                break;
-            }
-            if ((link->list_id < 0) ||
-                ((u32)link->list_id >= NDS_RENDERER_STAGE_DL_HEADS))
-            {
-                break;
-            }
-            if (link->dl == (const Gfx *)(asset_base +
-                    NDS_NATIVE_LINK_BOMB_BODY_ROOT))
-            {
-                root = NDS_NATIVE_LINK_BOMB_BODY_ROOT;
-            }
-            else if (link->dl == (const Gfx *)(asset_base +
-                         NDS_NATIVE_LINK_BOMB_FUSE_ROOT))
-            {
-                root = NDS_NATIVE_LINK_BOMB_FUSE_ROOT;
-            }
-            if (root == 0u)
-            {
-                continue;
-            }
-            for (j = 0u; j < record->body_count; j++)
-            {
-                if (record->hdr[j] == root)
-                {
-                    root = 0u;
-                    break;
-                }
-            }
-            if ((root != 0u) &&
-                (record->body_count < NDS_NDL_DOBJ_MAX))
-            {
-                u32 out = record->body_count++;
-                record->dobj[out] = dobj;
-                record->body[out] = link->dl;
-                record->hdr[out] = root;
-            }
-        }
-    }
-    if (dobj->child != NULL)
-    {
-        ndsNdlScanLinkBombTree(
-            dobj->child, asset_base, record, depth + 1u);
-    }
-    if (dobj->sib_prev == NULL)
-    {
-        sibling = dobj->sib_next;
-        while (sibling != NULL)
-        {
-            ndsNdlScanLinkBombTree(
-                sibling, asset_base, record, depth + 1u);
-            sibling = sibling->sib_next;
-        }
-    }
-}
-
-static sb32 ndsNdlValidateLinkBombRecord(
-    const NDSNdlRecord *record, const u8 *asset_base, u32 asset_bytes)
-{
-    u32 mask = 0u;
-    u32 i;
-
-    if ((record == NULL) || (asset_base == NULL) ||
-        (asset_bytes < NDS_NATIVE_LINK_BOMB_FILE_END) ||
-        (record->body_count != 2u))
-    {
-        return FALSE;
-    }
-    for (i = 0u; i < record->body_count; i++)
-    {
-        const Gfx *dl = record->body[i];
-
-        if ((record->dobj[i] == NULL) || (record->dobj[i]->mobj != NULL) ||
-            (dl == NULL))
-        {
-            return FALSE;
-        }
-        if (record->hdr[i] == NDS_NATIVE_LINK_BOMB_BODY_ROOT)
-        {
-            if ((asset_bytes <
-                    (NDS_NATIVE_LINK_BOMB_BODY_ROOT +
-                     NDS_NATIVE_LINK_BOMB_BODY_DL_BYTES)) ||
-                (dl[11].words.w0 != NDS_NATIVE_LINK_BOMB_BODY_TLUT_W0) ||
-                (dl[11].words.w1 != (u32)(uintptr_t)(
-                    asset_base + NDS_NATIVE_LINK_BOMB_TLUT_OFFSET)) ||
-                (dl[17].words.w0 != NDS_NATIVE_LINK_BOMB_BODY_IMAGE_W0) ||
-                (dl[17].words.w1 != (u32)(uintptr_t)(
-                    asset_base + NDS_NATIVE_LINK_BOMB_BODY_IMAGE_OFFSET)))
-            {
-                return FALSE;
-            }
-            mask |= 1u;
-        }
-        else if (record->hdr[i] == NDS_NATIVE_LINK_BOMB_FUSE_ROOT)
-        {
-            if ((asset_bytes <
-                    (NDS_NATIVE_LINK_BOMB_FUSE_ROOT +
-                     NDS_NATIVE_LINK_BOMB_FUSE_DL_BYTES)) ||
-                (dl[13].words.w0 != NDS_NATIVE_LINK_BOMB_FUSE_IMAGE_W0) ||
-                (dl[13].words.w1 != (u32)(uintptr_t)(
-                    asset_base + NDS_NATIVE_LINK_BOMB_FUSE_IMAGE_OFFSET)))
-            {
-                return FALSE;
-            }
-            mask |= 2u;
-        }
-        else
-        {
-            return FALSE;
-        }
-    }
-    return (mask == 3u) ? TRUE : FALSE;
-}
-#endif
 
 static void ndsNdlBindRecord(GObj *gobj, u32 serial, NDSNdlRecord *record)
 {
@@ -1890,8 +1715,6 @@ static void ndsNdlBindRecord(GObj *gobj, u32 serial, NDSNdlRecord *record)
     {
         record->owner = NDS_NDL_OWNER_GROUND;
         record->kind = (u8)kind;
-        record->dobj[0] = DObjGetStruct(gobj);
-        record->body_count = 1u;
         NDS_DIAG(gNdsNdlBindCount++);
         return;
     }
@@ -1900,240 +1723,11 @@ static void ndsNdlBindRecord(GObj *gobj, u32 serial, NDSNdlRecord *record)
     {
         record->owner = NDS_NDL_OWNER_WEAPON;
         record->kind = (u8)kind;
-        record->dobj[0] = DObjGetStruct(gobj);
-        record->body_count = 1u;
         NDS_DIAG(gNdsNdlBindCount++);
         return;
     }
-#if NDS_LINK
-    if ((gobj->id == nGCCommonKindItem) &&
-        (gobj->dl_link_id == 11) &&
-        (gobj->proc_display == itDisplayColAnimXLUProcDisplay))
-    {
-        ITStruct *ip = itGetStruct(gobj);
-        const void *asset_view = NULL;
-        u32 asset_bytes = 0u;
-
-        if ((ip != NULL) && (ip->kind == nITKindLinkBomb) &&
-            (ndsRelocGetLoadedAssetView(
-                 NDS_NATIVE_LINK_BOMB_ASSET,
-                 &asset_view, &asset_bytes) != FALSE) &&
-            (asset_view != NULL) &&
-            (asset_bytes >= NDS_NATIVE_LINK_BOMB_FILE_END))
-        {
-            ndsNdlScanLinkBombTree(
-                DObjGetStruct(gobj), (const u8 *)asset_view, record, 0u);
-            if (ndsNdlValidateLinkBombRecord(
-                    record, (const u8 *)asset_view, asset_bytes) != FALSE)
-            {
-                record->owner = NDS_NDL_OWNER_ITEM;
-                record->kind = NDS_NDL_KIND_IT_LINK_BOMB;
-                NDS_DIAG(gNdsNdlBindCount++);
-                return;
-            }
-            record->body_count = 0u;
-        }
-    }
-#endif
     NDS_DIAG(gNdsNdlNegativeBindCount++);
 }
-
-static void ndsNdlAccumulateStats(const NDSRendererStats *stats)
-{
-    if (stats == NULL)
-    {
-        return;
-    }
-    gNdsStageGCDrawAllLoopHardwareTriangleCount +=
-        stats->hardware_triangle_count;
-    gNdsStageGCDrawAllLoopHardwareZBufferTriangleCount +=
-        stats->hardware_zbuffer_triangle_count;
-    gNdsStageGCDrawAllLoopHardwareProjectedDepthTriangleCount +=
-        stats->hardware_projected_depth_triangle_count;
-    gNdsStageGCDrawAllLoopHardwareDecalDepthTriangleCount +=
-        stats->hardware_decal_depth_triangle_count;
-    gNdsStageGCDrawAllLoopHardwareTextureBindCount +=
-        stats->hardware_texture_bind_count;
-    gNdsStageGCDrawAllLoopHardwareTextureUploadCount +=
-        stats->hardware_texture_upload_count;
-    gNdsStageGCDrawAllLoopHardwareTextureReadyCount +=
-        stats->hardware_texture_ready_count;
-    gNdsStageGCDrawAllLoopHardwareTextureRejectCount +=
-        stats->hardware_texture_reject_count;
-    if (stats->hardware_texture_ready_count != 0u)
-    {
-        if (stats->hardware_texture_format < 32u)
-        {
-            gNdsStageGCDrawAllLoopHardwareTextureFormatMask |=
-                1u << stats->hardware_texture_format;
-        }
-        if (stats->hardware_texture_width >
-            gNdsStageGCDrawAllLoopHardwareTextureMaxWidth)
-        {
-            gNdsStageGCDrawAllLoopHardwareTextureMaxWidth =
-                stats->hardware_texture_width;
-        }
-        if (stats->hardware_texture_height >
-            gNdsStageGCDrawAllLoopHardwareTextureMaxHeight)
-        {
-            gNdsStageGCDrawAllLoopHardwareTextureMaxHeight =
-                stats->hardware_texture_height;
-        }
-    }
-}
-
-static sb32 ndsNdlPrepareConfig(
-    DObj *dobj, GObj *camera_gobj, NDSRendererConfig *config,
-    NDSRendererMatrix20p12 *projection,
-    NDSRendererMatrix20p12 *modelview,
-    NDSRendererMatrix20p12 *identity)
-{
-    const NDSRendererMatrix20p12 *projection_ptr;
-    const NDSRendererMatrix20p12 *modelview_ptr;
-
-    if ((dobj == NULL) || (camera_gobj == NULL) || (config == NULL))
-    {
-        return FALSE;
-    }
-    ndsRendererAdapterPrepareInitialMatrices(
-        dobj, CObjGetStruct(camera_gobj),
-        projection, &projection_ptr, modelview, &modelview_ptr);
-    if ((projection_ptr == NULL) && (modelview_ptr == NULL))
-    {
-        return FALSE;
-    }
-    ndsRendererAdapterMtxIdentity20p12(identity);
-    if (projection_ptr == NULL)
-    {
-        projection_ptr = identity;
-    }
-    if (modelview_ptr == NULL)
-    {
-        modelview_ptr = identity;
-    }
-    bzero(config, sizeof(*config));
-    config->max_depth = 8u;
-    config->max_commands = 8192u;
-    config->max_list_commands = 512u;
-    config->initial_projection = projection_ptr;
-    config->initial_modelview = modelview_ptr;
-    config->initial_geometry_mode =
-        NDS_RENDERER_GEOM_RESET_MODE |
-        NDS_RENDERER_GEOM_LIGHTING |
-        NDS_RENDERER_GEOM_ZBUFFER;
-    config->texture_data_layout =
-        NDS_RENDERER_TEXTURE_DATA_O2R_WORD_SWAPPED;
-    return TRUE;
-}
-
-#if NDS_LINK
-static u32 ndsNdlPackItemColor(const GMColKeys *color)
-{
-    return ((u32)color->r << 24) | ((u32)color->g << 16) |
-           ((u32)color->b << 8) | (u32)color->a;
-}
-
-static sb32 ndsNdlEmitLinkBomb(GObj *gobj, GObj *camera_gobj,
-                                 NDSNdlRecord *record,
-                                 NDSRendererStats *stats)
-{
-    ITStruct *ip;
-    const void *asset_view = NULL;
-    u32 asset_bytes = 0u;
-    NDSRendererConfig config[NDS_NDL_DOBJ_MAX];
-    NDSRendererMatrix20p12 projection[NDS_NDL_DOBJ_MAX];
-    NDSRendererMatrix20p12 modelview[NDS_NDL_DOBJ_MAX];
-    NDSRendererMatrix20p12 identity[NDS_NDL_DOBJ_MAX];
-    u8 visible[NDS_NDL_DOBJ_MAX] = { FALSE, FALSE };
-    u32 i;
-
-    gNdsNdlItemRejectStep = 1u;
-    if ((record->body_count != 2u) ||
-        (gobj->proc_display != itDisplayColAnimXLUProcDisplay))
-    {
-        return FALSE;
-    }
-    gNdsNdlItemRejectStep = 2u;
-    ip = itGetStruct(gobj);
-    if ((ip == NULL) || (ip->kind != nITKindLinkBomb) ||
-        (ndsRelocGetLoadedAssetView(
-             NDS_NATIVE_LINK_BOMB_ASSET,
-             &asset_view, &asset_bytes) == FALSE) ||
-        (asset_view == NULL) ||
-        (asset_bytes < NDS_NATIVE_LINK_BOMB_FILE_END))
-    {
-        return FALSE;
-    }
-    gNdsNdlItemRejectStep = 3u;
-    /* Source itDisplayColAnimXLUProcDisplay consumes the callback while a held
-     * item is hidden with its fighter.  No tree walk and no GX output occur. */
-    if (itDisplayCheckItemVisible(ip) == FALSE)
-    {
-        gNdsNdlItemRejectStep = 10u;
-        return TRUE;
-    }
-    gNdsNdlItemRejectStep = 4u;
-    /* Validate both live DObjs and matrix inputs before either native list can
-     * touch GX.  Asset bytes are immutable for this allocation lifetime; the
-     * per-frame fields below are the only state that can invalidate the bind. */
-    for (i = 0u; i < record->body_count; i++)
-    {
-        const Gfx *expected;
-
-        if ((record->dobj[i] == NULL) ||
-            (record->dobj[i]->parent_gobj != gobj) ||
-            (record->dobj[i]->mobj != NULL))
-        {
-            return FALSE;
-        }
-        gNdsNdlItemRejectStep = 5u;
-        expected = (const Gfx *)((const u8 *)asset_view + record->hdr[i]);
-        if ((record->body[i] != expected) ||
-            (ndsNdlDObjVisible(record->dobj[i]) == FALSE))
-        {
-            gNdsNdlItemRejectStep = 6u;
-            continue;
-        }
-        visible[i] = TRUE;
-        gNdsNdlItemRejectStep = 7u;
-        if (ndsNdlPrepareConfig(
-                record->dobj[i], camera_gobj, &config[i],
-                &projection[i], &modelview[i], &identity[i]) == FALSE)
-        {
-            return FALSE;
-        }
-        gNdsNdlItemRejectStep = 8u;
-    }
-    gNdsNdlItemRejectStep = 9u;
-    for (i = 0u; i < record->body_count; i++)
-    {
-        NDSRendererStats trial_stats;
-
-        if (visible[i] == FALSE)
-        {
-            continue;
-        }
-        trial_stats = *stats;
-        /* itDisplayColAnimXLU writes the same live EnvColor into both heads.
-         * The body consumes it; the fuse list immediately overwrites it. */
-        trial_stats.env_color = (ip->colanim.is_use_color1 != FALSE) ?
-            ndsNdlPackItemColor(&ip->colanim.color1) : 0u;
-        if (ndsRendererSubmitNativeLinkBomb(
-                record->hdr[i], asset_view, asset_bytes,
-                &config[i], &trial_stats) == FALSE)
-        {
-            /* The owner has crossed into its native executor.  Never replay the
-             * source proc after a possible GX mutation; keep the rejection loud. */
-            NDS_DIAG(gNdsLinkBombSubmitFailCount++);
-            return TRUE;
-        }
-        *stats = trial_stats;
-        NDS_DIAG(gNdsLinkBombDrawCount++);
-    }
-    gNdsNdlItemRejectStep = 10u;
-    return TRUE;
-}
-#endif
 
 typedef struct NDSNdlDispatchCall
 {
@@ -2142,50 +1736,19 @@ typedef struct NDSNdlDispatchCall
     NDSNdlRecord *record;
 } NDSNdlDispatchCall;
 
-/* P2-2p8 (2026-10-04): a ground actor's, a weapon's and the bomb's draw run on
- * the DTCM hot stack, as the stage DL fast lane does. None reads storage,
- * switches a coroutine or hands DMA a stack address. */
+/* P2-2p8 (2026-10-04): a ground actor's and a weapon's draw run on the DTCM hot
+ * stack, as the stage DL fast lane does. Neither reads storage, switches a
+ * coroutine or hands DMA a stack address. */
 static unsigned int ndsRendererAdapterNdlSubmitOnHotStack(void *arg)
 {
     const NDSNdlDispatchCall *const call = arg;
-    GObj *const camera_gobj = call->camera_gobj;
-    GObj *const gobj = call->gobj;
-    NDSNdlRecord *const record = call->record;
-    sb32 handled = FALSE;
+    const NDSNdlRecord *const record = call->record;
 
-    if (record->owner == NDS_NDL_OWNER_GROUND)
-    {
-        return ndsStageGCDrawAllLoopSubmitNdlGround(camera_gobj, gobj,
-                                                    record->kind);
-    }
-    if (record->owner == NDS_NDL_OWNER_WEAPON)
-    {
-        return ndsStageGCDrawAllLoopSubmitNdlWeapon(camera_gobj, gobj,
-                                                    record->kind);
-    }
-#if NDS_LINK
-    if (record->kind == NDS_NDL_KIND_IT_LINK_BOMB)
-    {
-        NDSRendererStats *const stats = &sNdsRendererAdapterStagePersistentStats;
-        void *const saved_graphics_heap_ptr = gSYTaskmanGraphicsHeap.ptr;
-
-        ndsRendererAdapterBeginStageTraversal();
-        handled = ndsNdlEmitLinkBomb(gobj, camera_gobj, record, stats);
-        if (handled != FALSE)
-        {
-            ndsNdlAccumulateStats(stats);
-            ndsStageGCDrawAllLoopRecordNdlItemSubmit(
-                gobj,
-                stats->hardware_triangle_count,
-                stats->hardware_texture_ready_count,
-                stats->hardware_texture_reject_count);
-        }
-        ndsRendererAdapterEndStageTraversal();
-        ndsTaskmanSampleGraphicsHeap();
-        gSYTaskmanGraphicsHeap.ptr = saved_graphics_heap_ptr;
-    }
-#endif
-    return handled;
+    return (record->owner == NDS_NDL_OWNER_GROUND) ?
+        ndsStageGCDrawAllLoopSubmitNdlGround(call->camera_gobj, call->gobj,
+                                             record->kind) :
+        ndsStageGCDrawAllLoopSubmitNdlWeapon(call->camera_gobj, call->gobj,
+                                             record->kind);
 }
 
 /* A GObj that may have an owner. */
@@ -2247,8 +1810,7 @@ ndsRendererAdapterNdlDispatchEffect(void *camera_gobj_ptr,
         (camera_gobj == NULL) || (gobj == NULL) ||
         ((gobj->id != nGCCommonKindEffect) &&
          (gobj->id != nGCCommonKindGround) &&
-         (gobj->id != nGCCommonKindWeapon) &&
-         (gobj->id != nGCCommonKindItem)) ||
+         (gobj->id != nGCCommonKindWeapon)) ||
         (gobj->dl_link_id != (u8)link_id))
     {
         return FALSE;

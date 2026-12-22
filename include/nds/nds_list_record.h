@@ -1,0 +1,44 @@
+#ifndef NDS_LIST_RECORD_H
+#define NDS_LIST_RECORD_H
+
+/* What a display list's owner sends to the GX, kept as a finished list.
+ *
+ * The native owners of items and of the baked roots walk their list's N64
+ * state -- tiles, combiner, modes, the MObjs' materials -- on every draw,
+ * 10-15K ticks for a handful of triangles that come out the same each time:
+ * only the matrices are new. All of them emit through ndsNativeItemWave1Emit.
+ * A record opened around an owner's ordinary draw therefore holds everything
+ * the GX sees but the matrices, and nothing of the owner is written twice.
+ *
+ * It is kept under a key the adapter makes of all the owner read: the list,
+ * the captured state of its display head, the light, the MObjs (ndsFxListKey,
+ * src/port/renderer_adapter_stage_lanes.c). A list is recorded when a key comes
+ * back, so a state that is new every frame (a scrolling image, a flash) leaves
+ * no records behind. */
+
+#include <nds/ndstypes.h>
+
+struct NDSEntryPartDraw;
+
+typedef struct NDSListRecord
+{
+    u32 key[2];
+    u16 first_word;         /* packed GX commands with their parameters */
+    u16 word_count;         /* 0: it draws nothing (alpha 0) */
+    u8 first_texture;
+    u8 texture_count;
+    u8 triangle_count;
+    u8 alpha_test;          /* what its last piece leaves on */
+} NDSListRecord;
+
+/* The key's record, or NULL. Its images are resident. */
+const NDSListRecord *ndsRendererListRecordFind(const u32 key[2]);
+/* Around the owner's draw. TRUE: it is recorded, and must send the list also
+ * when it is outside the view. */
+u32 ndsRendererListRecordOpen(const u32 key[2]);
+void ndsRendererListRecordClose(u32 drew);
+/* Between ndsRendererEntryPartsBegin and ndsRendererEntryPartsEnd. */
+void ndsRendererListRecordDraw(const NDSListRecord *record,
+                               const struct NDSEntryPartDraw *draw);
+
+#endif

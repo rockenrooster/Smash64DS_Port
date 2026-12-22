@@ -723,13 +723,17 @@ ndsRendererEntryPartLight(const s8 *light, const NDSRendererMatrix20p12 *modelvi
 }
 
 static const NDSRendererMatrix20p12 *sNdsEntryPartProjection;
+/* The alpha test the last recorded list went out with (nds_list_record.h). */
+#define NDS_ENTRY_PARTS_NO_ALPHA_TEST 0xffu
+static u32 sNdsEntryPartsAlphaTest;
 
-/* The parts of one effect go out between these two. */
+/* The parts of one effect or item go out between these two. */
 void ndsRendererEntryPartsBegin(void)
 {
     NDS_FIGHTER_PACKET_DMA_WAIT();
     ndsRendererHardwareEndBatch();
     sNdsEntryPartProjection = NULL;
+    sNdsEntryPartsAlphaTest = NDS_ENTRY_PARTS_NO_ALPHA_TEST;
 }
 
 void ndsRendererEntryPartsEnd(void)
@@ -738,6 +742,11 @@ void ndsRendererEntryPartsEnd(void)
      * the words went past. */
     glEnable(GL_TEXTURE_2D);
     glDisable(GL_FOG | GL_ALPHA_TEST);
+    if (sNdsEntryPartsAlphaTest != NDS_ENTRY_PARTS_NO_ALPHA_TEST)
+    {
+        glEnable(GL_ALPHA_TEST);
+        glAlphaFunc((int)sNdsEntryPartsAlphaTest);
+    }
     ndsRendererHardwareInvalidateGXState(NDS_RENDERER_GX_STATE_ALL);
     sNdsRendererHardwareBoundTextureName = 0u;
     ndsRendererForgetLibndsTexture();
@@ -747,15 +756,12 @@ void ndsRendererEntryPartsEnd(void)
     sNdsRendererHardwareSubmitted = TRUE;
 }
 
-/* A part's GX words. `draw->projection` NULL: the modelview holds it all. */
-void __attribute__((target("arm")))
-ndsRendererEntryPartDraw(const NDSEntryPart *part, const NDSEntryPartDraw *draw)
+/* `draw->projection` NULL: the modelview holds it all. */
+static inline __attribute__((always_inline)) void
+ndsRendererEntryPartLoadProjection(const NDSEntryPartDraw *draw)
 {
-    const NDSEntryPartGroup *group = ndsRendererEntryPartGroups(part);
-    const NDSEntryPartGroup *const end = group + part->group_count;
     const NDSRendererMatrix20p12 *const projection =
         (draw->projection != NULL) ? draw->projection : &sNdsGxIdentity20p12;
-    NDSRendererHardwareLightDirection direction = {0};
 
     if (projection != sNdsEntryPartProjection)
     {
@@ -763,6 +769,17 @@ ndsRendererEntryPartDraw(const NDSEntryPart *part, const NDSEntryPartDraw *draw)
         ndsRendererHardwareFighterSetMatrixMode(GL_PROJECTION);
         ndsRendererHardwareFighterLoadMatrix4x4(projection);
     }
+}
+
+/* A part's GX words. */
+void __attribute__((target("arm")))
+ndsRendererEntryPartDraw(const NDSEntryPart *part, const NDSEntryPartDraw *draw)
+{
+    const NDSEntryPartGroup *group = ndsRendererEntryPartGroups(part);
+    const NDSEntryPartGroup *const end = group + part->group_count;
+    NDSRendererHardwareLightDirection direction = {0};
+
+    ndsRendererEntryPartLoadProjection(draw);
     if ((part->flags & NDS_ENTRY_PART_LIT) != 0u)
     {
         /* The light is stored under an identity vector matrix, and the

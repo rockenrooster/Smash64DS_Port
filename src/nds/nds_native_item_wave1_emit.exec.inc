@@ -4,7 +4,7 @@
  * packet into DS GX triangles under the supplied traversal state. */
 #if NDS_RENDERER_HW_TRIANGLES && NDS_ITEM_CORE
 
-#include <nds/nds_item_replay.h>
+#include <nds/nds_list_record.h>
 
 #if defined(NDS_LAB_FOURCPU_SWEEP) && NDS_LAB_FOURCPU_SWEEP
 /* LAB ONLY: the foreign-platform submit split (Board the Platforms).
@@ -81,19 +81,366 @@ ndsNativeItemWave1TexMemoFor(u32 id, const NDSRendererStats *stats)
     return &ways[way];
 }
 
-/* P2-2p8 (2026-10-04): the item draw replay's recording side
- * (include/nds/nds_item_replay.h). While the adapter holds a sink, every emit
- * also leaves what its GX output depended on besides the matrices: the
- * texture the bind landed on, the batch's polygon format and alpha-test
- * words, and the per-vertex words. Anything this replay cannot reproduce --
- * a shared matrix generation, fog, a bind outside the texture cache -- marks
- * the sink failed and the draw is simply not cached. */
-static NDSItemReplaySink *sNdsItemReplaySink;
-volatile u32 gNdsItemReplayRecordFails;
+/* THE RECORDS (include/nds/nds_list_record.h). A list once written stays as it
+ * is until the table is emptied, and that happens before a frame's first
+ * record is asked for: a list may still be read when the next frame begins. */
+#define NDS_LIST_RECORD_WAYS 128u
+#define NDS_LIST_RECORDS 64u
+#define NDS_LIST_RECORD_TEXTURES 96u
+#define NDS_LIST_RECORD_POOL 2560u      /* words */
+#define NDS_LIST_RECORD_ASKED 64u       /* keys that came once, a power of 2 */
+#define NDS_LIST_RECORD_NONE 0xffu
+#define NDS_LIST_RECORD_FLUSH_FRAMES 120u
 
-void ndsNativeItemReplaySetSink(NDSItemReplaySink *sink)
+/* A cache entry as it was: its generation is a count of every key and release,
+ * so slot, name and generation prove the picture. */
+typedef struct NDSListTexture
 {
-    sNdsItemReplaySink = sink;
+    u32 generation;
+    u16 slot;
+    u16 name;
+} NDSListTexture;
+
+static NDSListRecord sNdsListRecords[NDS_LIST_RECORDS];
+static NDSListTexture sNdsListTextures[NDS_LIST_RECORD_TEXTURES];
+static u32 sNdsListWords[NDS_LIST_RECORD_POOL] __attribute__((aligned(32)));
+static u8 sNdsListRecordOf[NDS_LIST_RECORD_WAYS];
+static u32 sNdsListRecordAsked[NDS_LIST_RECORD_ASKED];
+static u32 sNdsListRecordsUsed, sNdsListTexturesUsed, sNdsListWordsUsed;
+static u32 sNdsListRecordsHeap;         /* the battle they are of */
+static u32 sNdsListRecordsFlushSerial;
+static u32 sNdsListRecordsFull;         /* the frame that found no room, + 1 */
+/* The list an owner is drawing now. */
+static struct
+{
+    u32 key[2];
+    u32 words, textures;        /* behind the used ones */
+    u32 *packed;                /* the command word being filled ... */
+    u32 lane;                   /* ... and its next byte, 4: full */
+    u32 triangle_count;
+    u32 alpha_test;
+    u32 calls;                  /* of the emitter, alpha 0 ones as well */
+    u32 open;
+    u32 failed;                 /* something no record can hold */
+} sNdsListRecording;
+#if NDS_TICK_HUD
+volatile u32 gNdsListRecordDraws;
+volatile u32 gNdsListRecordMakes;
+volatile u32 gNdsListRecordFlushes;
+volatile u32 gNdsListRecordFails;
+volatile u32 gNdsListRecordWordsHighWater;
+#endif
+
+NDS_RENDERER_COLD static void ndsRendererListRecordsFlush(void)
+{
+    memset(sNdsListRecordOf, NDS_LIST_RECORD_NONE, sizeof(sNdsListRecordOf));
+    sNdsListRecordsUsed = 0u;
+    sNdsListTexturesUsed = 0u;
+    sNdsListWordsUsed = 0u;
+    sNdsListRecordsFull = 0u;
+    sNdsListRecordsHeap = gNdsTaskmanHeapGeneration + 1u;
+    sNdsListRecordsFlushSerial = sNdsRendererHardwareFrameSerial;
+#if NDS_TICK_HUD
+    gNdsListRecordFlushes++;
+#endif
+}
+
+/* The key's way in the table, or the empty one where it would go. */
+static inline u32 ndsRendererListRecordWay(const u32 key[2])
+{
+    u32 way = key[0] >> 25;
+
+    _Static_assert(NDS_LIST_RECORD_WAYS == (1u << (32u - 25u)), "the key's top bits");
+    while (sNdsListRecordOf[way] != NDS_LIST_RECORD_NONE)
+    {
+        const NDSListRecord *const record = &sNdsListRecords[sNdsListRecordOf[way]];
+
+        if ((record->key[0] == key[0]) && (record->key[1] == key[1]))
+        {
+            break;
+        }
+        way = (way + 1u) & (NDS_LIST_RECORD_WAYS - 1u);
+    }
+    return way;
+}
+
+const NDSListRecord *ndsRendererListRecordFind(const u32 key[2])
+{
+    const NDSListRecord *record;
+    const NDSListTexture *texture;
+    u32 of;
+    u32 i;
+
+    if ((sNdsListRecordsFull != 0u) &&
+        (sNdsListRecordsFull != sNdsRendererHardwareFrameSerial + 1u) &&
+        (sNdsRendererHardwareFrameSerial - sNdsListRecordsFlushSerial >=
+         NDS_LIST_RECORD_FLUSH_FRAMES))
+    {
+        /* The lists in use come back, those of the gone items do not. */
+        ndsRendererListRecordsFlush();
+    }
+    if (sNdsListRecordsHeap != gNdsTaskmanHeapGeneration + 1u)
+    {
+        return NULL;
+    }
+    of = sNdsListRecordOf[ndsRendererListRecordWay(key)];
+    if (of == NDS_LIST_RECORD_NONE)
+    {
+        return NULL;
+    }
+    record = &sNdsListRecords[of];
+    texture = &sNdsListTextures[record->first_texture];
+    for (i = record->texture_count; i != 0u; i--, texture++)
+    {
+        const NDSRendererHardwareTextureCacheEntry *const entry =
+            &sNdsRendererHardwareTextureCache[texture->slot];
+
+        if ((entry->ready == FALSE) || ((u32)entry->name != texture->name) ||
+            (entry->key_generation != texture->generation))
+        {
+            return NULL;        /* evicted: its owner brings it back */
+        }
+    }
+    return record;
+}
+
+/* The owner draws the key's list now. Only a key that came before is recorded. */
+u32 ndsRendererListRecordOpen(const u32 key[2])
+{
+    u32 *const asked = &sNdsListRecordAsked[
+        (key[1] >> 16) & (NDS_LIST_RECORD_ASKED - 1u)];
+
+    sNdsListRecording.open = FALSE;
+    if (sNdsListRecordsHeap != gNdsTaskmanHeapGeneration + 1u)
+    {
+        ndsRendererListRecordsFlush();
+    }
+    if (*asked != key[1])
+    {
+        *asked = key[1];
+        return FALSE;
+    }
+    if ((sNdsListRecordsFull != 0u) || (sNdsListRecordsUsed >= NDS_LIST_RECORDS))
+    {
+        sNdsListRecordsFull = sNdsRendererHardwareFrameSerial + 1u;
+        return FALSE;
+    }
+    memset(&sNdsListRecording, 0, sizeof(sNdsListRecording));
+    sNdsListRecording.key[0] = key[0];
+    sNdsListRecording.key[1] = key[1];
+    sNdsListRecording.lane = 4u;
+    sNdsListRecording.alpha_test = NDS_ENTRY_PARTS_NO_ALPHA_TEST;
+    sNdsListRecording.open = TRUE;
+    return TRUE;
+}
+
+/* `drew` FALSE: the owner declined, another draws the list. */
+void ndsRendererListRecordClose(u32 drew)
+{
+    NDSListRecord *record;
+    u32 way;
+
+    if (sNdsListRecording.open == FALSE)
+    {
+        return;
+    }
+    sNdsListRecording.open = FALSE;
+    if ((drew == FALSE) || (sNdsListRecording.failed != FALSE) ||
+        (sNdsListRecording.calls == 0u))
+    {
+        /* Without one call the owner culled the list, or draws past the
+         * emitter: a record would show nothing for good. */
+#if NDS_TICK_HUD
+        gNdsListRecordFails++;
+#endif
+        return;
+    }
+    /* A key that has a record comes here when its image was evicted: the new
+     * one takes the way, the old words stay as they are. */
+    way = ndsRendererListRecordWay(sNdsListRecording.key);
+    record = &sNdsListRecords[sNdsListRecordsUsed];
+    record->key[0] = sNdsListRecording.key[0];
+    record->key[1] = sNdsListRecording.key[1];
+    record->first_word = (u16)sNdsListWordsUsed;
+    record->word_count = (u16)sNdsListRecording.words;
+    record->first_texture = (u8)sNdsListTexturesUsed;
+    record->texture_count = (u8)sNdsListRecording.textures;
+    record->triangle_count = (u8)sNdsListRecording.triangle_count;
+    record->alpha_test = (u8)sNdsListRecording.alpha_test;
+    /* For a DMA; a list begins on a cache line of its own. */
+    DC_FlushRange(&sNdsListWords[sNdsListWordsUsed], sNdsListRecording.words * 4u);
+    sNdsListRecordOf[way] = (u8)sNdsListRecordsUsed++;
+    sNdsListTexturesUsed += sNdsListRecording.textures;
+    sNdsListWordsUsed = (sNdsListWordsUsed + sNdsListRecording.words + 7u) & ~7u;
+#if NDS_TICK_HUD
+    gNdsListRecordMakes++;
+    if (sNdsListWordsUsed > gNdsListRecordWordsHighWater)
+    {
+        gNdsListRecordWordsHighWater = sNdsListWordsUsed;
+    }
+#endif
+}
+
+/* One command of the open list; its parameters follow it (ndsListParameter). */
+static inline void ndsListCommand(u32 command)
+{
+    if (sNdsListRecording.lane == 4u)
+    {
+        sNdsListRecording.packed =
+            &sNdsListWords[sNdsListWordsUsed + sNdsListRecording.words++];
+        *sNdsListRecording.packed = 0u;
+        sNdsListRecording.lane = 0u;
+    }
+    *sNdsListRecording.packed |= command << (8u * sNdsListRecording.lane++);
+}
+
+static inline void ndsListParameter(u32 parameter)
+{
+    sNdsListWords[sNdsListWordsUsed + sNdsListRecording.words++] = parameter;
+}
+
+/* One emit into the open list. `colors`, `tex`, `xy` and `z` are its vertices'
+ * words. A vertex that shares a coordinate with the one before it needs one
+ * parameter instead of two. */
+static void ndsRendererListRecordEmit(
+    const u16 *indices, u32 corner_count, u32 triangle_count, u32 textured,
+    u32 poly_fmt, const u32 *colors, const u32 *tex, const u32 *xy, const s32 *z,
+    const NDSRendererStats *stats)
+{
+    u32 format = 0u;
+    u32 palette = 0u;
+    u32 color = 0u;
+    u32 last_xy = 0u;
+    u32 last_z = 0u;
+    u32 corner;
+
+    /* At most two words a corner's commands and four parameters. */
+    if ((sNdsListWordsUsed + sNdsListRecording.words + 8u + (corner_count * 5u) >
+         NDS_LIST_RECORD_POOL) ||
+        (sNdsListTexturesUsed + sNdsListRecording.textures >=
+         NDS_LIST_RECORD_TEXTURES))
+    {
+        sNdsListRecordsFull = sNdsRendererHardwareFrameSerial + 1u;
+        sNdsListRecording.failed = TRUE;
+        return;
+    }
+    if ((sNdsListRecording.triangle_count + triangle_count > 0xffu) ||
+        (ndsRendererHardwareFogStateKey(stats) != 0u))
+    {
+        sNdsListRecording.failed = TRUE;
+        return;
+    }
+    if (textured != 0u)
+    {
+        const NDSRendererHardwareTextureCacheEntry *const entry =
+            sNdsRendererHardwareActiveTextureEntry;
+        const u32 slot = (entry != NULL) ?
+            (u32)(entry - sNdsRendererHardwareTextureCache) : 0xffffffffu;
+        const gl_texture_data *image;
+        NDSListTexture *texture;
+
+        if ((slot >= NDS_RENDERER_HW_TEXTURE_CACHE_COUNT) ||
+            (entry->ready == FALSE) || (entry->name <= 0) ||
+            NDS_FTR_CARVE_IS_NAME(entry->name) ||
+            ((u32)entry->name != sNdsRendererHardwareBoundTextureName))
+        {
+            sNdsListRecording.failed = TRUE;
+            return;
+        }
+        image = (const gl_texture_data *)glGlobalData.texturePtrs.data[entry->name];
+        format = image->texFormat;
+        palette = ndsRendererEntryPartPalette(image);
+        texture = &sNdsListTextures[sNdsListTexturesUsed + sNdsListRecording.textures++];
+        texture->generation = entry->key_generation;
+        texture->slot = (u16)slot;
+        texture->name = (u16)entry->name;
+    }
+    ndsListCommand(REG2ID(GFX_TEX_FORMAT));
+    ndsListParameter(format);
+    ndsListCommand(REG2ID(GFX_PAL_FORMAT));
+    ndsListParameter(palette);
+    ndsListCommand(REG2ID(GFX_POLY_FORMAT));
+    ndsListParameter(poly_fmt);
+    ndsListCommand(REG2ID(GFX_BEGIN));
+    ndsListParameter(GL_TRIANGLES);
+    for (corner = 0u; corner < corner_count; corner++)
+    {
+        const u32 k = indices[corner];
+        const u32 zz = (u32)z[k] & 0xffffu;
+        const u32 differ = xy[k] ^ last_xy;
+
+        if ((corner == 0u) || (colors[k] != color))
+        {
+            color = colors[k];
+            ndsListCommand(REG2ID(GFX_COLOR));
+            ndsListParameter(color);
+        }
+        if (textured != 0u)
+        {
+            ndsListCommand(REG2ID(GFX_TEX_COORD));
+            ndsListParameter(tex[k]);
+        }
+        if ((corner != 0u) && (zz == last_z))
+        {
+            ndsListCommand(REG2ID(GFX_VERTEX_XY));
+            ndsListParameter(xy[k]);
+        }
+        else if ((corner != 0u) && ((differ & 0xffff0000u) == 0u))
+        {
+            ndsListCommand(REG2ID(GFX_VERTEX_XZ));
+            ndsListParameter((xy[k] & 0xffffu) | (zz << 16));
+        }
+        else if ((corner != 0u) && ((differ & 0xffffu) == 0u))
+        {
+            ndsListCommand(REG2ID(GFX_VERTEX_YZ));
+            ndsListParameter((xy[k] >> 16) | (zz << 16));
+        }
+        else
+        {
+            ndsListCommand(REG2ID(GFX_VERTEX16));
+            ndsListParameter(xy[k]);
+            ndsListParameter(zz);
+        }
+        last_xy = xy[k];
+        last_z = zz;
+    }
+    sNdsListRecording.alpha_test =
+        ((stats->othermode_l & NDS_RENDERER_ALPHA_COMPARE_MASK) ==
+         NDS_RENDERER_ALPHA_COMPARE_THRESHOLD) ?
+            ((stats->blend_color & 0xffu) >> 4) : NDS_ENTRY_PARTS_NO_ALPHA_TEST;
+    sNdsListRecording.triangle_count += triangle_count;
+}
+
+/* A record's list under the draw's matrices. */
+void __attribute__((target("arm")))
+ndsRendererListRecordDraw(const NDSListRecord *record,
+                          const struct NDSEntryPartDraw *draw)
+{
+    const u32 *word = &sNdsListWords[record->first_word];
+    const NDSListTexture *texture = &sNdsListTextures[record->first_texture];
+    u32 left = record->word_count;
+    u32 i;
+
+    if (left == 0u)
+    {
+        return;
+    }
+    for (i = record->texture_count; i != 0u; i--, texture++)
+    {
+        sNdsRendererHardwareTextureCache[texture->slot].last_used_frame =
+            sNdsRendererHardwareFrameSerial + 1u;
+    }
+    ndsRendererEntryPartLoadProjection(draw);
+    ndsRendererHardwareFighterSetMatrixMode(GL_MODELVIEW);
+    ndsRendererHardwareFighterLoadModelviewWorldScaled(draw->modelview);
+    do
+    {
+        GFX_FIFO = *word++;
+    } while (--left != 0u);
+    sNdsEntryPartsAlphaTest = record->alpha_test;
+#if NDS_TICK_HUD
+    gNdsListRecordDraws++;
+#endif
 }
 
 static sb32 ndsNativeItemWave1Emit(
@@ -112,8 +459,6 @@ static sb32 ndsNativeItemWave1Emit(
     s32 z_words[24];
     NDSRendererInputVertex vertex0;
     const NDSRendererTileState *tile;
-    NDSItemReplaySink *const sink = sNdsItemReplaySink;
-    NDSItemReplayEmit *rec = NULL;
     u32 material_color;
     u32 use_material;
     u32 use_texture;
@@ -137,29 +482,9 @@ static sb32 ndsNativeItemWave1Emit(
         {
             *submit_step = 4u;
         }
-        if (sink != NULL)
-        {
-            sink->failed = 1u;
-        }
         return FALSE;
     }
-    if (sink != NULL)
-    {
-        if ((sink->failed == 0u) &&
-            (sink->emit_count < NDS_ITEM_REPLAY_EMITS) &&
-            ((sink->word_count + (vertex_count * 4u)) <=
-             NDS_ITEM_REPLAY_POOL_WORDS) &&
-            (corner_count <= 0xffffu) && (triangle_count <= 0xffffu) &&
-            (sNdsNativeItemWave1MatrixGeneration == 0u))
-        {
-            rec = &sink->emits[sink->emit_count];
-        }
-        else
-        {
-            sink->failed = 1u;
-        }
-    }
-
+    sNdsListRecording.calls++;
     vertex0 = (NDSRendererInputVertex){
         verts[0], verts[1], verts[2], verts[3], verts[4],
         colors[0] >> 24, colors[0] >> 16, colors[0] >> 8, colors[0]
@@ -182,39 +507,7 @@ static sb32 ndsNativeItemWave1Emit(
              (u32)(uintptr_t)verts, stats, config, state) == FALSE))
     {
         *submit_step = 3u;
-        if (sink != NULL)
-        {
-            sink->failed = 1u;
-        }
         return FALSE;
-    }
-    if (rec != NULL)
-    {
-        rec->use_texture = (u8)use_texture;
-        if (use_texture != FALSE)
-        {
-            const NDSRendererHardwareTextureCacheEntry *entry =
-                sNdsRendererHardwareActiveTextureEntry;
-            const u32 slot = (entry != NULL) ?
-                (u32)(entry - sNdsRendererHardwareTextureCache) : 0xffffffffu;
-
-            if ((entry == NULL) || (slot >= NDS_RENDERER_HW_TEXTURE_CACHE_COUNT) ||
-                (entry->ready == FALSE) || (entry->name == 0) ||
-                ((u32)entry->name != sNdsRendererHardwareBoundTextureName))
-            {
-                sink->failed = 1u;
-                rec = NULL;
-            }
-            else
-            {
-                rec->tex_slot = (u16)slot;
-                rec->tex_name = (u32)entry->name;
-                rec->tex_generation = entry->key_generation;
-                rec->tex_format = stats->hardware_texture_format;
-                rec->tex_width = stats->hardware_texture_width;
-                rec->tex_height = stats->hardware_texture_height;
-            }
-        }
     }
 
     NDS_LAB_BAKED_ADD(7, lab_mark);
@@ -239,20 +532,6 @@ static sb32 ndsNativeItemWave1Emit(
         NDS_LAB_BAKED_ADD(8, lab_mark);
         NDS_LAB_BAKED_MARK(lab_mark);
         poly_fmt = ndsRendererHardwarePolyFmt(stats, poly_alpha);
-        if (rec != NULL)
-        {
-            if (ndsRendererHardwareFogStateKey(stats) != 0u)
-            {
-                sink->failed = 1u;
-                rec = NULL;
-            }
-            else
-            {
-                rec->poly_fmt = poly_fmt;
-                rec->othermode_l = stats->othermode_l;
-                rec->blend_color = stats->blend_color;
-            }
-        }
         ndsRendererHardwareBeginTriangleBatch(
             stats, use_texture,
             (use_texture != FALSE) ? sNdsRendererHardwareBoundTextureName : 0u,
@@ -305,159 +584,18 @@ static sb32 ndsNativeItemWave1Emit(
         stats->hardware_zbuffer_triangle_count += triangle_count;
         stats->hardware_vertex_count += corner_count;
         sNdsRendererHardwareSubmitted = TRUE;
-        if (rec != NULL)
+        if (sNdsListRecording.open != FALSE)
         {
-            u32 *words = &sink->pool[sink->word_count];
-
-            for (i = 0u; i < vertex_count; i++)
-            {
-                words[(i * 4u) + 0u] = color_words[i];
-                words[(i * 4u) + 1u] =
-                    (use_texture != FALSE) ? tex_words[i] : 0u;
-                words[(i * 4u) + 2u] = xy_words[i];
-                words[(i * 4u) + 3u] = (u32)z_words[i];
-            }
+            ndsRendererListRecordEmit(indices, corner_count, triangle_count,
+                                      use_texture, poly_fmt, color_words,
+                                      tex_words, xy_words, z_words, stats);
         }
         NDS_LAB_BAKED_ADD(10, lab_mark);
         NDS_LAB_BAKED_MARK(lab_mark);
     }
     ndsRendererHardwareEndBatch();
-    if (rec != NULL)
-    {
-        rec->indices = indices;
-        rec->vertex_count = (u8)vertex_count;
-        rec->corner_count = (u16)corner_count;
-        rec->triangle_count = (u16)triangle_count;
-        rec->drawn = (poly_alpha != 0u) ? 1u : 0u;
-        rec->word_first = (u16)sink->word_count;
-        if (poly_alpha != 0u)
-        {
-            sink->word_count += vertex_count * 4u;
-        }
-        sink->emit_count++;
-    }
-    else if ((sink != NULL) && (sink->failed != 0u))
-    {
-        NDS_DIAG(gNdsItemReplayRecordFails++);
-    }
     NDS_LAB_BAKED_ADD(11, lab_mark);
     return TRUE;
-}
-
-/* TRUE when every textured emit's cache entry still holds the texture it
- * recorded (ready, same GL name, same key generation): an evicted or
- * recycled slot sends the draw back to its owners before any GX write. */
-sb32 ndsNativeItemReplayEmitsResident(const NDSItemReplayEmit *emits,
-                                      u32 count)
-{
-    u32 i;
-
-    for (i = 0u; i < count; i++)
-    {
-        const NDSItemReplayEmit *e = &emits[i];
-        const NDSRendererHardwareTextureCacheEntry *entry;
-
-        if (e->use_texture == 0u)
-        {
-            continue;
-        }
-        if (e->tex_slot >= NDS_RENDERER_HW_TEXTURE_CACHE_COUNT)
-        {
-            return FALSE;
-        }
-        entry = &sNdsRendererHardwareTextureCache[e->tex_slot];
-        if ((entry->ready == FALSE) || ((u32)entry->name != e->tex_name) ||
-            (entry->key_generation != e->tex_generation))
-        {
-            return FALSE;
-        }
-    }
-    return TRUE;
-}
-
-/* One root's recorded emits under this draw's matrices, in the emit's own
- * order: the DMA wait and batch close, the owner-memo hit tail of the bind
- * (the LRU stamp, the name and parameter binds, the active entry, the pinned
- * hit), the split matrix load, the batch open with the recorded format and
- * alpha-test words, and the corners. Returns the triangles drawn. The batch
- * open reads only the alpha-test and fog words of `scratch`; fog is set off,
- * as every recording had it (a recording with fog fails). */
-u32 ndsNativeItemReplayEmits(const NDSItemReplayEmit *emits, u32 count,
-                             const u32 *pool, const void *projection,
-                             const void *modelview,
-                             struct NDSRendererStats *scratch)
-{
-    u32 triangles = 0u;
-    u32 i;
-
-    scratch->fog_status = 0u;
-    for (i = 0u; i < count; i++)
-    {
-        const NDSItemReplayEmit *e = &emits[i];
-
-        NDS_FIGHTER_PACKET_DMA_WAIT();
-        ndsRendererHardwareEndBatch();
-        if (e->use_texture != 0u)
-        {
-            NDSRendererHardwareTextureCacheEntry *entry =
-                &sNdsRendererHardwareTextureCache[e->tex_slot];
-
-            entry->last_used_frame = sNdsRendererHardwareFrameSerial + 1u;
-            if (entry->pinned != 0u)
-            {
-                ndsRendererHardwareBindTextureName(scratch,
-                                                   (u32)entry->name);
-                ndsRendererHardwareApplyTextureParams(entry->params);
-                sNdsRendererHardwareActiveTextureEntry = entry;
-                ndsRendererHardwareRecordBattleStaticTextureHit(entry);
-            }
-            else if (sNdsRendererHardwareActiveTextureEntry != entry)
-            {
-                ndsRendererHardwareBindTextureName(scratch,
-                                                   (u32)entry->name);
-                ndsRendererHardwareApplyTextureParams(entry->params);
-                sNdsRendererHardwareActiveTextureEntry = entry;
-            }
-        }
-        if (e->drawn != 0u)
-        {
-            const u32 generation = ndsRendererNextMatrixGeneration();
-            const u32 *words = &pool[e->word_first];
-            const u32 textured = e->use_texture;
-            u32 corner;
-            u32 t;
-
-            ndsRendererLoadHardwareSplitMatrices(
-                (const NDSRendererMatrix20p12 *)projection,
-                (const NDSRendererMatrix20p12 *)modelview, generation);
-            scratch->othermode_l = e->othermode_l;
-            scratch->blend_color = e->blend_color;
-            ndsRendererHardwareBeginTriangleBatch(
-                scratch, textured,
-                (textured != 0u) ? sNdsRendererHardwareBoundTextureName : 0u,
-                e->poly_fmt, sNdsRendererHardwareMatrixMode, generation);
-            for (corner = 0u; corner < e->corner_count; corner++)
-            {
-                const u32 *v = &words[(u32)e->indices[corner] * 4u];
-
-                GFX_COLOR = v[0];
-                if (textured != 0u)
-                {
-                    GFX_TEX_COORD = v[1];
-                }
-                GFX_VERTEX16 = v[2];
-                GFX_VERTEX16 = v[3];
-            }
-            for (t = 0u; t < e->triangle_count; t++)
-            {
-                ndsRendererProfileRecordHardwareTriangle();
-            }
-            sNdsRendererHardwareSubmitted = TRUE;
-            triangles += e->triangle_count;
-        }
-        ndsRendererHardwareEndBatch();
-    }
-    return triangles;
 }
 
 #endif

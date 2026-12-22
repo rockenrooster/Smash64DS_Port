@@ -349,11 +349,8 @@ static sb32 __attribute__((noinline)) ndsNativeBakedEmitSeeded(
         moved_config.initial_modelview = &moved_modelview;
     }
     /* Its own matrix load, and the root's again for any group after it; a
-     * replay cannot reproduce a moving beam. */
-    if (sNdsItemReplaySink != NULL)
-    {
-        sNdsItemReplaySink->failed = 1u;
-    }
+     * record cannot hold a moving beam. */
+    sNdsListRecording.failed = TRUE;
     sNdsNativeItemWave1MatrixGeneration = ndsRendererNextMatrixGeneration();
     emitted = ndsNativeItemWave1Emit(
         moved, g->colors, g->indices, (u32)g->vertex_count,
@@ -416,7 +413,8 @@ sb32 ndsRendererSubmitNativeBaked(
     if (r->vertex_shift != 0u)
     {
         /* Stored vertices are source >> vertex_shift: scale the object's
-         * axes (rows 0-2) back, translation untouched. */
+         * axes (rows 0-2) back, translation untouched. (A record would go out
+         * under the list's own matrices.) */
         const s32 scale = (s32)1 << r->vertex_shift;
         u32 row;
         u32 col;
@@ -432,10 +430,12 @@ sb32 ndsRendererSubmitNativeBaked(
         shifted_config = *config;
         shifted_config.initial_modelview = &shifted_modelview;
         config = &shifted_config;
+        sNdsListRecording.failed = TRUE;
     }
 
-    skip_emit = (ndsNativeBakedRootOutsideView(
-                     r, op_table, group_table, config) != FALSE) ?
+    skip_emit = ((sNdsListRecording.open == FALSE) &&
+                 (ndsNativeBakedRootOutsideView(
+                      r, op_table, group_table, config) != FALSE)) ?
         TRUE : FALSE;
     if (skip_emit != FALSE)
     {

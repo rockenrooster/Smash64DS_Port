@@ -416,14 +416,13 @@ extern volatile u32 gNdsEffectRendererDObjFieldMask;
  * slots are the closed M1 meanings and stay stable for its same-ROM receipt;
  * later Phase-2 owners append new slots in source-order migration batches. */
 /* 0: an effect drawn without its display proc. 1 was the damage slash, 2 and 3
- * Lakitu and Bronto Burt (baked effect roots since 2026-10-12); the numbers
- * stay so the dispatch counters keep their indices. */
+ * Lakitu and Bronto Burt (baked effect roots since 2026-10-12), 8 Link's Bomb;
+ * the numbers stay so the dispatch counters keep their indices. */
 #define NDS_NDL_KIND_EFFECT 0u
 #define NDS_NDL_KIND_GR_YOSTER_CLOUD 4u
 #define NDS_NDL_KIND_GR_TARUCANN     5u
 #define NDS_NDL_KIND_WP_FIREBALL      6u
 #define NDS_NDL_KIND_WP_BLASTER       7u
-#define NDS_NDL_KIND_IT_LINK_BOMB      8u
 #define NDS_NDL_KIND_COUNT            9u
 extern volatile u32 gNdsNdlDispatch[NDS_NDL_KIND_COUNT];
 extern volatile u32 gNdsNdlFallback[NDS_NDL_KIND_COUNT];
@@ -447,7 +446,5 @@ s32 ndsStageGCDrawAllLoopSubmitNdlWeapon(void *camera_gobj,
 sb32 ndsFoxBlasterIsNativeDisplayGObj(void *weapon_gobj);
 void ndsStageGCDrawAllLoopRecordNdlEffectSubmit(
     u32 triangles, u32 texture_ready, u32 texture_reject);
-void ndsStageGCDrawAllLoopRecordNdlItemSubmit(
-    void *item_gobj, u32 triangles, u32 texture_ready, u32 texture_reject);
 
 #endif

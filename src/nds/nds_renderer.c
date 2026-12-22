@@ -61,10 +61,6 @@
 #include "generated/nds_native_castle_bumper.generated.inc"
 #include "nds_native_castle_bumper.exec.inc"
 #endif
-#if NDS_LINK
-#include "generated/nds_native_link_bomb.generated.inc"
-#include "nds_native_link_bomb.exec.inc"
-#endif
 #if NDS_STAGE_YAMABUKI
 #include "generated/nds_native_yamabuki_marumine.generated.inc"
 #include "nds_native_yamabuki_marumine.exec.inc"
@@ -101,6 +97,10 @@
 #include "nds_native_item_tomato.exec.inc"
 #include "nds_native_item_wave1_emit.exec.inc"
 #include "nds_native_item_baked.exec.inc"
+#if NDS_LINK
+#include "generated/nds_native_link_bomb.generated.inc"
+#include "nds_native_link_bomb.exec.inc"
+#endif
 #include "generated/nds_native_item_star.generated.inc"
 #include "nds_native_item_star.exec.inc"
 #include "generated/nds_native_item_sword.generated.inc"

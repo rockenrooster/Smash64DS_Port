@@ -534,6 +534,8 @@
         if (link_bomb_native_handled != FALSE)
         {
             NDS_DIAG(gNdsLinkBombDrawCount++);
+            ndsStageDLRouteRecord(dl, loaded, link_bomb_root,
+                                  NDS_SDL_ROUTE_ITEM + nNDSStageDLItemLinkBomb);
         }
         else
         {
