@@ -109,9 +109,10 @@ static void ndsRendererProfileRecordHardwareTriangle(void) {}
 static void glColor(u32 c) { (void)c; }
 static void glTexCoord2t16(s32 a,s32 b) { (void)a;(void)b; }
 static void glVertex3v16(v16 x,v16 y,v16 z) { (void)x;(void)y;(void)z; g_verts++; }
-/* The executor's per-bind-site texture memo: the host binds through the
- * ordinary stub, which counts and can fail. */
+/* The ground actors' texture memo (nds_renderer_native_owners.c): the host
+ * binds through the ordinary stub, which counts and can fail. */
 typedef struct { u32 valid; } NDSRendererOwnerTextureMemo;
+static NDSRendererOwnerTextureMemo sNdsNativeActorTextureMemo;
 static s32 ndsRendererHardwareBindTextureOwnerMemo(
     NDSRendererOwnerTextureMemo *m, u32 site, NDSRendererStats *s,
     const NDSRendererConfig *c, NDSRendererTraversalState *t)

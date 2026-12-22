@@ -24,10 +24,6 @@
 
 #include <nds/nds_native_actor_yoster_cloud.h>
 
-/* Texture memo per bind site (ndsRendererHardwareBindTextureOwnerMemo):
- * the fixed texture re-resolved through the full resolver every draw. */
-static NDSRendererOwnerTextureMemo sNdsNativeOwnerTexMemo_yostercloud[1];
-
 /* P2-2p8 (2026-10-05): every drawable emits the same shared corners, and
  * unlit a corner's words are fixed by a few inputs: its colour is the vertex
  * colour against the material's RGB (the packed colour reads no alpha), its
@@ -146,7 +142,7 @@ sb32 ndsRendererSubmitNativeYosterCloud(const void *packet_base,
     NDS_FIGHTER_PACKET_DMA_WAIT();
     ndsRendererHardwareEndBatch();
     if (ndsRendererHardwareBindTextureOwnerMemo(
-            &sNdsNativeOwnerTexMemo_yostercloud[0], 0u, stats, &config,
+            &sNdsNativeActorTextureMemo, 0u, stats, &config,
             &state) == FALSE)
     {
         return FALSE;

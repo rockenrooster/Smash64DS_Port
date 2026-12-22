@@ -876,9 +876,9 @@ SOURCE_CLOSURE_POLICIES = (
     {
         "path": "src/port/reloc_backend_renderer_dl.c",
         "closure": "ndsRendererAdapterBuildCameraMatrices",
-        "tracked_bases": ("cobj", "xobj", "particle"),
-        # The optional particle output retains the existing 0x4C factors in
-        # the same frame-scoped camera context; these are camera-derived data.
+        "tracked_bases": ("cobj", "xobj", "particle", "lookat"),
+        # The optional particle output is the 0x4C's two factors, built in
+        # place in the frame's camera entry; these are camera-derived data.
         "fields": _classified(
             FIELD_CLASS_CAMERA,
             """
@@ -892,7 +892,7 @@ SOURCE_CLOSURE_POLICIES = (
             cobj.vec.at.z cobj.vec.eye.x cobj.vec.eye.y cobj.vec.eye.z
             cobj.vec.up.x cobj.vec.up.y cobj.vec.up.z cobj.xobjs
             cobj.xobjs_num xobj.kind
-            particle.projection particle.modelview particle.valid
+            particle.projection particle.modelview particle.valid lookat.m
             """,
         ),
     },
@@ -1251,15 +1251,23 @@ SOURCE_CLOSURE_POLICIES = (
     {
         "path": "src/port/reloc_backend_renderer_dl.c",
         "closure": "ndsStageLiveWatch",
-        "tracked_bases": ("dobj", "node"),
+        "tracked_bases": ("dobj", "row"),
         "fields": {
-            **_classified(FIELD_CLASS_IMMUTABLE, "node.dobj node.parent"),
+            **_classified(FIELD_CLASS_IMMUTABLE, "row.dobj row.parent"),
+            **_classified(FIELD_CLASS_CAMERA, "row.always"),
             **_classified(
                 FIELD_CLASS_LIVE,
-                "dobj.flags dobj.rotate.vec.f dobj.scale.vec.f "
-                "dobj.translate.vec.f node.flags node.key",
+                "dobj.flags dobj.translate.vec.f.x "
+                "row.flags row.place row.turn",
             ),
         },
+    },
+    {
+        "path": "src/port/reloc_backend_renderer_dl.c",
+        "closure": "ndsStageLiveTurnMark",
+        "tracked_bases": ("dobj",),
+        "fields": _classified(FIELD_CLASS_LIVE,
+                              "dobj.rotate.vec.f.x dobj.scale.vec.f.x"),
     },
     {
         "path": "src/port/reloc_backend_renderer_dl.c",
@@ -1278,14 +1286,21 @@ SOURCE_CLOSURE_POLICIES = (
         "fields": {
             # `segment_bloom` is rebuilt whenever `segments` is written.
             **_classified(FIELD_CLASS_IMMUTABLE,
+                          "workspace.segment_bloom workspace.segments"),
+            **_classified(FIELD_CLASS_CALLBACK, "workspace.packet_active"),
+        },
+    },
+    {
+        "path": "src/port/reloc_backend_renderer_dl.c",
+        "closure": "ndsRendererAdapterCommitLiveStageDisplay",
+        "tracked_bases": ("workspace",),
+        "fields": {
+            **_classified(FIELD_CLASS_IMMUTABLE,
                           "workspace.segment_bloom workspace.segments "
                           "workspace.steady_segment_roots"),
             **_classified(FIELD_CLASS_LIVE,
                           "workspace.steady_admission_generation"),
-            **_classified(
-                FIELD_CLASS_CALLBACK,
-                "workspace.active workspace.packet_active",
-            ),
+            **_classified(FIELD_CLASS_CALLBACK, "workspace.packet_active"),
         },
     },
     {
@@ -6070,6 +6085,7 @@ def build_consumed_fields_manifest(
                     "ndsRendererCommitNativeStageSegment",
                     "ndsRendererAdapterCommitNativeStageMaterials",
                     "ndsRendererAdapterCommitNativeStageDisplay",
+                    "ndsRendererAdapterCommitLiveStageDisplay",
                     "ndsRendererAdapterFinishNativeStageOwner",
                 ],
                 "disposition": (

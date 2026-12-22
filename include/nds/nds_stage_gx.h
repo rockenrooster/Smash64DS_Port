@@ -19,7 +19,9 @@
  * binding rows, one u16 a run), the command words, the patches. */
 typedef struct NDSStageGxHeader {
     uint32_t magic, version, gkind, source_hash;
-    uint16_t segment_count, binding_count, run_count, reserved;
+    uint16_t segment_count, binding_count, run_count;
+    uint16_t actor_segments;    /* the last ones: a ground actor each, a
+                                 * binding and a run a drawable */
     uint32_t word_count, patch_count, table_bytes, table_hash, patch_hash, reserved2;
 } NDSStageGxHeader;
 typedef struct NDSStageGxSegment {
@@ -54,6 +56,7 @@ typedef struct NDSStageGxProgram {
     uint32_t segment_mask;      /* the segments loaded and drawable */
     uint32_t whole;             /* every segment that draws is in the mask */
     uint32_t texture_serial;    /* gNdsStageTextureSerial its materials hold */
+    uint32_t actor_segments;    /* NDSStageGxHeader's, 0 when none loaded */
 } NDSStageGxProgram;
 extern NDSStageGxProgram gNdsStageGxProgram;
 /* Bumped when a texture a stage keeps for the battle is released. */
@@ -68,6 +71,13 @@ uint32_t ndsStageGxLoad(uint32_t extra_bytes, void **extra);
 int32_t ndsStageGxRefreshMaterials(void);
 /* A binding's runs reach the screen, or not (POLYGON_ATTR's two face bits). */
 void ndsStageGxSetBindingHidden(uint32_t binding, int32_t hidden);
+/* The ground actors' material, from the texture cache: written to the runs of
+ * their `count` drawables, whose POLYGON_ATTR words and that word's opaque
+ * value come back. FALSE: the texture was refused. */
+int32_t ndsStageGxActorMaterial(uint32_t count, const void *asset, uint32_t asset_bytes,
+                                uint32_t **polygons, uint32_t *opaque);
+/* The texture that material names is still the one it was resolved to. */
+int32_t ndsStageGxActorTextureStands(void);
 /* One display GObj's segment: queued with a neighbour committed just before
  * it, else sent. */
 void ndsStageGxCommit(uint32_t segment_index);

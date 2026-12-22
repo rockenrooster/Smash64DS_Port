@@ -3,6 +3,48 @@
  * and the owners' matrices and hierarchies. A slice of
  * reloc_backend_renderer_dl.c. */
 
+/* This frame's matrices of a camera, built on its first use: BattleShip
+ * updates CObj state before gcDrawAll, and every DObj in that camera's draw
+ * pass consumes the same ones. The frame token prevents fighter poses or
+ * camera motion from crossing presents. NULL past the cache's end. */
+static NDSRendererAdapterCameraCacheEntry *ndsRendererAdapterFrameCameraEntry(CObj *cobj)
+{
+    NDSRendererAdapterCameraCacheEntry *entry = sNdsRendererAdapterCameraCache;
+    const u32 frame = gNdsRendererProfileFrameCount;
+    u32 i;
+
+    if (sNdsRendererAdapterCameraCacheFrame != frame)
+    {
+        sNdsRendererAdapterCameraCacheFrame = frame;
+        sNdsRendererAdapterCameraCacheCount = 0u;
+    }
+    for (i = 0u; i < sNdsRendererAdapterCameraCacheCount; i++, entry++)
+    {
+        if (entry->cobj == cobj)
+        {
+            return entry;
+        }
+    }
+    if (i == NDS_RENDERER_ADAPTER_CAMERA_CACHE_COUNT)
+    {
+        return NULL;
+    }
+    ndsRendererAdapterBuildCameraMatrices(
+        cobj, &entry->projection, &entry->projection_valid,
+        &entry->modelview, &entry->modelview_valid,
+        entry->billboard_right_q12, entry->billboard_up_q12,
+        &entry->billboard_basis_valid, &entry->particle);
+    if ((entry->projection_valid == FALSE) && (entry->modelview_valid == FALSE))
+    {
+        ndsRendererAdapterBuildDefaultBattleCameraMatrices(
+            &entry->projection, &entry->projection_valid,
+            &entry->modelview, &entry->modelview_valid);
+    }
+    entry->cobj = cobj;
+    sNdsRendererAdapterCameraCacheCount++;
+    return entry;
+}
+
 static void ndsRendererAdapterGetFrameCameraMatrices(
     CObj *cobj,
     NDSRendererMatrix20p12 *projection,
@@ -13,12 +55,8 @@ static void ndsRendererAdapterGetFrameCameraMatrices(
     s32 *billboard_up_q12,
     u32 *billboard_basis_valid)
 {
-    u32 frame = gNdsRendererProfileFrameCount;
-    u32 i;
-    s32 built_billboard_right_q12[3] = { 0, 0, 0 };
-    s32 built_billboard_up_q12[3] = { 0, 0, 0 };
-    u32 built_billboard_basis_valid = FALSE;
-    NDSRendererAdapterParticleCamera *particle = NULL;
+    const NDSRendererAdapterCameraCacheEntry *entry;
+    NDSRendererAdapterCameraCacheEntry built;
 
     if ((projection == NULL) || (projection_valid == NULL) ||
         (modelview == NULL) || (modelview_valid == NULL))
@@ -29,85 +67,35 @@ static void ndsRendererAdapterGetFrameCameraMatrices(
     {
         *billboard_basis_valid = FALSE;
     }
-    if (sNdsRendererAdapterCameraCacheFrame != frame)
+    entry = ndsRendererAdapterFrameCameraEntry(cobj);
+    if (entry == NULL)
     {
-        sNdsRendererAdapterCameraCacheFrame = frame;
-        sNdsRendererAdapterCameraCacheCount = 0u;
-    }
-    for (i = 0u; i < sNdsRendererAdapterCameraCacheCount; i++)
-    {
-        const NDSRendererAdapterCameraCacheEntry *entry =
-            &sNdsRendererAdapterCameraCache[i];
-
-        if (entry->cobj == cobj)
+        /* More cameras than the cache holds: this one builds its own. */
+        ndsRendererAdapterBuildCameraMatrices(
+            cobj, &built.projection, &built.projection_valid,
+            &built.modelview, &built.modelview_valid,
+            built.billboard_right_q12, built.billboard_up_q12,
+            &built.billboard_basis_valid, NULL);
+        if ((built.projection_valid == FALSE) && (built.modelview_valid == FALSE))
         {
-            MTXCOPY(projection, &entry->projection);
-            MTXCOPY(modelview, &entry->modelview);
-            *projection_valid = entry->projection_valid;
-            *modelview_valid = entry->modelview_valid;
-            if ((billboard_right_q12 != NULL) &&
-                (billboard_up_q12 != NULL) &&
-                (billboard_basis_valid != NULL) &&
-                (entry->billboard_basis_valid != FALSE))
-            {
-                memcpy(billboard_right_q12, entry->billboard_right_q12,
-                       sizeof(entry->billboard_right_q12));
-                memcpy(billboard_up_q12, entry->billboard_up_q12,
-                       sizeof(entry->billboard_up_q12));
-                *billboard_basis_valid = TRUE;
-            }
-            return;
+            ndsRendererAdapterBuildDefaultBattleCameraMatrices(
+                &built.projection, &built.projection_valid,
+                &built.modelview, &built.modelview_valid);
         }
+        entry = &built;
     }
-
-    if (sNdsRendererAdapterCameraCacheCount <
-        NDS_RENDERER_ADAPTER_CAMERA_CACHE_COUNT)
-    {
-        particle = &sNdsRendererAdapterCameraCache[
-            sNdsRendererAdapterCameraCacheCount].particle;
-    }
-    ndsRendererAdapterBuildCameraMatrices(
-        cobj, projection, projection_valid, modelview, modelview_valid,
-        built_billboard_right_q12, built_billboard_up_q12,
-        &built_billboard_basis_valid, particle);
-    if ((*projection_valid == FALSE) && (*modelview_valid == FALSE))
-    {
-        ndsRendererAdapterBuildDefaultBattleCameraMatrices(
-            projection, projection_valid, modelview, modelview_valid);
-    }
-    if (sNdsRendererAdapterCameraCacheCount <
-        NDS_RENDERER_ADAPTER_CAMERA_CACHE_COUNT)
-    {
-        NDSRendererAdapterCameraCacheEntry *entry =
-            &sNdsRendererAdapterCameraCache[
-                sNdsRendererAdapterCameraCacheCount++];
-
-        /* BattleShip updates CObj state before gcDrawAll; every DObj in that
-         * camera's draw pass consumes the same matrices. The frame token
-         * prevents fighter poses or camera motion from crossing presents. */
-        entry->cobj = cobj;
-        MTXCOPY(&entry->projection, projection);
-        MTXCOPY(&entry->modelview, modelview);
-        entry->projection_valid = *projection_valid;
-        entry->modelview_valid = *modelview_valid;
-        memcpy(entry->billboard_right_q12, built_billboard_right_q12,
-               sizeof(entry->billboard_right_q12));
-        memcpy(entry->billboard_up_q12, built_billboard_up_q12,
-               sizeof(entry->billboard_up_q12));
-        entry->billboard_basis_valid = built_billboard_basis_valid;
-    }
-    else
-    {
-    }
-    if ((billboard_right_q12 != NULL) &&
-        (billboard_up_q12 != NULL) &&
+    MTXCOPY(projection, &entry->projection);
+    MTXCOPY(modelview, &entry->modelview);
+    *projection_valid = entry->projection_valid;
+    *modelview_valid = entry->modelview_valid;
+    if ((billboard_right_q12 != NULL) && (billboard_up_q12 != NULL) &&
         (billboard_basis_valid != NULL) &&
-        (built_billboard_basis_valid != FALSE))
+        (entry->billboard_basis_valid != FALSE))
     {
-        memcpy(billboard_right_q12, built_billboard_right_q12,
-               sizeof(built_billboard_right_q12));
-        memcpy(billboard_up_q12, built_billboard_up_q12,
-               sizeof(built_billboard_up_q12));
+        memcpy(billboard_right_q12, entry->billboard_right_q12,
+               sizeof(entry->billboard_right_q12));
+        memcpy(billboard_up_q12, entry->billboard_up_q12,
+               sizeof(entry->billboard_up_q12));
         *billboard_basis_valid = TRUE;
     }
 }

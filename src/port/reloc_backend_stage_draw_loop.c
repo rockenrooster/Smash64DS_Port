@@ -1459,6 +1459,12 @@ s32 ndsStageGCDrawAllLoopSubmitNdlGround(void *camera_gobj,
     {
         return FALSE;
     }
+    /* The stage's GX program carries it (renderer_adapter_stage_live.c). */
+    if (ndsRendererAdapterCommitLiveStageDisplay(display) != FALSE)
+    {
+        gNdsStageGCDrawAllLoopCapturedDisplayCount++;
+        return TRUE;
+    }
     switch (kind)
     {
 #if NDS_STAGE_YOSTER
@@ -1940,6 +1946,8 @@ void ndsStageGCDrawAllLoopRecordCameraCallback(void)
  * source's gcDrawDObjTreeDLLinks reaches them inside the same layer. Each
  * platform DObj goes through the per-DObj path, whose baked roots own the
  * Bonus2Common lists. Not ITCM: one board's handful of platforms. */
+static sb32 sNdsStageGCDrawAllLoopPlatformBoard; /* asked once a frame */
+
 static void ndsStageGCDrawAllLoopSubmitForeignSubtrees(GObj *display)
 {
     DObj *stack[64];
@@ -1948,8 +1956,7 @@ static void ndsStageGCDrawAllLoopSubmitForeignSubtrees(GObj *display)
     DObj *root;
 
     /* A Board the Platforms board, the source's or a content's (P7 C2). */
-    if ((display == NULL) || (gSCManagerBattleState == NULL) ||
-        (ndsGrBonusClass(gSCManagerBattleState->gkind) != 2u) ||
+    if ((sNdsStageGCDrawAllLoopPlatformBoard == FALSE) || (display == NULL) ||
         (sNdsStageGCDrawAllLoopHardwareSubmitActive == FALSE))
     {
         return;
@@ -2029,39 +2036,18 @@ static void ndsStageGCDrawAllLoopSubmitForeignSubtrees(GObj *display)
 }
 #endif
 
-s32 NDS_ITCM_PACK2_CODE
-ndsStageGCDrawAllLoopRecordCapturedDisplay(void *camera_gobj,
-                                           void *display_gobj,
-                                           s32 link_id)
+#if NDS_DIAG_COUNTERS || (defined(NDS_LAB_FOURCPU_SWEEP) && NDS_LAB_FOURCPU_SWEEP)
+/* Which kind of GObj a display that is not the live stage's was. Only counters
+ * no code reads: until 2026-12-21 every battle ran its recognisers over every
+ * display GObj (~3K ticks a frame). */
+static void ndsStageGCDrawAllLoopCensusCapture(GObj *display, s32 link_id)
 {
-    GObj *display = display_gobj;
     u32 mask;
     sb32 is_layer;
 
-    if ((ndsFighterMarioFoxStageGCDrawAllLoopProofActive() == FALSE) ||
-        (gNdsSceneManagerCurrIsBattle == 0u) ||
-        ((sNdsFighterGCDrawAllLoopDisplayActive == FALSE) &&
-         (sNdsStageGCDrawAllLoopHardwareSubmitActive == FALSE)))
-    {
-        return FALSE;
-    }
-    gNdsStageGCDrawAllLoopCapturedDisplayCount++;
-    sNdsStageGCDrawAllLoopCurrentCameraGObj = camera_gobj;
-    sNdsStageGCDrawAllLoopCurrentDisplayGObj = display;
-    sNdsStageGCDrawAllLoopCurrentDisplayLinkID = link_id;
-    /* WHERE THE PROC'S OWN RDP STATE STARTS. This hook runs immediately before
-     * `current_gobj->proc_display(current_gobj)` (opening_movie_backend.c:4387),
-     * so the four heads here bound exactly the span that proc is about to emit.
-     * A source effect's colour lives in that span and nowhere else --
-     * efManagerShieldProcDisplay writes prim/env into gSYTaskmanDLHeads[1] and
-     * then calls gcDrawDObjTreeDLLinksForGObj -- so the effect submit reads it
-     * back from here instead of any effect-specific field. */
-    ndsRendererAdapterMarkDisplayProcHeads();
-    ndsStageGCDrawAllLoopRecordWeaponCapture(display, link_id);
     ndsStageGCDrawAllLoopRecordItemCapture(display, link_id);
     ndsStageGCDrawAllLoopRecordEffectCapture(display, link_id);
-    if (ndsStageGCDrawAllLoopClassifyGObj(display, &mask,
-                                          &is_layer) != FALSE)
+    if (ndsStageGCDrawAllLoopClassifyGObj(display, &mask, &is_layer) != FALSE)
     {
         if (is_layer != FALSE)
         {
@@ -2072,12 +2058,6 @@ ndsStageGCDrawAllLoopRecordCapturedDisplay(void *camera_gobj,
             gNdsStageGCDrawAllLoopMapCaptureMask |= mask;
         }
     }
-    /* P2-2p8 (2026-10-04): the rest of this chain only counts which kind of
-     * GObj a non-stage display was -- no code reads those counters -- and it
-     * ran five recognisers (two of them DObj-tree walks) for every display
-     * GObj of every camera: ~8K cycles a frame in the late-match lab
-     * profile. Lab builds keep the census. */
-#if defined(NDS_LAB_FOURCPU_SWEEP) && NDS_LAB_FOURCPU_SWEEP
     else if (ndsStageGCDrawAllLoopIsSelectedFighter(display) != FALSE)
     {
         NDS_DIAG(gNdsStageGCDrawAllLoopFighterDisplayCallbackCount++);
@@ -2098,27 +2078,62 @@ ndsStageGCDrawAllLoopRecordCapturedDisplay(void *camera_gobj,
     {
         NDS_DIAG(gNdsStageGCDrawAllLoopNonStageCaptureCount++);
     }
+}
 #endif
-    if (sNdsStageGCDrawAllLoopNativeStageArmed != FALSE)
-    {
-        /* A9: every display GObj of the stage camera passes through here, but
-         * only the stage's own segments commit. The tick HUD's STG span is
-         * taken inside ndsRendererAdapterCommitNativeStageDisplay, on the
-         * matched segment only, instead of two clock reads per display. */
-#if NDS_1P_GAME
-        {
-            s32 handled = ndsRendererAdapterCommitNativeStageDisplay(
-                display, link_id);
 
-            if (handled != FALSE)
-            {
-                ndsStageGCDrawAllLoopSubmitForeignSubtrees(display);
-            }
-            return handled;
-        }
-#else
-        return ndsRendererAdapterCommitNativeStageDisplay(display, link_id);
+s32 NDS_ITCM_PACK2_CODE
+ndsStageGCDrawAllLoopRecordCapturedDisplay(void *camera_gobj,
+                                           void *display_gobj,
+                                           s32 link_id)
+{
+    GObj *display = display_gobj;
+
+    if ((ndsFighterMarioFoxStageGCDrawAllLoopProofActive() == FALSE) ||
+        (gNdsSceneManagerCurrIsBattle == 0u) ||
+        ((sNdsFighterGCDrawAllLoopDisplayActive == FALSE) &&
+         (sNdsStageGCDrawAllLoopHardwareSubmitActive == FALSE)))
+    {
+        return FALSE;
+    }
+    gNdsStageGCDrawAllLoopCapturedDisplayCount++;
+    sNdsStageGCDrawAllLoopCurrentCameraGObj = camera_gobj;
+    sNdsStageGCDrawAllLoopCurrentDisplayGObj = display;
+    sNdsStageGCDrawAllLoopCurrentDisplayLinkID = link_id;
+    if (ndsRendererAdapterCommitLiveStageDisplay(display) != FALSE)
+    {
+#if NDS_1P_GAME
+        /* A platform board's pads draw with the camera and the link above. */
+        ndsStageGCDrawAllLoopSubmitForeignSubtrees(display);
 #endif
+        return TRUE;
+    }
+    /* WHERE THE PROC'S OWN RDP STATE STARTS. This hook runs immediately before
+     * `current_gobj->proc_display(current_gobj)` (opening_movie_backend.c:4387),
+     * so the four heads here bound exactly the span that proc is about to emit.
+     * A source effect's colour lives in that span and nowhere else --
+     * efManagerShieldProcDisplay writes prim/env into gSYTaskmanDLHeads[1] and
+     * then calls gcDrawDObjTreeDLLinksForGObj -- so the effect submit reads it
+     * back from here instead of any effect-specific field. */
+    ndsRendererAdapterMarkDisplayProcHeads();
+    if (display->id == nGCCommonKindWeapon)
+    {
+        ndsStageGCDrawAllLoopRecordWeaponCapture(display, link_id);
+    }
+#if NDS_DIAG_COUNTERS || (defined(NDS_LAB_FOURCPU_SWEEP) && NDS_LAB_FOURCPU_SWEEP)
+    ndsStageGCDrawAllLoopCensusCapture(display, link_id);
+#endif
+    if ((sNdsStageGCDrawAllLoopNativeStageArmed != FALSE) &&
+        (ndsRendererAdapterStagePacketActive() != 0u))
+    {
+        const s32 handled = ndsRendererAdapterCommitNativeStageDisplay(display, link_id);
+
+#if NDS_1P_GAME
+        if (handled != FALSE)
+        {
+            ndsStageGCDrawAllLoopSubmitForeignSubtrees(display);
+        }
+#endif
+        return handled;
     }
     return FALSE;
 }
@@ -2407,6 +2422,11 @@ static void ndsStageGCDrawAllLoopBeginHardwareFrame(void)
      * callback before drawing. DS owns the rest of the frame reset. */
     syRdpResetSettings(&head);
     gSYTaskmanGraphicsHeap.ptr = saved_graphics_heap_ptr;
+#if NDS_1P_GAME
+    sNdsStageGCDrawAllLoopPlatformBoard =
+        ((gSCManagerBattleState != NULL) &&
+         (ndsGrBonusClass(gSCManagerBattleState->gkind) == 2u)) ? TRUE : FALSE;
+#endif
 }
 
 

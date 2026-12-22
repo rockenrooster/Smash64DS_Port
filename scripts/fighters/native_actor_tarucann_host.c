@@ -16,10 +16,14 @@ typedef s16 v16;
 #define TRUE 1
 #define FALSE 0
 #define NDS_STAGE_JUNGLE 1
+#define NDS_STAGE_YOSTER 0
+#define NDS_NATIVE_STAGE_GKIND_JUNGLE 2u
 #define NDS_RENDERER_HW_TRIANGLES 1
 /* Setup-only code is Thumb -Os on the DS (P8 R1); plain code on the host. */
 #define NDS_RENDERER_COLD
 #define NDS_RENDERER_GEOM_ZBUFFER 1u
+#define NDS_RENDERER_GEOM_RESET_MODE 1u
+#define NDS_RENDERER_GEOM_LIGHTING 0x00020000u
 #define NDS_RENDERER_HW_WORLD_UNIT_SHIFT 8u
 #define NDS_RENDERER_TEXTURE_DATA_O2R_WORD_SWAPPED 1u
 #define NDS_RENDERER_HW_MATRIX_MODE_FIGHTER_HIERARCHY 4u
@@ -84,6 +88,14 @@ static void ndsRendererHardwareEndBatch(void) {}
 static s32 ndsRendererHardwareBindTexture(NDSRendererStats *s,
     const NDSRendererConfig *c,NDSRendererTraversalState *t)
 { (void)s;(void)t; assert(c->texture_data_layout==1); return texture_ok; }
+/* The ground actors' texture memo: bound through the stub above. */
+typedef struct { u32 valid; } NDSRendererOwnerTextureMemo;
+static s32 ndsRendererHardwareBindTextureOwnerMemo(
+    NDSRendererOwnerTextureMemo *m,u32 site,NDSRendererStats *s,
+    const NDSRendererConfig *c,NDSRendererTraversalState *t)
+{ (void)m;(void)site; return ndsRendererHardwareBindTexture(s,c,t); }
+static struct { u32 gkind; } active_stage={ 2 };
+#define sNdsNativeStagePacketActive (&active_stage)
 static u32 ndsRendererHardwareColorSource(NDSRendererStats *s) { (void)s;return 0; }
 static u32 ndsRendererHardwareUseMaterialColor(NDSRendererStats *s) { (void)s;return 0; }
 static u32 ndsRendererHardwareUseVertexColor(NDSRendererStats *s) { (void)s;return 1; }
@@ -157,5 +169,19 @@ int main(void)
     { NDSNativeTaruCannAssetRange r={asset,sizeof(asset)};
       assert(ndsNativeTaruCannResolveData(asset+48,2048,&r)==asset+48);
       assert(!ndsNativeTaruCannResolveData(asset+3290,16,&r)); }
+    /* The stage's GX program takes its material from the same state words. */
+    { NDSRendererStats fresh={0};
+      reset();
+      assert(ndsRendererNativeActorBind(asset,sizeof(asset),&fresh));
+      assert(mode_count==3 && mode_words[0]==0x8000 && mode_words[1]==1);
+      /* Unlit, as the setup leaves it for the corners. */
+      assert(mode_words[2]==0x553078 && fresh.geometry_mode==1);
+      assert(image_count==2 && images[0]==(u32)(uintptr_t)(asset+8));
+      assert(images[1]==(u32)(uintptr_t)(asset+48) && vertices_emitted==0);
+      reset(); texture_ok=0;
+      assert(!ndsRendererNativeActorBind(asset,sizeof(asset),&fresh));
+      reset(); texture_ok=1; active_stage.gkind=6;
+      assert(!ndsRendererNativeActorBind(asset,sizeof(asset),&fresh));
+      assert(mode_count==0 && image_count==0); }
     return 0;
 }

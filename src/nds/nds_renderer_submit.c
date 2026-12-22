@@ -64,6 +64,29 @@ volatile u32 gNdsRendererOwnerTexMemoVerifyRuns;
 volatile u32 gNdsRendererOwnerTexMemoVerifyFail;
 #endif
 
+/* A memo's upload is still the one it recorded, wherever the dedicated pair
+ * keeps it. */
+static __attribute__((unused)) s32 ndsRendererOwnerTextureMemoStands(
+    const NDSRendererOwnerTextureMemo *memo)
+{
+    const NDSRendererHardwareTextureCacheEntry *entry;
+
+    if ((memo->valid == 0u) || (memo->name == 0u))
+    {
+        return FALSE;
+    }
+    if (memo->dedicated != 0u)
+    {
+        return (((memo->entry_generation == sNdsRendererPrimRgbTexel0AlphaGen) &&
+                 (memo->name == sNdsRendererHardwarePrimRgbTexel0AlphaName)) ||
+                ((memo->entry_generation == sNdsRendererPrimRgbTexel0AlphaParked.gen) &&
+                 (memo->name == sNdsRendererPrimRgbTexel0AlphaParked.name))) ? TRUE : FALSE;
+    }
+    entry = &sNdsRendererHardwareTextureCache[memo->slot];
+    return ((entry->ready != FALSE) && ((u32)entry->name == memo->name) &&
+            (entry->key_generation == memo->entry_generation)) ? TRUE : FALSE;
+}
+
 static s32 ndsRendererHardwareBindTextureOwnerMemo(
     NDSRendererOwnerTextureMemo *memo, u32 owner_id,
     NDSRendererStats *stats, const NDSRendererConfig *config,

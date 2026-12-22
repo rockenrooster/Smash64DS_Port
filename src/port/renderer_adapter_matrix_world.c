@@ -1777,11 +1777,15 @@ static sb32 ndsRendererAdapterBuildCameraMatrices(
         case NDS_RENDERER_ADAPTER_GM_CAMERA_MTX_KIND:
         {
             LookAt look_at;
-            NDSRendererMatrix20p12 lookat;
-            NDSRendererMatrix20p12 persp;
+            NDSRendererMatrix20p12 lookat_local;
+            NDSRendererMatrix20p12 persp_local;
+            /* A camera of this matrix alone keeps its two factors. */
+            const sb32 keep = ((particle != NULL) && (cobj->xobjs_num == 1)) ? TRUE : FALSE;
+            NDSRendererMatrix20p12 *const lookat = (keep != FALSE) ? &particle->modelview : &lookat_local;
+            NDSRendererMatrix20p12 *const persp = (keep != FALSE) ? &particle->projection : &persp_local;
 
             ndsRendererAdapterCameraLookAtReflect(
-                &lookat, &look_at,
+                lookat, &look_at,
                 cobj->vec.eye.x, cobj->vec.eye.y,
                 cobj->vec.eye.z, cobj->vec.at.x,
                 cobj->vec.at.y, cobj->vec.at.z,
@@ -1791,28 +1795,26 @@ static sb32 ndsRendererAdapterBuildCameraMatrices(
                 (billboard_up_q12 != NULL) &&
                 (billboard_basis_valid != NULL))
             {
-                billboard_right_q12[0] = lookat.m[0][0];
-                billboard_right_q12[1] = lookat.m[1][0];
-                billboard_right_q12[2] = lookat.m[2][0];
-                billboard_up_q12[0] = lookat.m[0][1];
-                billboard_up_q12[1] = lookat.m[1][1];
-                billboard_up_q12[2] = lookat.m[2][1];
+                billboard_right_q12[0] = lookat->m[0][0];
+                billboard_right_q12[1] = lookat->m[1][0];
+                billboard_right_q12[2] = lookat->m[2][0];
+                billboard_up_q12[0] = lookat->m[0][1];
+                billboard_up_q12[1] = lookat->m[1][1];
+                billboard_up_q12[2] = lookat->m[2][1];
                 *billboard_basis_valid = TRUE;
             }
             ndsRendererAdapterCameraPerspFast(
-                &persp, &cobj->projection.persp.norm,
+                persp, &cobj->projection.persp.norm,
                 cobj->projection.persp.fovy,
                 cobj->projection.persp.aspect,
                 cobj->projection.persp.near,
                 cobj->projection.persp.far,
                 cobj->projection.persp.scale);
-            if ((particle != NULL) && (cobj->xobjs_num == 1))
+            if (keep != FALSE)
             {
-                MTXCOPY(&particle->projection, &persp);
-                MTXCOPY(&particle->modelview, &lookat);
                 particle->valid = TRUE;
             }
-            ndsRendererMtxMul20p12(&lookat, &persp, projection);
+            ndsRendererMtxMul20p12(lookat, persp, projection);
             *projection_valid = TRUE;
             break;
         }
