@@ -147,9 +147,25 @@ void ndsBaseGRCommonSetupInitAll(void);
  *   DObj renderer rather than a Sector-specific native packet; the law 8
  *   packet for every stage is one pipeline job (P2-4n1).
  */
+/* The checked allocator halts on an overflow, and the match still allocates
+ * after stage setup: the Arwing's list is taken only when this much stays free
+ * after it. */
+#define NDS_GR_SECTOR_LIST_HEAP_MARGIN 0x18000u
+
 void ndsGRSectorSetupInitAll(void)
 {
+    /* FoxSpecial3's body list, 300 corners of the ship that never change. */
+    const u32 bytes = ndsRendererEntryStillWords(161u, 0x1fa0u) * sizeof(u32);
+
     ndsBaseGRCommonSetupInitAll();
+    if ((bytes != 0u) &&
+        ((u32)((uintptr_t)gSYTaskmanGeneralHeap.end -
+               (uintptr_t)gSYTaskmanGeneralHeap.ptr) >=
+         bytes + NDS_GR_SECTOR_LIST_HEAP_MARGIN))
+    {
+        ndsRendererEntryStillLend(161u, 0x1fa0u,
+                                  syTaskmanMalloc(bytes, 0x20u));
+    }
 }
 
 /* SECTOR-ARWING: Arwing GObj accessor for the movement route. The source

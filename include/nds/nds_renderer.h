@@ -1053,6 +1053,10 @@ s32 ndsRendererEntryPartReady(const NDSEntryPart *part, const NDSEntryPartDraw *
 void ndsRendererEntryPartsBegin(void);
 void ndsRendererEntryPartDraw(const NDSEntryPart *part, const NDSEntryPartDraw *draw);
 void ndsRendererEntryPartsEnd(void);
+/* A root drawn from words that stay (the Arwing's body): how many it takes,
+ * and the scene's memory for them. */
+u32 ndsRendererEntryStillWords(u32 owner_asset_id, u32 root_offset);
+void ndsRendererEntryStillLend(u32 owner_asset_id, u32 root_offset, u32 *words);
 /* Mushroom Kingdom's source Pakkun item: file 155 root 0x0B40 is a fixed
  * two-triangle quad whose segment-E hook selects the live ALPHA-only MObj
  * sprite frame.  Palette and geometry remain source-derived AOT state. */
