@@ -1233,19 +1233,6 @@ SOURCE_CLOSURE_POLICIES = (
             ),
         },
     },
-    {
-        "path": "src/port/reloc_backend_renderer_dl.c",
-        "closure": "ndsRendererAdapterDrawStageWallpaper",
-        "tracked_bases": ("cobj",),
-        "fields": {
-            **_classified(FIELD_CLASS_IMMUTABLE, "gSCManagerBattleState.gkind"),
-            **_classified(
-                FIELD_CLASS_CAMERA,
-                "cobj.vec.at.x cobj.vec.at.y cobj.vec.at.z "
-                "cobj.vec.eye.x cobj.vec.eye.y cobj.vec.eye.z",
-            ),
-        },
-    },
     # A stage whose GX program is live (renderer_adapter_stage_live.c): what
     # its frames read of the DObj tree.
     {

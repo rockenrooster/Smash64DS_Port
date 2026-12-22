@@ -8,6 +8,65 @@
  * so a single row would refill on nearly every draw. */
 static NDSRendererOwnerTextureMemo sNdsNativeInishiePakkunTexMemo[3];
 
+/* The list's state words with one image, and that image's texture bound. */
+static s32 ndsNativeInishiePakkunBind(
+    const void *palette, const NDSRendererNativeMaterial *material, u32 frame,
+    const NDSRendererConfig *config, NDSRendererStats *stats,
+    NDSRendererTraversalState *state)
+{
+    ndsRendererInitTraversalState(state, config, stats, NULL, NULL, 0u);
+    ndsNativeInishiePakkunSetup(stats, palette);
+    /* Source word 17 is gSPDisplayList(0x0E000000).  The ALPHA-only MObj
+     * emits one current-image command and EndDL; translate it through the
+     * shared typed material path, never through a segment-E Gfx stream. */
+    ndsRendererNativeApplyMaterial(material, stats, state);
+    ndsNativeInishiePakkunSetupTail(stats);
+    NDS_FIGHTER_PACKET_DMA_WAIT();
+    ndsRendererHardwareEndBatch();
+    return ndsRendererHardwareBindTextureOwnerMemo(
+        &sNdsNativeInishiePakkunTexMemo[frame], frame, stats, config, state);
+}
+
+/* The stage's GX program draws the plants in a battle that has one
+ * (ndsRendererNativeActorBind): the same words, as the item's lane starts
+ * them (no source Z: ndsStageGCDrawAllLoopInitialGeometryMode). */
+NDS_RENDERER_COLD static const NDSRendererOwnerTextureMemo *ndsNativeInishiePakkunBindFace(
+    const NDSStageGxActorAsset *asset, u32 face, const void **image, NDSRendererStats *stats)
+{
+    const u32 offset = sNdsNativeInishiePakkunFrameOffsets[face];
+    NDSRendererNativeMaterial material = { 0 };
+    NDSRendererConfig config = { 0 };
+    NDSRendererTraversalState state;
+
+    if ((asset->palette == NULL) || (asset->bytes < offset + sNdsNativeInishiePakkunFrameBytes[face]))
+    {
+        return NULL;
+    }
+    *image = (const u8 *)asset->data + offset;
+    config.initial_geometry_mode =
+        (NDS_RENDERER_GEOM_RESET_MODE | NDS_RENDERER_GEOM_LIGHTING) & ~NDS_RENDERER_GEOM_ZBUFFER;
+    config.texture_data_layout = NDS_RENDERER_TEXTURE_DATA_O2R_WORD_SWAPPED;
+    material.effects = NDS_RENDERER_NATIVE_MATERIAL_CURRENT_IMAGE;
+    material.current_image_w0 = 0xfd500000u;
+    material.current_image = (u32)(uintptr_t)*image;
+    return (ndsNativeInishiePakkunBind(asset->palette, &material, face, &config, stats, &state) != FALSE) ?
+        &sNdsNativeInishiePakkunTexMemo[face] : NULL;
+}
+
+static s32 ndsNativeInishiePakkunFacesStand(void)
+{
+    u32 i;
+
+    for (i = 0u; i < 3u; i++)
+    {
+        if (ndsRendererOwnerTextureMemoStands(&sNdsNativeInishiePakkunTexMemo[i]) == FALSE)
+        {
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
 sb32 ndsRendererSubmitNativeInishiePakkun(
     const void *actor_base_ptr, u32 actor_bytes, const void *palette,
     const NDSRendererNativeMaterial *material,
@@ -90,18 +149,7 @@ sb32 ndsRendererSubmitNativeInishiePakkun(
         };
     }
 
-    ndsRendererInitTraversalState(&state, config, stats, NULL, NULL, 0u);
-    ndsNativeInishiePakkunSetup(stats, palette);
-    /* Source word 17 is gSPDisplayList(0x0E000000).  The ALPHA-only MObj
-     * emits one current-image command and EndDL; translate it through the
-     * shared typed material path, never through a segment-E Gfx stream. */
-    ndsRendererNativeApplyMaterial(material, stats, &state);
-    ndsNativeInishiePakkunSetupTail(stats);
-    NDS_FIGHTER_PACKET_DMA_WAIT();
-    ndsRendererHardwareEndBatch();
-    if (ndsRendererHardwareBindTextureOwnerMemo(
-            &sNdsNativeInishiePakkunTexMemo[frame], frame,
-            stats, config, &state) == FALSE)
+    if (ndsNativeInishiePakkunBind(palette, material, frame, config, stats, &state) == FALSE)
     {
         gNdsInishiePakkunSubmitStep = 3u;
         return FALSE;

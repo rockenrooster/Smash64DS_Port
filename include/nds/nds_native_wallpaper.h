@@ -12,13 +12,9 @@ s32 ndsNativeWallpaperDraw(u32 asset_id, u32 bitmap_offset,
                           s32 origin_x, s32 origin_y,
                           u32 scale_x_q16, u32 scale_y_q16,
                           const u16 *palette);
-/* Native battle owner for the eight VS wallpapers outside Dream Land.
- * gkind follows BattleShip gr/grdef.h (Castle=0 .. Inishie=8). Dream Land
- * (6) deliberately returns success without touching BG2: its accepted DObj
- * sky/cloud/Whispy backdrop remains the sole background owner there. */
-s32 ndsNativeBattleWallpaperDraw(u32 gkind,
-                                 f32 eye_x, f32 eye_y, f32 eye_z,
-                                 f32 at_x, f32 at_y, f32 at_z);
+/* The battle's wallpaper read at scene setup, for the eight VS stages that
+ * have one (gkind: gr/grdef.h; Dream Land's backdrop is its stage's). Its
+ * sprite places it from then on (sprite_preview_backend.c). */
 s32 ndsNativeBattleWallpaperPreload(u32 gkind);
 /* grWallpaperCalcPersp (motion 0) / grWallpaperSectorProcUpdate (1) /
  * grWallpaperMakeStatic (2) in integers: the wallpaper's position and scale

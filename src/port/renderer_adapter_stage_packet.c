@@ -1232,24 +1232,6 @@ static unsigned int ndsRendererAdapterPrepareNativeStageOwnerOnHotStack(
         camera_gobj_ptr);
 }
 
-/* P2-4: stage wallpapers are source SObjs on their own display link, so they
- * do not exist in the native DObj packet. Bind the converted wallpaper to the
- * same live battle camera once per present, whatever becomes of the packet: an
- * unrelated decline must not blank an otherwise valid native background. */
-static void ndsRendererAdapterDrawStageWallpaper(const CObj *cobj)
-{
-    if ((cobj != NULL) && (gSCManagerBattleState != NULL) &&
-        ((u32)gSCManagerBattleState->gkind <= 8u) &&
-        (gSCManagerSceneData.scene_curr != nSCKind1PTrainingMode) &&
-        (sNdsRendererAdapterStagePreviewMode == 0u))
-    {
-        (void)ndsNativeBattleWallpaperDraw(
-            (u32)gSCManagerBattleState->gkind,
-            cobj->vec.eye.x, cobj->vec.eye.y, cobj->vec.eye.z,
-            cobj->vec.at.x, cobj->vec.at.y, cobj->vec.at.z);
-    }
-}
-
 /* A stage whose program is whole and stands takes only its live words
  * (renderer_adapter_stage_live.c). Any other frame -- the battle's first, a
  * segment with no program, the stage select's preview -- prepares the packet
@@ -1263,7 +1245,6 @@ s32 ndsRendererAdapterPrepareNativeStageOwner(void *camera_gobj_ptr)
     GObj *camera_gobj = camera_gobj_ptr;
     CObj *cobj = (camera_gobj != NULL) ? CObjGetStruct(camera_gobj) : NULL;
 
-    ndsRendererAdapterDrawStageWallpaper(cobj);
     workspace->active = FALSE;
     workspace->packet_active = FALSE;
     sNdsStageLive.drawing = 0u;

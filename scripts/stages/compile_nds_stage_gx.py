@@ -35,8 +35,8 @@ everything after it is written once, when the battle loads the program:
 
 The ground actors that draw from packets of their own (ACTORS) are segments
 too, after the packet's: one a display GObj, one binding and run a drawable.
-They stand right after their link's ground layer, which they follow on the
-screen, so that they leave in its DMA.
+They stand where their link has them on the screen; the ground's own right
+after its layer, so that they leave in its DMA.
 
 Per frame the CPU writes a segment's camera (16 words), a painter segment's
 depth (one) and the worlds that moved.
@@ -99,23 +99,34 @@ def _barrel_corners():
     return [packet['dense_vertices'][i] for _, *corners in packet['triangles'] for i in corners]
 
 
+def _plant_corners():
+    import generate_nds_native_inishie_pakkun as plant
+    _, vertices = plant.decode()
+    return [vertices[i] for triangle in plant.EXPECTED_TRIS for i in triangle]
+
+
 # Yoshi's Island's three clouds (gryoster.c: three puffs each of one billboard
-# list) and Congo Jungle's barrel (grjungle.c): the display link they follow
-# the ground layer on, the drawables of each display GObj, and the source
-# corners (x, y, z, s, t, rgba) all of them share.
-ACTORS = {'yoster': (6, (3, 3, 3), _cloud_corners), 'jungle': (6, (1,), _barrel_corners)}
+# list), Congo Jungle's barrel (grjungle.c) and Mushroom Kingdom's two Piranha
+# Plants (itpakkun.c, items): their display link, the drawables of each display
+# GObj, the source corners (x, y, z, s, t, rgba) all of them share, and the
+# origin of their tile (G_SETTILESIZE's uls and ult, 10.2).
+ACTORS = {'yoster': (6, (3, 3, 3), _cloud_corners, (0, 0)),
+          'jungle': (6, (1,), _barrel_corners, (0, 0)),
+          'inishie': (11, (1, 1), _plant_corners, (3, 4))}
 ACTOR_FILTER_OFFSET = 16    # their texture coordinates' filter phase, 12.4
 
 
 def actor_corners(name):
     """An actor drawable's corners as (position, colour, texture coordinate):
-    the vertex colour times a white material, and the coordinate of a tile at
-    the origin under the source's 0xFFFF scale."""
+    the vertex colour times a white material, and the coordinate from the
+    tile's origin under the source's 0xFFFF scale."""
     if name not in ACTORS:
         return []
-    uv = [[(((c * 0xFFFF) >> 17) + ACTOR_FILTER_OFFSET) & 0xFFFF for c in v[3:5]] for v in ACTORS[name][2]()]
+    _, _, source, origin = ACTORS[name]
+    uv = [[(((c * 0xFFFF) >> 17) - (o << 2) + ACTOR_FILTER_OFFSET) & 0xFFFF
+           for c, o in zip(v[3:5], origin)] for v in source()]
     return [(tuple(v[:3]), ((v[5] >> 27) & 31) | (((v[5] >> 19) & 31) << 5) | (((v[5] >> 11) & 31) << 10),
-             s | (t << 16)) for v, (s, t) in zip(ACTORS[name][2](), uv)]
+             s | (t << 16)) for v, (s, t) in zip(source(), uv)]
 
 
 def signature(packet):
@@ -328,7 +339,7 @@ def compile_packet(packet, name='dreamland'):
     # DMA when their words are neighbours (ndsStageGxCommit).
     segments = [(s.link, i, run_order(packet, s)) for i, s in enumerate(packet.segments)]
     bindings = len(packet.bindings)
-    for link, drawables, _ in filter(None, [ACTORS.get(name)]):
+    for link, drawables, *_ in filter(None, [ACTORS.get(name)]):
         for count in drawables:
             segments.append((link, len(segments), list(range(len(corners), len(corners) + count))))
             for _ in range(count):

@@ -38,10 +38,13 @@ typedef float f32; typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u3
 typedef int64_t s64; typedef uint64_t u64; typedef s32 sb32;
 #define TRUE 1
 #define FALSE 0
+#include <nds/nds_arm_fixed.h>
 #include <nds/nds_stage_gx.h>
 #include <nds/nds_hwmath_unit.h>
 #define NDS_STAGE_JUNGLE 1
 #define NDS_STAGE_YOSTER 1
+#define NDS_STAGE_INISHIE 1
+#define NDS_RENDERER_ADAPTER_MVP_RECALC_Z_0X46_KIND 0x46u
 #define NDS_STAGE_LIVE_HAS_ACTORS 1
 typedef struct { s32 m[4][4]; } NDSRendererMatrix20p12;
 typedef struct { f32 x, y, z; } Vec3f;
@@ -62,11 +65,10 @@ enum { nGCMatrixKindTra = 18, nGCMatrixKindRotRpyR = 26, nGCMatrixKindTraRotRpyR
 #define DOBJ_PARENT_NULL ((DObj *)1)
 #define NDS_DIAG(x) ((void)(x))
 static u16 gSYSinTable[0x800];
+const u16 *ndsFtrLeanSinTable(void) { return gSYSinTable; }     /* its rising quarter comes first */
 static f32 parent_scale_x = 1.0F;
 NDSStageGxProgram gNdsStageGxProgram;
 static s32 ndsF32ToFixed(f32 v, u32 bits) { return (s32)llround(ldexp((double)v, (int)bits)); }
-static sb32 ndsRendererAdapterFloatPow2ToS32(f32 v, u32 bits, s32 *out)
-{ *out = (s32)trunc(ldexp((double)v, (int)bits)); return TRUE; }
 static sb32 ndsRendererAdapterMvpParentScaleX(DObj *d, f32 *out) { (void)d; *out = parent_scale_x; return TRUE; }
 static void ndsRendererAdapterMvpMod1Q(CObj *c, NDSRendererAdapterMvpMod1Q *out)
 {
@@ -90,11 +92,19 @@ static NDSStageLive sNdsStageLive;
 
 typedef double Mat[4][4];
 static double real(double lo, double hi) { return lo + (hi - lo) * (rand() / (double)RAND_MAX); }
-/* The source's sine table has 4,096 steps a turn: angles in the middle of a
- * step, and the step they read. */
+/* The source's sines are its table's, 4,096 steps a turn: a half period of
+ * 2,048 entries whose last is 0 again (sys/sintable.c). Angles in the middle
+ * of a step, and what the source reads for them. */
 #define STEP (2.0 * M_PI / 4096.0)
+static void sines(void) { for (u32 i = 0; i < 0x800; i++) gSYSinTable[i] = (u16)lround(sin(i * M_PI / 2047.0) * 32768.0); }
 static f32 angle(void) { return (f32)(((rand() & 0xfff) + 0.5) * STEP); }
-static double read(f32 a) { return floor(a / STEP) * STEP; }
+static double tabled(double a, u32 ahead)
+{
+    const u32 k = ((u32)(s32)floor(a / STEP) + ahead) & 0xfff;
+    return (k & 0x800 ? -1 : 1) * (gSYSinTable[k & 0x7ff] / 32768.0);
+}
+#define SIN(a) tabled(a, 0)
+#define COS(a) tabled(a, 0x400)
 static void mul(const Mat a, const Mat b, Mat out)
 {
     Mat r; int i, j, k;
@@ -105,12 +115,12 @@ static void mul(const Mat a, const Mat b, Mat out)
 static void source_local(const DObj *d, u32 kind, Mat m)
 {
     const int turns = kind >= 1 && kind <= 3;
-    double r = turns ? read(d->rotate.vec.f.x) : 0, p = turns ? read(d->rotate.vec.f.y) : 0, y = turns ? read(d->rotate.vec.f.z) : 0;
+    double r = turns ? d->rotate.vec.f.x : 0, p = turns ? d->rotate.vec.f.y : 0, y = turns ? d->rotate.vec.f.z : 0;
     double s[3] = { 1, 1, 1 };
     if (kind == 2) { s[0] = d->scale.vec.f.x; s[1] = d->scale.vec.f.y; s[2] = d->scale.vec.f.z; }
-    Mat out = { { cos(p) * cos(y) * s[0], cos(p) * sin(y) * s[0], -sin(p) * s[0], 0 },
-                { (sin(r) * sin(p) * cos(y) - cos(r) * sin(y)) * s[1], (sin(r) * sin(p) * sin(y) + cos(r) * cos(y)) * s[1], sin(r) * cos(p) * s[1], 0 },
-                { (cos(r) * sin(p) * cos(y) + sin(r) * sin(y)) * s[2], (cos(r) * sin(p) * sin(y) - sin(r) * cos(y)) * s[2], cos(r) * cos(p) * s[2], 0 },
+    Mat out = { { COS(p) * COS(y) * s[0], COS(p) * SIN(y) * s[0], -SIN(p) * s[0], 0 },
+                { (SIN(r) * SIN(p) * COS(y) - COS(r) * SIN(y)) * s[1], (SIN(r) * SIN(p) * SIN(y) + COS(r) * COS(y)) * s[1], SIN(r) * COS(p) * s[1], 0 },
+                { (COS(r) * SIN(p) * COS(y) + SIN(r) * SIN(y)) * s[2], (COS(r) * SIN(p) * SIN(y) - SIN(r) * COS(y)) * s[2], COS(r) * COS(p) * s[2], 0 },
                 { d->translate.vec.f.x, d->translate.vec.f.y, d->translate.vec.f.z, 1 } };
     memcpy(m, out, sizeof(out));
 }
@@ -185,7 +195,7 @@ int main(void)
 {
     static const u32 scales[] = { 1, 2, 15, 408 };
     u32 trial, i;
-    for (i = 0; i < 0x800; i++) gSYSinTable[i] = (u16)lround(sin(i * M_PI / 2048.0) * 32768.0);
+    sines();
     srand(6404);
     for (trial = 0; trial < 4000; trial++) {
         CObj cam; Mat view, persp = { { 0 } }, vp, local, world, mvp; NDSRendererMatrix20p12 look, camera;
@@ -216,7 +226,9 @@ int main(void)
         d.parent = &root;
         parent_scale_x = kind >= NDS_STAGE_LIVE_YAW ? (f32)real(0.5, 2) : 1.0F;
         if (kind >= NDS_STAGE_LIVE_YAW) {
-            second.kind = kind == NDS_STAGE_LIVE_YAW ? nGCMatrixKind48 : nGCMatrixKind46;
+            /* Every other screen billboard is 0x46, a plant's after a blow. */
+            second.kind = kind == NDS_STAGE_LIVE_YAW ? nGCMatrixKind48 : (trial / 6) & 1 ? 0x46 : nGCMatrixKind46;
+            if (second.kind == 0x46) d.scale.vec.f = (Vec3f){ 3, 5, 7 };    /* which it does not read */
             d.xobjs_num = 2; d.xobjs[1] = &second;
         } else if (kind == NDS_STAGE_LIVE_EYE) {
             own.kind = NDS_STAGE_LIVE_KIND_EYE; second.kind = nGCMatrixKindRotRpyR;
@@ -228,7 +240,7 @@ int main(void)
         assert(ndsStageLiveKind(&d) == kind);
 
         memset(&sNdsStageLive, 0, sizeof(sNdsStageLive));
-        sNdsStageLive.boards = boards; sNdsStageLive.segments = 1; sNdsStageLive.cobj = &cam;
+        sNdsStageLive.boards = boards; sNdsStageLive.segments = 1; sNdsStageLive.cobj = &cam; sNdsStageLive.sines = gSYSinTable;
         gNdsStageGxProgram = (NDSStageGxProgram){ .words = words, .segments = &segment, .bindings = &binding };
         for (i = 0; i < 64; i++) words[i] = 0xdeadbeefu;
         ndsStageLiveWriteCamera(&camera);
@@ -237,12 +249,13 @@ int main(void)
         source_local(&d, kind, local); source_local(&root, 2, world); mul(local, world, world);
         if (kind == NDS_STAGE_LIVE_EYE) source_eye(&d, &cam, world);
         if (kind >= NDS_STAGE_LIVE_YAW) {
-            const double sx = parent_scale_x * d.scale.vec.f.x, sy = parent_scale_x * d.scale.vec.f.y, z = read(d.rotate.vec.f.z);
+            const double sx = second.kind == 0x46 ? 1 : parent_scale_x * d.scale.vec.f.x,
+                         sy = second.kind == 0x46 ? 1 : parent_scale_x * d.scale.vec.f.y, z = d.rotate.vec.f.z;
             const double dy = cam.vec.eye.y - cam.vec.at.y, e = hypot(cam.vec.eye.x - cam.vec.at.x, cam.vec.eye.z - cam.vec.at.z);
             const double m = hypot(dy, e), l1 = dy / m, l2 = e / m;
             /* The source's rows, in view space (objdisplay.c:876-1080). */
             Mat rows = { { sx, 0, 0, 0 }, { 0, l2 * sy, l1 * sy, 0 }, { 0, -l1 * sx, l2 * sx, 0 }, { 0, 0, 0, 1 } };
-            Mat screen = { { sx * cos(z), sy * sin(z), 0, 0 }, { -sx * sin(z), sy * cos(z), 0, 0 }, { 0, 0, sx, 0 }, { 0, 0, 0, 1 } };
+            Mat screen = { { sx * COS(z), sy * SIN(z), 0, 0 }, { -sx * SIN(z), sy * COS(z), 0, 0 }, { 0, 0, sx, 0 }, { 0, 0, 0, 1 } };
             if (kind == NDS_STAGE_LIVE_SCREEN) memcpy(rows, screen, sizeof(rows));
             ndsStageLiveBoardScale(&boards[0], &d, kind, 0);
             boards[0].words[1] = boards[0].words[3] = boards[0].words[5] = boards[0].words[7] = 0;
@@ -280,7 +293,7 @@ def test_live_words_match_the_source_matrices(tmp_path):
         [_host(MATH, n) for n in ('ndsRendererAdapterFighterSinFromIndex',
                                   'ndsRendererAdapterFighterCosFromIndex')] +
         [_host(LIVE, n) for n in ('ndsStageLiveKind', 'ndsStageLiveSinCos', 'ndsStageLiveCompose',
-                                  'ndsStageLiveFaceEye', 'ndsStageLivePlace', 'ndsStageLiveLocal',
+                                  'ndsStageLiveFaceEye', 'ndsStageLiveQ12', 'ndsStageLiveLocal',
                                   'ndsStageLiveChainWorld', 'ndsStageLiveWriteWorld', 'ndsStageLiveBoardScale',
                                   'ndsStageLiveFaceBoards', 'ndsStageLiveFaceBoardsRolled',
                                   'ndsStageLiveWriteCamera')]))
@@ -329,7 +342,7 @@ static void compare(const NDSStageGxBinding *rows)
 }
 int main(void)
 {
-    for (u32 i = 0; i < 0x800; i++) gSYSinTable[i] = (u16)lround(sin(i * M_PI / 2048.0) * 32768.0);
+    sines();
     srand(6404);
     u32 moved = 0, still = 0;
     for (u32 trial = 0; trial < 300; trial++) {
@@ -407,7 +420,7 @@ def test_watched_trees_follow_every_motion(tmp_path):
     leaves unmarked: every binding's words stay the ones the whole tree would
     give, and a frame in which nothing moved writes no world."""
     packet = (ROOT / 'src/port/renderer_adapter_stage_packet.c').read_text()
-    live = [_host(LIVE, n) for n in re.findall(r'^(?:[A-Za-z_].*[ *])?(ndsStageLive(?:Kind|SinCos|Compose|FaceEye|Place|Local|'
+    live = [_host(LIVE, n) for n in re.findall(r'^(?:[A-Za-z_].*[ *])?(ndsStageLive(?:Kind|SinCos|Compose|FaceEye|Q12|Local|'
             r'ChainWorld|WriteWorld|BoardScale|ApplyHidden|Mark|TurnMark|MoveNode|Watch|FaceBoards|Watched|Upright|Bind|Arm))\(',
             LIVE, re.M)]
     math = [_host(MATH, n) for n in ('ndsRendererAdapterFighterSinFromIndex', 'ndsRendererAdapterFighterCosFromIndex')]
@@ -434,10 +447,13 @@ ACTORS = r'''
 #define NDS_NDL_KIND_COUNT 9u
 #define NDS_STAGE_LIVE_ACTOR_DRAWS 9u
 #define NDS_STAGE_LIVE_ACTOR_DOBJS 21u
-enum { nGRKindJungle = 2, nGRKindYoster = 5 };
-typedef struct { struct { struct { struct { u8 r, g, b, a; } s; } primcolor; } sub; } MObj;
+enum { nGRKindJungle = 2, nGRKindYoster = 5, nGRKindInishie = 8, nGCCommonKindItem = 1013 };
+#define MOBJ_FLAG_ALPHA 1u
+typedef struct MObj { struct { struct { struct { u8 r, g, b, a; } s; } primcolor; void **sprites; u32 flags; } sub;
+                      struct MObj *next; u16 texture_id_curr; } MObj;
+#define ARRAY_COUNT(a) (sizeof(a) / sizeof((a)[0]))
 struct NDSRelocLoadedFile { u8 *data; u32 asset_id, data_size; };
-struct GObj { DObj *root; };
+struct GObj { u32 id; DObj *root; };
 typedef struct { u32 words[2]; } Gfx;
 #define DObjGetStruct(g) ((g)->root)
 static u8 bank[0x1000]; static NDSRelocLoadedFile file = { bank, 154, sizeof(bank) };
@@ -445,6 +461,11 @@ static struct { u32 gkind; } battle, *gSCManagerBattleState = &battle;
 static GObj gobj[3]; static u32 refused;
 static void *ndsGRYosterCloudGObj(u32 i) { return &gobj[i]; }
 static void *ndsGRJungleTaruCannGObj(void) { return &gobj[0]; }
+static void *ndsGRInishiePakkunGObj(u32 i) { return &gobj[i]; }
+static u32 ndsRendererAdapterMaterialFlags(const MObj *m) { return m->sub.flags; }
+static const void *ndsRendererAdapterReadPointerEntry(void **table, s32 i) { return table[i]; }
+static u8 bank107[0x4000]; static NDSRelocLoadedFile palettes = { bank107, 107, sizeof(bank107) };
+static const NDSRelocLoadedFile *ndsRelocFindLoadedFileByAsset(u32 id) { return id == 107 ? &palettes : NULL; }
 static u32 ndsStageGCDrawAllLoopNdlGroundKind(void *g) { (void)g; return refused ? NDS_NDL_KIND_COUNT : 1; }
 static NDSRelocLoadedFile *ndsRelocFindLoadedFileContaining(const void *p, u32 n)
 { return (const u8 *)p >= bank && (const u8 *)p + n <= bank + sizeof(bank) ? &file : NULL; }
@@ -503,22 +524,52 @@ int main(void)
     node(0, -1, -1, NDS_STAGE_LIVE_KIND_EYE, nGCMatrixKindRotRpyR, 0); node(1, 0, -1, nGCMatrixKindTraRotRpyRSca, 0, 0xa08);
     assert(ndsStageLiveFindActors(sources, 34, draws) == 2 && sources[35].parent == 34 && draws[0] == &dobj[1]);
     battle.gkind = 6; assert(!ndsStageLiveFindActors(sources, 34, draws));
+    /* itpakkun.c: two items of one billboard each. */
+    battle.gkind = nGRKindInishie; file.asset_id = 155;
+    for (g = 0; g < 2; g++) {
+        node(g, -1, -1, nGCMatrixKindTra, nGCMatrixKind48, 0xb40); gobj[g] = (GObj){ nGCCommonKindItem, &dobj[g] };
+        mobj[g] = (MObj){ .sub.flags = MOBJ_FLAG_ALPHA };
+    }
+    assert(ndsStageLiveFindActors(sources, 27, draws) == 2 && draws[0] == &dobj[0] && draws[1] == &dobj[1]);
+    assert(sNdsStageLive.actor_asset.data == bank && sNdsStageLive.actor_asset.bytes == sizeof(bank));
+    assert(sNdsStageLive.actor_asset.palette == bank107 + 0x3620);
+    mobj[1].next = &mobj[0]; assert(!ndsStageLiveFindActors(sources, 27, draws)); mobj[1].next = NULL;
+    gobj[1].id = 5; assert(!ndsStageLiveFindActors(sources, 27, draws)); gobj[1].id = nGCCommonKindItem;
+    /* A blow has made one 0x46: the program was not compiled for less, it draws the old way. */
+    kinds[0][1].kind = 0x46; assert(!ndsStageLiveFindActors(sources, 27, draws)); kinds[0][1].kind = nGCMatrixKind48;
+    /* The mouth is the MObj's image, and a plant is opaque whatever its primitive colour says. */
+    {
+        void *sprites[4] = { bank + 0x968, bank + 0x860, bank + 0x758, NULL }; u32 words[2][3] = { { 0 } };
+        assert(ndsStageLiveFindActors(sources, 27, draws) == 2);
+        sNdsStageLive.actor_count = 2; sNdsStageLive.actor_images = 3;
+        for (i = 0; i < 3; i++) sNdsStageLive.actor_faces[i] = (NDSStageGxActorFace){ sprites[i], 0x1000 + i, 0x2000 + i };
+        for (g = 0; g < 2; g++) { actors[g] = (NDSStageLiveActor){ .dobj = draws[g], .polygon = words[g], .shown = ~0u, .image = -1 }; mobj[g].sub.sprites = sprites; }
+        for (i = 0; i < 9; i++) {
+            mobj[0].texture_id_curr = i % 3; mobj[1].texture_id_curr = i / 3; ndsStageLiveShowActors();
+            assert(words[0][1] == 0x1000 + i % 3 && words[0][2] == 0x2000 + i % 3 && words[1][1] == 0x1000 + i / 3 && words[1][2] == 0x2000 + i / 3);
+            assert(words[0][0] == 0x011f00c0u && words[1][0] == 0x011f00c0u);
+        }
+        actors[1].hidden = 1; ndsStageLiveShowActors(); assert(words[1][0] == 0x011f0000u && words[0][0] == 0x011f00c0u);
+    }
     return 0;
 }
 '''
 
 
-def test_ground_actors_are_found_and_faded(tmp_path):
-    """Yoshi's Island's clouds and Congo Jungle's barrel: their trees in the
-    program's order, and a puff's alpha in its polygon word."""
+def test_ground_actors_are_found_and_shown(tmp_path):
+    """Yoshi's Island's clouds, Congo Jungle's barrel and Mushroom Kingdom's
+    plants: their trees in the program's order, a puff's alpha in its polygon
+    word and a plant's mouth in its texture words."""
     packet = (ROOT / 'src/port/renderer_adapter_stage_packet.c').read_text()
     code = CODE[:CODE.index('static u32 words[64];')].replace('@TYPES@', '\n'.join(_type(n) for n in (
         'NDSStageLiveWorld', 'NDSStageLiveRow', 'NDSStageLiveNode', 'NDSStageLiveBoard', 'NDSStageLiveActor',
         'NDSStageLive', 'NDSStageLiveSource'))).replace('@CODE@', '')
-    code = code.replace('void *event32; } anim_joint; };', 'void *event32; } anim_joint;\n              DObj *child, *sib_next; void *dv; void *mobj; };')
+    code = code.replace('void *event32; } anim_joint; };', 'void *event32; } anim_joint;\n              DObj *child, *sib_next; void *dv; struct MObj *mobj; };')
     code += ACTORS.replace('@ACTORS@', '\n'.join(
         [_host(packet, 'ndsRendererAdapterNativeStageTransformFlags')] +
-        [_host(LIVE, n) for n in ('ndsStageLiveFindActors', 'ndsStageLiveShowActors')]))
+        [LIVE[LIVE.index('static const struct\n{\n    u8 gkind, gobjs'):LIVE.index('static GObj *ndsStageLiveActorGObj')]] +
+        [_host(LIVE, n) for n in ('ndsStageLiveActorGObj', 'ndsStageLiveFindActors', 'ndsStageLiveShowPlant',
+                                  'ndsStageLiveShowActors')]))
     code = code.replace('enum { nGCMatrixKindTra = 18,', 'enum { nGCMatrixKindRecalcRotRpyRSca = 44, nGCMatrixKindTra = 18,')
     path = tmp_path / 'actors.c'
     path.write_text(code)

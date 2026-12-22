@@ -241,20 +241,38 @@ sb32 ndsRendererSubmitNativeTaruCann(const void *asset_base, u32 asset_bytes,
 }
 #endif
 
-#if NDS_STAGE_YOSTER || NDS_STAGE_JUNGLE
-/* The active stage's actor: its state words into fresh stats, its texture
- * bound (the two renderers above, less their matrices and corners). */
-NDS_RENDERER_COLD static s32 ndsRendererNativeActorBind(const void *asset, u32 asset_bytes,
-                                                        NDSRendererStats *stats)
+#if NDS_STAGE_YOSTER || NDS_STAGE_JUNGLE || NDS_STAGE_INISHIE
+#include <nds/nds_stage_gx.h>
+#if NDS_STAGE_INISHIE
+static const NDSRendererOwnerTextureMemo *ndsNativeInishiePakkunBindFace(
+    const NDSStageGxActorAsset *asset, u32 face, const void **image, NDSRendererStats *stats);
+static s32 ndsNativeInishiePakkunFacesStand(void);
+#endif
+
+/* The active stage's actor: the state words of its image `face` into fresh
+ * stats and its texture bound, as its own renderer has them (the two above,
+ * nds_native_inishie_pakkun.exec.inc). -> the texture's memo. */
+NDS_RENDERER_COLD static const NDSRendererOwnerTextureMemo *ndsRendererNativeActorBind(
+    const NDSStageGxActorAsset *asset, u32 face, const void **image, NDSRendererStats *stats)
 {
     const u32 gkind = sNdsNativeStagePacketActive->gkind;
+#if NDS_STAGE_YOSTER || NDS_STAGE_JUNGLE
     NDSRendererConfig config = { 0 };
     NDSRendererTraversalState state;
 #if NDS_STAGE_JUNGLE
-    NDSNativeTaruCannAssetRange range = { asset, asset_bytes };
+    NDSNativeTaruCannAssetRange range = { asset->data, asset->bytes };
+#endif
 #endif
 
-    (void)asset_bytes;
+#if NDS_STAGE_INISHIE
+    if (gkind == NDS_NATIVE_STAGE_GKIND_INISHIE)
+    {
+        return ndsNativeInishiePakkunBindFace(asset, face, image, stats);
+    }
+#endif
+    (void)face;
+    *image = asset->data;
+#if NDS_STAGE_YOSTER || NDS_STAGE_JUNGLE
     config.initial_geometry_mode = NDS_RENDERER_GEOM_RESET_MODE | NDS_RENDERER_GEOM_LIGHTING;
     config.texture_data_layout = NDS_RENDERER_TEXTURE_DATA_O2R_WORD_SWAPPED;
 #if NDS_STAGE_JUNGLE
@@ -263,7 +281,7 @@ NDS_RENDERER_COLD static s32 ndsRendererNativeActorBind(const void *asset, u32 a
         config.resolve_data = ndsNativeTaruCannResolveData;
         config.user = &range;
         ndsRendererInitTraversalState(&state, &config, stats, NULL, NULL, 0u);
-        ndsNativeActorTaruCannSetupState(stats, asset);
+        ndsNativeActorTaruCannSetupState(stats, asset->data);
     }
     else
 #endif
@@ -271,15 +289,19 @@ NDS_RENDERER_COLD static s32 ndsRendererNativeActorBind(const void *asset, u32 a
     if (gkind == NDS_NATIVE_STAGE_GKIND_YOSTER)
     {
         ndsRendererInitTraversalState(&state, &config, stats, NULL, NULL, 0u);
-        ndsNativeActorYosterCloudSetupState(stats, asset);
+        ndsNativeActorYosterCloudSetupState(stats, asset->data);
         stats->prim_color = 0xffffffffu;    /* white, as both its scripts pin it */
     }
     else
 #endif
     {
-        return FALSE;
+        return NULL;
     }
-    return ndsRendererHardwareBindTextureOwnerMemo(&sNdsNativeActorTextureMemo, 0u, stats, &config, &state);
+    return (ndsRendererHardwareBindTextureOwnerMemo(&sNdsNativeActorTextureMemo, 0u, stats, &config,
+                                                    &state) != FALSE) ? &sNdsNativeActorTextureMemo : NULL;
+#else
+    return NULL;
+#endif
 }
 #endif
 

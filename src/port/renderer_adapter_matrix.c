@@ -730,7 +730,9 @@ typedef struct NDSRendererAdapterStageWorldSourceKey
     u8 reserved;
 } NDSRendererAdapterStageWorldSourceKey;
 
-#define NDS_RENDERER_ADAPTER_STAGE_SEGMENT_COUNT 8u
+/* Dream Land has eight; Mushroom Kingdom seven and its two plants
+ * (renderer_adapter_stage_live.c). */
+#define NDS_RENDERER_ADAPTER_STAGE_SEGMENT_COUNT 9u
 #define NDS_RENDERER_ADAPTER_STAGE_DOBJ_COUNT 57u
 #define NDS_RENDERER_ADAPTER_STAGE_BINDING_COUNT 42u
 #define NDS_RENDERER_ADAPTER_STAGE_ASSET_COUNT 4u

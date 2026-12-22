@@ -144,6 +144,11 @@ void ndsGRInishieSetupInitAll(void)
  * GObj in parent_gobj (objman.c:1416,1439,1472), so the stored DObj recovers
  * the GObj. Pure accessors, no behaviour change; the movement route pairs
  * them with ground-kind/gkind/link checks. */
+void *ndsGRInishiePakkunGObj(u32 index)
+{
+    return (index < 2u) ? (void *)gGRCommonStruct.inishie.pakkun_gobj[index] : NULL;
+}
+
 void *ndsGRInishieScaleStringGObj(u32 index)
 {
     if ((index >= 2u) ||

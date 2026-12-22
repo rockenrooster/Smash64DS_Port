@@ -555,9 +555,10 @@ NDS_STAGE_GX_FILES := $(foreach stage,$(NDS_STAGE_GX_STAGES),$(NITROFS_DIR)/stag
 $(NITROFS_DIR)/stages/%.gxp: $(NDS_NATIVE_STAGE_GENERATOR_PREREQ) $(PROJECT_ROOT)/scripts/stages/compile_nds_stage_gx.py
 	@mkdir -p $(dir $@)
 	python "$(PROJECT_ROOT)/scripts/stages/compile_nds_stage_gx.py" --stage $* --output "$@"
-# Two of them carry their ground's actors, from the actors' own packets.
+# Three of them carry their ground's actors, from the actors' own packets.
 $(NITROFS_DIR)/stages/yoster.gxp: $(NDS_NATIVE_ACTOR_YOSTER_PREREQ)
 $(NITROFS_DIR)/stages/jungle.gxp: $(NDS_NATIVE_ACTOR_TARU_PREREQ)
+$(NITROFS_DIR)/stages/inishie.gxp: $(NDS_R2_INISHIE_PAKKUN_INC)
 $(OUTPUT).nds: $(NDS_STAGE_GX_FILES)
 # Under src/nds/generated/ because that whole directory is gitignored (.gitignore
 # line 39); at src/nds/ the header matched no ignore pattern (the neighbouring
