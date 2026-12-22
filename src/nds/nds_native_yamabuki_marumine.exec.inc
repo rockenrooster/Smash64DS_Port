@@ -19,9 +19,6 @@
  * loaded file's own base, so nothing is re-derived here. */
 #if NDS_RENDERER_HW_TRIANGLES && NDS_STAGE_YAMABUKI
 
-/* Texture memo per bind site (ndsRendererHardwareBindTextureOwnerMemo). */
-static NDSRendererOwnerTextureMemo sNdsNativeOwnerTexMemo_marumine[1];
-
 sb32 ndsRendererSubmitNativeYamabukiMarumine(
     const void *actor_base_ptr, u32 actor_bytes,
     const NDSRendererConfig *config, NDSRendererStats *stats)
@@ -30,16 +27,6 @@ sb32 ndsRendererSubmitNativeYamabukiMarumine(
     const void *tlut;
     const void *image;
     NDSRendererTraversalState state;
-    NDSRendererInputVertex vertices[NDS_NATIVE_MARUMINE_VERTEX_COUNT];
-    const NDSRendererTileState *tile;
-    u32 material_color;
-    u32 use_material;
-    u32 use_vertex;
-    u32 poly_alpha;
-    u32 generation;
-    s32 texture_offset;
-    u32 corner;
-    u32 i;
 
     /* Split so the witness names WHICH argument was wrong.  The adapter has
      * already proved the item kind, the NULL MObj, the DL head and both
@@ -73,83 +60,23 @@ sb32 ndsRendererSubmitNativeYamabukiMarumine(
     gNdsYamabukiMarumineTlut = (u32)(uintptr_t)tlut;
     gNdsYamabukiMarumineImage = (u32)(uintptr_t)image;
 
-    for (i = 0u; i < NDS_NATIVE_MARUMINE_VERTEX_COUNT; i++)
-    {
-        const s16 *v = &sNdsNativeMarumineVerts[i * 5u];
-        u32 rgba = sNdsNativeMarumineVertColors[i];
-
-        vertices[i] = (NDSRendererInputVertex){
-            v[0], v[1], v[2], v[3], v[4],
-            rgba >> 24, rgba >> 16, rgba >> 8, rgba
-        };
-    }
-
     ndsRendererInitTraversalState(&state, config, stats, NULL, NULL, 0u);
     /* The program writes its own three other-mode words, so it does NOT
      * inherit the item layer's blender: it sets it and restores it, exactly as
      * the source list does. */
     ndsNativeMarumineSetup(stats, tlut, image);
-    NDS_FIGHTER_PACKET_DMA_WAIT();
-    ndsRendererHardwareEndBatch();
-    if (ndsRendererHardwareBindTextureOwnerMemo(
-            &sNdsNativeOwnerTexMemo_marumine[0], 0u, stats, config, &state) == FALSE)
-    {
-        gNdsYamabukiMarumineSubmitStep = 3u;
-        return FALSE;
-    }
-
-    material_color = ndsRendererHardwareColorSource(stats);
-    use_material = ndsRendererHardwareUseMaterialColor(stats);
-    use_vertex = ndsRendererHardwareUseVertexColor(stats);
-    poly_alpha = ndsRendererHardwareAlpha(stats, &vertices[0]);
-    tile = &stats->texture_tiles[ndsRendererActiveTextureTile(stats)];
-    texture_offset = ndsRendererHardwareTextureFilterOffset(stats);
     /* The four source vertex alpha bytes are 0 and the generator promotes them
      * to 0xff, because POLY_ALPHA 0 is WIREFRAME on DS rather than invisible.
      * A zero here is therefore the inherited item-layer blender's doing, not
      * the asset's; witness it rather than let a skipped draw read as success. */
-    gNdsYamabukiMarumineAlpha = poly_alpha;
-    if (poly_alpha != 0u)
+    if (ndsNativeItemWave1Emit(
+            sNdsNativeMarumineVerts, sNdsNativeMarumineVertColors,
+            sNdsNativeMarumineTriIndices, NDS_NATIVE_MARUMINE_VERTEX_COUNT,
+            NDS_NATIVE_MARUMINE_TRIANGLE_COUNT, NDS_NATIVE_MARUMINE_CORNER_COUNT,
+            config, stats, &state, &gNdsYamabukiMarumineSubmitStep, &gNdsYamabukiMarumineAlpha) == FALSE)
     {
-        generation = ndsRendererNextMatrixGeneration();
-        ndsRendererLoadHardwareSplitMatrices(
-            config->initial_projection, config->initial_modelview, generation);
-        ndsRendererHardwareBeginTriangleBatch(
-            stats, TRUE, sNdsRendererHardwareBoundTextureName,
-            ndsRendererHardwarePolyFmt(stats, poly_alpha),
-            sNdsRendererHardwareMatrixMode, generation);
-        for (corner = 0u;
-             corner < NDS_NATIVE_MARUMINE_CORNER_COUNT; corner++)
-        {
-            const NDSRendererInputVertex *v =
-                &vertices[sNdsNativeMarumineTriIndices[corner]];
-
-            glColor(ndsRendererHardwarePackedVertexColor(
-                stats, v, material_color, use_material, use_vertex,
-                0u, FALSE, 0u));
-            glTexCoord2t16(
-                ndsRendererHardwareTexCoord(v->s, stats->texture_scale_s,
-                    tile->uls, texture_offset),
-                ndsRendererHardwareTexCoord(v->t, stats->texture_scale_t,
-                    tile->ult, texture_offset));
-            glVertex3v16(
-                ndsRendererHardwareVertexCoord(v->x, TRUE),
-                ndsRendererHardwareVertexCoord(v->y, TRUE),
-                ndsRendererHardwareVertexCoord(v->z, TRUE));
-        }
-        for (i = 0u; i < NDS_NATIVE_MARUMINE_TRIANGLE_COUNT; i++)
-        {
-            ndsRendererProfileRecordHardwareTriangle();
-        }
-        stats->hardware_triangle_count +=
-            NDS_NATIVE_MARUMINE_TRIANGLE_COUNT;
-        stats->hardware_zbuffer_triangle_count +=
-            NDS_NATIVE_MARUMINE_TRIANGLE_COUNT;
-        stats->hardware_vertex_count +=
-            NDS_NATIVE_MARUMINE_CORNER_COUNT;
-        sNdsRendererHardwareSubmitted = TRUE;
+        return FALSE;
     }
-    ndsRendererHardwareEndBatch();
     ndsNativeMarumineFinish(stats);
     gNdsYamabukiMarumineSubmitStep = 9u;
     return TRUE;

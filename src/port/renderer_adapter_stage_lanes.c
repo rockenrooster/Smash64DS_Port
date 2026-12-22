@@ -1464,8 +1464,10 @@ typedef struct NDSStageDLRoute
     u32 root;
     u16 asset_id;
     u8 route;
-    u8 pad;
+    u8 pad;             /* a baked root's materials; NDS_SDL_ROUTE_NO_RECORD */
 } NDSStageDLRoute;
+
+#define NDS_SDL_ROUTE_NO_RECORD 0x80u   /* its owner draws what no record holds */
 
 static NDSStageDLRoute sNdsStageDLRoutes[NDS_SDL_ROUTES];
 
@@ -1516,6 +1518,7 @@ static void ndsStageDLRouteRecord(const Gfx *dl, NDSRelocLoadedFile *loaded,
     slot->root = root;
     slot->asset_id = (u16)loaded->asset_id;
     slot->route = (u8)route;
+    slot->pad = 0u;
 }
 
 #include <nds/nds_list_record.h>
@@ -1529,9 +1532,10 @@ static inline __attribute__((always_inline)) void ndsFxKeyMix(u32 key[2], u32 wo
     key[1] ^= key[1] >> 15;
 }
 
-/* An item's owner builds on what the lists before it in the tree left set: the
+/* An owner may build on what the lists before it in the tree left set: the
  * Fire Flower's head takes its stem's texture state. That state's hash, 0
  * before the first list. (A baked root sets all that it reads.) */
+#define NDS_FX_STATE_UNKNOWN 1u         /* a baked list was before it */
 static u32 __attribute__((noinline, target("arm"))) ndsFxListState(void)
 {
     const NDSRendererStats *const stats = &sNdsRendererAdapterStagePersistentStats;
@@ -1547,12 +1551,29 @@ static u32 __attribute__((noinline, target("arm"))) ndsFxListState(void)
     {
         ndsFxKeyMix(k, *word);
     } while (++word != end);
-    return k[0] ^ k[1];
+    return (k[0] ^ k[1]) | 2u;
+}
+
+static inline sb32 ndsStageDLRouteIsBaked(u32 route_kind)
+{
+    return ((route_kind == NDS_SDL_ROUTE_BAKED) ||
+            (route_kind == NDS_SDL_ROUTE_BAKED_ITEM) ||
+            (route_kind == NDS_SDL_ROUTE_BAKED_ROOM) ||
+            (route_kind == NDS_SDL_ROUTE_BAKED_WEAPON)) ? TRUE : FALSE;
+}
+
+/* Whether the list's owner is taken to read what came before it: any but a
+ * baked root, and those too in an item, whose lists come in one order. */
+static inline sb32 ndsFxListInherits(const GObj *owner, u32 route_kind)
+{
+    return ((owner->id == nGCCommonKindItem) ||
+            (ndsStageDLRouteIsBaked(route_kind) == FALSE)) ? TRUE : FALSE;
 }
 
 /* The key of a recorded list (include/nds/nds_list_record.h): all that the fast
- * lane and the owner read for it besides the matrices; `state` for an item's.
- * FALSE while the fast lane does not know it. */
+ * lane and the owner read for it besides the matrices. `state` as the lists
+ * before it left it. FALSE while the fast lane does not know it, and for a
+ * list no record can hold. */
 static sb32 __attribute__((noinline, target("arm")))
 ndsFxListKey(const DObj *dobj, const Gfx *dl, u32 head, u32 initial_geometry_mode,
              u32 state, u32 key[2])
@@ -1566,9 +1587,18 @@ ndsFxListKey(const DObj *dobj, const Gfx *dl, u32 head, u32 initial_geometry_mod
     if ((route->dl != dl) || (route->route == NDS_SDL_ROUTE_NONE) ||
         (loaded == NULL) || (loaded->data != route->data) ||
         (loaded->data_size != route->data_size) ||
-        (loaded->asset_id != (u32)route->asset_id) || (owner == NULL))
+        (loaded->asset_id != (u32)route->asset_id) || (owner == NULL) ||
+        ((route->pad & NDS_SDL_ROUTE_NO_RECORD) != 0u))
     {
         return FALSE;
+    }
+    if (ndsFxListInherits(owner, route->route) != FALSE)
+    {
+        if (state == NDS_FX_STATE_UNKNOWN)
+        {
+            return FALSE;
+        }
+        ndsFxKeyMix(k, state);
     }
     ndsFxKeyMix(k, (u32)(uintptr_t)dl);
     ndsFxKeyMix(k, route->root);
@@ -1590,7 +1620,23 @@ ndsFxListKey(const DObj *dobj, const Gfx *dl, u32 head, u32 initial_geometry_mod
         ndsFxKeyMix(k, sNdsRendererAdapterItemEnvColor[head]);
         ndsFxKeyMix(k, sNdsRendererAdapterItemOtherModeL[head]);
         ndsFxKeyMix(k, sNdsRendererAdapterItemOtherModeH[head]);
-        ndsFxKeyMix(k, state);
+    }
+    else if (owner->id == nGCCommonKindWeapon)
+    {
+        const WPStruct *const wp = wpGetStruct(owner);
+
+        /* PK Thunder's trail takes its colour by its place. */
+        ndsFxKeyMix(k, (wp == NULL) ? 0u : (u32)wp->kind |
+                       ((wp->kind == nWPKindPKThunderTrail) ?
+                            (u32)wp->weapon_vars.pkthunder_trail.trail_id << 16 : 0u));
+    }
+    if (sNdsRendererAdapterEffectSubmitActive != FALSE)
+    {
+        ndsFxKeyMix(k, sNdsRendererAdapterEffectColorMask |
+                       ((u32)(sNdsRendererAdapterEffectOtherModeValid != 0u) << 8));
+        ndsFxKeyMix(k, sNdsRendererAdapterEffectPrimColor);
+        ndsFxKeyMix(k, sNdsRendererAdapterEffectEnvColor);
+        ndsFxKeyMix(k, sNdsRendererAdapterEffectOtherModeL);
     }
     for (mobj = dobj->mobj; mobj != NULL; mobj = mobj->next)
     {
@@ -1607,38 +1653,48 @@ ndsFxListKey(const DObj *dobj, const Gfx *dl, u32 head, u32 initial_geometry_mod
     return TRUE;
 }
 
-/* Before an owner's draw in the fast lane, for the lists whose owners are
- * recorded: an item's, a ground display's or a weapon's baked one. The list's
- * record, or NULL when its owner is to draw; `*recording`: this draw makes one.
- * An item's owner draws in any case, for the state it leaves the next list. */
+/* Before an owner's draw in the fast lane. The list's record, or NULL when its
+ * owner is to draw; `*recording`: this draw makes one. An owner that inherits
+ * draws in any case, for the state it leaves the next list. */
 static const NDSListRecord *ndsFxListRecordFor(const DObj *dobj, const Gfx *dl,
                                                u32 route_kind,
                                                u32 initial_geometry_mode,
                                                sb32 *recording)
 {
+    const sb32 inherits = ndsFxListInherits(dobj->parent_gobj, route_kind);
     const NDSListRecord *record = NULL;
-    const sb32 item = sNdsRendererAdapterItemSubmitActive;
     u32 key[2];
 
     *recording = FALSE;
-    if (((item != FALSE) ||
-         (route_kind == NDS_SDL_ROUTE_BAKED) ||
-         (route_kind == NDS_SDL_ROUTE_BAKED_WEAPON)) &&
-        (ndsFxListKey(dobj, dl,
-                      (sNdsRendererAdapterItemSubmitHead < NDS_RENDERER_STAGE_DL_HEADS) ?
-                          sNdsRendererAdapterItemSubmitHead : 0u,
-                      initial_geometry_mode,
-                      (item != FALSE) ? ndsFxListState() : 0u, key) != FALSE))
+    if (ndsFxListKey(dobj, dl,
+                     (sNdsRendererAdapterItemSubmitHead < NDS_RENDERER_STAGE_DL_HEADS) ?
+                         sNdsRendererAdapterItemSubmitHead : 0u,
+                     initial_geometry_mode,
+                     (inherits != FALSE) ? ndsFxListState() : 0u, key) != FALSE)
     {
         record = ndsRendererListRecordFind(key);
         *recording = ((record == NULL) &&
                       (ndsRendererListRecordOpen(key) != FALSE)) ? TRUE : FALSE;
     }
-    if (*recording == FALSE)
+    return (inherits != FALSE) ? NULL : record;
+}
+
+/* After it. */
+static void ndsFxListRecorded(const DObj *dobj, const Gfx *dl, u32 route_kind,
+                              sb32 handled)
+{
+    u32 never;
+    NDSListRecord *const record = ndsRendererListRecordClose(handled, &never);
+
+    if (record != NULL)
     {
-        ndsRendererListRecordClose(FALSE, 0u);
+        record->state = (ndsFxListInherits(dobj->parent_gobj, route_kind) != FALSE) ?
+            ndsFxListState() : NDS_FX_STATE_UNKNOWN;
     }
-    return (item != FALSE) ? NULL : record;
+    else if (never != FALSE)
+    {
+        ndsStageDLRouteSlot(dl)->pad |= NDS_SDL_ROUTE_NO_RECORD;
+    }
 }
 
 /* The body's item-submit seeds over the reset persistent stats, with its
@@ -1733,6 +1789,7 @@ static sb32 __attribute__((noinline)) ndsRendererAdapterSubmitStageDLFast(
         (owner == NULL) ||
         (sNdsRendererAdapterStagePersistentActive == FALSE) ||
         ((sNdsRendererAdapterEffectSubmitActive != FALSE) &&
+         (route_kind != NDS_SDL_ROUTE_BAKED) &&
          (route_kind != NDS_SDL_ROUTE_KIRBYSTAR) &&
          (route_kind != NDS_SDL_ROUTE_PIKACHU_THUNDER)) ||
         (ndsRendererHardwareNoOracleEnabled() == FALSE))
@@ -1897,7 +1954,8 @@ static sb32 __attribute__((noinline)) ndsRendererAdapterSubmitStageDLFast(
     }
 #endif
     case NDS_SDL_ROUTE_BAKED:
-        if ((owner->id != nGCCommonKindGroundDisplay) ||
+        if (((owner->id != nGCCommonKindGroundDisplay) &&
+             (owner->id != nGCCommonKindEffect)) ||
             (sNdsRendererAdapterItemSubmitActive != FALSE))
         {
             return FALSE;
@@ -2240,21 +2298,14 @@ static sb32 __attribute__((noinline)) ndsRendererAdapterSubmitStageDLFast(
 #if defined(NDS_LAB_FOURCPU_SWEEP) && NDS_LAB_FOURCPU_SWEEP
     u32 lab_offscreen = cpuGetTiming();
     sb32 lab_culled = (recording == FALSE) &&
-        ((route_kind == NDS_SDL_ROUTE_BAKED) ||
-         (route_kind == NDS_SDL_ROUTE_BAKED_ITEM) ||
-         (route_kind == NDS_SDL_ROUTE_BAKED_ROOM) ||
-         (route_kind == NDS_SDL_ROUTE_BAKED_WEAPON)) &&
+        (ndsStageDLRouteIsBaked(route_kind) != FALSE) &&
         (ndsNativeBakedRootOffscreen((const void *)(uintptr_t)route->root,
                                      &config) != FALSE);
     NDS_DIAG(gNdsLabBakedAcc[0] += cpuGetTiming() - lab_offscreen);
     NDS_DIAG(gNdsLabBakedAcc[15] += (lab_culled != FALSE) ? 1u : 0u);
     if (lab_culled != FALSE)
 #else
-    if ((recording == FALSE) &&
-        ((route_kind == NDS_SDL_ROUTE_BAKED) ||
-         (route_kind == NDS_SDL_ROUTE_BAKED_ITEM) ||
-         (route_kind == NDS_SDL_ROUTE_BAKED_ROOM) ||
-         (route_kind == NDS_SDL_ROUTE_BAKED_WEAPON)) &&
+    if ((recording == FALSE) && (ndsStageDLRouteIsBaked(route_kind) != FALSE) &&
         (ndsNativeBakedRootOffscreen((const void *)(uintptr_t)route->root,
                                      &config) != FALSE))
 #endif
@@ -2266,7 +2317,7 @@ static sb32 __attribute__((noinline)) ndsRendererAdapterSubmitStageDLFast(
 #if NDS_STAGE_CASTLE
     /* P2-6 (2026-10-02): the same exit for a bumper quad wholly outside the
      * view (see ndsNativeCastleBumperOffscreen). */
-    if ((route_kind == NDS_SDL_ROUTE_CASTLE_BUMPER) &&
+    if ((recording == FALSE) && (route_kind == NDS_SDL_ROUTE_CASTLE_BUMPER) &&
         (ndsNativeCastleBumperOffscreen(&config) != FALSE))
     {
         gSYTaskmanGraphicsHeap.ptr = saved_graphics_heap_ptr;
@@ -2408,6 +2459,7 @@ static sb32 __attribute__((noinline)) ndsRendererAdapterSubmitStageDLFast(
         if (handled == FALSE)
         {
             /* Declined before drawing anything: the body decides. */
+            ndsFxListRecorded(dobj, dl, route_kind, FALSE);
             gSYTaskmanGraphicsHeap.ptr = saved_graphics_heap_ptr;
             return FALSE;
         }
@@ -2426,6 +2478,7 @@ static sb32 __attribute__((noinline)) ndsRendererAdapterSubmitStageDLFast(
         if (handled == FALSE)
         {
             /* Declined before drawing anything: the body decides. */
+            ndsFxListRecorded(dobj, dl, route_kind, FALSE);
             gSYTaskmanGraphicsHeap.ptr = saved_graphics_heap_ptr;
             return FALSE;
         }
@@ -2601,7 +2654,7 @@ static sb32 __attribute__((noinline)) ndsRendererAdapterSubmitStageDLFast(
         NDSRendererNativeMaterial baked_materials[
             NDS_NATIVE_BAKED_MATERIAL_SLOTS];
         MObj *mobj = dobj->mobj;
-        u32 slots = (u32)route->pad;
+        u32 slots = (u32)route->pad & ~NDS_SDL_ROUTE_NO_RECORD;
         u32 i;
 
         if (route_kind == NDS_SDL_ROUTE_BAKED_ITEM)
@@ -2707,7 +2760,7 @@ static sb32 __attribute__((noinline)) ndsRendererAdapterSubmitStageDLFast(
     }
     if (recording != FALSE)
     {
-        ndsRendererListRecordClose((handled != FALSE) ? TRUE : FALSE, ndsFxListState());
+        ndsFxListRecorded(dobj, dl, route_kind, handled);
     }
     if (handled == FALSE)
     {

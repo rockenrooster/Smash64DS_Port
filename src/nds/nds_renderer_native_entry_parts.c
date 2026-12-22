@@ -37,6 +37,7 @@
 #define NDS_PART_MCOLOR 0x1000u         /* ... times the material's */
 #define NDS_PART_VARIANTS 0x2000u       /* the image is the MObj's TEXID */
 #define NDS_PART_CLEAR 0x4000u          /* alpha 0 for good: draws nothing */
+#define NDS_PART_PAINTER 0x8000u        /* no Z: flat, at the painter's next depth */
 
 typedef struct NDSEntryPartGroup
 {
@@ -209,7 +210,7 @@ NDS_RENDERER_COLD static s32 ndsRendererEntryPartGroup(
     stats->geometry_mode = (source->geometry_mode & ~geometry->b) | geometry->a;
     if ((stats->geometry_mode & NDS_RENDERER_GEOM_ZBUFFER) == 0u)
     {
-        return FALSE;
+        flags |= NDS_PART_PAINTER;
     }
     stats->othermode_h = (source->othermode_h & ~writes->a) |
                          (othermode->a & writes->a);
@@ -249,7 +250,7 @@ NDS_RENDERER_COLD static s32 ndsRendererEntryPartGroup(
     if (((flags & (NDS_PART_ALPHA_PRIM | NDS_PART_ALPHA_ENV)) == 0u) &&
         (probe.alpha == 0u))
     {
-        out->flags = NDS_PART_CLEAR;
+        out->flags = (u16)(NDS_PART_CLEAR | flags);
         return TRUE;
     }
     out->poly_fmt = ndsRendererHardwarePolyFmt(
@@ -318,8 +319,9 @@ NDS_RENDERER_COLD static s32 ndsRendererEntryPartGroup(
             flags |= NDS_PART_LIGHT_LIVE;
         }
         /* PRIM x SHADE, a light the root leaves to what drew before it, no
-         * light at all: the executor's, on the CPU. */
-        if ((ndsRendererHardwareUseMaterialColor(stats) != FALSE) ||
+         * light at all, a lit list without Z: the executor's, on the CPU. */
+        if (((flags & NDS_PART_PAINTER) != 0u) ||
+            (ndsRendererHardwareUseMaterialColor(stats) != FALSE) ||
             ((light_mask & 3u) != 3u) || (source->light_dir_valid == 0u) ||
             (((flags & NDS_PART_LIGHT_LIVE) != 0u) &&
              ((material & (NDS_RENDERER_NATIVE_MATERIAL_LIGHT1 |
@@ -520,6 +522,12 @@ NDS_RENDERER_COLD const NDSEntryPart *ndsRendererEntryPartMake(
                 &sNdsEntryPartGroups[sNdsEntryPartGroupsUsed + g]) == FALSE)
         {
             return NULL;
+        }
+        if (((sNdsEntryPartGroups[sNdsEntryPartGroupsUsed + g].flags ^
+              sNdsEntryPartGroups[sNdsEntryPartGroupsUsed].flags) &
+             NDS_PART_PAINTER) != 0u)
+        {
+            return NULL;        /* its matrices are loaded once, for the part */
         }
         part->triangle_count = (u16)(part->triangle_count +
             sNdsEntryEffectGroups[(u32)root->first_group + g].triangle_count);
@@ -771,14 +779,39 @@ ndsRendererEntryPartLoadProjection(const NDSEntryPartDraw *draw)
     }
 }
 
-/* A part's GX words. */
-void __attribute__((target("arm")))
-ndsRendererEntryPartDraw(const NDSEntryPart *part, const NDSEntryPartDraw *draw)
+/* A part without Z: its place on the screen, and one depth for every group
+ * (ndsRendererEntryEffectLoadPainter). */
+static void __attribute__((noinline, target("arm")))
+ndsRendererEntryPartPainter(const NDSEntryPartDraw *draw,
+                            NDSRendererMatrix20p12 *painter)
 {
-    const NDSEntryPartGroup *group = ndsRendererEntryPartGroups(part);
-    const NDSEntryPartGroup *const end = group + part->group_count;
-    NDSRendererHardwareLightDirection direction = {0};
+    NDSRendererMatrix20p12 composed;
+    const NDSRendererMatrix20p12 *whole = draw->modelview;
+    u32 row;
 
+    if (draw->projection != NULL)
+    {
+        ndsRendererMtxMul20p12(draw->modelview, draw->projection, &composed);
+        whole = &composed;
+    }
+    ndsRendererBuildRawHardwareMatrix(whole, painter);
+    for (row = 0u; row < 3u; row++)
+    {
+        painter->m[row][2] = 0;
+    }
+    if (sNdsEntryPartProjection != &sNdsGxIdentity20p12)
+    {
+        sNdsEntryPartProjection = &sNdsGxIdentity20p12;
+        ndsRendererHardwareFighterSetMatrixMode(GL_PROJECTION);
+        ndsRendererHardwareFighterLoadMatrix4x4(&sNdsGxIdentity20p12);
+    }
+    ndsRendererHardwareFighterSetMatrixMode(GL_MODELVIEW);
+}
+
+static inline __attribute__((always_inline)) void
+ndsRendererEntryPartMatrices(const NDSEntryPart *part, const NDSEntryPartDraw *draw,
+                             NDSRendererHardwareLightDirection *direction)
+{
     ndsRendererEntryPartLoadProjection(draw);
     if ((part->flags & NDS_ENTRY_PART_LIT) != 0u)
     {
@@ -788,7 +821,7 @@ ndsRendererEntryPartDraw(const NDSEntryPart *part, const NDSEntryPartDraw *draw)
         ndsRendererHardwareFighterSetMatrixMode(GL_MODELVIEW);
         MATRIX_IDENTITY = 0;
         GFX_LIGHT_VECTOR = ndsRendererEntryPartLight(draw->light, draw->modelview,
-                                                     &direction);
+                                                     direction);
         GFX_LIGHT_COLOR = (u32)RGB15(31, 31, 31);
         /* The halo's normals have always turned with it as well. */
         ndsRendererHardwareFighterSetMatrixMode(
@@ -799,6 +832,25 @@ ndsRendererEntryPartDraw(const NDSEntryPart *part, const NDSEntryPartDraw *draw)
         ndsRendererHardwareFighterSetMatrixMode(GL_MODELVIEW);
     }
     ndsRendererHardwareFighterLoadModelviewWorldScaled(draw->modelview);
+}
+
+/* A part's GX words. */
+void __attribute__((target("arm")))
+ndsRendererEntryPartDraw(const NDSEntryPart *part, const NDSEntryPartDraw *draw)
+{
+    const NDSEntryPartGroup *group = ndsRendererEntryPartGroups(part);
+    const NDSEntryPartGroup *const end = group + part->group_count;
+    NDSRendererHardwareLightDirection direction = {0};
+    NDSRendererMatrix20p12 painter;
+
+    if ((part->fixed == 0u) && ((group->flags & NDS_PART_PAINTER) != 0u))
+    {
+        ndsRendererEntryPartPainter(draw, &painter);
+    }
+    else
+    {
+        ndsRendererEntryPartMatrices(part, draw, &direction);
+    }
     switch (part->fixed)
     {
     case 0u:
@@ -857,6 +909,19 @@ ndsRendererEntryPartDraw(const NDSEntryPart *part, const NDSEntryPartDraw *draw)
                 continue;
             }
             poly |= alpha << 13;
+        }
+        if ((flags & NDS_PART_PAINTER) != 0u)
+        {
+            /* The CPU painter took one depth a triangle; the group draws at
+             * its first and uses up the rest. */
+            painter.m[3][2] = ndsRendererRoundShiftS32Signed(
+                ndsRendererHardwareNextProjectedDepth(),
+                NDS_RENDERER_HW_WORLD_UNIT_SHIFT);
+            sNdsRendererHardwareProjectedDepth -=
+                NDS_RENDERER_HW_PROJECTED_DEPTH_STEP *
+                ((s32)((u32)group->corner_count / 3u) - 1);
+            ndsRendererHardwareEnterProjectedForeground();
+            ndsRendererHardwareFighterLoadMatrix4x4(&painter);
         }
         if ((flags & NDS_PART_TEXTURED) != 0u)
         {

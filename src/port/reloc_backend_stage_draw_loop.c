@@ -533,24 +533,29 @@ static void ndsStageGCDrawAllLoopSubmitWeaponDObj(GObj *weapon_gobj,
         NDS_DIAG(gNdsWeaponRendererNoZCount++);
     }
 
-    ndsRendererAdapterBeginStageTraversal();
-    if ((callback_kind == NDS_OPENING_ROOM_DRAW_CALLBACK_DOBJ_TREE) ||
-        (callback_kind == NDS_OPENING_ROOM_DRAW_CALLBACK_DOBJ_TREE_DLLINKS))
-    {
-        /* BattleShip's tree callbacks recurse through children. Keep the
-         * shared stage entry single-node (measured hot-path requirement), but
-         * do not flatten a weapon tree into a transform-only root. */
-        ndsRendererAdapterSubmitWeaponDObjTree(
+    if (ndsRendererAdapterSubmitWeaponShort(
             root, callback_kind, sNdsStageGCDrawAllLoopCurrentCameraGObj,
-            initial_geometry_mode);
-    }
-    else
+            initial_geometry_mode) == FALSE)
     {
-        ndsRendererAdapterSubmitStageDObj(
-            root, callback_kind, sNdsStageGCDrawAllLoopCurrentCameraGObj,
-            initial_geometry_mode);
+        ndsRendererAdapterBeginStageTraversal();
+        if ((callback_kind == NDS_OPENING_ROOM_DRAW_CALLBACK_DOBJ_TREE) ||
+            (callback_kind == NDS_OPENING_ROOM_DRAW_CALLBACK_DOBJ_TREE_DLLINKS))
+        {
+            /* BattleShip's tree callbacks recurse through children. Keep the
+             * shared stage entry single-node (measured hot-path requirement),
+             * but do not flatten a weapon tree into a transform-only root. */
+            ndsRendererAdapterSubmitWeaponDObjTree(
+                root, callback_kind, sNdsStageGCDrawAllLoopCurrentCameraGObj,
+                initial_geometry_mode);
+        }
+        else
+        {
+            ndsRendererAdapterSubmitStageDObj(
+                root, callback_kind, sNdsStageGCDrawAllLoopCurrentCameraGObj,
+                initial_geometry_mode);
+        }
+        ndsRendererAdapterEndStageTraversal();
     }
-    ndsRendererAdapterEndStageTraversal();
 
     triangle_delta =
         gNdsStageGCDrawAllLoopHardwareTriangleCount - triangle_before;

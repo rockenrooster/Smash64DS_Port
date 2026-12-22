@@ -46,7 +46,6 @@ typedef struct NDSFxTree
     u32 kind;                   /* the display callback's */
     u32 geometry_mode;
     u32 variant;                /* the effect's own: a wave's colours */
-    u32 records;                /* its lists have owners that are recorded */
     const NDSRendererMatrix20p12 *base; /* the parent's world: the root's
                                  * siblings are not drawn; NULL: it has none */
     f32 base_scale_x;           /* gGCScaleX there */
@@ -406,7 +405,8 @@ ndsRendererAdapterFxTreeOnHotStack(void *arg)
                 {
                     continue;
                 }
-                if (tree->records != FALSE)
+                part = ndsRendererEntryPartFind(dl, &known);
+                if (part == NULL)
                 {
                     const NDSListRecord *record;
                     u32 key[2];
@@ -428,13 +428,14 @@ ndsRendererAdapterFxTreeOnHotStack(void *arg)
                         tree->triangles += record->triangle_count;
                         continue;
                     }
+                    if ((known != FALSE) ||
+                        (dobj->parent_gobj->id == nGCCommonKindItem) ||
+                        (dobj->parent_gobj->id == nGCCommonKindGroundDisplay))
+                    {
+                        return NDS_FX_DECLINED; /* its owner draws or records it */
+                    }
                 }
                 othermode_l = ndsFxOtherMode(head);
-                part = ndsRendererEntryPartFind(dl, &known);
-                if ((part == NULL) && ((known != FALSE) || (tree->records != FALSE)))
-                {
-                    return NDS_FX_DECLINED;     /* the lane tries it, or records it */
-                }
                 if ((part == NULL) || (part->owner_kind != dobj->parent_gobj->id) ||
                     (part->geometry_mode != tree->geometry_mode) ||
                     ((part->othermode_l != othermode_l) && (part->fixed == 0u)))
@@ -640,19 +641,17 @@ static sb32 ndsFxTreeDraw(NDSFxTree *tree)
     return FALSE;
 }
 
-/* A whole tree by the short way: FALSE with nothing drawn when it has none.
- * `records` for an item's. */
+/* A whole tree by the short way: FALSE with nothing drawn when it has none. */
 static sb32 ndsRendererAdapterFxTree(DObj *root, u32 kind, GObj *camera_gobj,
-                                     u32 initial_geometry_mode, u32 records)
+                                     u32 initial_geometry_mode)
 {
     NDSFxTree tree;
 
     tree.variant = 0u;
-    if (records == FALSE)
+    if (sNdsRendererAdapterEffectSubmitActive != FALSE)
     {
         (void)ndsEFManagerImpactWaveVariant(root->parent_gobj, &tree.variant);
     }
-    tree.records = records;
     tree.base = NULL;
     tree.base_scale_x = 1.0F;
     tree.root = root;
@@ -697,7 +696,6 @@ static sb32 ndsRendererAdapterFxPlatform(NDSFxPlatforms *platforms, DObj *root,
         platforms->parent = root->parent;
     }
     tree.variant = 0u;
-    tree.records = TRUE;
     tree.base = &platforms->world;
     tree.base_scale_x = platforms->scale_x;
     tree.root = root;

@@ -33,6 +33,8 @@
 #include "nds_renderer_native_lean_blocks.c"
 #include "nds_renderer_native_lean_entries.c"
 #include "nds_renderer_native_hierarchy.c"
+#include "nds_list_record.exec.inc"
+#include "nds_native_item_wave1_emit.exec.inc"
 #include "nds_native_textured_quad.exec.inc"
 #include "generated/nds_native_damage_fly_mdust.generated.inc"
 #include "nds_native_damage_fly_mdust.exec.inc"
@@ -95,7 +97,6 @@
 #include "nds_native_purin_sing.exec.inc"
 #include "generated/nds_native_item_tomato.generated.inc"
 #include "nds_native_item_tomato.exec.inc"
-#include "nds_native_item_wave1_emit.exec.inc"
 #include "nds_native_item_baked.exec.inc"
 #if NDS_LINK
 #include "generated/nds_native_link_bomb.generated.inc"

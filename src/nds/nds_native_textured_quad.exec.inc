@@ -71,12 +71,14 @@ typedef struct NDSGradedQuadTexture
     u32 prim; /* RGB the palette was built for */
     u32 env;
     u32 frame; /* sNdsRendererHardwareFrameSerial + 1 at the last bind */
+    u32 serial; /* counts every fill and every new palette, of all rows */
     u16 width;
     u16 height;
     u8 lane;
 } NDSGradedQuadTexture;
 static NDSGradedQuadTexture sNdsGradedQuadTextures[NDS_GRADED_QUAD_TEXTURES];
 static u16 sNdsGradedQuadPalette[32];
+static u32 sNdsGradedQuadSerial;
 volatile u32 gNdsGradedQuadTextureBuilds;
 volatile u32 gNdsGradedQuadTextureFails;
 volatile u32 gNdsGradedQuadPaletteUpdates;
@@ -244,6 +246,39 @@ static void ndsGradedQuadNoteBind(NDSGradedQuadTexture *entry)
     }
 }
 
+/* For the records (nds_list_record.exec.inc): the row that holds `name`, all
+ * bits set for none; whether its texels and palette are still the ones they
+ * were; its use by a kept list. */
+static u32 ndsGradedQuadRow(u32 name, u32 *serial)
+{
+    u32 i;
+
+    for (i = 0u; i < NDS_GRADED_QUAD_TEXTURES; i++)
+    {
+        if ((name != 0u) && (sNdsGradedQuadTextures[i].name == name))
+        {
+            *serial = sNdsGradedQuadTextures[i].serial;
+            return i;
+        }
+    }
+    *serial = 0u;
+    return 0xffffffffu;
+}
+
+static u32 ndsGradedQuadStands(u32 row, u32 name, u32 serial)
+{
+    return ((row < NDS_GRADED_QUAD_TEXTURES) &&
+            (sNdsGradedQuadTextures[row].name == name) &&
+            (sNdsGradedQuadTextures[row].serial == serial) &&
+            (sNdsGradedQuadTextures[row].generation ==
+             gNdsRendererSceneTextureVramResetCount + 1u)) ? TRUE : FALSE;
+}
+
+static void ndsGradedQuadUse(u32 row)
+{
+    ndsGradedQuadNoteBind(&sNdsGradedQuadTextures[row]);
+}
+
 static s32 ndsRendererNativeBindGraded(NDSGradedQuadFill *fill, u32 prim, u32 env)
 {
     const u8 *image = fill->image;
@@ -294,6 +329,7 @@ static s32 ndsRendererNativeBindGraded(NDSGradedQuadFill *fill, u32 prim, u32 en
                 glColorTableEXT(GL_TEXTURE_2D, 0, 32, 0, 0, sNdsGradedQuadPalette);
                 entry->prim = prim;
                 entry->env = env;
+                entry->serial = ++sNdsGradedQuadSerial;
                 NDS_DIAG(gNdsGradedQuadPaletteUpdates++);
             }
             return TRUE;
@@ -376,6 +412,7 @@ static s32 ndsRendererNativeBindGraded(NDSGradedQuadFill *fill, u32 prim, u32 en
     sNdsGradedQuadTextures[slot].generation = generation;
     sNdsGradedQuadTextures[slot].prim = prim;
     sNdsGradedQuadTextures[slot].env = env;
+    sNdsGradedQuadTextures[slot].serial = ++sNdsGradedQuadSerial;
     sNdsGradedQuadTextures[slot].width = (u16)width;
     sNdsGradedQuadTextures[slot].height = (u16)height;
     sNdsGradedQuadTextures[slot].lane = (u8)fill->lane;
@@ -388,12 +425,15 @@ static s32 ndsRendererNativeBindGraded(NDSGradedQuadFill *fill, u32 prim, u32 en
  * View-space eye is the origin; only translation changes, never source pose,
  * material animation or lifetime. Use the existing DS integer math units.
  * Shared: Sing's rings were the first user, Samus's Charge Shot the second. */
-static void __attribute__((unused)) ndsRendererNativeQuadGuardDepth(
+static void ndsRendererNativeQuadGuardDepth(
     NDSRendererMatrix20p12 *view, s32 radius)
 {
     s32 position[3];
     u64 distance_squared = 0u;
     u32 scale = 0u, distance, bias, axis, i;
+
+    /* A record holds no matrix, but it can do the same to its draw's. */
+    sNdsListRecording.guard = (u32)radius;
     for (i = 0u; i < 3u; i++)
     {
         position[i] = view->m[3][i] >> 12;
@@ -439,11 +479,13 @@ static s32 __attribute__((noinline, noclone)) ndsRendererNativeTexturedQuadGrade
     u32 resident_texture)
 {
     const NDSRendererTileState *tile;
-    u32 material_color, use_material, use_vertex, alpha, tri, poly_fmt;
-    u32 generation;
+    u32 color_words[4], tex_words[4], xy_words[4];
+    s32 z_words[4];
+    u32 material_color, use_material, use_vertex, alpha, i;
     u32 graded = FALSE;
     s32 texture_offset;
 
+    sNdsListRecording.calls++;
     NDS_FIGHTER_PACKET_DMA_WAIT();
     ndsRendererHardwareEndBatch();
     tile = &stats->texture_tiles[ndsRendererActiveTextureTile(stats)];
@@ -477,39 +519,27 @@ static s32 __attribute__((noinline, noclone)) ndsRendererNativeTexturedQuadGrade
     use_vertex = ndsRendererHardwareUseVertexColor(stats);
     tile = &stats->texture_tiles[ndsRendererActiveTextureTile(stats)];
     texture_offset = ndsRendererHardwareTextureFilterOffset(stats);
-    generation = ndsRendererNextMatrixGeneration();
-    ndsRendererLoadHardwareSplitMatrices(config->initial_projection,
-        config->initial_modelview, generation);
-    poly_fmt = ndsRendererHardwarePolyFmt(stats, alpha);
-    ndsRendererHardwareBeginTriangleBatch(stats, TRUE,
-        sNdsRendererHardwareBoundTextureName,
-        poly_fmt,
-        sNdsRendererHardwareMatrixMode, sNdsRendererHardwareMatrixGeneration);
-    for (tri = 0u; tri < 2u; tri++)
+    for (i = 0u; i < 4u; i++)
     {
-        u32 corner;
-        for (corner = 0u; corner < 3u; corner++)
-        {
-            const NDSRendererInputVertex *v = &vertices[indices[tri * 3u + corner]];
-            /* The IA8 ramp already holds the combiner colour; CI4 is still
-             * TEXEL0 * SHADE. */
-            glColor(((graded != FALSE) && (tlut == NULL)) ? 0x7fffu :
-                ndsRendererHardwarePackedVertexColor(stats, v, material_color,
-                    use_material, use_vertex, 0u, FALSE, 0u));
-            glTexCoord2t16(
-                ndsRendererHardwareTexCoord(v->s, stats->texture_scale_s, tile->uls, texture_offset),
-                ndsRendererHardwareTexCoord(v->t, stats->texture_scale_t, tile->ult, texture_offset));
-            glVertex3v16(ndsRendererHardwareVertexCoord(v->x, TRUE),
-                ndsRendererHardwareVertexCoord(v->y, TRUE),
-                ndsRendererHardwareVertexCoord(v->z, TRUE));
-        }
-        ndsRendererProfileRecordHardwareTriangle();
+        const NDSRendererInputVertex *v = &vertices[i];
+        const v16 x = ndsRendererHardwareVertexCoord(v->x, TRUE);
+        const v16 y = ndsRendererHardwareVertexCoord(v->y, TRUE);
+
+        /* The IA8 ramp already holds the combiner colour; CI4 is still
+         * TEXEL0 * SHADE. */
+        color_words[i] = ((graded != FALSE) && (tlut == NULL)) ? 0x7fffu :
+            (u32)ndsRendererHardwarePackedVertexColor(stats, v, material_color,
+                use_material, use_vertex, 0u, FALSE, 0u);
+        tex_words[i] = TEXTURE_PACK(
+            ndsRendererHardwareTexCoord(v->s, stats->texture_scale_s, tile->uls, texture_offset),
+            ndsRendererHardwareTexCoord(v->t, stats->texture_scale_t, tile->ult, texture_offset));
+        xy_words[i] = (u32)((y << 16) | (x & 0xFFFF));
+        z_words[i] = ndsRendererHardwareVertexCoord(v->z, TRUE);
     }
-    stats->hardware_triangle_count += 2u;
+    ndsRendererNativeTriangles(indices, 2u, color_words, tex_words, xy_words, z_words,
+                               alpha, 0u, config, stats);
     if ((stats->geometry_mode & NDS_RENDERER_GEOM_ZBUFFER) != 0u)
         stats->hardware_zbuffer_triangle_count += 2u;
-    stats->hardware_vertex_count += 6u;
-    sNdsRendererHardwareSubmitted = TRUE;
     ndsRendererHardwareEndBatch();
     return (s32)alpha;
 }

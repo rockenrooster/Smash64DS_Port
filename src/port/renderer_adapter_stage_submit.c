@@ -667,7 +667,7 @@ static sb32 ndsRendererAdapterSubmitEffectShort(DObj *root, u32 kind,
     }
     sNdsRendererAdapterEffectSubmitActive = TRUE;
     drawn = ndsRendererAdapterFxTree(root, kind, camera_gobj,
-                                     initial_geometry_mode, FALSE);
+                                     initial_geometry_mode);
     sNdsRendererAdapterEffectSubmitActive = FALSE;
     return drawn;
 }
@@ -863,7 +863,7 @@ void ndsRendererAdapterSubmitItemDObjTree(void *dobj_ptr, u32 kind,
 
     if ((offscreen != FALSE) ||
         (ndsRendererAdapterFxTree(dobj_ptr, kind, camera_gobj_ptr,
-                                  initial_geometry_mode, TRUE) != FALSE))
+                                  initial_geometry_mode) != FALSE))
     {
         return;
     }
@@ -876,6 +876,19 @@ void ndsRendererAdapterSubmitItemDObjTree(void *dobj_ptr, u32 kind,
     sNdsRendererAdapterItemSubmitActive = FALSE;
     sNdsRendererAdapterItemSubmitHead = 0u;
     ndsRendererAdapterEndStageTraversal();
+}
+
+/* A weapon by the short way: FALSE, with nothing drawn, when it has none. Only
+ * the tree callbacks draw more than the root. */
+static sb32 ndsRendererAdapterSubmitWeaponShort(DObj *root, u32 kind,
+                                                GObj *camera_gobj,
+                                                u32 initial_geometry_mode)
+{
+    return (((kind == NDS_OPENING_ROOM_DRAW_CALLBACK_DOBJ_TREE) ||
+             (kind == NDS_OPENING_ROOM_DRAW_CALLBACK_DOBJ_TREE_DLLINKS) ||
+             ((root->child == NULL) && (root->sib_next == NULL))) &&
+            (ndsRendererAdapterFxTree(root, kind, camera_gobj,
+                                      initial_geometry_mode) != FALSE)) ? TRUE : FALSE;
 }
 
 void ndsRendererAdapterSubmitWeaponDObjTree(void *dobj_ptr, u32 kind,
