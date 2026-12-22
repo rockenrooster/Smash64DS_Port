@@ -39,7 +39,7 @@
 #define NDS_PART_KO 0x0100u             /* ndsRendererEntryKoPalette */
 #define NDS_PART_LIT 0x0200u
 #define NDS_PART_LIGHT_LIVE 0x0400u     /* the MObj's light colours */
-#define NDS_PART_VCOLOR 0x0800u         /* the corners' own colours ... */
+#define NDS_PART_VCOLOR 0x0800u         /* the corners' own, several, colours ... */
 #define NDS_PART_MCOLOR 0x1000u         /* ... times the material's */
 #define NDS_PART_VARIANTS 0x2000u       /* the image is the MObj's TEXID */
 #define NDS_PART_CLEAR 0x4000u          /* alpha 0 for good: draws nothing */
@@ -197,6 +197,26 @@ NDS_RENDERER_COLD static s32 ndsRendererEntryPartTakes(
         }
         part->joint |= NDS_ENTRY_PART_JOINT_TAKES;
     }
+    return TRUE;
+}
+
+/* The colour every corner of a group has, as most of them have: it goes in
+ * front of the corners then, not with each. FALSE: they have several. */
+NDS_RENDERER_COLD static s32 ndsRendererEntryPartOneColor(
+    const NDSEntryEffectGroup *group, u32 *color)
+{
+    const u16 *const index = &sNdsEntryCornerColor[group->first_vertex];
+    const NDSEntryEffectColor *const one = &sNdsEntryEffectColors[index[0]];
+    u32 i;
+
+    for (i = (u32)group->triangle_count * 3u; i-- != 0u; )
+    {
+        if (index[i] != index[0])
+        {
+            return FALSE;
+        }
+    }
+    *color = ((u32)one->r << 24) | ((u32)one->g << 16) | ((u32)one->b << 8) | one->a;
     return TRUE;
 }
 
@@ -365,22 +385,29 @@ NDS_RENDERER_COLD static s32 ndsRendererEntryPartGroup(
     else
     {
         const s32 use_material = ndsRendererHardwareUseMaterialColor(stats);
+        u32 one_color;
 
         if (use_material != FALSE)
         {
             flags |= (probe.color == prim) ? NDS_PART_COLOR_PRIM :
                      (probe.color == env) ? NDS_PART_COLOR_ENV : 0u;
         }
-        if (ndsRendererHardwareUseVertexColor(stats) != FALSE)
+        if (ndsRendererHardwareUseVertexColor(stats) == FALSE)
+        {
+            out->color = ndsRendererHardwarePackedValidVertexColor(
+                probe.color, use_material, FALSE, 0u, 0u);
+        }
+        else if ((use_material == FALSE) &&
+                 (ndsRendererEntryPartOneColor(group, &one_color) != FALSE))
+        {
+            out->color = ndsRendererHardwarePackedResolvedColor(
+                one_color, probe.color, FALSE, 0u);
+        }
+        else
         {
             flags |= NDS_PART_VCOLOR |
                      ((use_material != FALSE) ? NDS_PART_MCOLOR : 0u);
             out->color = probe.color;
-        }
-        else
-        {
-            out->color = ndsRendererHardwarePackedValidVertexColor(
-                probe.color, use_material, FALSE, 0u, 0u);
         }
     }
     out->flags = (u16)flags;
