@@ -10,9 +10,10 @@ still fails a content that is enabled without its inputs.
 
 A content is ready when every stored file its tracked recipes name is
 present and, where the recipe records a digest, matches it: the spec's own
-files (look, gate) and its skirt scene, each frozen clip and skirt guide,
-and each frozen cue. A clip or cue that would still convert from a rip
-counts as missing.
+files (look, gate) and its skirt scene, each frozen clip and skirt guide
+(a guide also by its rounded numbers, as the export takes it: anim.py
+guide_known), and each frozen cue. A clip or cue that would still convert
+from a rip counts as missing.
 
     p6_local.py --ready        the ready contents, one registry name a line
     p6_local.py --not-ready    the others
@@ -29,6 +30,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 sys.path.insert(0, str(REPO / "scripts" / "p4"))
+sys.path.insert(0, str(HERE))
 
 
 def authored() -> list[str]:
@@ -38,13 +40,17 @@ def authored() -> list[str]:
 
 def missing(name: str) -> list[str]:
     """What the content lacks, empty when it is ready."""
+    import anim
     out = []
 
     def stored(rel: str, sha: str | None = None) -> None:
         path = REPO / rel
         if not path.is_file():
             out.append(f"{rel}: absent")
-        elif sha is not None and hashlib.sha256(path.read_bytes()).hexdigest() != sha:
+            return
+        data = path.read_bytes()
+        if sha is not None and hashlib.sha256(data).hexdigest() != sha and not (
+                rel.endswith(".skirt.json") and anim.guide_known(rel, data)):
             out.append(f"{rel}: not the stored file its recipe names")
 
     spec_path = REPO / "scripts" / "p6" / name / "spec.json"
