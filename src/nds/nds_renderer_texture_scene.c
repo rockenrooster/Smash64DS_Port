@@ -2420,16 +2420,19 @@ static s32 ndsRendererHardwareTextureMaterializesMaskedClamp(
  *
  * Upload one period and the repeating sampler wraps where the RDP does. A
  * mirrored axis is the same period with GL_TEXTURE_FLIP. Eight is the smallest
- * DS texture edge, so shorter periods keep the old path. */
-static u32 ndsRendererHardwareTextureWrapPeriodExtent(
-    u32 mode, u32 mask, u32 extent)
+ * DS texture edge, so shorter periods keep the old path.
+ *
+ * A CLAMPED AXIS ENDS WITH ITS WINDOW. When the window's repeats outrun the
+ * load the extent is the line stride again, and a coordinate on the window's
+ * far edge showed the texel behind it: the 8-texel walls of Pikachu's Break the
+ * Targets drew black, the other half of their 16-texel lines. */
+static u32 ndsRendererHardwareTextureSampledExtent(
+    u32 mode, u32 mask, u32 window, u32 extent)
 {
-    if (((mode & NDS_RENDERER_TX_CLAMP) == 0u) &&
-        (mask >= 3u) && (mask < 31u) && ((1u << mask) < extent))
-    {
-        return 1u << mask;
-    }
-    return extent;
+    const u32 sampled = ((mode & NDS_RENDERER_TX_CLAMP) != 0u) ? window :
+        (mask < 31u) ? (1u << mask) : 0u;
+
+    return ((sampled >= 8u) && (sampled < extent)) ? sampled : extent;
 }
 
 static u32 ndsRendererHardwareTextureMaskedAddress(

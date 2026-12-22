@@ -111,12 +111,19 @@ def test_program_draws_every_source_corner(name):
     blob = gx.compile_packet(packet, name)
     header, segments, bindings, runs, patches, words = gx.decode(blob)
     assert header[2] == gx.stage.blob_gkind(name) and header[3] == gx.signature(packet)
-    assert header[4:7] == (len(packet.segments), len(packet.bindings), len(packet.runs))
+    # The ground actors with packets of their own come last: a segment a
+    # display GObj, a binding and a run a drawable.
+    actor_link, drawables, _ = gx.ACTORS.get(name, (0, (), None))
+    counts = (len(packet.segments), len(packet.bindings), len(packet.runs))
+    assert header[4:8] == tuple(c + more for c, more in zip(counts, (
+        len(drawables), sum(drawables), sum(drawables)))) + (len(drawables),)
     assert header[10] + 4 * len(words) <= gx.body_max(name)
     attributes = gx.vertex_attributes(packet, name)
-    # The segments' words follow one another in presentation (link) order.
+    # The segments' words follow one another in presentation (link) order, an
+    # actor's behind its link's ground layer.
     order = sorted(range(len(segments)), key=lambda i: segments[i][0])
-    assert [packet.segments[i].link for i in order] == sorted(s.link for s in packet.segments)
+    links = [s.link for s in packet.segments] + [actor_link] * len(drawables)
+    assert [(links[i], i) for i in order] == sorted((link, i) for i, link in enumerate(links))
     assert [segments[i][0] for i in order] == [0] + [sum(segments[i][1] for i in order[:n + 1])
                                                     for n in range(len(order) - 1)]
     assert sum(s[1] for s in segments) == len(words)
@@ -124,8 +131,8 @@ def test_program_draws_every_source_corner(name):
     submitted, unplaced, undrawn = {}, set(range(len(bindings))), set(range(len(runs)))
     placed_binding_rows = [row for row in bindings if row[0] != gx.NO_WORD]
     assert len({row[0] for row in placed_binding_rows}) == len(placed_binding_rows)
+    actor_binding, actor_run = counts[1:]
     for segment_id, segment in enumerate(segments):
-        native = packet.segments[segment_id]
         in_segment = lambda word: segment[0] <= word < segment[0] + segment[1]
         corners, no_world, no_run = run_program(
             segment, [row if in_segment(row[0]) else (-1 - b, row[1]) for b, row in enumerate(bindings)],
@@ -133,6 +140,15 @@ def test_program_draws_every_source_corner(name):
             [p for p in patches if in_segment(p[0])], words)
         unplaced -= set(range(len(bindings))) - no_world
         undrawn -= set(range(len(runs))) - no_run
+        if segment_id >= counts[0]:
+            count = drawables[segment_id - counts[0]]
+            assert segment[3] == gx.NO_WORD and segment[4] * 3 == len(corners)
+            assert [c[:2] + tuple(v * bindings[c[1]][1] for v in c[2:5]) + c[5:] for c in corners] == [
+                (actor_run + k, actor_binding + k) + position + (0, ('baked', colour), ('baked', uv))
+                for k in range(count) for position, colour, uv in gx.actor_corners(name)]
+            actor_binding, actor_run = actor_binding + count, actor_run + count
+            continue
+        native = packet.segments[segment_id]
         painter = segment[3] != gx.NO_WORD
         ids = range(native.first_run, native.first_run + native.run_count)
         assert all((packet.runs[r].submit_class == gx.stage.SUBMIT_PROJECTED_NO_Z) == painter for r in ids)
@@ -387,7 +403,7 @@ def test_a_short_heap_loads_the_best_range():
     sys.path.insert(0, str(gx.stage._paths.REPO_ROOT / 'scripts/menus'))
     from source_test_helpers import function
     source = (gx.stage._paths.REPO_ROOT / 'src/nds/nds_stage_gx.exec.inc').read_text()
-    for name in ('dreamland', 'yamabuki'):
+    for name in ('dreamland', 'yamabuki', 'yoster'):
         packet = gx.stage.generate(gx.stage._paths.REPO_ROOT, name)
         blob = gx.compile_packet(packet, name)
         header, segments, bindings, _, _, words = gx.decode(blob)
@@ -420,9 +436,9 @@ typedef uint32_t u32; typedef uint16_t u16; typedef uint8_t u8; typedef int32_t 
 #define NDS_STAGE_GX_MAX_WORDS 16384u
 #define NDS_STAGE_GX_CACHE_LINE 32u
 ''' + f'''
-#define NDS_NATIVE_STAGE_SEGMENT_COUNT {len(segments)}u
-#define NDS_NATIVE_STAGE_BINDING_COUNT {len(bindings)}u
-#define NDS_NATIVE_STAGE_RUN_COUNT {header[6]}u
+#define NDS_NATIVE_STAGE_SEGMENT_COUNT {len(packet.segments)}u
+#define NDS_NATIVE_STAGE_BINDING_COUNT {len(packet.bindings)}u
+#define NDS_NATIVE_STAGE_RUN_COUNT {len(packet.runs)}u
 #define GKIND {header[2]}u
 #define SOURCE_HASH {header[3]}u
 ''' + r'''
@@ -463,7 +479,9 @@ int main(int argc, char **argv) {
         assert(mask == gNdsStageGxProgram.segment_mask);
         void *again = NULL; assert(ndsStageGxLoad(100, &again) == mask && again == extra);
         if (!mask) { assert(gNdsStageProgReason == 3); continue; }
-        assert(gNdsStageGxProgram.whole == (mask == all) && sNdsStageGxBodyBytes <= limit);
+        /* Whole: every layer of the packet's, whatever became of the actors. */
+        assert(gNdsStageGxProgram.whole == !((mask ^ all) & ((1u << NDS_NATIVE_STAGE_SEGMENT_COUNT) - 1u)) &&
+               gNdsStageGxProgram.actor_segments == h->actor_segments && sNdsStageGxBodyBytes <= limit);
         assert(((uintptr_t)extra & 3) == 0 && (u8 *)extra + 100 <= (u8 *)gNdsStageGxProgram.segments);
         for (u32 i = 0; i < h->segment_count; i++) if (mask >> i & 1)
             assert(!memcmp(&gNdsStageGxProgram.words[rows[i].first_word], &words[rows[i].first_word],
@@ -604,3 +622,27 @@ int main(void) {
         assert built.returncode == 0, built.stderr
         run = subprocess.run([str(binary)], capture_output=True, text=True)
         assert run.returncode == 0, run.stderr
+
+
+def test_actor_words_are_their_renderers():
+    """The baked colours and coordinates of the clouds and the barrel against
+    the renderer's own arithmetic (ndsRendererHardwarePackedVertexColor over a
+    white material, ndsRendererHardwareTexCoord), whose generated packets stay
+    the way they draw without a program."""
+    import re
+    root = gx.stage._paths.REPO_ROOT / 'src/nds/generated'
+    for name, table, count in (('yoster', 'yoster_cloud', 'YosterCloud'), ('jungle', 'tarucann', 'TaruCann')):
+        text = (root / f'nds_native_actor_{table}.generated.inc').read_text()
+        rows = {key: [int(v.rstrip('u'), 0) for v in re.findall(r'-?(?:0x[0-9a-fA-F]+|\d+)u?', re.search(
+            rf'sNdsNativeActor{count}{key}\[\d+\] =\s*\{{(.*?)\}};', text, re.S).group(1))]
+            for key in ('Verts', 'VertColors', 'TriIndices')}
+        assert 'ndsRendererRecordTextureState(stats, 0xd7000002u, 0xffffffffu)' in text
+        assert 'ndsRendererRecordSetTileSize(stats, 0xf2000000u,' in text
+        want = []
+        for i in rows['TriIndices']:
+            x, y, z, s, t = rows['Verts'][i * 5:i * 5 + 5]
+            rgba = rows['VertColors'][i]
+            shaded = [((((rgba >> shift) & 255) * 255 + 127) // 255) >> 3 for shift in (24, 16, 8)]
+            want.append(((x, y, z), shaded[0] | shaded[1] << 5 | shaded[2] << 10,
+                         ((((s * 0xFFFF) >> 17) + 16) & 0xFFFF) | ((((t * 0xFFFF) >> 17) + 16) & 0xFFFF) << 16))
+        assert gx.actor_corners(name) == want

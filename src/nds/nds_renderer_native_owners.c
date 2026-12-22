@@ -1,3 +1,10 @@
+#if NDS_STAGE_YOSTER || NDS_STAGE_JUNGLE
+/* A stage's ground actors share one texture, and its memo here: Yoshi's
+ * Island's clouds or Congo Jungle's barrel, drawn by the stage's GX program
+ * (ndsStageGxActorMaterial) or by their own renderers below. */
+static NDSRendererOwnerTextureMemo sNdsNativeActorTextureMemo;
+#endif
+
 #if NDS_STAGE_YOSTER
 #include <nds/nds_native_actor_yoster_cloud.h>
 #include "generated/nds_native_actor_yoster_cloud.generated.inc"
@@ -124,7 +131,8 @@ sb32 ndsRendererSubmitNativeTaruCann(const void *asset_base, u32 asset_bytes,
     }
     NDS_FIGHTER_PACKET_DMA_WAIT();
     ndsRendererHardwareEndBatch();
-    if (ndsRendererHardwareBindTexture(stats, &config, &state) == FALSE)
+    if (ndsRendererHardwareBindTextureOwnerMemo(&sNdsNativeActorTextureMemo, 0u, stats, &config,
+                                                &state) == FALSE)
     {
         return FALSE;
     }
@@ -230,6 +238,48 @@ sb32 ndsRendererSubmitNativeTaruCann(const void *asset_base, u32 asset_bytes,
     ndsRendererHardwareEndBatch();
     ndsNativeActorTaruCannFinishState(stats, asset_base);
     return TRUE;
+}
+#endif
+
+#if NDS_STAGE_YOSTER || NDS_STAGE_JUNGLE
+/* The active stage's actor: its state words into fresh stats, its texture
+ * bound (the two renderers above, less their matrices and corners). */
+NDS_RENDERER_COLD static s32 ndsRendererNativeActorBind(const void *asset, u32 asset_bytes,
+                                                        NDSRendererStats *stats)
+{
+    const u32 gkind = sNdsNativeStagePacketActive->gkind;
+    NDSRendererConfig config = { 0 };
+    NDSRendererTraversalState state;
+#if NDS_STAGE_JUNGLE
+    NDSNativeTaruCannAssetRange range = { asset, asset_bytes };
+#endif
+
+    (void)asset_bytes;
+    config.initial_geometry_mode = NDS_RENDERER_GEOM_RESET_MODE | NDS_RENDERER_GEOM_LIGHTING;
+    config.texture_data_layout = NDS_RENDERER_TEXTURE_DATA_O2R_WORD_SWAPPED;
+#if NDS_STAGE_JUNGLE
+    if (gkind == NDS_NATIVE_STAGE_GKIND_JUNGLE)
+    {
+        config.resolve_data = ndsNativeTaruCannResolveData;
+        config.user = &range;
+        ndsRendererInitTraversalState(&state, &config, stats, NULL, NULL, 0u);
+        ndsNativeActorTaruCannSetupState(stats, asset);
+    }
+    else
+#endif
+#if NDS_STAGE_YOSTER
+    if (gkind == NDS_NATIVE_STAGE_GKIND_YOSTER)
+    {
+        ndsRendererInitTraversalState(&state, &config, stats, NULL, NULL, 0u);
+        ndsNativeActorYosterCloudSetupState(stats, asset);
+        stats->prim_color = 0xffffffffu;    /* white, as both its scripts pin it */
+    }
+    else
+#endif
+    {
+        return FALSE;
+    }
+    return ndsRendererHardwareBindTextureOwnerMemo(&sNdsNativeActorTextureMemo, 0u, stats, &config, &state);
 }
 #endif
 
@@ -610,6 +660,12 @@ static s32 ndsRendererNativeStageValidateGeneratedSegment0(u32 inject_fault)
  * descriptor's cull_back_roots: Saffron's garage interior under its roof).
  * Mirror of RUN_FLAG_CULL_BACK, scripts/stages/generate_nds_native_stage.py. */
 #define NDS_NATIVE_STAGE_RUN_FLAG_CULL_BACK (1u << 5)
+
+/* The polygon ID of a translucent backdrop face (the boards' squares, the
+ * shadows in Hyrule Castle's tower). The DS blends no translucent polygon over
+ * one of its own ID and every other stage face has 1: the water on Fox's Board
+ * the Platforms showed over the blocks inside it and nowhere else. */
+#define NDS_NATIVE_STAGE_BACKDROP_POLY_ID 59u
 
 /* The render mode a Sec layer's display head 1 enters with
  * (gr/grdisplay.c:66-145): G_RM_AA_ZB_XLU_SURF on layer 1 (link 6),
@@ -1705,6 +1761,13 @@ static s32 ndsRendererNativeStagePrepareRun(
         prepared->poly_fmt = (prepared->poly_fmt & ~POLY_CULL_NONE) |
                              POLY_CULL_BACK;
     }
+    if ((alpha < 31u) &&
+        (run->submit_class == NDS_RENDERER_HW_SUBMIT_PROJECTED_NO_Z))
+    {
+        prepared->poly_fmt =
+            (prepared->poly_fmt & ~(u32)POLY_ID(NDS_RENDERER_POLY_ID_MASK)) |
+            POLY_ID(NDS_NATIVE_STAGE_BACKDROP_POLY_ID);
+    }
     gNdsNativeStageRoofSnapGiven[run_index] = run->triangle_count;
     *epoch_mask |= (u64)1u << run->texture_epoch;
     return TRUE;
@@ -2208,6 +2271,13 @@ ndsRendererNativeStageBeginRun(
             (submit_class == NDS_RENDERER_HW_SUBMIT_PROJECTED_NO_Z) ?
                 ndsRendererNativeStageHwTriangleShift(native_run, 0u) : 0u;
 
+        /* A moving binding's run since loaded its own pair of matrices over
+         * the segment's camera. */
+        if (sNdsRendererHardwareMatrixMode !=
+            NDS_RENDERER_HW_MATRIX_MODE_STAGE_HW_COMPOSE)
+        {
+            ndsRendererNativeStageHwEndSegment();
+        }
         if ((sNdsNativeStageOwnerExecution.hw_segment_active == FALSE) &&
             (ndsRendererNativeStageHwBeginSegment() == FALSE))
         {

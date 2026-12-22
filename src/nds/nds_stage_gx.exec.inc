@@ -293,10 +293,13 @@ NDS_RENDERER_COLD u32 ndsStageGxLoad(u32 extra_bytes, void **extra)
     if (!ndsRelocAssetStreamOpen(&stream, path) ||
         !ndsRelocAssetStreamRead(&stream, 0u, &h, sizeof(h))) { goto failed; }
     reason = 2u;
+    count += h.actor_segments;
     if (h.magic != NDS_STAGE_GX_MAGIC || h.version != NDS_STAGE_GX_VERSION ||
         h.gkind != sNdsNativeStagePacketActive->gkind || count > NDS_STAGE_GX_MAX_SEGMENTS ||
-        h.segment_count != count || h.binding_count != NDS_NATIVE_STAGE_BINDING_COUNT ||
-        h.run_count != NDS_NATIVE_STAGE_RUN_COUNT || h.word_count > NDS_STAGE_GX_MAX_WORDS ||
+        h.segment_count != count || h.binding_count < NDS_NATIVE_STAGE_BINDING_COUNT ||
+        (u32)h.run_count - NDS_NATIVE_STAGE_RUN_COUNT !=
+            (u32)h.binding_count - NDS_NATIVE_STAGE_BINDING_COUNT ||
+        h.word_count > NDS_STAGE_GX_MAX_WORDS ||
         h.table_bytes != ((count * sizeof(NDSStageGxSegment) +
                            h.binding_count * sizeof(NDSStageGxBinding) + h.run_count * 2u + 3u) & ~3u) ||
         h.source_hash != ndsStageGxSourceHash() ||
@@ -346,7 +349,9 @@ NDS_RENDERER_COLD u32 ndsStageGxLoad(u32 extra_bytes, void **extra)
          * are ever reached. */
         gNdsStageGxProgram.words = (u32 *)(void *)body - word_lo;
         gNdsStageGxProgram.segment_mask = mask;
-        gNdsStageGxProgram.whole = (mask == drawn) ? TRUE : FALSE;
+        gNdsStageGxProgram.whole = (((mask ^ drawn) &
+            ((1u << NDS_NATIVE_STAGE_SEGMENT_COUNT) - 1u)) == 0u) ? TRUE : FALSE;
+        gNdsStageGxProgram.actor_segments = h.actor_segments;
         for (i = 0u; i < count; i++)
         {
             if (((mask >> i) & 1u) != 0u &&
@@ -381,6 +386,57 @@ failed:
     gNdsStageProgReason = reason;
     return 0u;
 }
+
+#if NDS_STAGE_YOSTER || NDS_STAGE_JUNGLE
+/* The ground actors' textures, one a stage: the two owners' own state words
+ * and binder (nds_renderer_native_owners.c), which stay the way an actor
+ * draws in a battle with no program. */
+NDS_RENDERER_COLD s32 ndsStageGxActorMaterial(u32 count, const void *asset, u32 asset_bytes,
+                                              u32 **polygons, u32 *opaque)
+{
+    NDSStageGxSegment *segments = (NDSStageGxSegment *)gNdsStageGxProgram.segments;
+    NDSNativeStagePreparedRun run;
+    NDSRendererStats stats;
+    u32 material[3], i;
+
+    ndsRendererInitStats(&stats);
+    NDS_FIGHTER_PACKET_DMA_WAIT();
+    ndsRendererHardwareEndBatch();
+    if (ndsRendererNativeActorBind(asset, asset_bytes, &stats) == FALSE) { return FALSE; }
+    memset(&run, 0, sizeof(run));
+    run.poly_fmt = ndsRendererHardwarePolyFmt(&stats, 31u);
+    run.textured = 1u;
+    run.texture_name = sNdsRendererHardwareBoundTextureName;
+    run.texture_params = sNdsRendererGXStateShadow.texture_params;
+    if (!ndsStageGxMaterial(material, &run, NDS_RENDERER_HW_SUBMIT_RAW_Z_CURRENT_MATRIX, 0u)) { return FALSE; }
+    if ((sNdsNativeActorTextureMemo.valid != 0u) && (sNdsNativeActorTextureMemo.dedicated == 0u))
+    {
+        sNdsRendererHardwareTextureCache[sNdsNativeActorTextureMemo.slot].stage_warm = TRUE;
+    }
+    for (i = 0u; i < gNdsStageGxProgram.actor_segments; i++)
+    {
+        segments[NDS_NATIVE_STAGE_SEGMENT_COUNT + i].alpha =
+            ((stats.othermode_l & NDS_RENDERER_ALPHA_COMPARE_MASK) ==
+             NDS_RENDERER_ALPHA_COMPARE_THRESHOLD) ?
+            (u16)(0x100u | ((stats.blend_color & 0xffu) >> 4)) : 0u;
+    }
+    for (i = 0u; i < count; i++)
+    {
+        u32 *words = &gNdsStageGxProgram.words[
+            gNdsStageGxProgram.run_words[NDS_NATIVE_STAGE_RUN_COUNT + i]];
+
+        words[0] = material[0]; words[1] = material[1]; words[2] = material[2];
+        polygons[i] = words;
+    }
+    *opaque = material[0];
+    return TRUE;
+}
+
+s32 ndsStageGxActorTextureStands(void)
+{
+    return ndsRendererOwnerTextureMemoStands(&sNdsNativeActorTextureMemo);
+}
+#endif
 
 NDS_RENDERER_COLD s32 ndsStageGxRefreshMaterials(void)
 {

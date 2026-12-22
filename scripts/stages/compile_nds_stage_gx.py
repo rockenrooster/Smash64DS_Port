@@ -33,12 +33,18 @@ everything after it is written once, when the battle loads the program:
   runs, so a repeated one is not sent again, and a corner takes the one-word
   form (VTX_XY / XZ / YZ, VTX_DIFF) that fits.
 
+The ground actors that draw from packets of their own (ACTORS) are segments
+too, after the packet's: one a display GObj, one binding and run a drawable.
+They stand right after their link's ground layer, which they follow on the
+screen, so that they leave in its DMA.
+
 Per frame the CPU writes a segment's camera (16 words), a painter segment's
 depth (one) and the worlds that moved.
 """
 import argparse
 import math
 import struct
+import sys
 from pathlib import Path
 
 import generate_nds_native_stage as stage
@@ -78,6 +84,38 @@ PARAMS = {0: 0, 0x10: 1, 0x13: 1, 0x14: 1, 0x15: 0, 0x16: 16, 0x19: 12, 0x1C: 3,
           0x20: 1, 0x22: 1, 0x23: 2, 0x25: 1, 0x26: 1, 0x27: 1, 0x28: 1,
           0x29: 1, 0x2A: 1, 0x2B: 1, 0x40: 1}
 VERTEX_OPS = (0x23, 0x25, 0x26, 0x27, 0x28)
+
+
+def _cloud_corners():
+    import generate_nds_native_yoster_clouds as clouds
+    packet = clouds.decode()
+    return [packet['dense'][i] for i in packet['corners']]
+
+
+def _barrel_corners():
+    sys.path.insert(1, str(stage._paths.REPO_ROOT / 'scripts/fighters'))
+    import generate_nds_native_owners as owners
+    packet = owners.decode_tarucann_actor()
+    return [packet['dense_vertices'][i] for _, *corners in packet['triangles'] for i in corners]
+
+
+# Yoshi's Island's three clouds (gryoster.c: three puffs each of one billboard
+# list) and Congo Jungle's barrel (grjungle.c): the display link they follow
+# the ground layer on, the drawables of each display GObj, and the source
+# corners (x, y, z, s, t, rgba) all of them share.
+ACTORS = {'yoster': (6, (3, 3, 3), _cloud_corners), 'jungle': (6, (1,), _barrel_corners)}
+ACTOR_FILTER_OFFSET = 16    # their texture coordinates' filter phase, 12.4
+
+
+def actor_corners(name):
+    """An actor drawable's corners as (position, colour, texture coordinate):
+    the vertex colour times a white material, and the coordinate of a tile at
+    the origin under the source's 0xFFFF scale."""
+    if name not in ACTORS:
+        return []
+    uv = [[(((c * 0xFFFF) >> 17) + ACTOR_FILTER_OFFSET) & 0xFFFF for c in v[3:5]] for v in ACTORS[name][2]()]
+    return [(tuple(v[:3]), ((v[5] >> 27) & 31) | (((v[5] >> 19) & 31) << 5) | (((v[5] >> 11) & 31) << 10),
+             s | (t << 16)) for v, (s, t) in zip(ACTORS[name][2](), uv)]
 
 
 def signature(packet):
@@ -209,12 +247,12 @@ def texture_used(policy):
     return 1 in second or (0 in second and 1 in first)
 
 
-def divisors(packet, corners):
+def divisors(bindings, corners):
     """Per binding, the greatest common divisor of its corners' coordinates
     (at most SCALE_MAX, so that the world's rows stay in the matrix range)."""
-    scale = [0] * len(packet.bindings)
+    scale = [0] * bindings
     for rows in corners:
-        for _, binding, position in rows:
+        for binding, position, *_ in rows:
             scale[binding] = math.gcd(scale[binding], *position)
     return [max((d for d in range(1, SCALE_MAX + 1) if s % d == 0), default=1) if s else 1
             for s in scale]
@@ -280,32 +318,46 @@ def compile_packet(packet, name='dreamland'):
                                     stage.SUBMIT_PROJECTED_RANGE_OR_MATRIX) for run in packet.runs):
         raise ValueError('Unsupported stage run class')
     attributes = vertex_attributes(packet, name)
-    corners = [run_corners(packet, run) for run in packet.runs]
-    scale = divisors(packet, corners)
-    out, patches = _Stream(), []
-    segment_rows = [None] * len(packet.segments)
-    binding_rows = [(NO_WORD, s) for s in scale]
-    run_rows = [NO_WORD] * len(packet.runs)
+    # A corner is (binding, position, colour, texture coordinate), an attribute
+    # only the prepared stage knows as (None, its patch).
+    corners = [[(binding, position) + tuple((None, dense | bit) if value is None else (value,) for value, bit in
+                                            zip(attributes[dense], (PATCH_COLOR, 0)))
+                for dense, binding, position in run_corners(packet, run)] for run in packet.runs]
+    run_binding = [run.binding_index for run in packet.runs]
     # Presentation order: segments whose GObjs draw one after another are one
     # DMA when their words are neighbours (ndsStageGxCommit).
-    for segment_id in sorted(range(len(packet.segments)), key=lambda i: packet.segments[i].link):
-        segment = packet.segments[segment_id]
-        order = run_order(packet, segment)
+    segments = [(s.link, i, run_order(packet, s)) for i, s in enumerate(packet.segments)]
+    bindings = len(packet.bindings)
+    for link, drawables, _ in filter(None, [ACTORS.get(name)]):
+        for count in drawables:
+            segments.append((link, len(segments), list(range(len(corners), len(corners) + count))))
+            for _ in range(count):
+                corners.append([(bindings, position, (colour,), (uv,)) for position, colour, uv in actor_corners(name)])
+                run_binding.append(bindings)
+                bindings += 1
+    actors = len(segments) - len(packet.segments)
+    scale = divisors(bindings, corners)
+    out, patches = _Stream(), []
+    segment_rows = [None] * len(segments)
+    binding_rows = [(NO_WORD, s) for s in scale]
+    run_rows = [NO_WORD] * len(corners)
+    for _, segment_id, order in sorted(segments):
         if not order:  # a layer that draws nothing (Bowser's Stadium's last)
             segment_rows[segment_id] = (len(out.words), 0, NO_WORD, NO_WORD, 0, 0)
             continue
-        painter = {packet.runs[r].submit_class == stage.SUBMIT_PROJECTED_NO_Z for r in order}
+        painter = {r < len(packet.runs) and packet.runs[r].submit_class == stage.SUBMIT_PROJECTED_NO_Z
+                   for r in order}
         if len(painter) != 1:
             raise ValueError('A stage segment draws in one depth class')
         painter = painter.pop()
-        cross = {r for r in order if len({c[1] for c in corners[r]} | {packet.runs[r].binding_index}) != 1}
+        cross = {r for r in order if len({c[0] for c in corners[r]} | {run_binding[r]}) != 1}
         # A binding a cross run's corner restores, or that comes back later,
         # keeps its matrix at a stack level of its own.
-        sequence = [packet.runs[r].binding_index for r in order]
+        sequence = [run_binding[r] for r in order]
         again = {b for i, b in enumerate(sequence) if b in sequence[:i] and sequence[i - 1] != b}
         levels = {b: CAMERA_LEVEL - 1 - i for i, b in enumerate(sorted(
-            again | {c[1] for r in cross for c in corners[r]}))}
-        placed = {c[1] for r in order for c in corners[r]}
+            again | {c[0] for r in cross for c in corners[r]}))}
+        placed = {c[0] for r in order for c in corners[r]}
         if len(levels) > CAMERA_LEVEL - LOWEST_LEVEL:
             raise ValueError('Too many matrix stack levels')
 
@@ -339,13 +391,12 @@ def compile_packet(packet, name='dreamland'):
             current = binding
 
         for run_id in order:
-            run = packet.runs[run_id]
-            for binding in sorted({c[1] for c in corners[run_id]}):
+            for binding in sorted({c[0] for c in corners[run_id]}):
                 place(binding)
-            if run_id not in cross and current != run.binding_index:
+            if run_id not in cross and current != run_binding[run_id]:
                 set_mode(1)
-                out.emit(0x14, levels[run.binding_index])
-                current = run.binding_index
+                out.emit(0x14, levels[run_binding[run_id]])
+                current = run_binding[run_id]
             # The material's words are the texture cache's, known when the
             # battle loads the program: one command word, so they are
             # neighbours.
@@ -354,7 +405,7 @@ def compile_packet(packet, name='dreamland'):
             out.emit(0x2A, 0)
             out.emit(0x2B, 0)
             out.emit(0x40, 0)  # triangles
-            for i, (dense, binding, position) in enumerate(corners[run_id]):
+            for i, (binding, position, *values) in enumerate(corners[run_id]):
                 if painter and i % 3 == 0:
                     set_mode(0)
                     out.emit(0x1C, 0, 0, -1)
@@ -363,12 +414,11 @@ def compile_packet(packet, name='dreamland'):
                     if current != binding:
                         out.emit(0x14, levels[binding])
                         current = binding
-                for op, value, colour in ((0x20, attributes[dense][0], PATCH_COLOR),
-                                          (0x22, attributes[dense][1], 0)):
-                    if value is None:
-                        patches.append((out.emit(op, 0), dense | colour))
+                for op, value in zip((0x20, 0x22), values):
+                    if value[0] is None:
+                        patches.append((out.emit(op, 0), value[1]))
                     elif held.get(op) != value:
-                        out.emit(op, value)
+                        out.emit(op, value[0])
                     held[op] = value
                 position = tuple(c // scale[binding] for c in position)
                 op, args = vertex_command(position, last)
@@ -376,7 +426,7 @@ def compile_packet(packet, name='dreamland'):
                 last = position
         set_mode(2)
         segment_rows[segment_id] = (first_word, len(out.words) - first_word, camera_word, depth_word,
-                                    sum(packet.runs[r].triangle_count for r in order), 0)
+                                    sum(len(corners[r]) for r in order) // 3, 0)
     words = out.words
     if len(words) > 16384 or len(packet.vertices) >= PATCH_COLOR:
         raise ValueError('GX program exceeds the bounded runtime format')
@@ -390,7 +440,7 @@ def compile_packet(packet, name='dreamland'):
         raise ValueError('GX program exceeds the stage body heap ceiling')
     patch_bytes = b''.join(PATCH.pack(*row) for row in patches)
     return HEADER.pack(MAGIC, VERSION, stage.blob_gkind(name), signature(packet),
-                       len(segment_rows), len(binding_rows), len(run_rows), 0,
+                       len(segment_rows), len(binding_rows), len(run_rows), actors,
                        len(words), len(patches), len(tables), stage.fnv1a_bytes(tables),
                        stage.fnv1a_bytes(patch_bytes), 0) + tables + word_bytes + patch_bytes
 

@@ -551,19 +551,35 @@ static void ndsRendererAdapterScanDisplayProcOtherMode(void)
     }
 }
 
+/* Close the previous proc's span before opening this one. The XLU and CLD
+ * brackets draw NOTHING, so they never reach the effect submit path and their
+ * span would otherwise be overwritten unread -- which is precisely the state
+ * the shield depends on. */
+static void __attribute__((noinline)) ndsRendererAdapterCloseDisplayProcSpan(void)
+{
+    u32 i;
+
+    ndsRendererAdapterScanDisplayProcOtherMode();
+    for (i = 0u; i < NDS_RENDERER_STAGE_DL_HEADS; i++)
+    {
+        sNdsRendererAdapterDisplayProcHeadMark[i] = gSYTaskmanDLHeads[i];
+    }
+}
+
 void __attribute__((section(".itcm")))
 ndsRendererAdapterMarkDisplayProcHeads(void)
 {
     u32 i;
 
-    /* Close the previous proc's span before opening this one. The XLU and CLD
-     * brackets draw NOTHING, so they never reach the effect submit path and
-     * their span would otherwise be overwritten unread -- which is precisely
-     * the state the shield depends on. */
-    ndsRendererAdapterScanDisplayProcOtherMode();
+    /* Most display procs write no source command at all: no head has moved,
+     * and the marks stand. */
     for (i = 0u; i < NDS_RENDERER_STAGE_DL_HEADS; i++)
     {
-        sNdsRendererAdapterDisplayProcHeadMark[i] = gSYTaskmanDLHeads[i];
+        if (sNdsRendererAdapterDisplayProcHeadMark[i] != gSYTaskmanDLHeads[i])
+        {
+            ndsRendererAdapterCloseDisplayProcSpan();
+            return;
+        }
     }
 }
 

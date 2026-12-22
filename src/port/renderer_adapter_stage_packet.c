@@ -606,9 +606,6 @@ static sb32 ndsRendererAdapterNativeStageSegmentsUnchanged(
     return TRUE;
 }
 
-#define NDS_STAGE_SEGMENT_BLOOM_BIT(gobj) \
-    (1u << (((u32)(uintptr_t)(gobj) >> 3) & 31u))
-
 static sb32 ndsRendererAdapterCollectNativeStageTopologyBody(
     NDSRendererAdapterNativeStageWorkspace *workspace);
 
@@ -1272,7 +1269,7 @@ s32 ndsRendererAdapterPrepareNativeStageOwner(void *camera_gobj_ptr)
     sNdsStageLive.drawing = 0u;
     if ((cobj != NULL) && (ndsStageLiveReady(workspace) != FALSE) &&
         (gNdsStageGxProgram.whole != FALSE) &&
-        (ndsStageLiveFrame(workspace, cobj) != FALSE))
+        (ndsStageLiveFrame(workspace, camera_gobj, cobj) != FALSE))
     {
         workspace->active = TRUE;
         return TRUE;
@@ -1282,10 +1279,10 @@ s32 ndsRendererAdapterPrepareNativeStageOwner(void *camera_gobj_ptr)
     {
         return FALSE;
     }
-    ndsStageLiveAdmit(workspace);
+    ndsStageLiveAdmit(workspace, cobj);
     if (ndsStageLiveReady(workspace) != FALSE)
     {
-        (void)ndsStageLiveFrame(workspace, cobj);
+        (void)ndsStageLiveFrame(workspace, camera_gobj, cobj);
     }
     return TRUE;
 }
@@ -1660,40 +1657,76 @@ NDS_COLD static s32 ndsRendererAdapterCommitPacketSegment(
     return TRUE;
 }
 
-s32 __attribute__((section(".itcm")))
-ndsRendererAdapterCommitNativeStageDisplay(
+/* A display GObj of a frame the packet prepared in full: TRUE when it is one
+ * of the stage's segments. */
+NDS_COLD s32 ndsRendererAdapterCommitNativeStageDisplay(
     void *display_gobj_ptr, s32 link_id)
+{
+    NDSRendererAdapterNativeStageWorkspace *workspace =
+        &sNdsRendererAdapterNativeStageWorkspace;
+    GObj *display_gobj = display_gobj_ptr;
+    const u32 count = ndsRendererAdapterNativeStageActiveSegmentCount();
+    u32 i;
+
+    if ((workspace->packet_active == FALSE) ||
+        ((workspace->segment_bloom & NDS_STAGE_SEGMENT_BLOOM_BIT(display_gobj)) == 0u))
+    {
+        return FALSE;
+    }
+    for (i = 0u; i < count; i++)
+    {
+        if (display_gobj == workspace->segments[i])
+        {
+            s32 handled;
+
+            NDS_STAGE_DISPLAY_SPAN_BEGIN();
+            handled = ndsRendererAdapterCommitPacketSegment(workspace, i, link_id);
+            NDS_STAGE_DISPLAY_SPAN_END();
+            return handled;
+        }
+    }
+    return FALSE;
+}
+
+/* The full preparation stands this frame: some segment of the stage has no
+ * live words (ndsRendererAdapterCommitNativeStageDisplay). */
+u32 ndsRendererAdapterStagePacketActive(void)
+{
+    return sNdsRendererAdapterNativeStageWorkspace.packet_active;
+}
+
+/* EVERY DISPLAY GOBJ OF THE BATTLE'S CAMERAS asks here before anything else
+ * looks at it, ~40 a frame, and all but the stage's own leave on the bloom:
+ * TRUE when the live stage drew it. After any other answer what draws next is
+ * not the stage, so its queued words go now: a fighter whose bit is a
+ * segment's kept them until its own list had to wait for them all. */
+s32 __attribute__((section(".itcm")))
+ndsRendererAdapterCommitLiveStageDisplay(void *display_gobj_ptr)
 {
     NDSRendererAdapterNativeStageWorkspace *workspace =
         &sNdsRendererAdapterNativeStageWorkspace;
     GObj *display_gobj = display_gobj_ptr;
     u32 i;
 
-    if (workspace->active == FALSE)
+    if (sNdsStageLive.drawing == 0u)
     {
         return FALSE;
     }
-    /* Called for every display GObj of the stage camera, ~34 of ~42 of them
-     * no segment: a GObj whose bit is clear matches no entry. What draws
-     * next is not the stage, so its queued words go now. */
-    if ((workspace->segment_bloom &
-         NDS_STAGE_SEGMENT_BLOOM_BIT(display_gobj)) == 0u)
+    if ((workspace->segment_bloom & NDS_STAGE_SEGMENT_BLOOM_BIT(display_gobj)) != 0u)
     {
-        if (gNdsStageGxQueuedWords != 0u)
+        for (i = 0u; i < NDS_RENDERER_ADAPTER_STAGE_SEGMENT_COUNT; i++)
         {
-            ndsStageGxKick();
-        }
-        return FALSE;
-    }
-    for (i = 0u; i < NDS_RENDERER_ADAPTER_STAGE_SEGMENT_COUNT; i++)
-    {
-        if (display_gobj == workspace->segments[i])
-        {
-            s32 handled = TRUE;
-
-            NDS_STAGE_DISPLAY_SPAN_BEGIN();
-            if (((sNdsStageLive.drawing >> i) & 1u) != 0u)
+            if (display_gobj == workspace->segments[i])
             {
+                if (((sNdsStageLive.drawing >> i) & 1u) == 0u)
+                {
+                    if (workspace->packet_active != FALSE)
+                    {
+                        break;          /* the packet's to draw */
+                    }
+                    return TRUE;        /* a layer that draws nothing */
+                }
+                NDS_STAGE_DISPLAY_SPAN_BEGIN();
                 /* A tree built anew under the GObj is the next frame's full
                  * validation's. */
                 if (DObjGetStruct(display_gobj) != workspace->steady_segment_roots[i])
@@ -1701,14 +1734,14 @@ ndsRendererAdapterCommitNativeStageDisplay(
                     workspace->steady_admission_generation = 0u;
                 }
                 ndsStageLiveCommit(i);
+                NDS_STAGE_DISPLAY_SPAN_END();
+                return TRUE;
             }
-            else if (workspace->packet_active != FALSE)
-            {
-                handled = ndsRendererAdapterCommitPacketSegment(workspace, i, link_id);
-            }
-            NDS_STAGE_DISPLAY_SPAN_END();
-            return handled;
         }
+    }
+    if (gNdsStageGxQueuedWords != 0u)
+    {
+        ndsStageGxKick();
     }
     return FALSE;
 }

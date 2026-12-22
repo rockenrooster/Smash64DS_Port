@@ -92,6 +92,25 @@ class StageDLLinkTests(unittest.TestCase):
         with self.assertRaises(generator.Falsifier):
             generator.generate(self.root, mutated)
 
+    def test_a_light_keeps_its_coverage_under_an_alpha_compare(self):
+        """Mario's Board the Platforms: the light over the hot floor is shade
+        through an I4 tile, in the head's own mode with an alpha compare. The
+        water on Fox's board samples no texel."""
+        def flagged(name):
+            packet = generator.generate(self.root, name)
+            return [packet.policies[run.state_policy] for run in packet.runs
+                    if run.flags & generator.RUN_FLAG_HEAD_XLU]
+        light, = flagged("bonus2_mario")
+        self.assertEqual(light.othermode_l,
+                         generator.head_entry_othermode_l(6, 1) | 1)
+        self.assertTrue(generator.draws_a_light(light))
+        self.assertEqual(flagged("bonus2_fox"), [])
+        for change in (dict(combine_w1=light.combine_w1 & ~7 & ~(7 << 9)),
+                       dict(combine_w0=0xFC127E24),
+                       dict(othermode_h=generator.G_CYC_2CYCLE)):
+            self.assertFalse(generator.draws_a_light(
+                dataclasses.replace(light, **change)))
+
     def test_existing_packet_bytes_remain_frozen(self):
         for name in ("dreamland", "yoster", "castle", "jungle",
                      "sector", "hyrule", "zebes"):

@@ -772,6 +772,8 @@ s32 ndsRendererAdapterPrepareNativeStageOwner(void *camera_gobj);
 void ndsRendererAdapterWarmNativeStageOwner(void *camera_gobj);
 s32 ndsRendererAdapterCommitNativeStageDisplay(void *display_gobj,
                                                 s32 link_id);
+s32 ndsRendererAdapterCommitLiveStageDisplay(void *display_gobj);
+u32 ndsRendererAdapterStagePacketActive(void);
 void ndsRendererAdapterFinishNativeStageOwner(void);
 extern volatile u32 gNdsStageCollisionLoopPrepared;
 extern volatile u32 gNdsStageCollisionLoopGeometryReady;

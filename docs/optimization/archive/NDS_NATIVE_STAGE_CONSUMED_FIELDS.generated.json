@@ -2467,6 +2467,10 @@
           "classification": "live_camera_dependent"
         },
         {
+          "access": "lookat.m",
+          "classification": "live_camera_dependent"
+        },
+        {
           "access": "particle.modelview",
           "classification": "live_camera_dependent"
         },
@@ -3591,32 +3595,46 @@
           "classification": "live_camera_independent"
         },
         {
-          "access": "dobj.rotate.vec.f",
+          "access": "dobj.translate.vec.f.x",
           "classification": "live_camera_independent"
         },
         {
-          "access": "dobj.scale.vec.f",
-          "classification": "live_camera_independent"
+          "access": "row.always",
+          "classification": "live_camera_dependent"
         },
         {
-          "access": "dobj.translate.vec.f",
-          "classification": "live_camera_independent"
-        },
-        {
-          "access": "node.dobj",
+          "access": "row.dobj",
           "classification": "immutable_generation"
         },
         {
-          "access": "node.flags",
+          "access": "row.flags",
           "classification": "live_camera_independent"
         },
         {
-          "access": "node.key",
-          "classification": "live_camera_independent"
-        },
-        {
-          "access": "node.parent",
+          "access": "row.parent",
           "classification": "immutable_generation"
+        },
+        {
+          "access": "row.place",
+          "classification": "live_camera_independent"
+        },
+        {
+          "access": "row.turn",
+          "classification": "live_camera_independent"
+        }
+      ],
+      "path": "src/port/reloc_backend_renderer_dl.c"
+    },
+    {
+      "closure": "ndsStageLiveTurnMark",
+      "fields": [
+        {
+          "access": "dobj.rotate.vec.f.x",
+          "classification": "live_camera_independent"
+        },
+        {
+          "access": "dobj.scale.vec.f.x",
+          "classification": "live_camera_independent"
         }
       ],
       "path": "src/port/reloc_backend_renderer_dl.c"
@@ -3639,9 +3657,23 @@
       "closure": "ndsRendererAdapterCommitNativeStageDisplay",
       "fields": [
         {
-          "access": "workspace.active",
+          "access": "workspace.packet_active",
           "classification": "callback_visible_mutation_output"
         },
+        {
+          "access": "workspace.segment_bloom",
+          "classification": "immutable_generation"
+        },
+        {
+          "access": "workspace.segments",
+          "classification": "immutable_generation"
+        }
+      ],
+      "path": "src/port/reloc_backend_renderer_dl.c"
+    },
+    {
+      "closure": "ndsRendererAdapterCommitLiveStageDisplay",
+      "fields": [
         {
           "access": "workspace.packet_active",
           "classification": "callback_visible_mutation_output"
@@ -3735,6 +3767,7 @@
         "ndsRendererCommitNativeStageSegment",
         "ndsRendererAdapterCommitNativeStageMaterials",
         "ndsRendererAdapterCommitNativeStageDisplay",
+        "ndsRendererAdapterCommitLiveStageDisplay",
         "ndsRendererAdapterFinishNativeStageOwner"
       ],
       "disposition": "validate before GX and preserve exact segment and texture-ID restoration order",

@@ -617,6 +617,8 @@ def resolve_geometry_any(state: static.DisplayState):
         width = tile.width
     if materialize_t:
         height = tile.height
+    width = static.sampled_extent(tile.cms, tile.masks, tile.width, width)
+    height = static.sampled_extent(tile.cmt, tile.maskt, tile.height, height)
     upload_width = static.next_pow2(width)
     upload_height = static.next_pow2(height)
     if upload_width > static.MAX_TEXTURE_DIMENSION or upload_height > static.MAX_TEXTURE_DIMENSION:
@@ -1002,7 +1004,14 @@ class Compiler:
                     (self.combine_w0, self.combine_w1) != (0xFCFF97FF, 0xFF2DFEFF)):
                 raise SystemExit("native I4 coverage texture requires the source PRIM/texel-alpha combine")
             if key not in self.textures:
-                self.textures[key] = convert_texture(self.display, self.resources)
+                texture = convert_texture(self.display, self.resources)
+                # The shared converter takes the size from its own state: at
+                # another one than this packet's the DS refuses the upload.
+                texels = key.upload_width * key.upload_height
+                if len(texture.texels) != {TEX_PAL16: texels // 2, TEX_RGBA: texels * 2}.get(
+                        texture.ds_format, texels):
+                    raise SystemExit(f"entry texture's texels do not fill its size: {key}")
+                self.textures[key] = texture
             tile = self.display.tiles[self.display.texture_tile if self.display.texture_seen else static.RENDER_TILE]
             origin_s, origin_t = tile.uls, tile.ult
         filter_offset = 8 if (self.othermode_h & 0x00003000) != 0 else 0

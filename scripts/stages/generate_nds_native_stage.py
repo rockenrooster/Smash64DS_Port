@@ -172,8 +172,9 @@ RUN_FLAG_VERTEX_ALPHA_RAMP = 1 << 1
 # A run on a Sec layer's display head 1 that draws under the render mode the
 # head entered with (head_entry_othermode_l): translucent, so an I tile's texel
 # alpha is its intensity. The runtime requests intensity coverage for its
-# texture (sNdsRendererHardwareIntensityCoverage). Mirror:
-# NDS_NATIVE_STAGE_RUN_FLAG_HEAD_XLU, src/nds/nds_renderer_native_owners.c.
+# texture (sNdsRendererHardwareIntensityCoverage). An alpha compare beside that
+# mode does not change it, but only a light (draws_a_light) is asked for then.
+# Mirror: NDS_NATIVE_STAGE_RUN_FLAG_HEAD_XLU, src/nds/nds_renderer_native_owners.c.
 RUN_FLAG_HEAD_XLU = 1 << 2
 # A run of a descriptor's cull_back_roots: the source draws it two-sided, the
 # DS culls its back faces. Mirror: NDS_NATIVE_STAGE_RUN_FLAG_CULL_BACK,
@@ -875,9 +876,9 @@ SOURCE_CLOSURE_POLICIES = (
     {
         "path": "src/port/reloc_backend_renderer_dl.c",
         "closure": "ndsRendererAdapterBuildCameraMatrices",
-        "tracked_bases": ("cobj", "xobj", "particle"),
-        # The optional particle output retains the existing 0x4C factors in
-        # the same frame-scoped camera context; these are camera-derived data.
+        "tracked_bases": ("cobj", "xobj", "particle", "lookat"),
+        # The optional particle output is the 0x4C's two factors, built in
+        # place in the frame's camera entry; these are camera-derived data.
         "fields": _classified(
             FIELD_CLASS_CAMERA,
             """
@@ -891,7 +892,7 @@ SOURCE_CLOSURE_POLICIES = (
             cobj.vec.at.z cobj.vec.eye.x cobj.vec.eye.y cobj.vec.eye.z
             cobj.vec.up.x cobj.vec.up.y cobj.vec.up.z cobj.xobjs
             cobj.xobjs_num xobj.kind
-            particle.projection particle.modelview particle.valid
+            particle.projection particle.modelview particle.valid lookat.m
             """,
         ),
     },
@@ -1250,15 +1251,23 @@ SOURCE_CLOSURE_POLICIES = (
     {
         "path": "src/port/reloc_backend_renderer_dl.c",
         "closure": "ndsStageLiveWatch",
-        "tracked_bases": ("dobj", "node"),
+        "tracked_bases": ("dobj", "row"),
         "fields": {
-            **_classified(FIELD_CLASS_IMMUTABLE, "node.dobj node.parent"),
+            **_classified(FIELD_CLASS_IMMUTABLE, "row.dobj row.parent"),
+            **_classified(FIELD_CLASS_CAMERA, "row.always"),
             **_classified(
                 FIELD_CLASS_LIVE,
-                "dobj.flags dobj.rotate.vec.f dobj.scale.vec.f "
-                "dobj.translate.vec.f node.flags node.key",
+                "dobj.flags dobj.translate.vec.f.x "
+                "row.flags row.place row.turn",
             ),
         },
+    },
+    {
+        "path": "src/port/reloc_backend_renderer_dl.c",
+        "closure": "ndsStageLiveTurnMark",
+        "tracked_bases": ("dobj",),
+        "fields": _classified(FIELD_CLASS_LIVE,
+                              "dobj.rotate.vec.f.x dobj.scale.vec.f.x"),
     },
     {
         "path": "src/port/reloc_backend_renderer_dl.c",
@@ -1277,14 +1286,21 @@ SOURCE_CLOSURE_POLICIES = (
         "fields": {
             # `segment_bloom` is rebuilt whenever `segments` is written.
             **_classified(FIELD_CLASS_IMMUTABLE,
+                          "workspace.segment_bloom workspace.segments"),
+            **_classified(FIELD_CLASS_CALLBACK, "workspace.packet_active"),
+        },
+    },
+    {
+        "path": "src/port/reloc_backend_renderer_dl.c",
+        "closure": "ndsRendererAdapterCommitLiveStageDisplay",
+        "tracked_bases": ("workspace",),
+        "fields": {
+            **_classified(FIELD_CLASS_IMMUTABLE,
                           "workspace.segment_bloom workspace.segments "
                           "workspace.steady_segment_roots"),
             **_classified(FIELD_CLASS_LIVE,
                           "workspace.steady_admission_generation"),
-            **_classified(
-                FIELD_CLASS_CALLBACK,
-                "workspace.active workspace.packet_active",
-            ),
+            **_classified(FIELD_CLASS_CALLBACK, "workspace.packet_active"),
         },
     },
     {
@@ -2262,9 +2278,24 @@ class SourceState:
 
 
 G_ACMUX_COMBINED = 0
+G_ACMUX_TEXEL0 = 1
 G_ACMUX_SHADE = 4
+G_CCMUX_SHADE = 4
+G_AC_MASK = 3           # othermode_l's alpha compare
 G_CYCLETYPE_MASK = 3 << 20
 G_CYC_2CYCLE = 1 << 20
+
+
+def draws_a_light(state: "SourceState") -> bool:
+    """One cycle of colour = SHADE, alpha = TEXEL0: the texture is only how
+    much of the light there is (Board the Platforms, Mario's hot floor)."""
+    w0, w1 = state.combine_w0, state.combine_w1
+    return (
+        (state.othermode_h & G_CYCLETYPE_MASK) != G_CYC_2CYCLE
+        and ((w0 >> 20) & 15, (w1 >> 28) & 15, (w0 >> 15) & 31, (w1 >> 15) & 7)
+        == (15, 15, 31, G_CCMUX_SHADE)
+        and ((w0 >> 12) & 7, (w1 >> 12) & 7, (w0 >> 9) & 7, (w1 >> 9) & 7)
+        == (7, 7, 7, G_ACMUX_TEXEL0))
 
 
 def combine_alpha_reads_shade(state: "SourceState") -> bool:
@@ -3470,8 +3501,10 @@ def generate(repo_root: Path, stage: str | object = "dreamland") -> Packet:
                                     int(current_run["flags"])
                                     | RUN_FLAG_PROJECTED_CROSS_MATRIX
                                 )
-                            if (head == 1 and state.othermode_l
-                                    == head_entry_othermode_l(owner.link, head)):
+                            head_entry = head_entry_othermode_l(owner.link, head)
+                            if head == 1 and (state.othermode_l == head_entry or (
+                                    state.othermode_l & ~G_AC_MASK == head_entry
+                                    and draws_a_light(state))):
                                 current_run["flags"] = (
                                     int(current_run["flags"])
                                     | RUN_FLAG_HEAD_XLU
@@ -6052,6 +6085,7 @@ def build_consumed_fields_manifest(
                     "ndsRendererCommitNativeStageSegment",
                     "ndsRendererAdapterCommitNativeStageMaterials",
                     "ndsRendererAdapterCommitNativeStageDisplay",
+                    "ndsRendererAdapterCommitLiveStageDisplay",
                     "ndsRendererAdapterFinishNativeStageOwner",
                 ],
                 "disposition": (
