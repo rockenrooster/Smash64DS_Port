@@ -3137,17 +3137,3 @@
             gNdsItemTomatoCandidateStep = tomato_step;
         }
     }
-    if ((sNdsRendererAdapterRebirthHaloNativeActive != FALSE) &&
-        (gEFManagerFiles[2] != NULL) &&
-        ((const u8 *)dl >= (const u8 *)gEFManagerFiles[2]))
-    {
-        uintptr_t offset = (uintptr_t)((const u8 *)dl -
-                                       (const u8 *)gEFManagerFiles[2]);
-
-        if ((offset == 0x2378u) || (offset == 0x2a88u) ||
-            (offset == 0x27e8u))
-        {
-            rebirth_halo_root_offset = (u32)offset;
-            rebirth_halo_native_candidate = TRUE;
-        }
-    }

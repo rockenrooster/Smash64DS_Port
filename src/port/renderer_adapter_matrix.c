@@ -275,8 +275,6 @@ static const u8 sNdsImpactWaveTriangles[16 * 3] = {
 
 static sb32 sNdsRendererAdapterImpactWaveNativeActive;
 static u32 sNdsRendererAdapterImpactWaveVariant;
-static sb32 sNdsRendererAdapterRebirthHaloNativeActive;
-static sb32 sNdsRendererAdapterRebirthHaloSkipSecondChildList;
 /* Kind 0x50 is 0x4F's NEIGHBOUR IN THE TABLE AND A DIFFERENT CALLBACK.
  * sGCMatrixFuncList entries are {proc_diff, proc_same} PAIRS (objdisplay.h:20),
  * so kind - 66 selects pair 14 of dLBCommonFuncMatrixList = func_ovl0_800C99CC

@@ -993,13 +993,6 @@ s32 ndsRendererHardwarePrepareDamageSlashTextures(void);
 /* TRUE once every band is resident; prepares at most `limit` of the rest. */
 s32 ndsRendererHardwarePrepareDamageFlyMDustTextures(u32 limit);
 
-/* AOT EFCommonEffects3 RebirthHalo owner. root_offset is one of the three
- * immutable source wrapper offsets (main, beam, leaves); live DObj matrices
- * still come from BattleShip's source attachment/animation owner. */
-s32 ndsRendererSubmitNativeRebirthHalo(
-    u32 root_offset,
-    const NDSRendererConfig *config,
-    NDSRendererStats *stats);
 s32 ndsRendererHardwarePrepareRebirthHaloTextures(void);
 
 /* Immutable fighter prop/effect presentation. BattleShip keeps ownership of
@@ -1045,6 +1038,7 @@ typedef struct NDSEntryPart {
     u8 flags;                   /* NDS_ENTRY_PART_* */
     u8 ko_part;                 /* which part of a KO's star, 3 for none */
     u8 changes;                 /* how often it was made anew */
+    u8 halo;                    /* which list of the rebirth halo, from 1 */
 } NDSEntryPart;
 /* What a part is resolved from. */
 typedef struct NDSEntryPartSource {

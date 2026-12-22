@@ -181,10 +181,6 @@ extern volatile u32 gNdsImpactWaveNativeDrawCount;
 extern volatile u32 gNdsImpactWaveNativeFallbackCount;
 extern volatile u32 gNdsImpactWaveNativeTexturePrepareCount;
 extern volatile u32 gNdsImpactWaveNativeTextureBindCount;
-extern volatile u32 gNdsRebirthHaloNativeDrawCount;
-extern volatile u32 gNdsRebirthHaloNativeFallbackCount;
-extern volatile u32 gNdsRebirthHaloNativeTexturePrepareCount;
-extern volatile u32 gNdsRebirthHaloNativeTextureBindCount;
 /* Named for what it does: it stops EVERY effect attached to the fighter, source
  * models included, exactly as source's ftParamProcStopEffect does. The old name
  * said "VisualEffects" and the body matched the name rather than the contract,

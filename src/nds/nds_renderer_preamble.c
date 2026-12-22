@@ -959,35 +959,30 @@ static const u16 sNdsRendererImpactWavePalettes[NDS_RENDERER_IMPACT_WAVE_VARIANT
     },
 };
 static u32 sNdsRendererImpactWaveTextureName[NDS_RENDERER_IMPACT_WAVE_VARIANT_COUNT];
-extern volatile u32 gNdsRebirthHaloNativeTexturePrepareCount;
-extern volatile u32 gNdsRebirthHaloNativeTextureBindCount;
+/* The rebirth halo as its generator finished it: corners in the engine's own
+ * words, the shading normal's index above z where VTX_16 reads nothing. */
+typedef struct NDSRebirthHaloCorner
+{
+    u32 xy;
+    u32 z_normal;
+    u32 uv;
+} NDSRebirthHaloCorner;
 
 typedef struct NDSRebirthHaloGroup
 {
-    u16 first_vertex;
-    u8 triangle_count;
-    u8 reserved;
+    u32 poly_fmt;
+    u32 params;                 /* TEXIMAGE_PARAM's transform and wrap */
+    u8 first_corner;
+    u8 corner_count;
+    u8 texture;                 /* 0xff: none */
+    u8 shade;                   /* 0 white, 1 the engine's light, 2 the CPU's */
+    u8 first_normal;
+    u8 normal_count;
 } NDSRebirthHaloGroup;
-
-typedef struct NDSRebirthHaloBounds
-{
-    s16 min_x;
-    s16 min_y;
-    s16 min_z;
-    s16 max_x;
-    s16 max_y;
-    s16 max_z;
-} NDSRebirthHaloBounds;
 
 #include "nds_rebirth_halo.generated.inc"
 
 static u32 sNdsRendererRebirthHaloTextureName[NDS_REBIRTH_HALO_TEXTURE_COUNT];
-volatile u32 gNdsRebirthHaloFullOffloadRootCount;
-volatile u32 gNdsRebirthHaloFullOffloadBoundCornerCount;
-volatile u32 gNdsRebirthHaloFullOffloadBoundRejectCount;
-/* Roots whose bounds crossed the near plane and drew through the GX's own
- * clip (the split-matrix route); the other routes still decline them. */
-volatile u32 gNdsRebirthHaloNearPlaneGxCount;
 /* Visual-effect template triangles that crossed the near plane and went to the
  * clipper (a wholly-behind one fans nothing) instead of declining the owner. */
 static s32 sNdsRendererHardwareProjectedDepth =

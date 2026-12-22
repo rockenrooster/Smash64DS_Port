@@ -481,10 +481,6 @@ s32 ndsEFManagerImpactWaveNdlHeader(GObj *effect_gobj, u32 *variant_out,
     return TRUE;
 }
 
-volatile u32 gNdsRebirthHaloNativeDrawCount;
-volatile u32 gNdsRebirthHaloNativeFallbackCount;
-volatile u32 gNdsRebirthHaloNativeTexturePrepareCount;
-volatile u32 gNdsRebirthHaloNativeTextureBindCount;
 
 /* Seven, down from fourteen. The shield's five disc templates, the reflector's
  * and the respawn pad's went with the procedural stand-ins on 2026-08-04; what

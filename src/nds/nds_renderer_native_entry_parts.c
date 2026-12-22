@@ -336,6 +336,8 @@ NDS_RENDERER_COLD const NDSEntryPart *ndsRendererEntryPartMake(
 {
     const NDSEntryEffectRoot *root = (source != NULL) ?
         ndsRendererEntryEffectRoot(owner_asset_id, root_offset) : NULL;
+    const u32 halo = (source != NULL) ?
+        ndsRendererRebirthHaloList(owner_asset_id, root_offset) : 0u;
     NDSEntryPartSource from;
     NDSRendererStats stats;
     NDSEntryPart *part = NULL;
@@ -345,10 +347,11 @@ NDS_RENDERER_COLD const NDSEntryPart *ndsRendererEntryPartMake(
     u32 g;
 
     full = ((sNdsEntryPartWaysUsed >= NDS_ENTRY_PART_WAYS * 3u / 4u) ||
+            (((root != NULL) || (halo != 0u)) &&
+             (sNdsEntryPartsUsed >= NDS_ENTRY_PART_COUNT)) ||
             ((root != NULL) &&
-             ((sNdsEntryPartsUsed >= NDS_ENTRY_PART_COUNT) ||
-              (sNdsEntryPartGroupsUsed + (u32)root->group_count >
-               NDS_ENTRY_PART_GROUPS)))) ? TRUE : FALSE;
+             (sNdsEntryPartGroupsUsed + (u32)root->group_count >
+              NDS_ENTRY_PART_GROUPS))) ? TRUE : FALSE;
     if ((sNdsEntryPartsHeap != gNdsTaskmanHeapGeneration + 1u) ||
 #if NDS_ENTRY_P4_RETIRE
         (sNdsEntryPartsRetires != sNdsEntryP4RetireCount) ||
@@ -379,7 +382,8 @@ NDS_RENDERER_COLD const NDSEntryPart *ndsRendererEntryPartMake(
     }
     sNdsEntryPartOf[way] = NDS_ENTRY_PART_NONE;
     /* The shield keeps palettes of its own (sNdsEntryShieldTextureName). */
-    if ((root == NULL) || (full != FALSE) || (owner_asset_id == 163u) || (changes > 4u))
+    if (((root == NULL) && (halo == 0u)) || (full != FALSE) ||
+        (owner_asset_id == 163u) || (changes > 4u))
     {
         return NULL;
     }
@@ -388,6 +392,26 @@ NDS_RENDERER_COLD const NDSEntryPart *ndsRendererEntryPartMake(
     part->changes = (u8)changes;
     part->othermode_l = source->othermode_l;
     part->geometry_mode = source->geometry_mode;
+    if (halo != 0u)
+    {
+        part->halo = (u8)halo;
+        part->mobj_flags = source->mobj_flags;
+        part->owner_kind = source->owner_kind;
+        part->material_count = source->material_count;
+        part->flags = NDS_ENTRY_PART_LIT;
+        part->group_count = 1u;         /* it draws */
+        for (g = sNdsRebirthHaloFirstGroup[halo - 1u];
+             g < sNdsRebirthHaloFirstGroup[halo]; g++)
+        {
+            part->triangle_count = (u16)(part->triangle_count +
+                sNdsRebirthHaloGroups[g].corner_count / 3u);
+        }
+        sNdsEntryPartOf[way] = (u8)sNdsEntryPartsUsed++;
+#if NDS_TICK_HUD
+        gNdsEntryPartMakes++;
+#endif
+        return part;
+    }
     part->root_index = (u8)(root - &sNdsEntryEffectRoots[0]);
     part->first_group = (u8)sNdsEntryPartGroupsUsed;
     part->group_count = root->group_count;
@@ -546,6 +570,10 @@ s32 ndsRendererEntryPartReady(const NDSEntryPart *part,
     const NDSEntryPartGroup *group = ndsRendererEntryPartGroups(part);
     const NDSEntryPartGroup *const end = group + part->group_count;
 
+    if (part->halo != 0u)
+    {
+        return ndsRendererRebirthHaloReady(part->halo);
+    }
     for (; group != end; group++)
     {
         const u32 flags = group->flags;
@@ -589,7 +617,8 @@ static inline u32 ndsRendererEntryPartPalette(const gl_texture_data *image)
 /* The battle light in the part's own space at length 127, as
  * ndsRendererHardwarePrepareLitDirection has it. */
 static u32 __attribute__((noinline, target("arm")))
-ndsRendererEntryPartLight(const s8 *light, const NDSRendererMatrix20p12 *modelview)
+ndsRendererEntryPartLight(const s8 *light, const NDSRendererMatrix20p12 *modelview,
+                          NDSRendererHardwareLightDirection *out)
 {
     NDSRendererHardwareLightDirection direction = {
         light[0], light[1], light[2]
@@ -617,6 +646,7 @@ ndsRendererEntryPartLight(const s8 *light, const NDSRendererMatrix20p12 *modelvi
         direction.y = (s32)ndsHwMathDivideFast(cell[1] * 127, length);
         direction.z = (s32)ndsHwMathDivideFast(cell[2] * 127, length);
     }
+    *out = direction;
     return ndsRendererEntryEffectLightWord(&direction);
 }
 
@@ -653,6 +683,7 @@ ndsRendererEntryPartDraw(const NDSEntryPart *part, const NDSEntryPartDraw *draw)
     const NDSEntryPartGroup *const end = group + part->group_count;
     const NDSRendererMatrix20p12 *const projection =
         (draw->projection != NULL) ? draw->projection : &sNdsGxIdentity20p12;
+    NDSRendererHardwareLightDirection direction = {0};
 
     if (projection != sNdsEntryPartProjection)
     {
@@ -667,15 +698,23 @@ ndsRendererEntryPartDraw(const NDSEntryPart *part, const NDSEntryPartDraw *draw)
          * (ndsRendererEntryEffectLoadLitMatrices). */
         ndsRendererHardwareFighterSetMatrixMode(GL_MODELVIEW);
         MATRIX_IDENTITY = 0;
-        GFX_LIGHT_VECTOR = ndsRendererEntryPartLight(draw->light, draw->modelview);
+        GFX_LIGHT_VECTOR = ndsRendererEntryPartLight(draw->light, draw->modelview,
+                                                     &direction);
         GFX_LIGHT_COLOR = (u32)RGB15(31, 31, 31);
-        ndsRendererHardwareFighterSetMatrixMode(GL_POSITION);
+        /* The halo's normals have always turned with it as well. */
+        ndsRendererHardwareFighterSetMatrixMode(
+            (part->halo != 0u) ? GL_MODELVIEW : GL_POSITION);
     }
     else
     {
         ndsRendererHardwareFighterSetMatrixMode(GL_MODELVIEW);
     }
     ndsRendererHardwareFighterLoadModelviewWorldScaled(draw->modelview);
+    if (part->halo != 0u)
+    {
+        ndsRendererRebirthHaloDraw(part->halo, &direction);
+        return;
+    }
     (void)ndsRendererEntryEffectCornersSelect(part->root_index);
 
     for (; group != end; group++)

@@ -21,6 +21,10 @@
 /* A tree whose lists are asked for the first time comes back once for each. */
 #define NDS_FX_LEARN_MAX NDS_FX_ITEMS
 
+static const NDSRendererMatrix20p12 sNdsFxIdentity = {
+    { { 4096, 0, 0, 0 }, { 0, 4096, 0, 0 }, { 0, 0, 4096, 0 }, { 0, 0, 0, 4096 } }
+};
+
 #define NDS_FX_DECLINED 0u
 #define NDS_FX_DREW 1u
 #define NDS_FX_UNKNOWN 2u       /* learn unknown_dl, then again */
@@ -165,8 +169,17 @@ NDS_COLD static const NDSEntryPart *ndsRendererAdapterEntryPartLearn(
     u32 root_offset;
     u32 content;
 
-    if ((ndsRendererAdapterEntryEffectAdmit(dobj, dl, &owner_asset_id, &root_offset,
-                                            &content) == FALSE) ||
+    root_offset = (gEFManagerFiles[2] != NULL) ?
+        (u32)((const u8 *)dl - (const u8 *)gEFManagerFiles[2]) : 0u;
+    if ((dobj->parent_gobj->id == nGCCommonKindEffect) &&
+        ((root_offset == 0x2378u) || (root_offset == 0x2a88u) ||
+         (root_offset == 0x27e8u)))
+    {
+        owner_asset_id = 85u;           /* the rebirth halo */
+        content = 0u;
+    }
+    else if ((ndsRendererAdapterEntryEffectAdmit(dobj, dl, &owner_asset_id, &root_offset,
+                                                 &content) == FALSE) ||
         ((content & NDS_P4_VARIANT_RETIRED) != 0u))
     {
         return ndsRendererEntryPartMake(dl, 0u, 0u, NULL);
@@ -406,10 +419,6 @@ ndsRendererAdapterFxTreeOnHotStack(void *arg)
         return NDS_FX_DREW;
     }
     camera = ndsFxCamera(tree->cobj);
-    if (camera == NULL)
-    {
-        return NDS_FX_DECLINED;
-    }
     /* A world is made for a node that draws, or that one below it needs: a
      * bit a depth, from the last node back. */
     for (i = node_count; i-- != 0u; )
@@ -439,6 +448,28 @@ ndsRendererAdapterFxTreeOnHotStack(void *arg)
         dobj = nodes[i].dobj;
         if (dobj == NULL)
         {
+            continue;
+        }
+        if (camera == NULL)
+        {
+            /* Not the battle's own camera: each node by the general way. */
+            if (nodes[i].items == 0u)
+            {
+                continue;
+            }
+            ndsRendererAdapterPrepareInitialMatrices(
+                dobj, tree->cobj, &world[0], &draw.projection, &local,
+                &draw.modelview);
+            if (draw.modelview == NULL)
+            {
+                draw.modelview = &sNdsFxIdentity;
+            }
+            for (n = nodes[i].items; n != 0u; n--, item++)
+            {
+                draw.materials = &materials[item->material];
+                draw.variant = item->variant;
+                ndsRendererEntryPartDraw(item->part, &draw);
+            }
             continue;
         }
         depth = nodes[i].depth;
