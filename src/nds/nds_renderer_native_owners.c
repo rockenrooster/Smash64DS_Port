@@ -611,6 +611,12 @@ static s32 ndsRendererNativeStageValidateGeneratedSegment0(u32 inject_fault)
  * Mirror of RUN_FLAG_CULL_BACK, scripts/stages/generate_nds_native_stage.py. */
 #define NDS_NATIVE_STAGE_RUN_FLAG_CULL_BACK (1u << 5)
 
+/* The polygon ID of a translucent backdrop face (the boards' squares, the
+ * shadows in Hyrule Castle's tower). The DS blends no translucent polygon over
+ * one of its own ID and every other stage face has 1: the water on Fox's Board
+ * the Platforms showed over the blocks inside it and nowhere else. */
+#define NDS_NATIVE_STAGE_BACKDROP_POLY_ID 59u
+
 /* The render mode a Sec layer's display head 1 enters with
  * (gr/grdisplay.c:66-145): G_RM_AA_ZB_XLU_SURF on layer 1 (link 6),
  * G_RM_AA_XLU_SURF on layers 0, 2 and 3. Head 0's opaque surface mode is
@@ -1705,6 +1711,13 @@ static s32 ndsRendererNativeStagePrepareRun(
         prepared->poly_fmt = (prepared->poly_fmt & ~POLY_CULL_NONE) |
                              POLY_CULL_BACK;
     }
+    if ((alpha < 31u) &&
+        (run->submit_class == NDS_RENDERER_HW_SUBMIT_PROJECTED_NO_Z))
+    {
+        prepared->poly_fmt =
+            (prepared->poly_fmt & ~(u32)POLY_ID(NDS_RENDERER_POLY_ID_MASK)) |
+            POLY_ID(NDS_NATIVE_STAGE_BACKDROP_POLY_ID);
+    }
     gNdsNativeStageRoofSnapGiven[run_index] = run->triangle_count;
     *epoch_mask |= (u64)1u << run->texture_epoch;
     return TRUE;
@@ -2208,6 +2221,13 @@ ndsRendererNativeStageBeginRun(
             (submit_class == NDS_RENDERER_HW_SUBMIT_PROJECTED_NO_Z) ?
                 ndsRendererNativeStageHwTriangleShift(native_run, 0u) : 0u;
 
+        /* A moving binding's run since loaded its own pair of matrices over
+         * the segment's camera. */
+        if (sNdsRendererHardwareMatrixMode !=
+            NDS_RENDERER_HW_MATRIX_MODE_STAGE_HW_COMPOSE)
+        {
+            ndsRendererNativeStageHwEndSegment();
+        }
         if ((sNdsNativeStageOwnerExecution.hw_segment_active == FALSE) &&
             (ndsRendererNativeStageHwBeginSegment() == FALSE))
         {

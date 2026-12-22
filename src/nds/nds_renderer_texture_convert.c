@@ -709,10 +709,10 @@ static s32 ndsRendererHardwarePrepareTexel1Source(
     {
         height = tile->height;
     }
-    width = ndsRendererHardwareTextureWrapPeriodExtent(
-        tile->cms, tile->masks, width);
-    height = ndsRendererHardwareTextureWrapPeriodExtent(
-        tile->cmt, tile->maskt, height);
+    width = ndsRendererHardwareTextureSampledExtent(
+        tile->cms, tile->masks, tile->width, width);
+    height = ndsRendererHardwareTextureSampledExtent(
+        tile->cmt, tile->maskt, tile->height, height);
     if ((width != primary_width) || (height != primary_height))
     {
         ndsRendererProfileRecordTexel1RejectReason(

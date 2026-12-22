@@ -45,7 +45,7 @@ OWNER_LAYER1 = 1
 
 DESCRIPTOR = StageDescriptor(
     name="bonus2_mario",
-    include_sha="d9c6903fd8c4489f3b558aec840a1a9c4290ff73f334cee4154a6a972cfc9a14",
+    include_sha="a656d652096bbc9169e2cfc176c1b27e24ba5021ae81ce4a1855046cf7d169ac",
     generated_segment_index=-1,
     symbol_prefix="Bonus2Mario",
     macro_prefix="BONUS2MARIO_",

@@ -82,6 +82,7 @@ static s32 ndsRendererHardwareResolveOrBindTexture(
     s32 alpha_ignores_texels = FALSE;
     s32 graded_coverage = FALSE;
     s32 intensity_coverage = FALSE;
+    s32 intensity_white = FALSE;
     s32 blendpe_coverage = FALSE;
     s32 ia_graded_alpha = FALSE;
     s32 use_texel1_ci4_lut = FALSE;
@@ -340,10 +341,10 @@ static s32 ndsRendererHardwareResolveOrBindTexture(
         NDS_DIAG(gNdsRendererClampedWindowPeriodUploadCount++);
     }
     {
-        u32 wrap_width = ndsRendererHardwareTextureWrapPeriodExtent(
-            render_tile->cms, render_tile->masks, width);
-        u32 wrap_height = ndsRendererHardwareTextureWrapPeriodExtent(
-            render_tile->cmt, render_tile->maskt, height);
+        u32 wrap_width = ndsRendererHardwareTextureSampledExtent(
+            render_tile->cms, render_tile->masks, render_tile->width, width);
+        u32 wrap_height = ndsRendererHardwareTextureSampledExtent(
+            render_tile->cmt, render_tile->maskt, render_tile->height, height);
 
         if ((wrap_width != width) || (wrap_height != height))
         {
@@ -513,6 +514,12 @@ static s32 ndsRendererHardwareResolveOrBindTexture(
          (format == NDS_RENDERER_HW_TEXTURE_FMT_I16) &&
          ((size == NDS_RENDERER_HW_TEXTURE_SIZ_4B) ||
           (size == NDS_RENDERER_HW_TEXTURE_SIZ_8B))) ? TRUE : FALSE;
+    /* A light: its colour is the vertex's alone. Over the grey ramp it would
+     * darken what it falls on. */
+    intensity_white =
+        ((intensity_coverage != FALSE) &&
+         (ndsRendererHardwareOutputUsesColor(
+              stats, NDS_RENDERER_CCMUX_TEXEL0) == FALSE)) ? TRUE : FALSE;
     /* The same request over the BLENDPE lerp whose alpha is TEXEL0 * PRIM on
      * an I8 tile (Board the Platforms' lights; the I4 form already has its
      * dedicated A5I3 bake above): the lerp's palette, the intensity as
@@ -609,6 +616,10 @@ static s32 ndsRendererHardwareResolveOrBindTexture(
     if ((intensity_coverage != FALSE) || (blendpe_coverage != FALSE))
     {
         key.flags |= NDS_RENDERER_HW_TEXTURE_KEY_I_TEXEL_ALPHA;
+    }
+    if (intensity_white != FALSE)
+    {
+        key.flags |= NDS_RENDERER_HW_TEXTURE_KEY_I_WHITE;
     }
     if (ia_graded_alpha != FALSE)
     {
@@ -1295,8 +1306,8 @@ static s32 ndsRendererHardwareResolveOrBindTexture(
             }
             /* An intensity-coverage tile keeps TEXEL0's own grey: the
              * vertex/PRIM modulate is the hardware's, not the bake's. */
-            resident_palette[i] = ((intensity_coverage != FALSE) ||
-                                   (ia_graded_alpha != FALSE)) ?
+            resident_palette[i] = (intensity_white != FALSE) ? 0x7fffu :
+                ((intensity_coverage != FALSE) || (ia_graded_alpha != FALSE)) ?
                 (u16)(texel0 & 0x7fffu) :
                 (u16)(ndsRendererHardwareBlendPrimEnvTexel0(
                           texel0, stats->prim_color,
