@@ -488,6 +488,17 @@ NDS_COLD s32 ndsRelocAddressInLentSpan(const void *ptr)
     return FALSE;
 }
 
+/* How far the loaded file `ptr` lies in goes on from it; 0 for one with gaps
+ * (lent spans, a compact model's), whose ranges are asked one by one. */
+u32 ndsRelocLoadedBytesFrom(const void *ptr)
+{
+    const NDSRelocLoadedFile *loaded = ndsRelocFindLoadedFileContaining(ptr, 1u);
+
+    return ((loaded == NULL) || (sNdsRelocHoleFileCount != 0u) ||
+            (loaded->reserved[2] != 0u)) ? 0u :
+        (u32)(((uintptr_t)loaded->data + loaded->data_size) - (uintptr_t)ptr);
+}
+
 s32 ndsRelocPointerRangeInLoadedFiles(const void *ptr, size_t size)
 {
     return (ndsRelocFindLoadedFileContaining(ptr, size) != NULL) ? TRUE :

@@ -2538,6 +2538,7 @@ void gcSetupCustomDObjsWithMObj(GObj *gobj, DObjDesc *dobjdesc,
 }
 
 extern s32 ndsRelocPointerRangeInLoadedFiles(const void *ptr, size_t size);
+extern u32 ndsRelocLoadedBytesFrom(const void *ptr);
 extern s32 ndsRelocPointerIsFighterAObj16(const void *ptr);
 
 static u32 ndsAObjEvent32CountFlags(u32 flags)
@@ -2612,6 +2613,42 @@ static s32 ndsAObjEvent32FindPlanned(AObjEvent32 *command)
     return -1;
 }
 
+/* Where a stream stands in the ledger's two runs. Its commands only go up, so
+ * each lookup goes on from the last one's place (2026-12-21: a search of both
+ * runs a command was a quarter of a new script's cost, 26K ticks a script on
+ * the tick a fighter enters). */
+typedef struct NDSAObjEvent32Cursor
+{
+    u32 main;
+    u32 recent;
+} NDSAObjEvent32Cursor;
+
+static s32 ndsAObjEvent32FindFrom(NDSAObjEvent32Cursor *at,
+                                  const AObjEvent32 *command)
+{
+    const u32 *keys = sNdsAObjEvent32Keys;
+    const u32 word =
+        (u32)((uintptr_t)command - NDS_AOBJ_EVENT32_RAM_BASE) >> 2;
+
+    while ((at->main < sNdsAObjEvent32NormalizedCount) &&
+           ((keys[at->main] >> 8) < word))
+    {
+        at->main++;
+    }
+    if ((at->main < sNdsAObjEvent32NormalizedCount) &&
+        ((keys[at->main] >> 8) == word))
+    {
+        return (s32)at->main;
+    }
+    while ((at->recent < sNdsAObjEvent32NormalizedLimit) &&
+           ((keys[at->recent] >> 8) < word))
+    {
+        at->recent++;
+    }
+    return ((at->recent < sNdsAObjEvent32NormalizedLimit) &&
+            ((keys[at->recent] >> 8) == word)) ? (s32)at->recent : -1;
+}
+
 /* Room for one more plan entry above the committed keys. */
 static sb32 ndsAObjEvent32PlanReserve(void)
 {
@@ -2644,6 +2681,8 @@ static sb32 ndsAObjEvent32PlanStream(AObjEvent32 *script,
 {
     AObjEvent32 *command = script;
     NDSAObjEvent32PlanSegment *segment;
+    NDSAObjEvent32Cursor cursor;
+    uintptr_t file_end;
 
     if ((script == NULL) ||
         (branch_depth > NDS_AOBJ_EVENT32_BRANCH_DEPTH_MAX))
@@ -2656,6 +2695,16 @@ static sb32 ndsAObjEvent32PlanStream(AObjEvent32 *script,
     segment->last = script;
     segment->plan_start = sNdsAObjEvent32PlanCount;
     segment->plan_end = sNdsAObjEvent32PlanCount;
+    /* The stream lies in one loaded file: its end answers for every command
+     * up to it. */
+    file_end = (uintptr_t)script + ndsRelocLoadedBytesFrom(script);
+    {
+        const u32 word =
+            (u32)((uintptr_t)script - NDS_AOBJ_EVENT32_RAM_BASE) >> 2;
+
+        cursor.main = ndsAObjEvent32LowerBound(word);
+        cursor.recent = ndsAObjEvent32RecentLowerBound(word);
+    }
 
     while (TRUE)
     {
@@ -2668,8 +2717,9 @@ static sb32 ndsAObjEvent32PlanStream(AObjEvent32 *script,
         sb32 is_end = FALSE;
         sb32 is_branch = FALSE;
 
-        if (ndsRelocPointerRangeInLoadedFiles(command, sizeof(*command)) ==
-            FALSE)
+        if (((uintptr_t)(command + 1) > file_end) &&
+            (ndsRelocPointerRangeInLoadedFiles(command, sizeof(*command)) ==
+             FALSE))
         {
             return ndsAObjEvent32Reject(2u, command, owner_kind, 0u);
         }
@@ -2680,7 +2730,7 @@ static sb32 ndsAObjEvent32PlanStream(AObjEvent32 *script,
             return ndsAObjEvent32Reject(15u, command, owner_kind, 0u);
         }
 
-        normalized_index = ndsAObjEvent32FindNormalized(command);
+        normalized_index = ndsAObjEvent32FindFrom(&cursor, command);
         if (normalized_index >= 0)
         {
             return (ndsAObjEvent32WordSig(command->u) ==
@@ -2800,8 +2850,9 @@ static sb32 ndsAObjEvent32PlanStream(AObjEvent32 *script,
                                         source_word);
         }
 
-        if (ndsRelocPointerRangeInLoadedFiles(
-                command, (1u + value_words) * sizeof(*command)) == FALSE)
+        if (((uintptr_t)(command + 1u + value_words) > file_end) &&
+            (ndsRelocPointerRangeInLoadedFiles(
+                 command, (1u + value_words) * sizeof(*command)) == FALSE))
         {
             return ndsAObjEvent32Reject(11u, command, owner_kind,
                                         source_word);
@@ -3521,6 +3572,20 @@ void gcAddMObjMatAnimJoint(MObj *mobj, AObjEvent32 *matanim_joint,
     }
 }
 
+/* The three below attach through the source's own calls, not the wrappers
+ * above, and tell the same two readers. A fighter's joints never come this way
+ * (lbCommonAddFighterPartsFigatree and its like attach them one by one). */
+static void ndsGcNoteAttachAll(const GObj *gobj)
+{
+    const DObj *dobj = DObjGetStruct(gobj);
+
+    gNdsAnimAttachCount++;
+    if (dobj != NULL)
+    {
+        ndsMPPlatformsNoteScript(dobj);
+    }
+}
+
 /* Witnesses for the silent-refusal arm below. `used` and volatile so
  * --gc-sections keeps them and a debugger reads them without a consumer. */
 __attribute__((used)) volatile u32 gNdsGcAddAnimJointAllRefusedCount;
@@ -3533,6 +3598,7 @@ void gcAddAnimJointAll(GObj *gobj, AObjEvent32 **anim_joints,
     if ((gobj != NULL) &&
         (ndsAObjEvent32NormalizeDObjTable(gobj, anim_joints) != FALSE))
     {
+        ndsGcNoteAttachAll(gobj);
         ndsBaseGcAddAnimJointAll(gobj, anim_joints, anim_frame);
     }
     else if (gobj != NULL)
@@ -3564,6 +3630,7 @@ void gcAddMatAnimJointAll(GObj *gobj, AObjEvent32 ***p_matanim_joints,
     if ((gobj != NULL) &&
         (ndsAObjEvent32NormalizeMObjTable(gobj, p_matanim_joints) != FALSE))
     {
+        ndsGcNoteAttachAll(gobj);
         ndsBaseGcAddMatAnimJointAll(gobj, p_matanim_joints, anim_frame);
     }
 }
@@ -3575,6 +3642,7 @@ void gcAddAnimAll(GObj *gobj, AObjEvent32 **anim_joints,
         (ndsAObjEvent32NormalizeDObjTable(gobj, anim_joints) != FALSE) &&
         (ndsAObjEvent32NormalizeMObjTable(gobj, p_matanim_joints) != FALSE))
     {
+        ndsGcNoteAttachAll(gobj);
         ndsBaseGcAddAnimAll(gobj, anim_joints, p_matanim_joints, anim_frame);
     }
 }

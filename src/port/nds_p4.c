@@ -2914,15 +2914,27 @@ sb32 ndsP4CheckSpecialLent(GObj *fighter_gobj, sb32 (*check)(GObj *),
                            const u8 *slots, u32 count)
 {
     FTStruct *fp = ftGetStruct(fighter_gobj);
-    const NDSP4Fighter *f = ndsP4Fighter(ndsP4Content(fp));
+    const NDSP4Fighter *f;
     NDSP4SpecialStart saved[3];
-    NDSP4SpecialStart starts[NDS_P4_SPECIAL_COUNT] = { NULL };
+    NDSP4SpecialStart starts[NDS_P4_SPECIAL_COUNT];
     sb32 result;
     u32 i;
 
+    /* Each of these checks starts with B's tap and does nothing without one
+     * (ftcommonspecialn.c:93, -air.c:157, -hi.c and -lw.c:53): three a tick
+     * for a fighter who stands or walks. */
+    if ((fp->input.pl.button_tap & fp->input.button_mask_b) == 0u)
+    {
+        return FALSE;
+    }
     if (count > (u32)ARRAY_COUNT(saved))
     {
         return check(fighter_gobj);
+    }
+    f = ndsP4Fighter(ndsP4Content(fp));
+    for (i = 0; i < NDS_P4_SPECIAL_COUNT; i++)
+    {
+        starts[i] = NULL;
     }
     if (f != NULL)
     {

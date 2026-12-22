@@ -321,6 +321,30 @@ static sb32 ndsMPFCSegmentCrosses(const Vec3f *position,
         TRUE : FALSE;
 }
 
+/* TRUE when a motion that ends next to (tx, ty) certainly ends in front of the
+ * slanted wall segment, which ndsMPCheckWallSurfaceTilt then answers no to:
+ * its second question, from whole numbers (2026-12-21; it takes two float
+ * divides to get there, and Hyrule Temple's walls are slanted). The side is
+ * `end_side` times |dy|. An end point's truncation moves it by less than
+ * |dx| + |dy|, 0.001 is less again, and the float form's rounding is under
+ * |dy| / 32 and 2^-22 of the product. */
+static sb32 __attribute__((noinline, target("arm")))
+ndsMPTiltInFront(s32 tx, s32 ty, s32 v1x, s32 v1y, s32 dx, s32 dy, s32 lr)
+{
+    const s64 along = (s64)(ty - v1y) * dx;
+    s64 side = ((s64)(tx - v1x) * dy) - along;
+    const s64 margin = (2 * (s64)(((dx < 0) ? -dx : dx) +
+                                  ((dy < 0) ? -dy : dy))) +
+                       (((along < 0) ? -along : along) >> 20);
+
+    if (dy == 0)
+    {
+        return FALSE;
+    }
+    side = ((dy < 0) != (lr < 0)) ? -side : side;
+    return (side >= margin) ? TRUE : FALSE;
+}
+
 /* Main RAM: the box test (reloc_backend_mp_near.c) leaves it the few sweeps
  * with a wall in reach. */
 static sb32
@@ -392,6 +416,8 @@ ndsStageMPAdjustFloorLoopWallSweep(Vec3f *position,
         s32 y_lo;
         s32 y_hi;
         u32 frac_hi;
+        s32 end[2];
+        sb32 end_whole;
         s32 line_id;
         sb32 dynamic;
         NDSMPLineBox near;
@@ -514,6 +540,9 @@ ndsStageMPAdjustFloorLoopWallSweep(Vec3f *position,
                 }
             }
         }
+        end_whole = ((ndsMPWallSweepTruncInline(vtdist_x, &end[0]) != FALSE) &&
+                     (ndsMPWallSweepTruncInline(vtdist_y, &end[1]) != FALSE)) ?
+            TRUE : FALSE;
         for (line_id = first; line_id < (first + count); line_id++)
         {
             const MPVertexInfo *vinfo;
@@ -604,9 +633,13 @@ ndsStageMPAdjustFloorLoopWallSweep(Vec3f *position,
                         continue;
                     }
                 }
-                else if (ndsMPCheckWallSurfaceTilt(prev_x, prev_y, vpos_x,
+                else if (((end_whole != FALSE) &&
+                          (ndsMPTiltInFront(end[0], end[1], prev_x, prev_y,
+                                            vpos_x - prev_x, vpos_y - prev_y,
+                                            lr) != FALSE)) ||
+                         (ndsMPCheckWallSurfaceTilt(prev_x, prev_y, vpos_x,
                              vpos_y, vpdist_x, vpdist_y, vtdist_x, vtdist_y,
-                             lr, &hit_x, &hit_y) == FALSE)
+                             lr, &hit_x, &hit_y) == FALSE))
                 {
                     continue;
                 }

@@ -324,6 +324,7 @@ SECTIONS {
 		*(.text.ndsHbCompose)
 		*(.text.ndsHbToFixed)
 		*(.text.ndsFtPoseNewTrack)
+		*(.text.ndsFtPoseLinearRate)
 		*(.text.ndsMPNearSweep*)
 		*.itcm.* (.text .stub .text.* .gnu.linkonce.t.*)
 		/* P2-2p8 2026-09-27: calico's thread scheduler and word copy/fill run from

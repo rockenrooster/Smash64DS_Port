@@ -182,7 +182,8 @@ ftComputerCheckFindTarget(FTStruct *this_fp)
 
 /* ftcomputer.c:3796. The source leads the opponent by three ticks of
  * vel_air.x on BOTH axes (it reads .x for y too); kept. Its sqrt compared
- * against 1500 and 2500 is the squared distance against their squares. ARM
+ * against 1500 and 2500 is the squared distance against their squares, taken
+ * only of an opponent with a star or a hammer: nobody else's counts. ARM
  * state: the squares were __aeabi_lmul calls in Thumb. */
 sb32 __attribute__((target("arm")))
 ftComputerCheckEvadeDistance(FTStruct *this_fp)
@@ -195,7 +196,16 @@ ftComputerCheckEvadeDistance(FTStruct *this_fp)
         {
             FTStruct *other_fp = ftGetStruct(other_gobj);
 
-            if (this_fp->team != other_fp->team)
+            const sb32 is_star =
+                (other_fp->star_hitstatus == nGMHitStatusInvincible) ?
+                    TRUE : FALSE;
+            const sb32 is_hammer =
+                ((other_fp->item_gobj != NULL) &&
+                 (itGetStruct(other_fp->item_gobj)->kind == nITKindHammer)) ?
+                    TRUE : FALSE;
+
+            if ((this_fp->team != other_fp->team) &&
+                ((is_star != FALSE) || (is_hammer != FALSE)))
             {
                 DObj *other_joint = other_fp->joints[nFTPartsJointTopN];
                 DObj *this_joint = this_fp->joints[nFTPartsJointTopN];
@@ -210,14 +220,10 @@ ftComputerCheckEvadeDistance(FTStruct *this_fp)
                 const uint64_t square_xy =
                     (uint64_t)(dx * dx) + (uint64_t)(dy * dy);
 
-                if ((other_fp->star_hitstatus == nGMHitStatusInvincible) &&
-                    (square_xy < NDS_COM_RANGE_SQ_Q24(1500)))
-                {
-                    return TRUE;
-                }
-                else if ((other_fp->item_gobj != NULL) &&
-                         (itGetStruct(other_fp->item_gobj)->kind == nITKindHammer) &&
-                         (square_xy < NDS_COM_RANGE_SQ_Q24(2500)))
+                if (((is_star != FALSE) &&
+                     (square_xy < NDS_COM_RANGE_SQ_Q24(1500))) ||
+                    ((is_hammer != FALSE) &&
+                     (square_xy < NDS_COM_RANGE_SQ_Q24(2500))))
                 {
                     return TRUE;
                 }

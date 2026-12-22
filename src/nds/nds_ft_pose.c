@@ -706,7 +706,7 @@ ndsFtPoseSeedBase(const DObj *dobj, u32 i, s32 target)
 
 /* Linear's Q16 rate: two Q12 integers divided, magnitude rounded to nearest,
  * battleship_ftanim.c's own arm. */
-s32 __attribute__((noinline))
+s32 __attribute__((noinline, target("arm")))
 ndsFtPoseLinearRate(s32 base, s32 target, u32 frames, u32 i)
 {
     s32 d = ((target << sNdsFtPoseShiftVal[i]) -
