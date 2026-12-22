@@ -5,7 +5,7 @@ host-side so the runtime can emit ``MTX_MULT4x3`` of a baked matrix under a
 once-loaded view, instead of CPU-composing ``projection x view x model`` per
 binding per frame.  The bake is only correct if the host result is bit-identical
 to the runtime ``NDSRendererMatrix20p12`` that
-``ndsRendererAdapterBuildDObjWorldMatrixUncached`` produces from the same DObj
+``ndsRendererAdapterBuildDObjWorldMatrix`` produces from the same DObj
 descriptor bytes.
 
 This module reproduces, bit-for-bit, the fixed-point pipeline the port runs:
@@ -322,7 +322,7 @@ def mul_affine_20p12(
 def build_world_from_chain(
     chain_transforms: list[NdsMatrix20p12],
 ) -> NdsMatrix20p12:
-    """Replica of ndsRendererAdapterBuildDObjWorldMatrixUncached's compose.
+    """Replica of ndsRendererAdapterBuildDObjWorldMatrix's compose.
 
     The runtime walks parent -> child (chain[0] = root) and does
     ``MtxMulAffine20p12(&local, out, out)`` starting from identity, i.e.

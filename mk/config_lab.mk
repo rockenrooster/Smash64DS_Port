@@ -16,38 +16,6 @@ $(shell mkdir -p "$(dir $(NDS_OWNER_LINK_INTRO_STAMP))"; [ "$$(cat "$(NDS_OWNER_
 # external linkage, so the 0 arm stays byte-identical to a build without the
 # family at all.
 NDS_PATH ?= 0
-# Slice 44. Round-robins the stage's per-frame transform revalidation over N
-# frames instead of running the whole sweep every frame. Requires
-# NDS_STAGE_HW_COMPOSE and NDS_STAGE_STEADY.
-#
-# What it deletes, measured on the c120 profile (1600-frame both-CPU gate):
-# ndsRendererAdapterStageWorldSourceKeyMatches runs 54.0x a frame for 7,719
-# ticks, and ndsRendererAdapterBuildPersistentStageWorldMatrix another 9,017.
-# Neither builds anything. The 26 rigid bindings are re-proved constant every
-# frame and the 16 dynamic ones re-walk a parent chain whose cached answer they
-# then reuse. --pc-detail says the cost is not the compare: the four hottest
-# instructions are `ldrb r1,[r1,#4]` (xobj->kind, 27.6 cyc/insn),
-# `ldrb r3,[r1,r3]` (22.7), `ldrb r2,[r0,r3]` (22.3) and `ldr r3,[r0,#76]`
-# (dobj->vec, 17.3) -- 9.7M cycles of cold pointer chase into 42 DObjs and
-# their XObjs, every frame, against a 4 KB D-cache. Making the compare cheaper
-# buys nothing; the only lever is not touching the objects.
-#
-# Why a stride and not a deletion: the guard is what demotes a binding that
-# stops being rigid, and cycles 52 and the 0x4F/0x50 kinds each cost a build
-# proving that a frozen matrix is a real fidelity bug. A stride keeps every
-# binding checked -- just not all of them on the same frame -- so a binding
-# that does move is still caught, within N frames, and the mask still drops.
-# On Dream Land it never fires: gNdsRendererStageHwRigidConstancyMismatchCount
-# is 0 over 1600 frames and R2-02 arm C found all 16 dynamic source keys
-# matching for the whole match.
-#
-# Why round-robin and not "full sweep every Nth frame": at N=8 the second shape
-# makes 12.5% of frames expensive, and P95 would land on one of them and read
-# flat. Spreading 42/N checks across every frame is what moves P50 and P95
-# together. See memory cluster-where-the-percentile-lives.
-#   0 = validate everything every frame (shipped before slice 44).
-#   N = each binding is revalidated once every N frames.
-NDS_STAGE_VALIDATE_STRIDE ?= 0
 # R2-03 E16. Requires NDS_FIGHTER_HW_MTX (E17), which is what puts the
 # modelview rather than the composed MVP into the vector matrix. Moves the
 # fighter's per-vertex lighting onto the DS geometry engine: a load-time

@@ -1,6 +1,6 @@
 /* Renderer adapter, world matrices: the billboard (kind 46/48) operands
- * and their memo, the world caches and their budget, and the persistent
- * stage worlds. A slice of reloc_backend_renderer_dl.c. */
+ * and their memo, the world of a DObj, and the camera's matrices. A slice of
+ * reloc_backend_renderer_dl.c. */
 
 /* One camera's source-derived billboard operands, scoped to a stage frame.
  * Geometry bindings share these values; no persistent source-state mirror. */
@@ -702,6 +702,17 @@ static void ndsRendererAdapterApplyMvpRecalc(
 static void ndsFighterDrawPlanInvalidate(void);
 static void ndsRendererAdapterResetGxSlotTables(void);
 
+/* The last world that ended in a link which is no plain transform
+ * (ndsRendererAdapterBuildDObjWorldMatrix). */
+static struct
+{
+    const DObj *dobj;
+    const GObj *camera;         /* what the billboard kinds face */
+    u32 frame;
+    f32 recalc_scale_x;         /* what a fighter's joint leaves beside it */
+    NDSRendererMatrix20p12 world;
+} sNdsRendererAdapterLinkWorld;
+
 static void ndsRendererAdapterResetSceneCaches(void)
 {
     ndsRendererResetNativeStageValidationCache();
@@ -712,533 +723,30 @@ static void ndsRendererAdapterResetSceneCaches(void)
     ndsRendererAdapterResetGxSlotTables();
     sNdsRendererAdapterCameraCacheFrame = 0u;
     sNdsRendererAdapterCameraCacheCount = 0u;
-    sNdsRendererAdapterDObjWorldCache = NULL;
-    sNdsRendererAdapterDObjWorldCacheFrame = 0u;
-    sNdsRendererAdapterDObjWorldCacheCount = 0u;
-    sNdsRendererAdapterDObjWorldCacheDynamicLimit =
-        NDS_RENDERER_ADAPTER_DOBJ_WORLD_CACHE_COUNT;
-    sNdsRendererAdapterDObjWorldCacheAllocationAttempted = FALSE;
-#if defined(NDS_LAB_FOURCPU_SWEEP) && NDS_LAB_FOURCPU_SWEEP
-    gNdsWorldCacheAllocatedMask = 0u;
-#endif
-    memset(sNdsRendererAdapterDObjWorldIndex, 0,
-           sizeof(sNdsRendererAdapterDObjWorldIndex));
-    sNdsRendererAdapterStageWorldCache = NULL;
-    sNdsRendererAdapterStageWorldCacheCount = 0u;
-    sNdsRendererAdapterStageWorldCacheAllocationAttempted = FALSE;
-    sNdsRendererAdapterStageWorldNextGeneration = 1u;
-    memset(sNdsRendererAdapterStageWorldIndex, 0,
-           sizeof(sNdsRendererAdapterStageWorldIndex));
+    sNdsRendererAdapterLinkWorld.dobj = NULL;
     memset(&sNdsRendererAdapterNativeStageWorkspace, 0,
            sizeof(sNdsRendererAdapterNativeStageWorkspace));
 }
 
-static u32 ndsRendererAdapterDObjWorldIndexHash(const DObj *dobj)
-{
-    uintptr_t key = (uintptr_t)dobj >> 2;
-
-    key ^= key >> 8;
-    key ^= key >> 16;
-    return (u32)key & NDS_RENDERER_ADAPTER_DOBJ_WORLD_INDEX_MASK;
-}
-
-/* The optional world caches' heap reserve (2026-09-30). The first battle
- * frame keeps the runtime reserve: the countdown still allocates (threads,
- * entry effects; ~60 KB on Sector Z's default roster). An attempt that
- * misses it is retried once at GO, where what the match still takes is small
- * on the short-heap rosters (8-13 KB after GO on the tightest lab arms) and
- * the larger post-GO allocations are caches that size themselves to the free
- * heap: that attempt keeps the GObj latch's 25,600 floor plus headroom.
- * Sector Z's default roster missed the first-frame reserve by ~6 KB and drew
- * every stage DObj without these caches (STG +23.5K a frame).
- * Receipt 2026-09-30_p2-2p8-native-owners. */
-#define NDS_RENDERER_ADAPTER_WORLD_CACHE_GO_RESERVE (48u * 1024u)
-
-/* 1 before GO, 2 from GO in a VS battle: the attempt phase. */
-static u32 ndsRendererAdapterWorldCachePhase(void)
-{
-    return ((gSCManagerSceneData.scene_curr == nSCKindVSBattle) &&
-            (gSCManagerBattleState != NULL) &&
-            (gSCManagerBattleState->game_status == nSCBattleGameStatusGo)) ?
-        2u : 1u;
-}
-
-static size_t ndsRendererAdapterWorldCacheReserve(u32 phase)
-{
-    return (phase >= 2u) ? (size_t)NDS_RENDERER_ADAPTER_WORLD_CACHE_GO_RESERVE :
-                           (size_t)NDS_RELOC_MEMORY_LEDGER_RESERVE_BYTES;
-}
-
-static sb32 ndsRendererAdapterEnsureDObjWorldCache(void)
-{
-    uintptr_t aligned;
-    size_t bytes = sizeof(NDSRendererAdapterDObjWorldCacheEntry) *
-        NDS_RENDERER_ADAPTER_DOBJ_WORLD_CACHE_COUNT;
-    u32 phase;
-
-    if (sNdsRendererAdapterDObjWorldCache != NULL)
-    {
-        return TRUE;
-    }
-    phase = ndsRendererAdapterWorldCachePhase();
-    if (sNdsRendererAdapterDObjWorldCacheAllocationAttempted >= phase)
-    {
-        return FALSE;
-    }
-    sNdsRendererAdapterDObjWorldCacheAllocationAttempted = phase;
-#if defined(NDS_LAB_FOURCPU_SWEEP) && NDS_LAB_FOURCPU_SWEEP
-    gNdsDObjWorldCacheFreeAtAttempt =
-        (u32)((uintptr_t)gSYTaskmanGeneralHeap.end -
-              (uintptr_t)gSYTaskmanGeneralHeap.ptr);
-#endif
-    if ((gSYTaskmanGeneralHeap.ptr == NULL) ||
-        (gSYTaskmanGeneralHeap.end == NULL))
-    {
-        return FALSE;
-    }
-    aligned = ((uintptr_t)gSYTaskmanGeneralHeap.ptr + 0x0fu) &
-        ~(uintptr_t)0x0fu;
-    /* This is optional draw acceleration. Honor the scene ledger's runtime
-     * reserve; otherwise it can trigger the source object cap
-     * during the countdown. A miss uses the existing native matrix builder.
-     * From GO the reserve is ndsRendererAdapterWorldCacheReserve's. */
-    if ((aligned > (uintptr_t)gSYTaskmanGeneralHeap.end) ||
-        (bytes > ((uintptr_t)gSYTaskmanGeneralHeap.end - aligned)) ||
-        (((uintptr_t)gSYTaskmanGeneralHeap.end - aligned - bytes) <
-         ndsRendererAdapterWorldCacheReserve(phase)))
-    {
-        return FALSE;
-    }
-    sNdsRendererAdapterDObjWorldCache =
-        (NDSRendererAdapterDObjWorldCacheEntry *)syTaskmanMalloc(bytes, 0x10u);
-#if defined(NDS_LAB_FOURCPU_SWEEP) && NDS_LAB_FOURCPU_SWEEP
-    if (sNdsRendererAdapterDObjWorldCache != NULL)
-    {
-        gNdsWorldCacheAllocatedMask |= 1u;
-    }
-#endif
-    /* This DS cache now consumes the original scene heap, so keep the P1
-     * reserve ledger truthful after its lazy first-frame allocation. */
-    ndsRelocUpdateMemoryLedger();
-    return (sNdsRendererAdapterDObjWorldCache != NULL) ? TRUE : FALSE;
-}
-
-static const NDSRendererMatrix20p12 *
-ndsRendererAdapterFindDObjWorldMatrix(const DObj *dobj)
-{
-    u32 frame = gNdsRendererProfileFrameCount;
-    u32 slot;
-    u32 probe;
-
-    if (sNdsRendererAdapterDObjWorldCacheFrame != frame)
-    {
-        sNdsRendererAdapterDObjWorldCacheFrame = frame;
-        sNdsRendererAdapterDObjWorldCacheCount = 0u;
-        memset(sNdsRendererAdapterDObjWorldIndex, 0,
-               sizeof(sNdsRendererAdapterDObjWorldIndex));
-    }
-    if (ndsRendererAdapterEnsureDObjWorldCache() == FALSE)
-    {
-        return NULL;
-    }
-    slot = ndsRendererAdapterDObjWorldIndexHash(dobj);
-    for (probe = 0u;
-         probe < NDS_RENDERER_ADAPTER_DOBJ_WORLD_INDEX_COUNT;
-         probe++)
-    {
-        u32 encoded = sNdsRendererAdapterDObjWorldIndex[slot];
-        u32 cache_index;
-
-        if (encoded == 0u)
-        {
-            break;
-        }
-        cache_index = encoded - 1u;
-        if ((cache_index < sNdsRendererAdapterDObjWorldCacheCount) &&
-            (sNdsRendererAdapterDObjWorldCache[cache_index].dobj == dobj))
-        {
-            return &sNdsRendererAdapterDObjWorldCache[cache_index].world;
-        }
-        slot = (slot + 1u) & NDS_RENDERER_ADAPTER_DOBJ_WORLD_INDEX_MASK;
-    }
-    return NULL;
-}
-
-static void ndsRendererAdapterStoreDObjWorldMatrix(
-    const DObj *dobj, const NDSRendererMatrix20p12 *world)
-{
-    NDSRendererAdapterDObjWorldCacheEntry *entry;
-    u32 cache_index;
-    u32 slot;
-    u32 probe;
-
-    if ((dobj == NULL) || (world == NULL))
-    {
-        return;
-    }
-    if ((sNdsRendererAdapterDObjWorldCache == NULL) ||
-        (sNdsRendererAdapterDObjWorldCacheCount >=
-         sNdsRendererAdapterDObjWorldCacheDynamicLimit))
-    {
-        return;
-    }
-    cache_index = sNdsRendererAdapterDObjWorldCacheCount++;
-    entry = &sNdsRendererAdapterDObjWorldCache[cache_index];
-    entry->dobj = dobj;
-    /* R2-03 E69. 64-byte struct assignment -> `bl memcpy`; this function is
-     * inlined into ndsRendererAdapterBuildDObjWorldMatrix, which E68b measured
-     * at 9.4% of the memset/memcpy class. E68's first run misattributed these
-     * very samples to the hash below, which copies nothing. */
-    ndsRendererMatrixCopy20p12(&entry->world, world);
-    slot = ndsRendererAdapterDObjWorldIndexHash(dobj);
-    for (probe = 0u;
-         probe < NDS_RENDERER_ADAPTER_DOBJ_WORLD_INDEX_COUNT;
-         probe++)
-    {
-        if (sNdsRendererAdapterDObjWorldIndex[slot] == 0u)
-        {
-            sNdsRendererAdapterDObjWorldIndex[slot] = (u8)(cache_index + 1u);
-            return;
-        }
-        slot = (slot + 1u) & NDS_RENDERER_ADAPTER_DOBJ_WORLD_INDEX_MASK;
-    }
-}
-
-static u32 ndsRendererAdapterStageWorldIndexHash(const DObj *dobj)
-{
-    uintptr_t key = (uintptr_t)dobj >> 2;
-
-    key ^= key >> 7;
-    key ^= key >> 15;
-    return (u32)key & NDS_RENDERER_ADAPTER_STAGE_WORLD_INDEX_MASK;
-}
-
-static sb32 ndsRendererAdapterEnsureStageWorldCache(void)
-{
-    uintptr_t aligned;
-    size_t bytes = sizeof(NDSRendererAdapterStageWorldCacheEntry) *
-        NDS_RENDERER_ADAPTER_STAGE_WORLD_CACHE_COUNT;
-    u32 phase;
-
-    if (sNdsRendererAdapterStageWorldCache != NULL)
-    {
-        return TRUE;
-    }
-    phase = ndsRendererAdapterWorldCachePhase();
-    if (sNdsRendererAdapterStageWorldCacheAllocationAttempted >= phase)
-    {
-        return FALSE;
-    }
-    if ((ndsRendererAdapterEnsureDObjWorldCache() == FALSE) ||
-        (sNdsRendererAdapterDObjWorldCacheCount >
-         NDS_RENDERER_ADAPTER_STAGE_WORLD_SLOT_BASE))
-    {
-        return FALSE;
-    }
-    sNdsRendererAdapterStageWorldCacheAllocationAttempted = phase;
-#if defined(NDS_LAB_FOURCPU_SWEEP) && NDS_LAB_FOURCPU_SWEEP
-    gNdsStageWorldCacheFreeAtAttempt =
-        (u32)((uintptr_t)gSYTaskmanGeneralHeap.end -
-              (uintptr_t)gSYTaskmanGeneralHeap.ptr);
-#endif
-    if ((gSYTaskmanGeneralHeap.ptr == NULL) ||
-        (gSYTaskmanGeneralHeap.end == NULL))
-    {
-        return FALSE;
-    }
-    aligned = ((uintptr_t)gSYTaskmanGeneralHeap.ptr + 0x0fu) &
-        ~(uintptr_t)0x0fu;
-    if ((aligned > (uintptr_t)gSYTaskmanGeneralHeap.end) ||
-        (bytes > ((uintptr_t)gSYTaskmanGeneralHeap.end - aligned)) ||
-        (((uintptr_t)gSYTaskmanGeneralHeap.end - aligned - bytes) <
-         ndsRendererAdapterWorldCacheReserve(phase)))
-    {
-        return FALSE;
-    }
-    sNdsRendererAdapterStageWorldCache =
-        (NDSRendererAdapterStageWorldCacheEntry *)
-            syTaskmanMalloc(bytes, 0x10u);
-#if defined(NDS_LAB_FOURCPU_SWEEP) && NDS_LAB_FOURCPU_SWEEP
-    if (sNdsRendererAdapterStageWorldCache != NULL)
-    {
-        gNdsWorldCacheAllocatedMask |= 2u;
-    }
-#endif
-    if (sNdsRendererAdapterStageWorldCache != NULL)
-    {
-        memset(sNdsRendererAdapterStageWorldCache, 0, bytes);
-        sNdsRendererAdapterDObjWorldCacheDynamicLimit =
-            NDS_RENDERER_ADAPTER_STAGE_WORLD_SLOT_BASE;
-        ndsRelocUpdateMemoryLedger();
-        return TRUE;
-    }
-    return FALSE;
-}
-
-static void ndsRendererAdapterPrepareWorldCaches(void)
-{
-    /* Reserve the existing 8,704/4,608-byte caches before the animation
-     * cache sizes itself from the arena remainder. First-draw allocation
-     * otherwise spends the runtime headroom that sizing just preserved. */
-    (void)ndsRendererAdapterEnsureDObjWorldCache();
-    (void)ndsRendererAdapterEnsureStageWorldCache();
-}
-
-static NDSRendererAdapterStageWorldCacheEntry *
-__attribute__((section(".itcm")))
-ndsRendererAdapterFindStageWorldEntry(const DObj *dobj)
-{
-    u32 slot;
-    u32 probe;
-
-    if ((dobj == NULL) ||
-        (ndsRendererAdapterEnsureStageWorldCache() == FALSE))
-    {
-        return NULL;
-    }
-    slot = ndsRendererAdapterStageWorldIndexHash(dobj);
-    for (probe = 0u;
-         probe < NDS_RENDERER_ADAPTER_STAGE_WORLD_INDEX_COUNT;
-         probe++)
-    {
-        u32 encoded = sNdsRendererAdapterStageWorldIndex[slot];
-        u32 cache_index;
-
-        if (encoded == 0u)
-        {
-            return NULL;
-        }
-        cache_index = encoded - 1u;
-        if ((cache_index < sNdsRendererAdapterStageWorldCacheCount) &&
-            (sNdsRendererAdapterStageWorldCache[cache_index].dobj == dobj))
-        {
-            return &sNdsRendererAdapterStageWorldCache[cache_index];
-        }
-        slot = (slot + 1u) & NDS_RENDERER_ADAPTER_STAGE_WORLD_INDEX_MASK;
-    }
-    return NULL;
-}
-
-static NDSRendererAdapterStageWorldCacheEntry *
-ndsRendererAdapterFindOrAllocateStageWorldEntry(const DObj *dobj)
-{
-    NDSRendererAdapterStageWorldCacheEntry *entry;
-    u32 cache_index;
-    u32 slot;
-    u32 probe;
-
-    entry = ndsRendererAdapterFindStageWorldEntry(dobj);
-    if (entry != NULL)
-    {
-        return entry;
-    }
-    if ((sNdsRendererAdapterStageWorldCache == NULL) ||
-        (sNdsRendererAdapterStageWorldCacheCount >=
-         NDS_RENDERER_ADAPTER_STAGE_WORLD_CACHE_COUNT))
-    {
-        return NULL;
-    }
-    cache_index = sNdsRendererAdapterStageWorldCacheCount++;
-    entry = &sNdsRendererAdapterStageWorldCache[cache_index];
-    memset(entry, 0, sizeof(*entry));
-    entry->dobj = dobj;
-    /* A zero frame is valid in accelerated harnesses. Ensure a freshly
-     * allocated entry cannot take the same-frame shortcut before its first
-     * exact world build; no u32 equals its own bitwise complement. */
-    entry->validated_frame = ~gNdsRendererProfileFrameCount;
-    entry->world_slot = (u8)(NDS_RENDERER_ADAPTER_STAGE_WORLD_SLOT_BASE +
-                             cache_index);
-    sNdsRendererAdapterDObjWorldCache[entry->world_slot].dobj = dobj;
-    slot = ndsRendererAdapterStageWorldIndexHash(dobj);
-    for (probe = 0u;
-         probe < NDS_RENDERER_ADAPTER_STAGE_WORLD_INDEX_COUNT;
-         probe++)
-    {
-        if (sNdsRendererAdapterStageWorldIndex[slot] == 0u)
-        {
-            sNdsRendererAdapterStageWorldIndex[slot] =
-                (u8)(cache_index + 1u);
-            return entry;
-        }
-        slot = (slot + 1u) & NDS_RENDERER_ADAPTER_STAGE_WORLD_INDEX_MASK;
-    }
-    return NULL;
-}
-
-static NDSRendererMatrix20p12 *
-ndsRendererAdapterStageWorldEntryMatrix(
-    const NDSRendererAdapterStageWorldCacheEntry *entry)
-{
-    return &sNdsRendererAdapterDObjWorldCache[entry->world_slot].world;
-}
-
-static sb32 ndsRendererAdapterCaptureStageWorldSourceKey(
-    DObj *dobj, NDSRendererAdapterStageWorldSourceKey *source_key)
-{
-    u32 i;
-
-    if ((dobj == NULL) || (source_key == NULL) ||
-        (dobj->xobjs_num > 5u) || (dobj->vec != NULL))
-    {
-        return FALSE;
-    }
-    memset(source_key, 0, sizeof(*source_key));
-    memcpy(source_key->base_translate, &dobj->translate.vec.f,
-           sizeof(source_key->base_translate));
-    memcpy(&source_key->base_rotate[0], &dobj->rotate.a,
-           sizeof(source_key->base_rotate[0]));
-    memcpy(&source_key->base_rotate[1], &dobj->rotate.vec.f,
-           sizeof(source_key->base_rotate) -
-               sizeof(source_key->base_rotate[0]));
-    memcpy(source_key->base_scale, &dobj->scale.vec.f,
-           sizeof(source_key->base_scale));
-
-    source_key->xobjs_num = dobj->xobjs_num;
-    for (i = 0u; i < dobj->xobjs_num; i++)
-    {
-        XObj *xobj = dobj->xobjs[i];
-
-        if (xobj == NULL)
-        {
-            continue;
-        }
-        source_key->xobj_present_mask |= (u8)(1u << i);
-        source_key->xobj_kinds[i] = xobj->kind;
-        /* Kind 1 consumes an arbitrary 64-byte matrix. Kinds 33-40 consume
-         * live camera state, and 0x4B and 0x4F consume live FTParts state. Keep
-         * those exact paths frame-local instead of enlarging this first
-         * stage-only proof cache.
-         *
-         * 0x4F was measured missing from this list on 2026-08-04 and it is the
-         * reason the shield's attachment fix produced a byte-identical frame:
-         * the key hashes the DObj's OWN translate/rotate/scale, which for an
-         * attached effect root are the constants 0/0/1, so the entry matched on
-         * every later frame and the world matrix was built exactly once per
-         * guard -- one LOCAL build against ten submits, on the probe. A cached
-         * matrix is only sound when the local build is a pure function of what
-         * the key covers, and both fighter-parts kinds read state outside it.
-         *
-         * 0x50 joined the list on 2026-08-04 for the identical reason, measured
-         * the identical way: the rebirth halo's root carries it, its own
-         * translate/rotate/scale are the same constants 0/0/1, and the probe saw
-         * ndsRendererAdapterBuildDObjLocalMatrix fire ONCE per spawn -- one
-         * build for the whole ~90-tic life of the platform. Adding the kind case
-         * without adding this line would have moved a frozen matrix instead of
-         * tracking the fighter, which is exactly what cycle 52 already paid for
-         * once. Sector's 0x53 has the same cache contract: its basis comes from
-         * live TraI AObjs and its x translation also reads arwing_target_x,
-         * neither of which is represented in this key. Any future custom kind
-         * that reads live state outside the DObj TRS belongs here in the same
-         * commit that teaches the builder about it. 0x4A reads the bound
-         * joint's pitch and world matrix, and writes this DObj's own rotate.z
-         * after the key is captured. */
-        if ((xobj->kind == 1u) ||
-            ((xobj->kind >= 33u) && (xobj->kind <= 40u)) ||
-            (xobj->kind == NDS_RENDERER_ADAPTER_FIGHTER_PARTS_MTX_KIND) ||
-            (xobj->kind == NDS_RENDERER_ADAPTER_JOINT_ATTACH_MTX_KIND) ||
-            (xobj->kind == NDS_RENDERER_ADAPTER_JOINT_ATTACH_TRA_MTX_KIND) ||
-            (xobj->kind == NDS_RENDERER_ADAPTER_JOINT_PITCH_TO_ROLL_KIND) ||
-            (xobj->kind == NDS_RENDERER_ADAPTER_ITEM_ATTACH_MTX_KIND) ||
-            (xobj->kind == NDS_RENDERER_ADAPTER_SECTOR_ARWING_MTX_KIND))
-        {
-            return FALSE;
-        }
-    }
-    return TRUE;
-}
-
-/* 2026-09-07 this 222-byte compare left ITCM to fix a 16-byte link overflow.
- * 2026-09-27: back in (census: ~1.0K ticks/frame non-memory stall in main
- * RAM), in the room two never-executed old-path residents left. */
-/* The four base-vector compares read the float fields as words: the same
- * bitwise equality memcmp tested, without four library calls a node (129 a
- * frame on the four-CPU census, ~3.4K ticks of memcmp). */
-typedef u32 __attribute__((may_alias)) NDSRendererAdapterAliasU32;
-
-static inline sb32 ndsRendererAdapterWords3Equal(const u32 *key,
-                                                 const void *live)
-{
-    const NDSRendererAdapterAliasU32 *w =
-        (const NDSRendererAdapterAliasU32 *)live;
-
-    return ((key[0] == w[0]) && (key[1] == w[1]) && (key[2] == w[2])) ?
-        TRUE : FALSE;
-}
-
-static sb32 NDS_ITCM_PACK2_CODE ndsRendererAdapterStageWorldSourceKeyMatches(
-    DObj *dobj, const NDSRendererAdapterStageWorldSourceKey *source_key)
-{
-    u32 i;
-
-    if ((dobj == NULL) || (source_key == NULL) ||
-        (dobj->xobjs_num > 5u) || (dobj->vec != NULL) ||
-        (dobj->xobjs_num != source_key->xobjs_num) ||
-        (ndsRendererAdapterWords3Equal(source_key->base_translate,
-                                       &dobj->translate.vec.f) == FALSE) ||
-        (source_key->base_rotate[0] !=
-         *(const NDSRendererAdapterAliasU32 *)&dobj->rotate.a) ||
-        (ndsRendererAdapterWords3Equal(&source_key->base_rotate[1],
-                                       &dobj->rotate.vec.f) == FALSE) ||
-        (ndsRendererAdapterWords3Equal(source_key->base_scale,
-                                       &dobj->scale.vec.f) == FALSE))
-    {
-        return FALSE;
-    }
-    for (i = 0u; i < dobj->xobjs_num; i++)
-    {
-        XObj *xobj = dobj->xobjs[i];
-        u32 expected_present =
-            (source_key->xobj_present_mask & (u8)(1u << i));
-
-        if (xobj == NULL)
-        {
-            if (expected_present != 0u)
-            {
-                return FALSE;
-            }
-            continue;
-        }
-        if ((expected_present == 0u) ||
-            (source_key->xobj_kinds[i] != xobj->kind) ||
-            (xobj->kind == 1u) ||
-            ((xobj->kind >= 33u) && (xobj->kind <= 40u)) ||
-            (xobj->kind == NDS_RENDERER_ADAPTER_FIGHTER_PARTS_MTX_KIND))
-        {
-            return FALSE;
-        }
-    }
-    return TRUE;
-}
-
-static u32 ndsRendererAdapterNextStageWorldGeneration(void)
-{
-    u32 generation = sNdsRendererAdapterStageWorldNextGeneration++;
-
-    if (generation == 0u)
-    {
-        generation = sNdsRendererAdapterStageWorldNextGeneration++;
-    }
-    return generation;
-}
-
 /* ---------------------------------------------------------------------------
- * The world of a DObj whose chain is plain transforms (2026-12-21).
+ * The world of a DObj outside the fighters' and the stage's own lists: its
+ * chain from the root down, each link's local before its parent's world.
  *
- * Items, weapons and effects hang one or two DObjs deep and move every frame.
- * The caches below then prove that what they hold is old and build it again,
- * through the N64's own matrix form: ~5K ticks a part drawn. A chain of the
- * kinds nearly all of them are made of is built outright here instead, with
- * the bits the caches would have come to (nds_dobj_local.h). FALSE: a link is
- * something else -- held by a fighter, a source matrix, two transforms -- and
- * the caches have it. */
+ * Nearly all of them -- items, weapons, effects -- hang one or two links deep
+ * on plain transforms and move every frame, so nothing is kept of those: a
+ * plain link is built in integers, with the bits its N64 matrix would come to
+ * (nds_dobj_local.h). A link that is something else -- held by a fighter, a
+ * source matrix, two transforms -- goes through that form, ~2K ticks, and the
+ * world it ends in stays for the lists that follow it in the frame: the parts
+ * of a held item, or of an Arwing, all hang under one. */
 #include <nds/nds_dobj_local.h>
 
-#define NDS_DIRECT_WORLD_LINKS 4u
-#define NDS_DIRECT_WORLD_NOT 0xffffffffu
+#define NDS_DIRECT_WORLD_NOT 0xffu
 
 #if NDS_TICK_HUD
-/* Worlds built here, those that were not; and (lab, poke Verify 1) built both
- * ways and compared, those that differed. */
+/* Worlds built, and the links among them that took the N64's form; and (lab,
+ * poke Verify 1) worlds built a second time in that form alone, those that
+ * differed. */
 volatile u32 gNdsDirectWorldCount[2];
 volatile u32 gNdsDirectWorldVerify;
 volatile u32 gNdsDirectWorldVerified[2];
@@ -1296,431 +804,105 @@ static u32 ndsRendererAdapterDirectParts(const DObj *dobj)
     return ((parts != 0u) || (recalc != FALSE)) ? parts : NDS_DIRECT_WORLD_NOT;
 }
 
-static sb32 __attribute__((noinline))
-ndsRendererAdapterDirectWorld(const DObj *dobj, NDSRendererMatrix20p12 *out)
+/* `source_form` (lab): every link in the N64's form, nothing kept. */
+static inline __attribute__((always_inline)) sb32
+ndsRendererAdapterComposeDObjWorld(DObj *dobj, NDSRendererMatrix20p12 *out,
+                                   const u32 source_form)
 {
-    const DObj *chain[NDS_DIRECT_WORLD_LINKS];
-    u32 parts[NDS_DIRECT_WORLD_LINKS];
-    const DObj *cursor;
+    DObj *chain[NDS_RENDERER_ADAPTER_DOBJ_PARENT_MAX];
+    u8 parts[NDS_RENDERER_ADAPTER_DOBJ_PARENT_MAX];
+    DObj *cursor;
     u32 depth = 0u;
+    u32 placed = FALSE;
 
     for (cursor = dobj; (cursor != NULL) && (cursor != DOBJ_PARENT_NULL);
          cursor = cursor->parent)
     {
-        if (depth == NDS_DIRECT_WORLD_LINKS)
+        if (depth == NDS_RENDERER_ADAPTER_DOBJ_PARENT_MAX)
         {
             return FALSE;
         }
-        parts[depth] = ndsRendererAdapterDirectParts(cursor);
-        if (parts[depth] == NDS_DIRECT_WORLD_NOT)
+        parts[depth] = (source_form != FALSE) ? NDS_DIRECT_WORLD_NOT :
+            (u8)ndsRendererAdapterDirectParts(cursor);
+        if ((source_form == FALSE) && (parts[depth] == NDS_DIRECT_WORLD_NOT) &&
+            (sNdsRendererAdapterLinkWorld.dobj == cursor) &&
+            (sNdsRendererAdapterLinkWorld.frame == gNdsRendererProfileFrameCount) &&
+            (sNdsRendererAdapterLinkWorld.camera == gGCCurrentCamera))
         {
-            return FALSE;
+            ndsRendererMatrixCopy20p12(out, &sNdsRendererAdapterLinkWorld.world);
+            sNdsRendererAdapterMvpRecalcScaleX =
+                sNdsRendererAdapterLinkWorld.recalc_scale_x;
+            placed = TRUE;
+            break;
         }
         chain[depth++] = cursor;
     }
-    if (depth == 0u)
-    {
-        return FALSE;
-    }
-    depth--;
-    ndsDObjLocalBuild(&chain[depth]->translate.vec.f.x,
-                      &chain[depth]->rotate.vec.f.x,
-                      &chain[depth]->scale.vec.f.x, parts[depth], out->m);
     while (depth-- != 0u)
     {
+        DObj *link = chain[depth];
         NDSRendererMatrix20p12 local;
+        /* The first local is its own world. */
+        NDSRendererMatrix20p12 *to = (placed != FALSE) ? &local : out;
 
         if (parts[depth] == 0u)
         {
             continue;
         }
-        ndsDObjLocalBuild(&chain[depth]->translate.vec.f.x,
-                          &chain[depth]->rotate.vec.f.x,
-                          &chain[depth]->scale.vec.f.x, parts[depth], local.m);
-        ndsRendererMtxMulAffine20p12(&local, out, out);
-    }
-    return TRUE;
-}
-
-/* Local-matrix memo for the uncached world build (P2-2p8, 2026-09-28). On
- * Jungle, Zebes, Yoshi's Island and Saffron the heap refuses the DObj and
- * stage world caches (95-113K free when they are sized, against a ~137K
- * need), so every item, weapon and effect rebuilt its whole DObj chain from
- * float TRS every draw: a lying Beam Sword's two DObjs cost ~18K ticks each,
- * ~26K a frame of world builds on Saffron. A node's local matrix is a pure
- * function of what the stage world source key captures (the capture refuses
- * every kind that reads camera, fighter-part or other live state), so a hit
- * on that key returns the matrix the builder produced for it -- the same
- * reuse the persistent stage world cache already makes on the other stages.
- * 16 direct-mapped rows, 1,920 B. */
-#define NDS_RENDERER_ADAPTER_LOCAL_MEMO_COUNT 16u
-typedef struct NDSRendererAdapterLocalMemo
-{
-    const DObj *dobj;
-    NDSRendererAdapterStageWorldSourceKey key;
-    NDSRendererMatrix20p12 local;
-    u32 valid;
-} NDSRendererAdapterLocalMemo;
-static NDSRendererAdapterLocalMemo
-    sNdsRendererAdapterLocalMemo[NDS_RENDERER_ADAPTER_LOCAL_MEMO_COUNT];
-volatile u32 gNdsRendererAdapterLocalMemoHits;
-volatile u32 gNdsRendererAdapterLocalMemoFills;
-
-static sb32 ndsRendererAdapterUncachedLocalMatrix(
-    DObj *node, NDSRendererMatrix20p12 *local)
-{
-    NDSRendererAdapterLocalMemo *m = &sNdsRendererAdapterLocalMemo[
-        ((u32)(uintptr_t)node >> 4) & (NDS_RENDERER_ADAPTER_LOCAL_MEMO_COUNT - 1u)];
-    NDSRendererAdapterStageWorldSourceKey key;
-    sb32 key_valid;
-
-    if ((m->valid != 0u) && (m->dobj == node) &&
-        (ndsRendererAdapterStageWorldSourceKeyMatches(node, &m->key) != FALSE))
-    {
-        ndsRendererMatrixCopy20p12(local, &m->local);
-        NDS_DIAG(gNdsRendererAdapterLocalMemoHits++);
-        return TRUE;
-    }
-    key_valid = ndsRendererAdapterCaptureStageWorldSourceKey(node, &key);
-    if (ndsRendererAdapterBuildDObjLocalMatrix(node, local) == FALSE)
-    {
-        m->valid = 0u;
-        return FALSE;
-    }
-    if (key_valid != FALSE)
-    {
-        m->dobj = node;
-        m->key = key;
-        ndsRendererMatrixCopy20p12(&m->local, local);
-        m->valid = 1u;
-        NDS_DIAG(gNdsRendererAdapterLocalMemoFills++);
-    }
-    else if (m->dobj == node)
-    {
-        m->valid = 0u;
-    }
-    return TRUE;
-}
-
-static sb32 ndsRendererAdapterBuildDObjWorldMatrixUncached(
-    DObj *dobj, NDSRendererMatrix20p12 *out)
-{
-    DObj *chain[NDS_RENDERER_ADAPTER_DOBJ_PARENT_MAX];
-    DObj *cursor = dobj;
-    NDSRendererMatrix20p12 local;
-    u32 depth = 0u;
-    u32 i;
-
-    if ((dobj == NULL) || (out == NULL))
-    {
-        return FALSE;
-    }
-    while ((cursor != NULL) && (cursor != DOBJ_PARENT_NULL) &&
-           (depth < NDS_RENDERER_ADAPTER_DOBJ_PARENT_MAX))
-    {
-        chain[depth++] = cursor;
-        cursor = cursor->parent;
-    }
-    if ((cursor != NULL) && (cursor != DOBJ_PARENT_NULL))
-    {
-        return FALSE;
-    }
-    ndsRendererAdapterMtxIdentity20p12(out);
-    for (i = depth; i != 0u; i--)
-    {
-        if (ndsRendererAdapterUncachedLocalMatrix(chain[i - 1u], &local) !=
-            FALSE)
+        if (parts[depth] != NDS_DIRECT_WORLD_NOT)
+        {
+            ndsDObjLocalBuild(&link->translate.vec.f.x, &link->rotate.vec.f.x,
+                              &link->scale.vec.f.x, parts[depth], to->m);
+        }
+        else
+        {
+            (void)ndsRendererAdapterBuildDObjLocalMatrix(link, to);
+        }
+        if (placed != FALSE)
         {
             ndsRendererMtxMulAffine20p12(&local, out, out);
         }
-    }
-    return TRUE;
-}
-
-
-static sb32 ndsRendererAdapterBuildDObjWorldMatrix(
-    DObj *dobj, NDSRendererMatrix20p12 *out)
-{
-    DObj *chain[NDS_RENDERER_ADAPTER_DOBJ_PARENT_MAX];
-    DObj *cursor = dobj;
-    NDSRendererMatrix20p12 local;
-    u32 depth = 0u;
-    u32 i;
-    const NDSRendererMatrix20p12 *cached;
-
-    if ((dobj == NULL) || (out == NULL))
-    {
-        return FALSE;
-    }
-    cached = ndsRendererAdapterFindDObjWorldMatrix(dobj);
-    if (cached != NULL)
-    {
-        ndsRendererMatrixCopy20p12(out, cached);
-        return TRUE;
-    }
-
-    while ((cursor != NULL) && (cursor != DOBJ_PARENT_NULL) &&
-           (depth < NDS_RENDERER_ADAPTER_DOBJ_PARENT_MAX))
-    {
-        chain[depth++] = cursor;
-        cursor = cursor->parent;
-    }
-    if ((cursor != NULL) && (cursor != DOBJ_PARENT_NULL))
-    {
-        return FALSE;
-    }
-
-    for (i = 1u; i < depth; i++)
-    {
-        cached = ndsRendererAdapterFindDObjWorldMatrix(chain[i]);
-        if (cached != NULL)
+        placed = TRUE;
+        if ((source_form == FALSE) && (parts[depth] == NDS_DIRECT_WORLD_NOT))
         {
-            MTXCOPY(out, cached);
-            break;
+#if NDS_TICK_HUD
+            gNdsDirectWorldCount[1]++;
+#endif
+            sNdsRendererAdapterLinkWorld.dobj = link;
+            sNdsRendererAdapterLinkWorld.camera = gGCCurrentCamera;
+            sNdsRendererAdapterLinkWorld.frame = gNdsRendererProfileFrameCount;
+            sNdsRendererAdapterLinkWorld.recalc_scale_x =
+                sNdsRendererAdapterMvpRecalcScaleX;
+            ndsRendererMatrixCopy20p12(&sNdsRendererAdapterLinkWorld.world, out);
         }
     }
-    if (i == depth)
+    if (placed == FALSE)
     {
         ndsRendererAdapterMtxIdentity20p12(out);
     }
-    for (; i != 0u; i--)
-    {
-        if (ndsRendererAdapterBuildDObjLocalMatrix(chain[i - 1u], &local) !=
-            FALSE)
-        {
-            /* objdisplay.c:1183-1191 left-multiplies each child local matrix. */
-            ndsRendererMtxMulAffine20p12(&local, out, out);
-            /* DObj transforms are finalized before the camera's gcDrawAll
-             * pass. Cache each prefix for sibling/child draws, and reset at
-             * the next presented frame so live fighter poses remain live. */
-            ndsRendererAdapterStoreDObjWorldMatrix(chain[i - 1u], out);
-        }
-    }
     return TRUE;
 }
 
-
-/* P2-2p8 (2026-10-04): A KEYED NODE'S LOCAL, KEPT ACROSS A PARENT CHANGE.
- * The world cache below reuses a node's world only while its parent's
- * generation holds, so a node under a moving parent -- a held item's blade
- * and hilt under the attach joint, which rebuilds every frame -- rebuilt its
- * local from its unchanged TRS every frame (~2-3K ticks a list on the gate's
- * held Beam Sword). The local is a pure function of what the source key
- * holds, which is the reuse path's own premise, so a node whose key matches
- * the one its kept local was built from takes that local and only
- * recomposes. Four slots: the keyed lists under moving parents are few. */
-#define NDS_RENDERER_ADAPTER_STAGE_LOCAL_MEMO 4u
-typedef struct NDSRendererAdapterStageLocalMemo
+static sb32 __attribute__((noinline))
+ndsRendererAdapterBuildDObjWorldMatrix(DObj *dobj, NDSRendererMatrix20p12 *out)
 {
-    const DObj *dobj;
-    NDSRendererAdapterStageWorldSourceKey key;
-    NDSRendererMatrix20p12 local;
-} NDSRendererAdapterStageLocalMemo;
-static NDSRendererAdapterStageLocalMemo
-    sNdsRendererAdapterStageLocalMemo[NDS_RENDERER_ADAPTER_STAGE_LOCAL_MEMO];
-static u32 sNdsRendererAdapterStageLocalMemoNext;
-__attribute__((used)) volatile u32 gNdsStageLocalMemoHits;
-
-/* The node's local, from the memo when its key matches, else built (and
- * kept when keyed). FALSE when the build fails. */
-static sb32 ndsRendererAdapterStageLocalFor(
-    DObj *node, const NDSRendererAdapterStageWorldSourceKey *key,
-    u32 key_valid, NDSRendererMatrix20p12 *local)
-{
-    NDSRendererAdapterStageLocalMemo *slot = NULL;
-    u32 i;
-
-    if (key_valid != FALSE)
-    {
-        for (i = 0u; i < NDS_RENDERER_ADAPTER_STAGE_LOCAL_MEMO; i++)
-        {
-            if (sNdsRendererAdapterStageLocalMemo[i].dobj == node)
-            {
-                slot = &sNdsRendererAdapterStageLocalMemo[i];
-                break;
-            }
-        }
-        if ((slot != NULL) &&
-            (memcmp(&slot->key, key, sizeof(*key)) == 0))
-        {
-            ndsRendererMatrixCopy20p12(local, &slot->local);
-            NDS_DIAG(gNdsStageLocalMemoHits++);
-            return TRUE;
-        }
-    }
-    if (ndsRendererAdapterBuildDObjLocalMatrix(node, local) == FALSE)
+    if (ndsRendererAdapterComposeDObjWorld(dobj, out, FALSE) == FALSE)
     {
         return FALSE;
     }
-    if (key_valid != FALSE)
+#if NDS_TICK_HUD
+    gNdsDirectWorldCount[0]++;
+    if (gNdsDirectWorldVerify != 0u)
     {
-        if (slot == NULL)
+        NDSRendererMatrix20p12 source;
+
+        gNdsDirectWorldVerified[0]++;
+        if ((ndsRendererAdapterComposeDObjWorld(dobj, &source, TRUE) == FALSE) ||
+            (memcmp(&source, out, sizeof(source)) != 0))
         {
-            slot = &sNdsRendererAdapterStageLocalMemo[
-                sNdsRendererAdapterStageLocalMemoNext];
-            sNdsRendererAdapterStageLocalMemoNext =
-                (sNdsRendererAdapterStageLocalMemoNext + 1u) &
-                (NDS_RENDERER_ADAPTER_STAGE_LOCAL_MEMO - 1u);
+            gNdsDirectWorldVerified[1]++;
         }
-        slot->dobj = node;
-        slot->key = *key;
-        ndsRendererMatrixCopy20p12(&slot->local, local);
     }
-    return TRUE;
-}
-
-/* allow_stale: slice 44. TRUE means "this DObj's chain is not in this frame's
- * stride class, so a world matrix built on an earlier frame is accepted as-is".
- * Only the stage's own dynamic bindings may pass TRUE. The general caller at
- * the effect/fighter seam must not: kinds 0x4F and 0x50 are on the source-key
- * reject list precisely because their locals read live FTParts state, and a
- * matrix held over even one frame there is the frozen-attachment bug cycle 52
- * already paid for. */
-/* P2-2p8 (2026-10-04): the world by pointer -- the entry's own matrix when
- * the persistent cache holds it, `scratch` when the uncached builder fills it,
- * NULL on failure -- so a caller that only reads it (the stage bindings'
- * compose) skips the 64-byte copy. */
-static const NDSRendererMatrix20p12 *ndsRendererAdapterPersistentStageWorldPtr(
-    DObj *dobj, NDSRendererMatrix20p12 *scratch, sb32 allow_stale)
-{
-    DObj *chain[NDS_RENDERER_ADAPTER_DOBJ_PARENT_MAX];
-    DObj *cursor = dobj;
-    /* The chain composes from the cached parent entries in place: pointing at
-     * an ancestor's stored world instead of copying it into a local for every
-     * link (the copies were a third of this function's profile). */
-    NDSRendererMatrix20p12 identity;
-    const NDSRendererMatrix20p12 *parent_world = &identity;
-    NDSRendererMatrix20p12 local;
-    NDSRendererAdapterStageWorldCacheEntry *entry;
-    NDSRendererAdapterStageWorldSourceKey source_key;
-    u32 parent_generation = 0u;
-    u32 depth = 0u;
-    u32 frame = gNdsRendererProfileFrameCount;
-    u32 i;
-
-    if ((dobj == NULL) || (scratch == NULL))
-    {
-        return NULL;
-    }
-    entry = ndsRendererAdapterFindStageWorldEntry(dobj);
-    if ((entry != NULL) &&
-        ((entry->validated_frame == frame)
-         /* generation, not validated_frame, is the "has a world matrix at all"
-          * test: ndsRendererAdapterNextStageWorldGeneration never returns 0,
-          * and frame 0 is a real frame. */
-         || ((allow_stale != FALSE) && (entry->generation != 0u))
-         ))
-    {
-        const NDSRendererMatrix20p12 *hit =
-            ndsRendererAdapterStageWorldEntryMatrix(entry);
-
-        if (entry->validated_frame != frame)
-        {
-            NDS_DIAG(gNdsSlice44StaleReuse++);
-        }
-        return hit;
-    }
-    while ((cursor != NULL) && (cursor != DOBJ_PARENT_NULL) &&
-           (depth < NDS_RENDERER_ADAPTER_DOBJ_PARENT_MAX))
-    {
-        chain[depth++] = cursor;
-        cursor = cursor->parent;
-    }
-    if ((cursor != NULL) && (cursor != DOBJ_PARENT_NULL))
-    {
-        return NULL;
-    }
-    if (ndsRendererAdapterEnsureStageWorldCache() == FALSE)
-    {
-#if defined(NDS_LAB_FOURCPU_SWEEP) && NDS_LAB_FOURCPU_SWEEP
-        gNdsLabPimAcc[4] += 1u;
 #endif
-        return (ndsRendererAdapterBuildDObjWorldMatrixUncached(
-                    dobj, scratch) != FALSE) ? scratch : NULL;
-    }
-
-    ndsRendererAdapterMtxIdentity20p12(&identity);
-    for (i = depth; i != 0u; i--)
-    {
-        DObj *node = chain[i - 1u];
-        u32 source_key_valid;
-        u32 reuse = FALSE;
-
-        entry = ndsRendererAdapterFindOrAllocateStageWorldEntry(node);
-        if (entry == NULL)
-        {
-#if defined(NDS_LAB_FOURCPU_SWEEP) && NDS_LAB_FOURCPU_SWEEP
-            gNdsLabPimAcc[4] += 0x10000u;
-#endif
-            return (ndsRendererAdapterBuildDObjWorldMatrixUncached(
-                        dobj, scratch) != FALSE) ? scratch : NULL;
-        }
-        if (entry->validated_frame == frame)
-        {
-            parent_world = ndsRendererAdapterStageWorldEntryMatrix(entry);
-            parent_generation = entry->generation;
-            continue;
-        }
-
-        source_key_valid = FALSE;
-        if ((entry->source_key_valid != FALSE) &&
-            (entry->parent == node->parent) &&
-            (entry->parent_generation == parent_generation) &&
-            (ndsRendererAdapterStageWorldSourceKeyMatches(
-                 node, &entry->source_key) != FALSE))
-        {
-            reuse = TRUE;
-        }
-        if (reuse == FALSE)
-        {
-            source_key_valid = ndsRendererAdapterCaptureStageWorldSourceKey(
-                node, &source_key);
-            if (ndsRendererAdapterStageLocalFor(node, &source_key,
-                                                source_key_valid,
-                                                &local) == FALSE)
-            {
-                return NULL;
-            }
-            ndsRendererMtxMulAffine20p12(
-                &local, parent_world,
-                ndsRendererAdapterStageWorldEntryMatrix(entry));
-            entry->parent = node->parent;
-            entry->parent_generation = parent_generation;
-            entry->generation = ndsRendererAdapterNextStageWorldGeneration();
-            sNdsRendererAdapterStageWorldRebuilds++;
-            entry->source_key_valid = source_key_valid;
-            if (source_key_valid != FALSE)
-            {
-                entry->source_key = source_key;
-            }
-        }
-        entry->validated_frame = frame;
-        parent_world = ndsRendererAdapterStageWorldEntryMatrix(entry);
-        parent_generation = entry->generation;
-    }
-    if (parent_world == &identity)
-    {
-        /* Never hand out the local. */
-        ndsRendererMatrixCopy20p12(scratch, &identity);
-        return scratch;
-    }
-    return parent_world;
-}
-
-static sb32 ndsRendererAdapterBuildPersistentStageWorldMatrix(
-    DObj *dobj, NDSRendererMatrix20p12 *out, sb32 allow_stale)
-{
-    const NDSRendererMatrix20p12 *world =
-        ndsRendererAdapterPersistentStageWorldPtr(dobj, out, allow_stale);
-
-    if (world == NULL)
-    {
-        return FALSE;
-    }
-    if (world != out)
-    {
-        ndsRendererMatrixCopy20p12(out, world);
-    }
     return TRUE;
 }
 

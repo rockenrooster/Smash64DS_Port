@@ -3193,20 +3193,12 @@
           "classification": "immutable_generation"
         },
         {
-          "access": "workspace.dyn_pinned_mask",
-          "classification": "live_camera_independent"
-        },
-        {
-          "access": "workspace.dyn_quiet",
-          "classification": "live_camera_independent"
+          "access": "workspace.binding_world",
+          "classification": "immutable_generation"
         },
         {
           "access": "workspace.projection",
           "classification": "live_camera_dependent"
-        },
-        {
-          "access": "workspace.slice44_validate_cursor",
-          "classification": "live_camera_independent"
         }
       ],
       "path": "src/port/reloc_backend_renderer_dl.c"
@@ -3221,10 +3213,6 @@
         {
           "access": "workspace.camera_modelview",
           "classification": "live_camera_dependent"
-        },
-        {
-          "access": "workspace.hw_runtime_rigid_mask",
-          "classification": "live_camera_independent"
         },
         {
           "access": "workspace.projection",
@@ -3413,10 +3401,6 @@
           "classification": "immutable_generation"
         },
         {
-          "access": "workspace.hw_runtime_rigid_mask",
-          "classification": "live_camera_independent"
-        },
-        {
           "access": "workspace.live_dobjs",
           "classification": "immutable_generation"
         },
@@ -3446,10 +3430,6 @@
         },
         {
           "access": "workspace.resolver.primary_file",
-          "classification": "live_camera_independent"
-        },
-        {
-          "access": "workspace.slice44_validate_cursor",
           "classification": "live_camera_independent"
         },
         {

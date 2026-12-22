@@ -906,7 +906,7 @@ static sb32 ndsRendererAdapterTryNativeEntryEffect(
             dobj,
             (camera_gobj != NULL) ? CObjGetStruct(camera_gobj) :
                 ((gGCCurrentCamera != NULL) ? CObjGetStruct(gGCCurrentCamera) : NULL),
-            FALSE, &projection, &projection_ptr, &modelview, &modelview_ptr);
+            &projection, &projection_ptr, &modelview, &modelview_ptr);
     }
     NDS_LAB_ARW_MARK(lab_t[1]);
     /* The default battle camera has one legitimate split shape where the
@@ -1113,9 +1113,9 @@ static sb32 __attribute__((noinline)) ndsRendererAdapterSubmitDamageFlyMDust(
  * own ticks split at the Impl's phase marks: find, seed, material, matrix,
  * config/stats, exec, tail (a call that returns before a mark leaves the
  * rest in [2] only), then PrepareInitialMatrices' camera, world, compose,
- * recalc and its uncached-fallback count (gNdsLabPimAcc). */
+ * recalc (gNdsLabPimAcc). */
 #define NDS_LAB_STAGE_DL_CENSUS_ROWS 24u
-volatile u32 gNdsLabStageDLCensus[NDS_LAB_STAGE_DL_CENSUS_ROWS][16]
+volatile u32 gNdsLabStageDLCensus[NDS_LAB_STAGE_DL_CENSUS_ROWS][15]
     __attribute__((used));
 /* Samples whose own or wait span read >= 2^20 ticks (the clock's 2^22
  * artifact), left out of the rows. */
@@ -1203,7 +1203,6 @@ static void ndsRendererAdapterSubmitStageDL(DObj *dobj, const Gfx *dl,
             gNdsLabStageDLCensus[i][12] += gNdsLabPimAcc[1];
             gNdsLabStageDLCensus[i][13] += gNdsLabPimAcc[2];
             gNdsLabStageDLCensus[i][14] += gNdsLabPimAcc[3];
-            gNdsLabStageDLCensus[i][15] += gNdsLabPimAcc[4];
             break;
         }
     }
@@ -2302,7 +2301,6 @@ static sb32 __attribute__((noinline)) ndsRendererAdapterSubmitStageDLFast(
                                                       CObjGetStruct(
                                                           gGCCurrentCamera) :
                                                       NULL),
-                                             TRUE,
                                              &projection, &projection_ptr,
                                              &modelview, &modelview_ptr);
 #if defined(NDS_LAB_FOURCPU_SWEEP) && NDS_LAB_FOURCPU_SWEEP
@@ -3027,7 +3025,6 @@ static sb32 __attribute__((noinline)) ndsRendererAdapterTryRebirthHalo(
                 dobj,
                 (camera_gobj != NULL) ? CObjGetStruct(camera_gobj) :
                     ((gGCCurrentCamera != NULL) ? CObjGetStruct(gGCCurrentCamera) : NULL),
-                TRUE,
                 &rebirth_projection,
                 &rebirth_projection_ptr,
                 &rebirth_modelview,

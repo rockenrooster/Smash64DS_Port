@@ -3279,7 +3279,6 @@ NDS_COLD s32 ndsAnimCachePreloadFighterFile(const void *file_id)
  * warm-load I/O. */
 NDS_COLD void ndsAnimCachePreloadMatch(void)
 {
-    ndsRendererAdapterPrepareWorldCaches();
     memset(sNdsAnimStoredThisMatch, 0, sizeof(sNdsAnimStoredThisMatch));
 #if NDS_TICK_HUD
     {

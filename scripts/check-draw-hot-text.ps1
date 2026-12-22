@@ -16,7 +16,6 @@ foreach ($path in @($Elf, $Map, $Objdump, $Nm)) {
 }
 
 $expected = @(
-    @('ndsRendererAdapterFindDObjWorldMatrix', '.text.ndsRendererAdapterFindDObjWorldMatrix', 'scene_backend.o'),
     @('ndsRendererAdapterBuildDObjWorldMatrix', '.text.ndsRendererAdapterBuildDObjWorldMatrix', 'scene_backend.o'),
     @('ndsRendererNativeStagePrepareRun.constprop.0', '.text.ndsRendererNativeStagePrepareRun.constprop.0', 'nds_renderer.o'),
     @('ndsRendererMtxMul20p12', '.text.ndsRendererMtxMul20p12', 'nds_renderer.o'),

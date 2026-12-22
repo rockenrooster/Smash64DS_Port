@@ -39,7 +39,8 @@ static void *sNdsStageGxExtra;
 static u32 sNdsStageGxExtraBytes;
 static u32 sNdsStageGxPatchCount;
 static u32 sNdsStageGxPatchAt;
-static u32 sNdsStageGxGeneration, sNdsStageGxAttempted;
+/* The battle that has had its one chance at a program (ndsStageGxFirst). */
+static u32 sNdsStageGxGeneration;
 
 NDS_RENDERER_COLD static u32 ndsStageGxHashBytes(const void *data, u32 bytes, u32 hash)
 {
@@ -263,6 +264,22 @@ NDS_RENDERER_COLD static u32 ndsStageGxBestRange(const NDSStageGxSegment *segmen
     return best_mask;
 }
 
+/* TRUE once a battle. Whatever comes of it, no later draw takes heap for a
+ * program: not after a yield, not after a refused first preparation. */
+NDS_RENDERER_COLD static u32 ndsStageGxFirst(void)
+{
+    if (sNdsStageGxGeneration == gNdsTaskmanHeapGeneration) { return FALSE; }
+    sNdsStageGxGeneration = gNdsTaskmanHeapGeneration;
+    sNdsStageGxBody = NULL;
+    gNdsStageGxProgram.segment_mask = 0u;
+    return TRUE;
+}
+
+NDS_RENDERER_COLD void ndsStageGxForgo(void)
+{
+    (void)ndsStageGxFirst();
+}
+
 NDS_RENDERER_COLD u32 ndsStageGxLoad(u32 extra_bytes, void **extra)
 {
     NdsRelocAssetStream stream = { NULL };
@@ -275,21 +292,13 @@ NDS_RENDERER_COLD u32 ndsStageGxLoad(u32 extra_bytes, void **extra)
     u8 *body;
 
     if (path == NULL) { return 0u; }
-    if (sNdsStageGxGeneration != gNdsTaskmanHeapGeneration)
-    {
-        sNdsStageGxGeneration = gNdsTaskmanHeapGeneration;
-        sNdsStageGxAttempted = FALSE;
-        sNdsStageGxBody = NULL;
-        gNdsStageGxProgram.segment_mask = 0u;
-    }
-    if (sNdsStageGxAttempted != FALSE)
+    if (ndsStageGxFirst() == FALSE)
     {
         /* The same battle's stage collected again: its program stands. */
         if ((gNdsStageGxProgram.segment_mask == 0u) || (extra_bytes > sNdsStageGxExtraBytes)) { return 0u; }
         *extra = sNdsStageGxExtra;
         return gNdsStageGxProgram.segment_mask;
     }
-    sNdsStageGxAttempted = TRUE;
     if (!ndsRelocAssetStreamOpen(&stream, path) ||
         !ndsRelocAssetStreamRead(&stream, 0u, &h, sizeof(h))) { goto failed; }
     reason = 2u;
@@ -531,7 +540,7 @@ NDS_RENDERER_COLD s32 __attribute__((noinline, cold)) ndsStageGxYield(size_t siz
     {
         return FALSE;
     }
-    /* sNdsStageGxAttempted stays set: the battle never reloads it. */
+    /* The battle has had its chance: it never loads one again. */
     gNdsStageGxProgram.segment_mask = 0u;
     sNdsStageGxBody = NULL;
     gNdsStageProgYields++;

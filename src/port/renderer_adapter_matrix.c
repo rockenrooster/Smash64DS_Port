@@ -45,9 +45,9 @@
 #define NDS_RENDERER_ADAPTER_DOBJ_PARENT_MAX 32u
 #if defined(NDS_LAB_FOURCPU_SWEEP) && NDS_LAB_FOURCPU_SWEEP
 /* LAB ONLY: the stage-DL census's split of PrepareInitialMatrices (camera, world,
- * compose, recalc) and the persistent world build's uncached fallbacks. */
+ * compose, recalc). */
 extern u32 cpuGetTiming(void);
-u32 gNdsLabPimAcc[5];
+u32 gNdsLabPimAcc[4];
 /* LAB ONLY (item draw split): [0] item draw total, [1] display-proc capture,
  * [2] tree submit, [3] traversal begin/end, [4] fast-lane PIM, [5] fast-lane
  * prep, [6] executor, [7] fast-lane tail, [8] fast-lane item roots, [9] 0x52
@@ -69,17 +69,6 @@ __attribute__((used)) volatile u32 gNdsLabItemAcc[16];
  * root rather than rejecting valid native geometry. */
 #define NDS_RENDERER_ADAPTER_NATIVE_MATERIAL_MAX 9u
 #define NDS_RENDERER_ADAPTER_CAMERA_CACHE_COUNT 4u
-#define NDS_RENDERER_ADAPTER_DOBJ_WORLD_CACHE_COUNT 128u
-#define NDS_RENDERER_ADAPTER_DOBJ_WORLD_INDEX_COUNT 256u
-#define NDS_RENDERER_ADAPTER_DOBJ_WORLD_INDEX_MASK \
-    (NDS_RENDERER_ADAPTER_DOBJ_WORLD_INDEX_COUNT - 1u)
-#define NDS_RENDERER_ADAPTER_STAGE_WORLD_CACHE_COUNT 64u
-#define NDS_RENDERER_ADAPTER_STAGE_WORLD_SLOT_BASE \
-    (NDS_RENDERER_ADAPTER_DOBJ_WORLD_CACHE_COUNT - \
-     NDS_RENDERER_ADAPTER_STAGE_WORLD_CACHE_COUNT)
-#define NDS_RENDERER_ADAPTER_STAGE_WORLD_INDEX_COUNT 128u
-#define NDS_RENDERER_ADAPTER_STAGE_WORLD_INDEX_MASK \
-    (NDS_RENDERER_ADAPTER_STAGE_WORLD_INDEX_COUNT - 1u)
 #define NDS_RENDERER_ADAPTER_G_TX_RENDERTILE 0u
 #define NDS_RENDERER_ADAPTER_G_TX_WRAP 0u
 #define NDS_RENDERER_ADAPTER_G_TX_NOMASK 0u
@@ -718,17 +707,6 @@ typedef struct NDSRendererAdapterNativeOwnerWorkspace
  * preflight tables off the already-tight nested task stack. */
 static NDSRendererAdapterNativeOwnerWorkspace
     sNdsRendererAdapterNativeOwnerWorkspace;
-
-typedef struct NDSRendererAdapterStageWorldSourceKey
-{
-    u32 base_translate[3];
-    u32 base_rotate[4];
-    u32 base_scale[3];
-    u8 xobj_kinds[5];
-    u8 xobj_present_mask;
-    u8 xobjs_num;
-    u8 reserved;
-} NDSRendererAdapterStageWorldSourceKey;
 
 /* Dream Land has eight; Mushroom Kingdom seven and its two plants
  * (renderer_adapter_stage_live.c). */
@@ -1882,30 +1860,6 @@ typedef struct NDSRendererAdapterNativeStageWorkspace
         NDS_RENDERER_ADAPTER_STAGE_BINDING_COUNT];
     NDSRendererMatrix20p12 binding_composed[
         NDS_RENDERER_ADAPTER_STAGE_BINDING_COUNT];
-    NDSRendererAdapterStageWorldSourceKey hw_rigid_source_keys[
-        NDS_RENDERER_ADAPTER_STAGE_BINDING_COUNT];
-    u64 hw_runtime_rigid_mask;
-    /* Static bindings need only the source-key guard; frame matrix preparation
-     * consumes the current mask directly. */
-    u8 steady_rigid_bindings[NDS_RENDERER_ADAPTER_STAGE_BINDING_COUNT];
-    u8 steady_rigid_binding_count;
-    u8 steady_binding_lists_valid;
-    /* Slice 44. Which residue class of the stride is revalidated this frame.
-     * Advanced once per PrepareNativeStageOwner, which is once per frame --
-     * the c120 profile pins that at 26 rigid checks per frame against a
-     * 26-entry list. Both the rigid sweep and the dynamic chain walk read it,
-     * so a binding's rigid proof and its world rebuild land on the same frame
-     * and the per-frame cost stays flat instead of spiking every Nth frame. */
-    u8 slice44_validate_cursor;
-    /* P2-2p8 (2026-10-04): per dynamic binding, the frame validations in a
-     * row whose chain walk rebuilt nothing (saturating). A binding quiet for
-     * NDS_STAGE_DYN_QUIET_MIN of them is revalidated one frame in
-     * gNdsStageDynStride, the others reuse its world (ndsRendererAdapter
-     * PrepareNativeStageBindingMatrix). */
-    u8 dyn_quiet[NDS_RENDERER_ADAPTER_STAGE_BINDING_COUNT];
-    /* Bindings whose DObj chain holds a yakumono (moving map collision):
-     * validated every frame, never strided. Set at topology capture. */
-    u64 dyn_pinned_mask;
     NDSRendererNativeMaterial materials[
         NDS_RENDERER_ADAPTER_STAGE_MATERIAL_COUNT];
     MObj *material_mobjs[NDS_RENDERER_ADAPTER_STAGE_MATERIAL_COUNT];
@@ -1999,67 +1953,10 @@ typedef struct NDSRendererAdapterCameraCacheEntry
     NDSRendererAdapterParticleCamera particle;
 } NDSRendererAdapterCameraCacheEntry;
 
-typedef struct NDSRendererAdapterDObjWorldCacheEntry
-{
-    const DObj *dobj;
-    NDSRendererMatrix20p12 world;
-} NDSRendererAdapterDObjWorldCacheEntry;
-
-typedef struct NDSRendererAdapterStageWorldCacheEntry
-{
-    const DObj *dobj;
-    const DObj *parent;
-    NDSRendererAdapterStageWorldSourceKey source_key;
-    u32 parent_generation;
-    u32 generation;
-    u32 validated_frame;
-    u8 source_key_valid;
-    u8 world_slot;
-    u8 reserved[2];
-} NDSRendererAdapterStageWorldCacheEntry;
-
 static NDSRendererAdapterCameraCacheEntry
     sNdsRendererAdapterCameraCache[NDS_RENDERER_ADAPTER_CAMERA_CACHE_COUNT];
 static u32 sNdsRendererAdapterCameraCacheFrame;
 static u32 sNdsRendererAdapterCameraCacheCount;
-/* Slice 44 engagement, both sides. `StaleReuse` counts world matrices returned
- * from an earlier frame, `RigidChecks` the rigid source keys actually compared,
- * `RigidSkips` the ones the stride deferred. Producer and consumer both, because
- * slice 43 read 32.06 roots a frame as full engagement while the producer was
- * declining every owner -- one counter would have said the same thing there.
- * __attribute__((used)): these are write-only from C, so -ffunction-sections
- * plus --gc-sections drops them and Boundary fails on a missing ELF symbol. */
-__attribute__((used)) u32 gNdsSlice44StaleReuse;
-__attribute__((used)) u32 gNdsSlice44RigidChecks;
-__attribute__((used)) u32 gNdsSlice44RigidSkips;
-static NDSRendererAdapterDObjWorldCacheEntry
-    *sNdsRendererAdapterDObjWorldCache;
-static u32 sNdsRendererAdapterDObjWorldCacheFrame;
-static u32 sNdsRendererAdapterDObjWorldCacheCount;
-static u32 sNdsRendererAdapterDObjWorldCacheDynamicLimit =
-    NDS_RENDERER_ADAPTER_DOBJ_WORLD_CACHE_COUNT;
-static u32 sNdsRendererAdapterDObjWorldCacheAllocationAttempted;
-static u8 sNdsRendererAdapterDObjWorldIndex[
-    NDS_RENDERER_ADAPTER_DOBJ_WORLD_INDEX_COUNT];
-static NDSRendererAdapterStageWorldCacheEntry
-    *sNdsRendererAdapterStageWorldCache;
-static u32 sNdsRendererAdapterStageWorldCacheCount;
-static u32 sNdsRendererAdapterStageWorldCacheAllocationAttempted;
-#if defined(NDS_LAB_FOURCPU_SWEEP) && NDS_LAB_FOURCPU_SWEEP
-/* Lab builds only: the free heap each optional world cache saw at its last
- * allocation attempt and whether it took it; against the match low-water
- * this sizes the reserve the attempt keeps. */
-__attribute__((used)) volatile u32 gNdsDObjWorldCacheFreeAtAttempt;
-__attribute__((used)) volatile u32 gNdsStageWorldCacheFreeAtAttempt;
-__attribute__((used)) volatile u32 gNdsWorldCacheAllocatedMask;
-#endif
-static u32 sNdsRendererAdapterStageWorldNextGeneration;
-/* Persistent world entries rebuilt since boot: a caller that reads it around
- * ndsRendererAdapterPersistentStageWorldPtr learns whether its chain moved. */
-static u32 sNdsRendererAdapterStageWorldRebuilds;
-static u8 sNdsRendererAdapterStageWorldIndex[
-    NDS_RENDERER_ADAPTER_STAGE_WORLD_INDEX_COUNT];
-
 static sb32 ndsRendererAdapterRangeIsEmptySegmentEDL(const Gfx *dl,
                                                      size_t bytes)
 {

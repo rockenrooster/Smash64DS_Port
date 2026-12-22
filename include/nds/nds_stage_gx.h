@@ -66,6 +66,9 @@ extern uint32_t gNdsStageTextureSerial;
  * its owner beside it (*extra), its materials written. The segments drawable
  * from it, 0 when it has none or the heap is short. */
 uint32_t ndsStageGxLoad(uint32_t extra_bytes, void **extra);
+/* The battle's first stage draw was refused before it asked: this battle
+ * draws its stage without a program. */
+void ndsStageGxForgo(void);
 /* Writes the materials again after gNdsStageTextureSerial moved and the stage
  * was prepared anew; FALSE drops the program. */
 int32_t ndsStageGxRefreshMaterials(void);

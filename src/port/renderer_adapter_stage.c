@@ -2107,7 +2107,7 @@ static sb32 ndsNdlPrepareConfig(
         return FALSE;
     }
     ndsRendererAdapterPrepareInitialMatrices(
-        dobj, CObjGetStruct(camera_gobj), TRUE,
+        dobj, CObjGetStruct(camera_gobj),
         projection, &projection_ptr, modelview, &modelview_ptr);
     if ((projection_ptr == NULL) && (modelview_ptr == NULL))
     {

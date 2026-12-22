@@ -445,7 +445,7 @@ typedef uint32_t u32; typedef uint16_t u16; typedef uint8_t u8; typedef int32_t 
 typedef struct { void *file; } NdsRelocAssetStream;
 static struct { u32 gkind; } packet = {GKIND}, *sNdsNativeStagePacketActive = &packet;
 static u8 file[1 << 17]; static u32 file_bytes, limit, flushed;
-static u32 gNdsTaskmanHeapGeneration, sNdsStageGxGeneration = 9, sNdsStageGxAttempted;
+static u32 gNdsTaskmanHeapGeneration, sNdsStageGxGeneration = 9;
 static u32 gNdsStageProgLoads, gNdsStageProgBytes, gNdsStageProgSegments, gNdsStageProgDeclines, gNdsStageProgReason;
 static u32 sNdsStageGxBodyBytes, sNdsStageGxExtraBytes, sNdsStageGxPatchCount, sNdsStageGxPatchAt;
 static u8 *sNdsStageGxBody; static void *sNdsStageGxExtra;
@@ -460,7 +460,7 @@ static void DC_FlushRange(const void *p, u32 n) { assert(((uintptr_t)p & 31) == 
 static u8 arena[1 << 17] __attribute__((aligned(32)));
 static u8 *ndsStageGxAllocBody(u32 bytes) { if (bytes > limit) return NULL; memset(arena, 0xEE, sizeof(arena)); return arena; }
 static s32 ndsStageGxWriteMaterials(NdsRelocAssetStream *s) { return s->file != NULL; }
-''' + '\n'.join(function(source, n) for n in ('ndsStageGxHashBytes', 'ndsStageGxBestRange', 'ndsStageGxLoad')) + r'''
+''' + '\n'.join(function(source, n) for n in ('ndsStageGxHashBytes', 'ndsStageGxBestRange', 'ndsStageGxFirst', 'ndsStageGxForgo', 'ndsStageGxLoad')) + r'''
 int main(int argc, char **argv) {
     unsigned n, want;
     FILE *f = fopen(argv[1], "rb"); assert(argc == 2 && f);
@@ -496,6 +496,10 @@ int main(int argc, char **argv) {
             assert(gNdsStageGxProgram.bindings[b].scale == binds[b].scale);
         }
     }
+    /* A battle that has forgone its program takes nothing later. */
+    void *none = NULL;
+    limit = sizeof(arena); gNdsTaskmanHeapGeneration++; ndsStageGxForgo();
+    assert(ndsStageGxLoad(100, &none) == 0 && none == NULL && sNdsStageGxBody == NULL);
     return 0;
 }
 '''

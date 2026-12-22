@@ -409,7 +409,6 @@ typedef struct NDSFighterLivePreviewState
 static sb32 sNdsFTMainSetStatusCompatReplayActive = FALSE;
 static void ndsRelocNormalizeMObjSubWordSwapped(MObjSub *mobjsub);
 static void ndsRendererAdapterResetSceneCaches(void);
-static void ndsRendererAdapterPrepareWorldCaches(void);
 
 /* Every write to `gMPCollisionGeometry` goes through this so the vertex/extent
  * caches keyed on it are dropped at the moment the data they describe stops

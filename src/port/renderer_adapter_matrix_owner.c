@@ -209,7 +209,6 @@ static sb32 sNdsRendererAdapterEffectSubmitActive;
 static void ndsRendererAdapterPrepareInitialMatrices(
     DObj *dobj,
     CObj *cobj,
-    u32 persistent_stage_world,
     NDSRendererMatrix20p12 *projection,
     const NDSRendererMatrix20p12 **projection_ptr,
     NDSRendererMatrix20p12 *modelview,
@@ -250,42 +249,10 @@ static void ndsRendererAdapterPrepareInitialMatrices(
         NULL, NULL, NULL);
     NDS_LAB_PIM_ADD(0, lab_mark);
     NDS_LAB_PIM_MARK(lab_mark);
-    if ((dobj != NULL) &&
-        (ndsRendererAdapterDirectWorld(dobj, &dobj_world) != FALSE))
+    if (dobj != NULL)
     {
-        dobj_world_valid = TRUE;
-#if NDS_TICK_HUD
-        gNdsDirectWorldCount[0]++;
-        if (gNdsDirectWorldVerify != 0u)
-        {
-            NDSRendererMatrix20p12 cached;
-
-            gNdsDirectWorldVerified[0]++;
-            if ((ndsRendererAdapterBuildPersistentStageWorldMatrix(
-                     dobj, &cached, FALSE) == FALSE) ||
-                (memcmp(&cached, &dobj_world, sizeof(cached)) != 0))
-            {
-                gNdsDirectWorldVerified[1]++;
-            }
-        }
-#endif
-    }
-    else if (dobj != NULL)
-    {
-#if NDS_TICK_HUD
-        gNdsDirectWorldCount[1]++;
-#endif
-        if (persistent_stage_world != FALSE)
-        {
-            dobj_world_valid =
-                ndsRendererAdapterBuildPersistentStageWorldMatrix(
-                    dobj, &dobj_world, FALSE);
-        }
-        else
-        {
-            dobj_world_valid =
-                ndsRendererAdapterBuildDObjWorldMatrix(dobj, &dobj_world);
-        }
+        dobj_world_valid =
+            ndsRendererAdapterBuildDObjWorldMatrix(dobj, &dobj_world);
     }
     NDS_LAB_PIM_ADD(1, lab_mark);
     NDS_LAB_PIM_MARK(lab_mark);
@@ -654,7 +621,8 @@ static void ndsRendererAdapterSetShuffleOffset(const FTStruct *fp)
  * about the order it is being called in, it pays for the ignorance every time: a
  * linear-probed hash lookup on the binding, a walk all the way to the root, one
  * hash probe per ancestor looking for a prefix somebody already built, and a
- * hash store per composed step. The census prices the machinery at
+ * hash store per composed step (that cache left on 2026-12-22). The census
+ * prices the machinery at
  * `BuildDObjWorldMatrix` self 13,947 + `FindDObjWorldMatrix` 4,385 = 18,332
  * ticks/frame -- against ~50 local builds a frame whose arithmetic this does not
  * touch. That ratio is the whole point: the cost is the traversal and the cache
@@ -1032,14 +1000,9 @@ static sb32 ndsRendererAdapterComposeOwnerWorldsFlat(
              * and a joint whose local build fails contributes nothing -- both
              * exactly as the per-binding path does.
              *
-             * The per-DObj world cache used to be written here. The c112 census
-             * says ndsRendererAdapterFindDObjWorldMatrix and
-             * ndsRendererAdapterBuildDObjWorldMatrix both execute ZERO cycles
-             * over a whole match, so every one of those stores fed a cache with
-             * no reader -- 4,744,740 cycles of them, and ~4 KB a frame of write
-             * traffic streamed through a 4 KB D-cache. The cache still exists
-             * and the fallback path still fills it for itself; nothing populates
-             * it speculatively any more. */
+             * The per-DObj world cache used to be written here: 4,744,740
+             * cycles a match of stores no one read, ~4 KB a frame of write
+             * traffic streamed through a 4 KB D-cache. */
             /* The base is not folded in until the first contributing joint,
              * which turns two operations into one. All 55.5
              * ndsRendererMtxMulAffine20p12 calls a frame come from this loop at
