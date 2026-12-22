@@ -60,7 +60,6 @@ ndsFtrSteadyArm(u32 slot, const FTStruct *fp, const NDSFtrLeanInstance *inst,
     if ((slot >= GMCOMMON_PLAYERS_MAX) || (sNdsFtrLeanMemoFromSlot == 0u) ||
         (sNdsIntroTransientActive != FALSE) || (fp == sNdsFighterMagnifyFp) ||
         (sNdsFtrHeadMemo[slot].valid == 0u) || (fp->fighter_gobj == NULL) ||
-        ((sites & NDS_FTR_LEAN_SITES_INPUTS) != 0u) ||
         (inst->watch_count == NDS_FTR_LEAN_WATCH_ALL))
     {
         return;
@@ -180,6 +179,8 @@ static sb32 ndsFtrSteadyPose(u32 slot, const NDSFtrSteady *steady,
                              const FTStruct *fp)
 {
     const NDSFtrLeanInstance *inst = &sNdsFtrLeanInstances[slot];
+    const NDSRendererNativeFighterRoot *inputs = NULL;
+    const u32 modulate = ndsRendererAdapterFighterColorModulate(fp);
 
     ndsRendererAdapterSetShuffleOffset(fp);
     if (ndsFtrLeanKernelCompose(
@@ -199,14 +200,20 @@ static sb32 ndsFtrSteadyPose(u32 slot, const NDSFtrSteady *steady,
     ndsRendererNativeKirbyTrioSetHeadKey(inst->head_key);
     if (ndsFtrLeanPacketSteadyTint(
             slot, &steady->list, sNdsFtrDrawMemo[slot].preambles,
-            inst->event_index, ndsRendererAdapterFighterColorModulate(fp)) ==
-        FALSE)
+            inst->event_index, modulate) == FALSE)
     {
         return FALSE;
     }
+    if ((steady->sites & NDS_FTR_LEAN_SITES_INPUTS) != 0u)
+    {
+        /* Metal parts: their texture matrix comes from the shared inputs. */
+        sNdsFighterDisplayReplayPreambles = sNdsFtrDrawMemo[slot].preambles;
+        ndsFtrLeanRefreshInputs(inst, modulate);
+        inputs = sNdsRendererAdapterNativeOwnerWorkspace.production_roots;
+    }
     return ndsFtrLeanPacketSteadyPatch(
         slot, &steady->list, steady->mv_sites, inst->root_count,
-        &sNdsFtrLeanProjection, sNdsFtrLeanWorlds, steady->owner_slot,
+        &sNdsFtrLeanProjection, sNdsFtrLeanWorlds, inputs, steady->owner_slot,
         (fp->detail_curr == nFTPartsDetailLow) ? TRUE : FALSE);
 }
 

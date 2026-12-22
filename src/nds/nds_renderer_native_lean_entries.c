@@ -2358,7 +2358,7 @@ u32 ndsFtrLeanPacketSteadyArm(u32 battle_slot, NDSFtrLeanSteadyList *list)
 
     if ((packet == NULL) ||
         ((packet->texgen_group_count != 0u) &&
-         (state->texgen_map != NDS_FTR_LEAN_TEXGEN_MAP_READY)))
+         (state->texgen_map == NDS_FTR_LEAN_TEXGEN_MAP_REFUSE)))
     {
         return FALSE;
     }
@@ -2466,6 +2466,7 @@ u32 ndsFtrLeanPacketSteadyPatch(u32 battle_slot,
                                 u32 *const *mv_sites, u32 root_count,
                                 const NDSRendererMatrix20p12 *projection,
                                 const NDSRendererMatrix20p12 *worlds,
+                                const NDSRendererNativeFighterRoot *inputs,
                                 u32 owner_slot, u32 use_low_detail)
 {
     NDSFighterPacket *packet = (NDSFighterPacket *)list->packet;
@@ -2490,10 +2491,22 @@ u32 ndsFtrLeanPacketSteadyPatch(u32 battle_slot,
 
         if ((ndsFtrLeanActive(battle_slot, &state) != packet) ||
             (ndsRendererNativeSelectFighterRuntimeTables(
-                 owner_slot, use_low_detail) == FALSE) ||
-            (ndsFtrLeanPatchTexgenMapped(
-                 packet, ndsFtrLeanTexgenMapOf(packet), worlds,
-                 root_count) == FALSE))
+                 owner_slot, use_low_detail) == FALSE))
+        {
+            return FALSE;
+        }
+        if (state->texgen_map == NDS_FTR_LEAN_TEXGEN_MAP_READY)
+        {
+            if (ndsFtrLeanPatchTexgenMapped(
+                    packet, ndsFtrLeanTexgenMapOf(packet), worlds,
+                    root_count) == FALSE)
+            {
+                return FALSE;
+            }
+        }
+        else if ((inputs == NULL) ||
+                 (ndsFighterPacketPatchTexgen(packet, inputs, root_count) ==
+                  FALSE))
         {
             return FALSE;
         }
@@ -2507,6 +2520,7 @@ u32 ndsFtrLeanPacketSteadyPatch(u32 battle_slot,
 #else
     (void)battle_slot;
     (void)worlds;
+    (void)inputs;
     (void)owner_slot;
     (void)use_low_detail;
 #endif

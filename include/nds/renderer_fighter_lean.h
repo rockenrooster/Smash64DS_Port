@@ -643,8 +643,8 @@ u32 ndsFtrLeanPacketSubmit(u32 battle_slot);
  * TRUE while the list needs no more than that, i.e. the guard would pass and
  * the patch would leave its tiles and its light alone. Tint: the shade words
  * for the draw's colour modulate, as the patch derives them. Patch: the camera
- * and Link's texgen words, and the lines of the sites the kernel wrote,
- * cleaned. */
+ * and the texgen words (`inputs`: as NDSFtrLeanPatchView's), and the lines of
+ * the sites the kernel wrote, cleaned. */
 typedef struct NDSFtrLeanSteadyList
 {
     const void *packet;         /* the list these are in */
@@ -662,6 +662,7 @@ u32 ndsFtrLeanPacketSteadyPatch(u32 battle_slot,
                                 u32 *const *mv_sites, u32 root_count,
                                 const NDSRendererMatrix20p12 *projection,
                                 const NDSRendererMatrix20p12 *worlds,
+                                const NDSRendererNativeFighterRoot *inputs,
                                 u32 owner_slot, u32 use_low_detail);
 #if NDS_TICK_HUD
 /* Lab: the active list's words as they are now, to compare them later. Compare

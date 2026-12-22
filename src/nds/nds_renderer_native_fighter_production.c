@@ -733,6 +733,21 @@ static void ndsNativeFighterPublishRootSetDelta(
         return FALSE; \
     } while (0)
 
+/* Roots whose tables the walk below has found sound, this heap generation (a
+ * content's tables are loaded with its match). What the walk proves of a root
+ * -- every span inside its table, every action and run well formed -- does not
+ * depend on the set of roots it is drawn with, and each new hand or face of a
+ * fighter is a new set: it walked all of them again, ~23K ticks. */
+#define NDS_NATIVE_SOUND_ROOTS 128u
+typedef struct NDSNativeSoundRoot
+{
+    const NDSNativeRoot *root;
+    const NDSNativeFighterRuntimeTables *tables;
+    u32 asset_data_size;
+    u32 generation;
+} NDSNativeSoundRoot;
+static NDSNativeSoundRoot sNdsNativeSoundRoots[NDS_NATIVE_SOUND_ROOTS];
+
 s32 ndsRendererValidateNativeFighterOwner(
     u32 slot,
     u32 battle_slot,
@@ -785,6 +800,8 @@ s32 ndsRendererValidateNativeFighterOwner(
         const u32 (*root_light_preambles)[2];
         u32 root_light_preamble_count;
         u32 epoch_index;
+        NDSNativeSoundRoot *sound;
+        u32 known;
 
         root = ndsRendererNativeFighterResolveRoot(
             owner, slot, battle_slot, use_low_detail, root_index,
@@ -820,8 +837,15 @@ s32 ndsRendererValidateNativeFighterOwner(
             NDS_NATIVE_FIGHTER_VALIDATE_REJECT(5u, root_index,
                 (u32)root->light_preamble, root_light_preamble_count);
         }
-        if (
-            (ndsRendererNativeAssetSpanFits(
+        sound = &sNdsNativeSoundRoots[
+            (((u32)(uintptr_t)root >> 2) ^ ((u32)(uintptr_t)root >> 9)) &
+            (NDS_NATIVE_SOUND_ROOTS - 1u)];
+        known = ((sound->root == root) && (sound->tables == tables) &&
+                 (sound->asset_data_size == asset_data_size) &&
+                 (sound->generation == gNdsTaskmanHeapGeneration + 1u)) ?
+            TRUE : FALSE;
+        if ((known == FALSE) &&
+            ((ndsRendererNativeAssetSpanFits(
                  root->root_offset, root->source_command_count,
                  sizeof(Gfx), asset_data_size) == FALSE) ||
             (ndsRendererNativeArraySpanFits(
@@ -830,7 +854,7 @@ s32 ndsRendererValidateNativeFighterOwner(
             (ndsRendererValidateNativeStateSpan(
                  tables,
                  root->tail_state_first, root->tail_state_count,
-                 asset_data_size) == FALSE))
+                 asset_data_size) == FALSE)))
         {
             NDS_NATIVE_FIGHTER_VALIDATE_REJECT(6u, root_index,
                 root->root_offset, root->source_command_count);
@@ -852,6 +876,10 @@ s32 ndsRendererValidateNativeFighterOwner(
             {
                 NDS_NATIVE_FIGHTER_VALIDATE_REJECT(7u, root_index,
                     material_counts[root_index], epoch->material_slot);
+            }
+            if (known != FALSE)
+            {
+                continue;
             }
             if ((ndsRendererValidateNativeStateSpan(
                      tables,
@@ -906,6 +934,10 @@ s32 ndsRendererValidateNativeFighterOwner(
                     tri2_half, root->root_offset);
             }
         }
+        sound->root = root;
+        sound->tables = tables;
+        sound->asset_data_size = asset_data_size;
+        sound->generation = gNdsTaskmanHeapGeneration + 1u;
     }
     return TRUE;
 }
