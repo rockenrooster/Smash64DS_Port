@@ -34,11 +34,6 @@ override NDS_STAGE_HW_COMPOSE := 2
 ifneq ($(NDS_LAB_R1_PATH),1)
 override NDS_PATH := 1
 endif
-# Slice 44. This is the instrument every measurement runs on, so it has to stay
-# flag-identical to the published block -- a stride on one and not the other
-# would put ~35,900 of WORK-H P95 between the ROM being judged and the ROM
-# doing the judging.
-override NDS_STAGE_VALIDATE_STRIDE := 8
 override NDS_FIGHTER_HW_LIGHT := 1
 # R2-03 E64b/E65. See the published block, including how the equivalence was
 # finally settled -- with a host error bound, not the state hash.
@@ -217,7 +212,6 @@ override NDS_SHIP_TELEMETRY := 1
 override NDS_RENDERER_FAST_RUN_DEFAULT := 9
 override NDS_NATIVE_STAGE_GENERATED_SEGMENT0_ENABLE := 1
 override NDS_STAGE_HW_COMPOSE := 2
-override NDS_STAGE_VALIDATE_STRIDE := 8
 override NDS_FIGHTER_HW_LIGHT := 1
 override NDS_STAGE_STEADY := 1
 override NDS_ITCM_LIB_LEAVES := 5
@@ -302,7 +296,6 @@ override NDS_STAGE_HW_COMPOSE := 2
 ifneq ($(NDS_LAB_R1_PATH),1)
 override NDS_PATH := 1
 endif
-override NDS_STAGE_VALIDATE_STRIDE := 8
 override NDS_FIGHTER_HW_LIGHT := 1
 override NDS_STAGE_STEADY := 1
 override NDS_ITCM_LIB_LEAVES := 5
@@ -382,7 +375,6 @@ override NDS_TICK_HUD := 0
 override NDS_RENDERER_FAST_RUN_DEFAULT := 9
 override NDS_NATIVE_STAGE_GENERATED_SEGMENT0_ENABLE := 1
 override NDS_STAGE_HW_COMPOSE := 2
-override NDS_STAGE_VALIDATE_STRIDE := 8
 override NDS_FIGHTER_HW_LIGHT := 1
 override NDS_STAGE_STEADY := 1
 override NDS_ITCM_LIB_LEAVES := 5

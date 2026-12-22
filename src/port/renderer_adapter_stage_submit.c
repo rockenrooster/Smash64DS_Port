@@ -252,7 +252,6 @@ static void __attribute__((noinline)) ndsRendererAdapterSubmitStageDLBody(
                 dobj,
                 (camera_gobj != NULL) ? CObjGetStruct(camera_gobj) :
                     ((gGCCurrentCamera != NULL) ? CObjGetStruct(gGCCurrentCamera) : NULL),
-                TRUE,
                 &rebirth_projection,
                 &rebirth_projection_ptr,
                 &rebirth_modelview,
@@ -474,7 +473,6 @@ static void __attribute__((noinline)) ndsRendererAdapterSubmitStageDLBody(
                                                       CObjGetStruct(
                                                           gGCCurrentCamera) :
                                                       NULL),
-                                             TRUE,
                                              &initial_projection,
                                              &initial_projection_ptr,
                                              &initial_modelview,
@@ -1320,7 +1318,7 @@ void ndsRendererAdapterSubmitItemDObjTreeReplay(void *dobj_ptr, u32 kind,
             /* The fast lane's matrix preparation for this list, unchanged:
              * a held item's attach builds (and latches) exactly here. */
             ndsRendererAdapterPrepareInitialMatrices(
-                r->dobj, cobj, TRUE, &projection, &projection_ptr,
+                r->dobj, cobj, &projection, &projection_ptr,
                 &modelview, &modelview_ptr);
 #if defined(NDS_LAB_FOURCPU_SWEEP) && NDS_LAB_FOURCPU_SWEEP
             {
@@ -1657,7 +1655,7 @@ s32 ndsRendererAdapterSubmitArwingTwoPass(void *root_ptr, void *camera_gobj_ptr,
             continue;
         }
         ndsRendererAdapterPrepareInitialMatrices(
-            item->dobj, cobj, FALSE, &item->projection, &projection_ptr,
+            item->dobj, cobj, &item->projection, &projection_ptr,
             &item->modelview, &modelview_ptr);
         item->projection_valid = (projection_ptr != NULL) ? 1u : 0u;
         item->modelview_valid = (modelview_ptr != NULL) ? 1u : 0u;

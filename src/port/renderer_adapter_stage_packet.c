@@ -758,54 +758,6 @@ typedef struct NDSRendererAdapterStageFrameCamera
 } NDSRendererAdapterStageFrameCamera;
 
 
-/* Quiet dynamic bindings: revalidated one frame in this many (1, 2, 4 or 8;
- * 1 = every frame, the behaviour before 2026-10-04). Same-ROM A/B word. */
-volatile u32 gNdsStageDynStride __attribute__((used, section(".data"))) = 4u;
-#define NDS_STAGE_DYN_QUIET_MIN 8u
-#include <gr/ground.h>
-
-/* Bindings whose DObj or an ancestor is a yakumono -- map collision that
- * moves. Their render must never lag the collision fighters stand on, so the
- * dynamic stride skips them. Once per topology capture. */
-static u64 __attribute__((cold)) ndsRendererAdapterStageYakumonoBindings(
-    const NDSRendererAdapterNativeStageWorkspace *workspace)
-{
-    u64 mask = 0u;
-    u32 binding_index;
-
-    if ((gMPCollisionYakumonoDObjs == NULL) || (gMPCollisionYakumonosNum <= 0))
-    {
-        return 0u;
-    }
-    for (binding_index = 0u;
-         (binding_index < workspace->binding_count) && (binding_index < 64u);
-         binding_index++)
-    {
-        DObj *dobj;
-
-        for (dobj = workspace->binding_dobjs[binding_index];
-             (dobj != NULL) && (dobj != DOBJ_PARENT_NULL);
-             dobj = dobj->parent)
-        {
-            s32 i;
-
-            for (i = 0; i < gMPCollisionYakumonosNum; i++)
-            {
-                if (gMPCollisionYakumonoDObjs->dobjs[i] == dobj)
-                {
-                    mask |= (u64)1u << binding_index;
-                    break;
-                }
-            }
-            if (((mask >> binding_index) & 1u) != 0u)
-            {
-                break;
-            }
-        }
-    }
-    return mask;
-}
-
 /* gGCScaleX as the source's tree walk leaves it at a billboard: every
  * ancestor whose matrix kind scales multiplies its scale.x in
  * (objdisplay.c:574-670). The battle's stage trees leave it at 1.0, which
@@ -852,51 +804,27 @@ static sb32 ndsRendererAdapterPrepareNativeStageBindingMatrix(
 {
     DObj *dobj = workspace->binding_dobjs[binding_index];
     NDSRendererMatrix20p12 world;
-    const NDSRendererMatrix20p12 *world_ptr;
+    const NDSRendererMatrix20p12 *world_ptr = &world;
     NDSRendererMatrix20p12 *out = &workspace->binding_composed[binding_index];
     const NDSRendererMatrix20p12 *projection_ptr = NULL;
     const NDSRendererMatrix20p12 *modelview_ptr = out;
     u32 kind = ndsRendererAdapterDirectMvpRecalcKind(dobj);
 
+    /* The stage select's preview composes the rigid bindings too: their
+     * worlds stand since the topology was captured. */
+    if (((ndsRendererNativeStageRigidBindingMask() >> binding_index) & 1u) != 0u)
+    {
+        world_ptr = &workspace->binding_world[binding_index];
+    }
+    else if (ndsRendererAdapterBuildDObjWorldMatrix(dobj, &world) == FALSE)
+    {
+        return FALSE;
+    }
     if (kind != 0u)
     {
         sNdsRendererAdapterMvpRecalcScaleX =
             ndsRendererAdapterStagePreviewRecalcScale(dobj);
     }
-    /* The cached world itself, not a copy (2026-10-04). */
-    /* P2-2p8 (2026-10-04, owner ruling D12c): a dynamic binding whose chain
-     * walk rebuilt nothing for NDS_STAGE_DYN_QUIET_MIN frame validations in a
-     * row is revalidated one frame in gNdsStageDynStride (the slice 44 cursor
-     * spreads them evenly); on the others its persistent world is reused --
-     * the camera compose below still runs every frame. A rebuild returns the
-     * binding to every-frame validation, so a part that starts moving after a
-     * quiet spell shows it at most stride - 1 frames late. */
-    {
-        u8 *quiet = &workspace->dyn_quiet[binding_index];
-        const u32 stride = gNdsStageDynStride;
-        const u32 rebuilds = sNdsRendererAdapterStageWorldRebuilds;
-        const sb32 stale =
-            ((stride > 1u) && (*quiet >= NDS_STAGE_DYN_QUIET_MIN) &&
-             (((workspace->dyn_pinned_mask >> binding_index) & 1u) == 0u) &&
-             (((binding_index + workspace->slice44_validate_cursor) &
-               (stride - 1u)) != 0u)) ? TRUE : FALSE;
-
-        world_ptr = ndsRendererAdapterPersistentStageWorldPtr(dobj, &world,
-                                                              stale);
-        if (stale == FALSE)
-        {
-            if (sNdsRendererAdapterStageWorldRebuilds != rebuilds)
-            {
-                *quiet = 0u;
-            }
-            else if (*quiet < 255u)
-            {
-                (*quiet)++;
-            }
-        }
-    }
-    if (world_ptr == NULL)
-    { return FALSE; }
     /* Preserve the source multiplication order when a camera owns both parts.
      * Battle cameras normally supply LookAt*Persp in projection alone.
      *
@@ -971,12 +899,23 @@ static sb32 ndsRendererAdapterBuildStagePreviewCameraMatrices(
     return TRUE;
 }
 
+/* The packet's rigid bindings, none while the stage select's preview owns
+ * the packet: it composes every binding each draw (Planet Zebes' rigid
+ * ground -- bindings 0, 2-7, 11, 15 and 24, mostly range runs -- drew
+ * nothing under the preview's camera on the rigid path). */
+static u64 ndsRendererAdapterStageRigidBindingMask(void)
+{
+    return (sNdsRendererAdapterStagePreviewMode != 0u) ? 0u :
+        ndsRendererNativeStageRigidBindingMask();
+}
+
 static sb32 ndsRendererAdapterPrepareNativeStageMatrices(
     CObj *cobj, NDSRendererAdapterNativeStageWorkspace *workspace)
 {
+    const u64 rigid_mask = ndsRendererAdapterStageRigidBindingMask();
+    NDSRendererAdapterStageFrameCamera camera;
     u32 binding_index;
 
-    NDSRendererAdapterStageFrameCamera camera;
     /* The frame camera first: its cache entry then holds the split look-at
      * and perspective the stage camera is made of (see
      * ndsRendererAdapterStageCameraFromFrameCache). */
@@ -1004,8 +943,7 @@ static sb32 ndsRendererAdapterPrepareNativeStageMatrices(
          binding_index < workspace->binding_count;
          binding_index++)
     {
-        if ((workspace->hw_runtime_rigid_mask &
-             ((u64)1u << binding_index)) != 0u)
+        if (((rigid_mask >> binding_index) & 1u) != 0u)
         {
             continue;
         }
@@ -1020,31 +958,17 @@ static sb32 ndsRendererAdapterPrepareNativeStageMatrices(
     return TRUE;
 }
 
-/* Bumped by every rigid world capture; read by the stage GX cull
- * (nds_stage_gx.exec.inc). */
-volatile u32 gNdsStageRigidWorldSerial;
-
-/* The packet's rigid bindings, none while the stage select's preview owns
- * the packet: it composes every binding each draw (Planet Zebes' rigid
- * ground -- bindings 0, 2-7, 11, 15 and 24, mostly range runs -- drew
- * nothing under the preview's camera on the rigid path). */
-static u64 ndsRendererAdapterStageRigidBindingMask(void)
-{
-    return (sNdsRendererAdapterStagePreviewMode != 0u) ? 0u :
-        ndsRendererNativeStageRigidBindingMask();
-}
-
+/* The worlds the rigid bindings keep for the topology's life. */
 static sb32 ndsRendererAdapterCaptureHwStageWorld(
     NDSRendererAdapterNativeStageWorkspace *workspace)
 {
     u32 binding_index;
-    const u64 rigid_mask = ndsRendererAdapterStageRigidBindingMask();
 
     for (binding_index = 0u;
          binding_index < workspace->binding_count;
          binding_index++)
     {
-        if (ndsRendererAdapterBuildDObjWorldMatrixUncached(
+        if (ndsRendererAdapterBuildDObjWorldMatrix(
                 workspace->binding_dobjs[binding_index],
                 &workspace->binding_world[binding_index]) == FALSE)
         {
@@ -1052,107 +976,8 @@ static sb32 ndsRendererAdapterCaptureHwStageWorld(
             gNdsRendererAdapterStageTopologyFailIndex = binding_index;
             return FALSE;
         }
-        if (((rigid_mask &
-              ((u64)1u << binding_index)) != 0u) &&
-            (ndsRendererAdapterCaptureStageWorldSourceKey(
-                 workspace->binding_dobjs[binding_index],
-                 &workspace->hw_rigid_source_keys[binding_index]) ==
-             FALSE))
-        {
-            gNdsRendererAdapterStageTopologyFailStep = 13u;
-            gNdsRendererAdapterStageTopologyFailIndex = binding_index;
-            return FALSE;
-        }
     }
-    workspace->hw_runtime_rigid_mask =
-        rigid_mask;
-    workspace->dyn_pinned_mask =
-        ndsRendererAdapterStageYakumonoBindings(workspace);
-    /* The stage GX cull keeps each rigid run's world-space bounds until the
-     * worlds are captured again (nds_stage_gx.exec.inc). */
-    gNdsStageRigidWorldSerial++;
-    workspace->steady_rigid_binding_count = 0u;
-    for (binding_index = 0u;
-         binding_index < workspace->binding_count;
-         binding_index++)
-    {
-        if ((rigid_mask &
-             ((u64)1u << binding_index)) != 0u)
-        {
-            workspace->steady_rigid_bindings[
-                workspace->steady_rigid_binding_count++] = (u8)binding_index;
-        }
-    }
-    workspace->steady_binding_lists_valid = TRUE;
     return TRUE;
-}
-
-static void ndsRendererAdapterValidateHwStageWorld(
-    NDSRendererAdapterNativeStageWorkspace *workspace)
-{
-    u32 binding_index;
-    const u64 rigid_mask = ndsRendererAdapterStageRigidBindingMask();
-    u32 rigid_slot;
-
-    /* Slice 44. Demotion is one-way within a topology: a binding that stopped
-     * being rigid does not become rigid again until capture re-arms the mask at
-     * ndsRendererAdapterCaptureHwStageWorld. Before the stride the mask was
-     * rebuilt from the constant here every frame and cleared again by the sweep,
-     * which was equivalent only because the sweep was complete. With a partial
-     * sweep, re-arming would resurrect a binding this frame's slice did not
-     * look at. */
-    if (workspace->hw_runtime_rigid_mask == 0u)
-    {
-        return;
-    }
-    workspace->hw_runtime_rigid_mask =
-        rigid_mask;
-    /* Task 44 item 4: walk the 26 rigid bindings directly. The list is only
-     * consulted when capture built it for this topology; otherwise fall back
-     * to the mask scan below so a torn workspace can never skip validation. */
-    if (workspace->steady_binding_lists_valid != FALSE)
-    {
-        for (rigid_slot = 0u;
-             rigid_slot < workspace->steady_rigid_binding_count;
-             rigid_slot++)
-        {
-            if ((rigid_slot % NDS_STAGE_VALIDATE_STRIDE) !=
-                workspace->slice44_validate_cursor)
-            {
-                NDS_DIAG(gNdsSlice44RigidSkips++);
-                continue;
-            }
-            NDS_DIAG(gNdsSlice44RigidChecks++);
-            binding_index = workspace->steady_rigid_bindings[rigid_slot];
-            if (ndsRendererAdapterStageWorldSourceKeyMatches(
-                    workspace->binding_dobjs[binding_index],
-                    &workspace->hw_rigid_source_keys[binding_index]) ==
-                FALSE)
-            {
-                workspace->hw_runtime_rigid_mask = 0u;
-                return;
-            }
-        }
-        return;
-    }
-    for (binding_index = 0u;
-         binding_index < workspace->binding_count;
-         binding_index++)
-    {
-        if ((rigid_mask &
-             ((u64)1u << binding_index)) == 0u)
-        {
-            continue;
-        }
-        if (ndsRendererAdapterStageWorldSourceKeyMatches(
-                workspace->binding_dobjs[binding_index],
-                &workspace->hw_rigid_source_keys[binding_index]) ==
-            FALSE)
-        {
-            workspace->hw_runtime_rigid_mask = 0u;
-            return;
-        }
-    }
 }
 
 static sb32 ndsRendererAdapterPrepareNativeStageMaterials(
@@ -1258,6 +1083,10 @@ s32 ndsRendererAdapterPrepareNativeStageOwner(void *camera_gobj_ptr)
     if (ndsDtcmHotStackRun(ndsRendererAdapterPrepareNativeStageOwnerOnHotStack,
                            camera_gobj_ptr) == FALSE)
     {
+        if ((sNdsStageLiveWarming == 0u) && (sNdsRendererAdapterStagePreviewMode == 0u))
+        {
+            ndsStageGxForgo();
+        }
         return FALSE;
     }
     ndsStageLiveAdmit(workspace, cobj);
@@ -1410,16 +1239,6 @@ static s32 ndsRendererAdapterPrepareNativeStageOwnerBody(
     if (topology_cached == FALSE)
     {
         bzero(workspace, sizeof(*workspace));
-        /* Slice 44. binding_dobjs[] is about to be re-collected from the live
-         * tree, so every stage world entry keyed on an old DObj address is now
-         * meaningless -- and a recycled heap address makes one of them *match*.
-         * That was harmless while `validated_frame == frame` forced a rebuild
-         * every frame; under the stride a collision would hand back the
-         * previous topology's matrix. Free at runtime: this branch is the
-         * once-per-scene rebuild that already bzeroes the whole workspace. */
-        sNdsRendererAdapterStageWorldCacheCount = 0u;
-        memset(sNdsRendererAdapterStageWorldIndex, 0,
-               sizeof(sNdsRendererAdapterStageWorldIndex));
         for (i = 0u; i < asset_count; i++)
         {
             workspace->loaded[i] = loaded[i];
@@ -1458,15 +1277,6 @@ static s32 ndsRendererAdapterPrepareNativeStageOwnerBody(
     /* Only a completed full validation may arm the fast path. */
     workspace->steady_admission_generation = sNdsRelocStageAssetMutation;
     }
-    /* Slice 44: one advance per frame, here, because this is the only site the
-     * c120 profile shows running exactly once -- 26 rigid checks a frame against
-     * a 26-entry list. Both the rigid sweep below and the dynamic chain walk in
-     * ndsRendererAdapterPrepareNativeStageMatrices read the cursor, so they stay
-     * in phase and every frame does the same amount of work. */
-    workspace->slice44_validate_cursor =
-        (u8)((workspace->slice44_validate_cursor + 1u) %
-             NDS_STAGE_VALIDATE_STRIDE);
-    ndsRendererAdapterValidateHwStageWorld(workspace);
     if (ndsRendererAdapterPrepareNativeStageMatrices(cobj, workspace) == FALSE)
     {
         hw_reject_reason = 5u;
@@ -1499,7 +1309,7 @@ static s32 ndsRendererAdapterPrepareNativeStageOwnerBody(
     workspace->frame.camera_modelview = &workspace->camera_modelview;
     workspace->frame.binding_world = workspace->binding_world;
     workspace->frame.rigid_binding_mask =
-        workspace->hw_runtime_rigid_mask;
+        ndsRendererAdapterStageRigidBindingMask();
     workspace->frame.binding_composed = workspace->binding_composed;
     workspace->frame.materials = workspace->materials;
     workspace->frame.config = &workspace->config;

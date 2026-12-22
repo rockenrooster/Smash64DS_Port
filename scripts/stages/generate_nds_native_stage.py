@@ -1070,22 +1070,16 @@ SOURCE_CLOSURE_POLICIES = (
         "closure": "ndsRendererAdapterPrepareNativeStageBindingMatrix",
         "tracked_bases": ("workspace", "camera"),
         "fields": {
+            # A rigid binding's world stands from the topology's capture.
             **_classified(
-                FIELD_CLASS_IMMUTABLE, "workspace.binding_dobjs"
+                FIELD_CLASS_IMMUTABLE,
+                "workspace.binding_dobjs workspace.binding_world",
             ),
             **_classified(
                 FIELD_CLASS_CAMERA,
                 "workspace.binding_composed workspace.projection "
                 "camera.modelview camera.modelview_valid camera.projection "
                 "camera.projection_valid camera.recalc",
-            ),
-            # The dynamic bindings' pinning (a binding whose world held still
-            # keeps its matrix) and the rigid guard's stride cursor: runtime
-            # state the binding reads every frame.
-            **_classified(
-                FIELD_CLASS_LIVE,
-                "workspace.dyn_pinned_mask workspace.dyn_quiet "
-                "workspace.slice44_validate_cursor",
             ),
         },
     },
@@ -1104,22 +1098,6 @@ SOURCE_CLOSURE_POLICIES = (
                 """
                 workspace.camera_modelview
                 workspace.projection
-                """,
-            ),
-            # BUGS.md row 1 (Whispy), 2026-08-14: this closure no longer reads
-            # `slice44_validate_cursor`. Slice 44 strided the DYNAMIC bindings'
-            # allow_stale through the cursor here, which froze an animated
-            # stage world matrix for up to eight presented frames; the stride
-            # now applies only to the rigid guard in
-            # ndsRendererAdapterValidateHwStageWorld, which is not a
-            # tracked closure. The field is still classified under
-            # ndsRendererAdapterPrepareNativeStageOwner, which advances it, so
-            # dropping it here narrows the certificate to what the code does
-            # rather than retiring the field.
-            **_classified(
-                FIELD_CLASS_LIVE,
-                """
-                workspace.hw_runtime_rigid_mask
                 """,
             ),
         },
@@ -1199,9 +1177,7 @@ SOURCE_CLOSURE_POLICIES = (
                 workspace.frame.materials
                 workspace.materials workspace.resolver
                 workspace.resolver.primary_file workspace.stats
-                workspace.hw_runtime_rigid_mask
                 workspace.steady_admission_generation
-                workspace.slice44_validate_cursor
                 """,
             ),
             **_classified(
@@ -2038,7 +2014,7 @@ def descriptor_rows(
 
 
 # Task 51: baked world matrix per binding. The runtime computes these every
-# frame via ndsRendererAdapterBuildDObjWorldMatrixUncached (parent-chain
+# frame via ndsRendererAdapterBuildDObjWorldMatrix (parent-chain
 # compose of syMatrixTraRotRpyRSca local matrices); the bake reproduces that
 # host-side bit-for-bit so a Task 51 path can emit MTX_MULT4x3 of a constant
 # matrix instead of CPU-composing projection x view x model per binding. The
@@ -2087,7 +2063,7 @@ def baked_stage_world_matrices(
             f"{len(dobjs)}")
 
     # Compose each DObj's parent-chain world (root -> self), matching
-    # ndsRendererAdapterBuildDObjWorldMatrixUncached.
+    # ndsRendererAdapterBuildDObjWorldMatrix.
     world_by_dobj: list[stage_matrix_math.NdsMatrix20p12] = []
     for index, dobj in enumerate(dobjs):
         chain_indices: list[int] = []
