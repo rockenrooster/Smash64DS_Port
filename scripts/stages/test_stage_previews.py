@@ -155,11 +155,63 @@ def test_layout(baked):
     for row in rows:
         _, offset, texture_bytes, texture_place, count = row[:5]
         assert offset % 32 == 0 and texture_bytes % 32 == 0 and (at is None or offset == at)
-        assert texture_place == place
+        bank = texture_place // bake.BANK_BYTES
+        assert bank == (texture_place + texture_bytes - 1) // bake.BANK_BYTES
+        assert texture_place == place or (texture_place > place and texture_place == bank * bake.BANK_BYTES)
         size = texture_bytes + count * 4
-        at, place = offset + (size + 31 & ~31), place + texture_bytes
+        at, place = offset + (size + 31 & ~31), texture_place + texture_bytes
         words += at - offset - texture_bytes
     assert at == len(data) and place <= bake.VRAM_BYTES and words == head[8]
+
+
+HOLD = '''
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+typedef uint8_t u8; typedef volatile uint8_t vu8; typedef uint32_t u32;
+#define TRUE 1
+#define FALSE 0
+/* libnds's allocator, empty: the previews place their textures themselves. */
+typedef struct s_SingleBlock { u32 indexOut; u8 *AddrSet; struct s_SingleBlock *node[4]; u32 blockSize; } s_SingleBlock;
+typedef struct s_vramBlock { s_SingleBlock *firstBlock; } s_vramBlock;
+static s_vramBlock empty;
+static struct { s_vramBlock *vramBlocks[2]; } gl = { { &empty, &empty } }, *glGlob = &gl;
+static vu8 vramcnt[2] = { 0x83, 0x8B };     /* A and B, texture slots 0 and 1 */
+'''
+
+
+def test_the_held_frame_keeps_its_textures(baked, tmp_path):
+    """The picture of the last frame, held while the next scene loads, is taken
+    into a bank the shown stage reads nothing from: the runtime's own choice."""
+    platform = (REPO / 'src/nds/nds_platform.c').read_text(encoding='utf-8')
+    told = re.search(r'ndsPlatformSetForeignTextureBanks\((1u << .*)\);', function(RUNTIME, 'ndsStagePreviewDraw'))
+    choice = '\n'.join(function(platform, f'ndsPlatform{name}') for name in (
+        'SetForeignTextureBanks', 'TextureBankInUse', 'TransitionSnapshotFreeBank'))
+    program = compiled(tmp_path, 'hold', HOLD + 'static u32 sNdsForeignTextureBanks;\n' +
+                       choice.replace('(const vu8 *)0x04000240u', 'vramcnt') + f'''
+int main(int argc, char **argv)
+{{
+    int i;
+
+    for (i = 1; i < argc; i++)
+    {{
+        const struct {{ u32 texture_place; }} row = {{ (u32)atoi(argv[i]) }}, *const r = &row;
+
+        ndsPlatformSetForeignTextureBanks({told[1]});
+        printf("%u ", (unsigned)ndsPlatformTransitionSnapshotFreeBank());
+    }}
+    ndsPlatformSetForeignTextureBanks(0u);      /* no stage shown */
+    printf("%u", (unsigned)ndsPlatformTransitionSnapshotFreeBank());
+    return 0;
+}}
+''')
+    _, rows = rows_of(baked[1])
+    ran = subprocess.run([str(program), *(str(r[3]) for r in rows)], capture_output=True, text=True)
+    *taken, idle = map(int, ran.stdout.split())
+    assert idle == 1 and len(taken) == len(rows)
+    read = [{r[3] // bake.BANK_BYTES, (r[3] + r[2] - 1) // bake.BANK_BYTES} for r in rows]
+    assert {0} in read and {1} in read  # both cases are there
+    assert all(bank in (0, 1) and bank not in banks for bank, banks in zip(taken, read)), (taken, read)
 
 
 def test_materials_stay_in_their_places(baked):
