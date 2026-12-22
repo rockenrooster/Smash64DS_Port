@@ -24,6 +24,9 @@ NDSGxStream gNdsGxs __attribute__((section(".dtcm"))) = {
     NDS_GXS_FIFO, 0u, NDS_GXS_NO_LIMIT
 };
 volatile uint32_t gNdsGxsCount[8];
+#if NDS_TICK_HUD
+uint32_t gNdsGxsFrameWords;     /* of the last frame recorded; segments << 16 */
+#endif
 
 static struct
 {
@@ -174,6 +177,8 @@ void ndsGxsRecordEnd(void)
 #if NDS_TICK_HUD
     {
         const uint32_t words = (uint32_t)(gNdsGxs.at - sGxs.base);
+
+        gNdsGxsFrameWords = words | (sGxs.count << 16);
 
         gNdsGxsCount[1] += words;
         gNdsGxsCount[2] = (words > gNdsGxsCount[2]) ? words : gNdsGxsCount[2];

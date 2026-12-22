@@ -1226,10 +1226,26 @@ static void ndsBattlePlayableFinalizePresentedIteration(void)
             s_misc_capture_prev = misc_capture;
             s_misc_proc_prev = misc_proc;
         }
-        gNdsTickHudBuckets[nNDSTickHudBucketGxPolygons] =
-            gNdsHardwareRendererPolyRamCount;
-        gNdsTickHudBuckets[nNDSTickHudBucketGxVertices] =
-            gNdsHardwareRendererVertexRamCount;
+        if (sNdsBattleQueueLive != 0u)
+        {
+            /* A queued frame's own: its words (and transfers << 16), and the
+             * VBlank the last accounted frame was swapped in at (its number
+             * << 24). The engine's counts belong to another frame. */
+            extern u32 gNdsGxsFrameWords;
+
+            gNdsTickHudBuckets[nNDSTickHudBucketGxPolygons] =
+                gNdsGxsFrameWords;
+            gNdsTickHudBuckets[nNDSTickHudBucketGxVertices] =
+                (sNdsBattleQueueAccounted << 24) |
+                (sNdsBattlePlayableLastPresentVBlank & 0xffffffu);
+        }
+        else
+        {
+            gNdsTickHudBuckets[nNDSTickHudBucketGxPolygons] =
+                gNdsHardwareRendererPolyRamCount;
+            gNdsTickHudBuckets[nNDSTickHudBucketGxVertices] =
+                gNdsHardwareRendererVertexRamCount;
+        }
 #if NDS_PATH
         gNdsTickHudBuckets[nNDSTickHudBucketDigestA] = sNdsReplayDigest[0];
         gNdsTickHudBuckets[nNDSTickHudBucketDigestB] = sNdsReplayDigest[1];
@@ -1841,13 +1857,13 @@ static inline u32 ndsHostBattleExactTicks(void)
 
 /* A queued frame's tick begins, and reads the buttons, no sooner than it needs
  * to: what the last frames took before the retrace the frame is for, and this
- * much sooner for a heavy one. By simulation on the measured frames of eight
- * four-player matches, 600K ticks leave a quarter of the late frames and add 6 ms
- * between a button and its picture; starting at once would leave a sixth and add
- * 14. One on one, where a frame takes half a VBlank, the delay is what it was
- * without the queue. */
+ * much sooner for a heavy one. Eight four-player matches in one ROM, frames longer
+ * than a VBlank of 15,350: 257 without the queue, 164 with a reserve of 600K ticks
+ * and 125 with none kept back. From a button to its picture, by simulation on
+ * those frames: 26 ms without the queue, 32 with 600K, 36 with 750K, 40 with no
+ * limit; one on one, where a frame takes half a VBlank, 28, 28, 33 and 42. */
 #ifndef NDS_BATTLE_QUEUE_RESERVE
-#define NDS_BATTLE_QUEUE_RESERVE 600000u
+#define NDS_BATTLE_QUEUE_RESERVE 750000u
 #endif
 volatile u32 gNdsBattleQueueReserve __attribute__((used, section(".data"))) =
     NDS_BATTLE_QUEUE_RESERVE;

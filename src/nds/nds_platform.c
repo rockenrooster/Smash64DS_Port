@@ -3892,6 +3892,9 @@ u32 ndsPlatformQueueBegin(void)
         ndsFtrLeanPacketAlphaRestore();
     }
     ndsRendererSetFramesBehind(2u);
+    /* (An upload since the last frame has bound its texture behind the
+     * stream's back.) */
+    ndsRendererHardwareForgetEngine();
     ndsGxsRecordBegin((sNdsQueueShown != sNdsQueueCount) ? 1u : 0u);
     sNdsQueueRecording = TRUE;
     return TRUE;

@@ -1809,6 +1809,7 @@ void ndsRendererCommitSealedPalettes(const NDSDeferredPalettes *sealed);
  * the screen: their textures and queued palettes are not replaced while there is
  * another choice. 0 where a frame is drawn after the last one's swap. */
 void ndsRendererSetFramesBehind(u32 frames);
+void ndsRendererHardwareForgetEngine(void);
 void ndsRendererProfileSetOwner(NDSRendererProfileOwner owner);
 void ndsRendererProfileSetSourceProvenance(u32 owner_occurrence,
                                            u32 list_ordinal,
