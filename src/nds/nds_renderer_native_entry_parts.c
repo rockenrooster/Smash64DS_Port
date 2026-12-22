@@ -980,9 +980,7 @@ ndsRendererEntryPartMatrices(const NDSEntryPart *part, const NDSEntryPartDraw *d
         GFX_LIGHT_VECTOR = ndsRendererEntryPartLight(draw->light, draw->modelview,
                                                      direction);
         GFX_LIGHT_COLOR = (u32)RGB15(31, 31, 31);
-        /* The halo's normals have always turned with it as well. */
-        ndsRendererHardwareFighterSetMatrixMode(
-            (part->fixed != 0u) ? GL_MODELVIEW : GL_POSITION);
+        ndsRendererHardwareFighterSetMatrixMode(GL_POSITION);
     }
     else
     {
