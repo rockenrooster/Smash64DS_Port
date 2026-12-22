@@ -5013,8 +5013,7 @@ ndsParticleDrawLink(NDSParticlePass *pass, LBParticle *pc)
         size_q8 = ndsArmFixed(size, NDS_ARM_BIAS(8u));
         quad.half_q8[0] = ndsParticleHalfSizeQ8(scale_x, size_q8);
         quad.half_q8[1] = ndsParticleHalfSizeQ8(scale_y, size_q8);
-        quad.texture_name =
-            ndsRendererHardwareParticleAtlasNameForSheet(row->sheet);
+        quad.sheet = row->sheet;
         quad.color = ((u32)pc->primcolor.r >> 3) |
                      (((u32)pc->primcolor.g >> 3) << 5) |
                      (((u32)pc->primcolor.b >> 3) << 10);
@@ -5029,8 +5028,7 @@ ndsParticleDrawLink(NDSParticlePass *pass, LBParticle *pc)
         quad.y = row->y;
         quad.width = row->width;
         quad.height = row->height;
-        if ((quad.texture_name != 0u) &&
-            (ndsRendererSubmitParticleViewQuad(&quad) != FALSE))
+        if (ndsRendererSubmitParticleViewQuad(&quad) != FALSE)
         {
             pass->emitted++;
         }

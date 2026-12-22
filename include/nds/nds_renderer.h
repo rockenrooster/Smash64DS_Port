@@ -1577,9 +1577,9 @@ typedef struct NDSParticleViewQuad
 {
     s32 center_q8[3];           /* world units, Q8 */
     s32 half_q8[2];             /* Q8; negative mirrors the axis */
-    u32 texture_name;
     u32 color;                  /* the primitive colour, BGR555 */
     u32 env_color;              /* RGB in the high bytes, for env_ramp */
+    u8 sheet;                   /* the atlas sheet its cell is on */
     u8 env_ramp;                /* the source blends to an environment colour */
     u8 alpha;                   /* 1 to 255 */
     u8 mirror;                  /* bit 0 S, bit 1 T: the cell is half the image */

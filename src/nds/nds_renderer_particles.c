@@ -501,6 +501,19 @@ typedef struct NDSParticleEnvVariant
 } NDSParticleEnvVariant;
 static NDSParticleEnvVariant
     sNdsParticleEnvVariants[NDS_PARTICLE_ENV_VARIANT_COUNT];
+/* What each entry holds, beside each other: a burst whose flames fade apart
+ * asks for another entry with nearly every quad, and asking the entries
+ * themselves is a cache line each. `prim` is 0 in an entry that holds none. */
+typedef struct NDSParticleEnvKey
+{
+    u32 prim;                   /* 1 << 31 | sheet << 16 | BGR555 */
+    u32 env;                    /* RGB in the high bytes */
+} NDSParticleEnvKey;
+static NDSParticleEnvKey sNdsParticleEnvKeys[NDS_PARTICLE_ENV_VARIANT_COUNT]
+    __attribute__((aligned(32)));
+#define NDS_PARTICLE_ENV_KEY(sheet, prim) \
+    ((1u << 31) | ((u32)(sheet) << 16) | (u32)(prim))
+static u32 sNdsParticleEnvLastSlot;
 /* One epoch per presented frame; entries start at 0, never the current one. */
 static u32 sNdsParticleEnvVariantEpoch = 1u;
 static u32 sNdsParticleEnvVariantPending;
@@ -636,13 +649,13 @@ static u32 ndsRendererParticleEnvVariant(u32 atlas_name, u32 prim_bgr555,
     env_key = env_word & 0xFFFFFF00u;
     for (slot = 0u; slot < NDS_PARTICLE_ENV_VARIANT_COUNT; slot++)
     {
-        if ((sNdsParticleEnvVariants[slot].valid != 0u) &&
-            (sNdsParticleEnvVariants[slot].sheet == sheet) &&
-            (sNdsParticleEnvVariants[slot].prim == prim_key) &&
-            (sNdsParticleEnvVariants[slot].env == env_key))
+        if ((sNdsParticleEnvKeys[slot].prim ==
+             NDS_PARTICLE_ENV_KEY(sheet, prim_key)) &&
+            (sNdsParticleEnvKeys[slot].env == env_key))
         {
             NDS_DIAG(gNdsParticleEnvVariantHitCount++);
             sNdsParticleEnvVariants[slot].epoch = sNdsParticleEnvVariantEpoch;
+            sNdsParticleEnvLastSlot = slot;
             return (u32)sNdsParticleEnvVariants[slot].name;
         }
     }
@@ -654,6 +667,7 @@ static u32 ndsRendererParticleEnvVariant(u32 atlas_name, u32 prim_bgr555,
     variant = &sNdsParticleEnvVariants[slot];
     /* A miss rewrites the tables below (bake, base palette, failures). */
     sNdsParticleMaterialGen++;
+    sNdsParticleEnvKeys[slot].prim = 0u;    /* until it is baked */
     /* 5-to-8 expansion keeps the top five bits identical to the source
      * channels, which is all ndsRendererHardwareBlendPrimEnvTexel0 reads, so
      * rebuilding the word from BGR555 is exact rather than lossy. */
@@ -683,6 +697,9 @@ static u32 ndsRendererParticleEnvVariant(u32 atlas_name, u32 prim_bgr555,
         variant->prim = prim_key;
         variant->env = env_key;
         variant->epoch = sNdsParticleEnvVariantEpoch;
+        sNdsParticleEnvKeys[slot].prim = NDS_PARTICLE_ENV_KEY(sheet, prim_key);
+        sNdsParticleEnvKeys[slot].env = env_key;
+        sNdsParticleEnvLastSlot = slot;
         sNdsParticleMaterialGen++;
         gNdsParticleEnvVariantBakeCount++;
         return (u32)variant->name;
@@ -802,6 +819,9 @@ static u32 ndsRendererParticleEnvVariant(u32 atlas_name, u32 prim_bgr555,
     variant->prim = prim_key;
     variant->env = env_key;
     variant->epoch = sNdsParticleEnvVariantEpoch;
+    sNdsParticleEnvKeys[slot].prim = NDS_PARTICLE_ENV_KEY(sheet, prim_key);
+    sNdsParticleEnvKeys[slot].env = env_key;
+    sNdsParticleEnvLastSlot = slot;
     sNdsParticleMaterialGen++;
     gNdsParticleEnvVariantBakeCount++;
     return (u32)variant->name;
@@ -873,6 +893,7 @@ NDS_RENDERER_COLD static void ndsRendererParticleEnvVariantDiscard(void)
             sNdsParticleEnvVariants[slot].palette_format = 0u;
             sNdsParticleEnvVariants[slot].palette_name = 0;
         }
+        sNdsParticleEnvKeys[slot].prim = 0u;
         sNdsParticleEnvVariants[slot].vram = NULL;
         sNdsParticleEnvVariants[slot].banks = 0u;
         sNdsParticleEnvVariants[slot].epoch = 0u;
@@ -2851,29 +2872,67 @@ static s32 ndsRendererSubmitParticleQuadPacket(
     return TRUE;
 }
 
+/* The entry a view quad's environment ramp is baked in; NULL when none could
+ * be, and it draws with the plain tint. */
+static const NDSParticleEnvVariant *__attribute__((noinline, target("arm")))
+ndsRendererParticleEnvFind(u32 sheet, u32 color, u32 envcolor)
+{
+    const u32 prim = NDS_PARTICLE_ENV_KEY(sheet, color & 0x7FFFu);
+    const u32 env = envcolor & 0xFFFFFF00u;
+    u32 slot = sNdsParticleEnvLastSlot;
+    NDSParticleEnvVariant *variant;
+
+    if ((sNdsParticleEnvKeys[slot].prim != prim) ||
+        (sNdsParticleEnvKeys[slot].env != env))
+    {
+        for (slot = 0u; slot < NDS_PARTICLE_ENV_VARIANT_COUNT; slot++)
+        {
+            if ((sNdsParticleEnvKeys[slot].prim == prim) &&
+                (sNdsParticleEnvKeys[slot].env == env))
+            {
+                break;
+            }
+        }
+        if (slot == NDS_PARTICLE_ENV_VARIANT_COUNT)
+        {
+            if (ndsRendererParticleEnvVariant(
+                    sNdsRendererParticleAtlasBinding[sheet].texture_name,
+                    color, envcolor) == 0u)
+            {
+                gNdsParticleEnvVariantFallbackCount++;
+                return NULL;
+            }
+            slot = sNdsParticleEnvLastSlot;
+        }
+        sNdsParticleEnvLastSlot = slot;
+    }
+    variant = &sNdsParticleEnvVariants[slot];
+    variant->epoch = sNdsParticleEnvVariantEpoch;
+    return variant;
+}
+
 /* A view quad's material, when the open batch does not already have it. */
 static s32 __attribute__((noinline))
-ndsRendererParticleViewMaterial(u32 atlas_name, u32 env_palette_name,
+ndsRendererParticleViewMaterial(const NDSRendererWhispyNativeBinding *binding,
+                                const NDSParticleEnvVariant *variant,
                                 u32 poly_alpha)
 {
-    NDSRendererWhispyNativeBinding binding;
-
-    NDS_FIGHTER_PACKET_DMA_WAIT();
-    if (ndsRendererParticlePacketBindingFor(
-            atlas_name, env_palette_name, &binding) == FALSE)
-    {
-        gNdsParticlePacketFallbacks++;
-        return FALSE;
-    }
     if (sNdsRendererParticleQuadOpen == 0u)
     {
-        ndsRendererPrepareWhispyQuadState(atlas_name, poly_alpha, 0u, 2u);
+        NDS_FIGHTER_PACKET_DMA_WAIT();
+        ndsRendererPrepareWhispyQuadState(binding->texture_name, poly_alpha,
+                                          0u, 2u);
         sNdsRendererParticlePacketStateDirty = TRUE;
     }
-    return ndsRendererAppendParticlePacketStateRaw(
-        binding.texture_name, binding.texture_format,
-        binding.palette_format, binding.palette_name,
-        env_palette_name, poly_alpha, FALSE);
+    return (variant != NULL) ?
+        ndsRendererAppendParticlePacketStateRaw(
+            binding->texture_name, binding->texture_format,
+            variant->palette_format, variant->palette_name,
+            (u32)variant->name, poly_alpha, FALSE) :
+        ndsRendererAppendParticlePacketStateRaw(
+            binding->texture_name, binding->texture_format,
+            binding->palette_format, binding->palette_name,
+            0u, poly_alpha, FALSE);
 }
 
 /* A particle quad of a view-space pass (2026-12-21): the general entry above
@@ -2890,7 +2949,9 @@ s32 __attribute__((noinline, target("arm")))
 ndsRendererSubmitParticleViewQuad(const NDSParticleViewQuad *quad)
 {
     NDSRendererWhispyPacket *const packet = &sNdsRendererWhispyPacket;
-    const u32 atlas_name = quad->texture_name;
+    const NDSRendererWhispyNativeBinding *const binding =
+        &sNdsRendererParticleAtlasBinding[quad->sheet];
+    const NDSParticleEnvVariant *variant = NULL;
     const u32 columns = 1u + (quad->mirror & 1u);
     const u32 rows = 1u + ((quad->mirror >> 1) & 1u);
     const s32 half_x = quad->half_q8[0];
@@ -2913,8 +2974,9 @@ ndsRendererSubmitParticleViewQuad(const NDSParticleViewQuad *quad)
     u32 column;
     u32 *out;
 
-    if (ndsRendererParticleTransformCenter(
-            center, NDS_RENDERER_PARTICLE_COORD_SHIFT) == FALSE)
+    if ((binding->valid == FALSE) ||
+        (ndsRendererParticleTransformCenter(
+             center, NDS_RENDERER_PARTICLE_COORD_SHIFT) == FALSE))
     {
         return FALSE;
     }
@@ -2924,8 +2986,9 @@ ndsRendererSubmitParticleViewQuad(const NDSParticleViewQuad *quad)
     }
     if (quad->env_ramp != 0u)
     {
-        env_palette_name = ndsRendererParticleEnvPalette(
-            atlas_name, color, quad->env_color);
+        variant = ndsRendererParticleEnvFind(quad->sheet, color,
+                                             quad->env_color);
+        env_palette_name = (variant != NULL) ? (u32)variant->name : 0u;
     }
     /* Under a power of two exactly when every part is. */
     extent = (ndsRendererParticleAbsQ8(center[0]) +
@@ -2945,17 +3008,18 @@ ndsRendererSubmitParticleViewQuad(const NDSParticleViewQuad *quad)
 
         NDS_FIGHTER_PACKET_DMA_WAIT();
         return ndsRendererSubmitParticleQuadPacket(
-            atlas_name, env_palette_name, center, right_leg, up_leg, color,
-            poly_alpha, quad->mirror, quad->x, quad->y, quad->width,
+            binding->texture_name, env_palette_name, center, right_leg,
+            up_leg, color, poly_alpha, quad->mirror, quad->x, quad->y,
+            quad->width,
             quad->height);
     }
     if (((sNdsRendererParticleQuadOpen == 0u) ||
          (sNdsRendererParticlePacketStateDirty != FALSE) ||
-         (sNdsRendererParticleQuadTexture != atlas_name) ||
+         (sNdsRendererParticleQuadTexture != binding->texture_name) ||
          (sNdsRendererParticleQuadPalette != env_palette_name) ||
          (sNdsRendererParticleQuadAlpha != poly_alpha)) &&
-        (ndsRendererParticleViewMaterial(
-             atlas_name, env_palette_name, poly_alpha) == FALSE))
+        (ndsRendererParticleViewMaterial(binding, variant, poly_alpha) ==
+         FALSE))
     {
         return FALSE;
     }

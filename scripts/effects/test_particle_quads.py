@@ -125,12 +125,30 @@ static u32 sNdsRendererParticleQuadTexture, sNdsRendererParticleQuadPalette, sNd
     sNdsParticleEnvMemoPrim, sNdsParticleEnvMemoEnv, sNdsParticleEnvMemoName, sNdsParticleBasisValid, sNdsParticleBasisBits[2];
 static s32 sNdsParticleBasisQ13[2];
 static NDSRendererMatrix20p12 sNdsRendererParticleModelview;
-static u32 ndsRendererParticleEnvVariant(u32 a, u32 c, u32 e) { return (e & 0x100u) ? 0u : 1000u + ((a ^ c ^ (e >> 8)) & 0xffu); }
 static sb32 ndsRendererParticlePacketBindingFor(u32 t, u32 e, NDSRendererWhispyNativeBinding *o)
 { o->texture_name = t; o->texture_format = t * 3u; o->palette_format = e + 7u; o->palette_name = (s32)e; o->valid = 1; return TRUE; }
 static void ndsRendererPrepareWhispyQuadState(u32 t, u32 a, u32 s, u32 r) { (void)s; (void)r; sNdsRendererParticleQuadOpen = 1;
     sNdsRendererParticleQuadTexture = t; sNdsRendererParticleQuadPalette = 0; sNdsRendererParticleQuadAlpha = a; }
 static void ndsRendererFlushWhispyNativePacket(void) { sNdsRendererWhispyPacket.word_count = 0; }
+'''
+# A baked palette stands for its name: one colour pair, one name; a pair in 256 bakes none.
+VARIANTS = r'''
+static NDSRendererWhispyNativeBinding sNdsRendererParticleAtlasBinding[3] = {
+    { 100u, 300u, 7u, 0, 1u }, { 101u, 303u, 7u, 0, 1u }, { 102u, 306u, 7u, 0, 1u } };
+static u32 ndsRendererParticleEnvVariant(u32 atlas, u32 prim, u32 env)
+{
+    static u32 next;
+    const u32 slot = next++ % NDS_PARTICLE_ENV_VARIANT_COUNT;
+    const u32 name = 1000u + ((atlas * 31u) ^ ((prim & 0x7fffu) * 2654435761u) ^ (env >> 8));
+
+    if (((prim ^ (env >> 8)) & 0xffu) == 0u) { return 0u; }
+    sNdsParticleEnvVariants[slot].name = (int)name; sNdsParticleEnvVariants[slot].palette_format = name + 7u;
+    sNdsParticleEnvVariants[slot].palette_name = (s32)name;
+    sNdsParticleEnvKeys[slot].prim = NDS_PARTICLE_ENV_KEY(atlas - 100u, prim & 0x7fffu);
+    sNdsParticleEnvKeys[slot].env = env & 0xFFFFFF00u;
+    sNdsParticleEnvLastSlot = slot;
+    return name;
+}
 '''
 MAIN = r'''
 static u32 draw(LBParticle *pc, int compact, u32 *out)
@@ -219,13 +237,15 @@ def build(tmp_path):
     parts += re.findall(r'^#define NDS_RENDERER_PARTICLE_(?:COORD_SHIFT|BASIS_SHIFT|EXTENT_GUARD_Q8|MAX_SCALE_SHIFT) .*$', draw, re.M)
     parts += ['#define NDS_RENDERER_PARTICLE_CENTER_SHIFT 8u', '#define NDS_PARTICLE_ENV_VARIANT_WHITE 0x7FFFu',
               between(renderer, 'typedef struct NDSParticleViewQuad', 's32 ndsRendererSubmitParticleViewQuad(')]
+    parts += ['#define NDS_PARTICLE_ENV_VARIANT_COUNT 16u', 'static u32 sNdsParticleEnvVariantEpoch;',
+              between(draw, 'typedef struct NDSParticleEnvVariant', '/* One epoch per presented frame'), VARIANTS]
     parts += [function(draw, n) for n in (
         'ndsRendererParticleFloatToFixed', 'ndsRendererParticleAbsQ8', 'ndsRendererParticleTruncShiftS32',
         'ndsRendererParticleScaleBasisQ8', 'ndsRendererParticleQ8ToV16', 'ndsRendererParticleScaleShiftForQ8',
         'ndsRendererParticleTransformCenter', 'ndsRendererWhispyPacketReserve', 'ndsRendererParticlePacketSetFinalBinding',
         'ndsRendererAppendParticlePacketStateRaw', 'ndsRendererAppendWhispyPacketScale', 'ndsRendererAppendParticlePacketQuad',
         'ndsRendererSubmitParticleQuadPacket', 'ndsRendererParticleEnvPalette', 'ndsRendererSubmitParticleQuadQ8',
-        'ndsRendererSubmitParticleQuad', 'ndsRendererParticleViewMaterial', 'ndsRendererSubmitParticleViewQuad')]
+        'ndsRendererSubmitParticleQuad', 'ndsRendererParticleEnvFind', 'ndsRendererParticleViewMaterial', 'ndsRendererSubmitParticleViewQuad')]
     parts += [between(game, '#define NDS_PARTICLE_XF_SCALE_SLOTS', '/* |row| of the transform')]
     parts += [function(game, n) for n in (
         'ndsParticleXfAxisScale', 'ndsParticleXfMemoFill', 'ndsParticleCenterQ8', 'ndsParticleSinQ15', 'ndsParticleCellF32',
@@ -252,12 +272,13 @@ def test_compact_path_writes_the_general_paths_words(tmp_path):
                             *[rng.randint(-3000, 3000) << 12 for _ in range(3)])
         blob += struct.pack('<8B', 0, 0, rng.randint(0, 2), rng.randint(0, 200), rng.randint(0, 200),
                             rng.choice([8, 16, 32]), rng.choice([8, 16, 32]), 0)
-        shared = [rng.getrandbits(32), rng.getrandbits(32)]
+        # A burst shares its colours, or its flames are at a few points of a ramp.
+        ramp = [[rng.getrandbits(32), rng.getrandbits(32)] for _ in range(3)]
         for _ in range(4):
             # A particle's place within its effect; 60,000 is past every blast zone.
             spread = 400.0
             flags = rng.choice([0, 0, 0x10, 0x20, 0x30]) | rng.choice([0, 0, 0x40])
-            prim, env = shared if rng.random() < 0.6 else [rng.getrandbits(32), rng.getrandbits(32)]
+            prim, env = rng.choice(ramp) if rng.random() < 0.8 else [rng.getrandbits(32), rng.getrandbits(32)]
             if rng.random() < 0.05:
                 prim &= 0x00ffffff
             status = rng.choice([0, 0, 1, 2]) | (4 if rng.random() < 0.15 else 0) | (8 if rng.random() < 0.1 else 0)
