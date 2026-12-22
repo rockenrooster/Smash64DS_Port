@@ -1808,6 +1808,7 @@ void ndsRendererHardwareSetNoOracle(u32 enabled);
 u32 ndsRendererHardwareNoOracleEnabled(void);
 void ndsRendererHardwareSetTexelAlphaGraded(u32 enabled);
 u32 ndsRendererHardwareConsumeSubmittedFrame(void);
+void ndsRendererHardwareForeignFrame(void);
 void ndsRendererCommitDeferredPalettes(void);
 /* The same in two halves, for a frame that waits (nds_platform.c, THE FRAME
  * QUEUE): the palettes its draws queued leave with it when it is finished, and

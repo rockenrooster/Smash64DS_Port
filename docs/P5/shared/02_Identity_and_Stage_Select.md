@@ -102,9 +102,9 @@ In the source's 320x240 frame (the DS shows it at 4/5):
 
 ### 3D preview
 
-- The model is the stage's battle packet, made through the existing preview
-  path (`ndsMNMapsPreview*`) from the registry's map file and offset
-  (Remix `stage_file_table`).
+- The model is baked on the PC from the stage's battle packet and its map file
+  (Remix `stage_file_table`) by `scripts/stages/generate_stage_previews.py`;
+  `src/nds/nds_stage_preview.c` draws it.
 - Scale from Remix's `zoom_table`: Meta Crystal, Duel Zone, Final
   Destination and First Destination 0.5, Bowser's Stadium 0.4, Hyrule Temple
   0.2, Dinosaur Land 0.3. Remix's `position_table` sets no offset for any of

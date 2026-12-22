@@ -8,6 +8,7 @@
 #include <nds/nds_net_lobby.h>
 #include <nds/nds_net_ui.h>
 #include <nds/nds_p7.h>
+#include <nds/nds_stage_preview.h>
 
 #if NDS_MENU_SHELL
 #include "nds_menu_shell_core.c"
