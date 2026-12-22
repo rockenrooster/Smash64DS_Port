@@ -1235,16 +1235,71 @@ static unsigned int ndsRendererAdapterPrepareNativeStageOwnerOnHotStack(
         camera_gobj_ptr);
 }
 
-/* P2-2p8 (2026-09-27): the stage owner prep -- world matrices, MVP
- * recalc, material snapshot, once a frame -- runs on the DTCM hot stack
- * (port/coroutine.h), as the segment commit already did. Same-ROM A/B with
- * the fighter display proc: paired WORK-H -11.8K (STG -8.7K). It reads no
- * storage into a stack buffer and hands no stack address to DMA. */
+/* P2-4: stage wallpapers are source SObjs on their own display link, so they
+ * do not exist in the native DObj packet. Bind the converted wallpaper to the
+ * same live battle camera once per present, whatever becomes of the packet: an
+ * unrelated decline must not blank an otherwise valid native background. */
+static void ndsRendererAdapterDrawStageWallpaper(const CObj *cobj)
+{
+    if ((cobj != NULL) && (gSCManagerBattleState != NULL) &&
+        ((u32)gSCManagerBattleState->gkind <= 8u) &&
+        (gSCManagerSceneData.scene_curr != nSCKind1PTrainingMode) &&
+        (sNdsRendererAdapterStagePreviewMode == 0u))
+    {
+        (void)ndsNativeBattleWallpaperDraw(
+            (u32)gSCManagerBattleState->gkind,
+            cobj->vec.eye.x, cobj->vec.eye.y, cobj->vec.eye.z,
+            cobj->vec.at.x, cobj->vec.at.y, cobj->vec.at.z);
+    }
+}
+
+/* A stage whose program is whole and stands takes only its live words
+ * (renderer_adapter_stage_live.c). Any other frame -- the battle's first, a
+ * segment with no program, the stage select's preview -- prepares the packet
+ * in full. P2-2p8 (2026-09-27): that preparation runs on the DTCM hot stack
+ * (port/coroutine.h); it reads no storage into a stack buffer and hands no
+ * stack address to DMA. */
 s32 ndsRendererAdapterPrepareNativeStageOwner(void *camera_gobj_ptr)
 {
-    return (s32)ndsDtcmHotStackRun(
-        ndsRendererAdapterPrepareNativeStageOwnerOnHotStack,
-        camera_gobj_ptr);
+    NDSRendererAdapterNativeStageWorkspace *workspace =
+        &sNdsRendererAdapterNativeStageWorkspace;
+    GObj *camera_gobj = camera_gobj_ptr;
+    CObj *cobj = (camera_gobj != NULL) ? CObjGetStruct(camera_gobj) : NULL;
+
+    ndsRendererAdapterDrawStageWallpaper(cobj);
+    workspace->active = FALSE;
+    workspace->packet_active = FALSE;
+    sNdsStageLive.drawing = 0u;
+    if ((cobj != NULL) && (ndsStageLiveReady(workspace) != FALSE) &&
+        (gNdsStageGxProgram.whole != FALSE) &&
+        (ndsStageLiveFrame(workspace, cobj) != FALSE))
+    {
+        workspace->active = TRUE;
+        return TRUE;
+    }
+    if (ndsDtcmHotStackRun(ndsRendererAdapterPrepareNativeStageOwnerOnHotStack,
+                           camera_gobj_ptr) == FALSE)
+    {
+        return FALSE;
+    }
+    ndsStageLiveAdmit(workspace);
+    if (ndsStageLiveReady(workspace) != FALSE)
+    {
+        (void)ndsStageLiveFrame(workspace, cobj);
+    }
+    return TRUE;
+}
+
+/* The scene's texture preparation: the stage's images uploaded, no program
+ * loaded (its heap is what the scene leaves). */
+void ndsRendererAdapterWarmNativeStageOwner(void *camera_gobj_ptr)
+{
+    sNdsStageLiveWarming = 1u;
+    if (ndsRendererAdapterPrepareNativeStageOwner(camera_gobj_ptr) != FALSE)
+    {
+        ndsRendererAdapterFinishNativeStageOwner();
+    }
+    sNdsStageLiveWarming = 0u;
 }
 
 /* The stage select's preview layers (NULL: the battle's own), see
@@ -1283,10 +1338,6 @@ void ndsRendererAdapterSetStagePreviewActor(u32 source, u32 index, void *gobj)
     }
 }
 
-#if NDS_STAGE_SECTOR
-extern DObj *ndsGRSectorPlatformDObj(void);
-#endif
-
 static s32 ndsRendererAdapterPrepareNativeStageOwnerBody(
     void *camera_gobj_ptr)
 {
@@ -1309,22 +1360,6 @@ static s32 ndsRendererAdapterPrepareNativeStageOwnerBody(
      * next cycle that re-derives six branches. See nds_renderer.c's row 6 note. */
     u32 hw_reject_reason = 1u;
 
-    workspace->active = FALSE;
-    /* P2-4: stage wallpapers are source SObjs on their own display link, so
-     * they do not exist in the native DObj packet committed below. Bind the
-     * converted BG2 wallpaper to the same live battle camera once per present.
-     * Keep this before packet admission: an unrelated stage-packet decline
-     * must not blank an otherwise valid native background. */
-    if ((cobj != NULL) && (gSCManagerBattleState != NULL) &&
-        ((u32)gSCManagerBattleState->gkind <= 8u) &&
-        (gSCManagerSceneData.scene_curr != nSCKind1PTrainingMode) &&
-        (sNdsRendererAdapterStagePreviewMode == 0u))
-    {
-        (void)ndsNativeBattleWallpaperDraw(
-            (u32)gSCManagerBattleState->gkind,
-            cobj->vec.eye.x, cobj->vec.eye.y, cobj->vec.eye.z,
-            cobj->vec.at.x, cobj->vec.at.y, cobj->vec.at.z);
-    }
     if (gNdsRendererFastRunMode !=
         NDS_RENDERER_FAST_RUN_NATIVE_COMPLETE_STAGE)
     {
@@ -1524,6 +1559,7 @@ static s32 ndsRendererAdapterPrepareNativeStageOwnerBody(
     }
     workspace->next_segment = 0u;
     workspace->active = TRUE;
+    workspace->packet_active = TRUE;
     return TRUE;
 
 reject:
@@ -1598,6 +1634,32 @@ static unsigned int ndsRendererAdapterCommitSegmentOnHotStack(void *arg)
         *(const u32 *)arg);
 }
 
+/* A segment with no program, from the frame's full preparation. */
+NDS_COLD static s32 ndsRendererAdapterCommitPacketSegment(
+    NDSRendererAdapterNativeStageWorkspace *workspace, u32 segment_index,
+    s32 link_id)
+{
+    /* Presentation order, not packet order: the owner commits each
+     * segment once, whenever its GObj is drawn (Saffron's gate,
+     * segment 3, precedes segment 2). next_segment counts commits. */
+    if ((u32)link_id != ndsRendererAdapterNativeStageSegmentLink(segment_index))
+    {
+        (void)ndsRendererCommitNativeStageSegment(0xffffffffu);
+        return TRUE;
+    }
+    ndsRendererAdapterCommitNativeStageMaterials(workspace, segment_index);
+    if (ndsDtcmHotStackRun(ndsRendererAdapterCommitSegmentOnHotStack,
+                           &segment_index) == FALSE)
+    {
+        ndsRendererFinishNativeStageOwner();
+        workspace->active = FALSE;
+        workspace->packet_active = FALSE;
+        return FALSE;
+    }
+    workspace->next_segment++;
+    return TRUE;
+}
+
 s32 __attribute__((section(".itcm")))
 ndsRendererAdapterCommitNativeStageDisplay(
     void *display_gobj_ptr, s32 link_id)
@@ -1605,7 +1667,6 @@ ndsRendererAdapterCommitNativeStageDisplay(
     NDSRendererAdapterNativeStageWorkspace *workspace =
         &sNdsRendererAdapterNativeStageWorkspace;
     GObj *display_gobj = display_gobj_ptr;
-    u32 segment_count;
     u32 i;
 
     if (workspace->active == FALSE)
@@ -1613,42 +1674,40 @@ ndsRendererAdapterCommitNativeStageDisplay(
         return FALSE;
     }
     /* Called for every display GObj of the stage camera, ~34 of ~42 of them
-     * no segment: a GObj whose bit is clear matches no entry. */
+     * no segment: a GObj whose bit is clear matches no entry. What draws
+     * next is not the stage, so its queued words go now. */
     if ((workspace->segment_bloom &
          NDS_STAGE_SEGMENT_BLOOM_BIT(display_gobj)) == 0u)
     {
+        if (gNdsStageGxQueuedWords != 0u)
+        {
+            ndsStageGxKick();
+        }
         return FALSE;
     }
-    /* Read the loaded descriptor's count once, not once per compared
-     * segment. */
-    segment_count = ndsRendererAdapterNativeStageActiveSegmentCount();
-    for (i = 0u; i < segment_count; i++)
+    for (i = 0u; i < NDS_RENDERER_ADAPTER_STAGE_SEGMENT_COUNT; i++)
     {
         if (display_gobj == workspace->segments[i])
         {
-            NDS_STAGE_DISPLAY_SPAN_BEGIN();
+            s32 handled = TRUE;
 
-            /* Presentation order, not packet order: the owner commits each
-             * segment once, whenever its GObj is drawn (Saffron's gate,
-             * segment 3, precedes segment 2). next_segment counts commits. */
-            if ((u32)link_id != ndsRendererAdapterNativeStageSegmentLink(i))
+            NDS_STAGE_DISPLAY_SPAN_BEGIN();
+            if (((sNdsStageLive.drawing >> i) & 1u) != 0u)
             {
-                (void)ndsRendererCommitNativeStageSegment(0xffffffffu);
-                NDS_STAGE_DISPLAY_SPAN_END();
-                return TRUE;
+                /* A tree built anew under the GObj is the next frame's full
+                 * validation's. */
+                if (DObjGetStruct(display_gobj) != workspace->steady_segment_roots[i])
+                {
+                    workspace->steady_admission_generation = 0u;
+                }
+                ndsStageLiveCommit(i);
             }
-            ndsRendererAdapterCommitNativeStageMaterials(workspace, i);
-            if (ndsDtcmHotStackRun(ndsRendererAdapterCommitSegmentOnHotStack,
-                                   &i) == FALSE)
+            else if (workspace->packet_active != FALSE)
             {
-                ndsRendererFinishNativeStageOwner();
-                workspace->active = FALSE;
-                NDS_STAGE_DISPLAY_SPAN_END();
-                return FALSE;
+                handled = ndsRendererAdapterCommitPacketSegment(workspace, i, link_id);
             }
-            workspace->next_segment++;
             NDS_STAGE_DISPLAY_SPAN_END();
-            return TRUE;
+            return handled;
         }
     }
     return FALSE;
@@ -1659,11 +1718,13 @@ void ndsRendererAdapterFinishNativeStageOwner(void)
     NDSRendererAdapterNativeStageWorkspace *workspace =
         &sNdsRendererAdapterNativeStageWorkspace;
 
-    if (workspace->active != FALSE)
+    ndsStageLiveEndFrame();
+    if (workspace->packet_active != FALSE)
     {
         ndsRendererFinishNativeStageOwner();
     }
     workspace->active = FALSE;
+    workspace->packet_active = FALSE;
     workspace->next_segment = 0u;
 }
 

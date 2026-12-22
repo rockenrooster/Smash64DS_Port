@@ -234,11 +234,12 @@ def build_descriptor(stage: dict, stage_dir: Path, pins: dict | None) -> StageDe
     )
 
 
-# A Remix stage's GX template may run past the vanilla VS stages' 36,992-byte
-# body: the runtime's own check is the free heap, keeping its floor, and it
-# draws the stage uncompiled when a body does not fit (nds_stage_gx.exec.inc).
-# Hyrule Temple's is 61,936 B; the loader takes up to 16,384 words.
-DONOR_BODY_MAX = 64 * 1024
+# A Remix stage's GX program may run past the vanilla stages' ceiling
+# (compile_nds_stage_gx.py, BODY_MAX): the runtime's own check is the free
+# heap, keeping its floor, and it draws what does not fit uncompiled
+# (nds_stage_gx.exec.inc). Hyrule Temple's is 30,928 B, Board the Platforms
+# for Peach's 24,716 B.
+DONOR_BODY_MAX = 32 * 1024
 # The generator caps a packet's const slab at 24 KiB before the donor trim
 # drops the vertices no corner names (Hyrule Temple: 82,292 B loaded, 33,348
 # B kept). The cap that holds is the blob loader's, on the trimmed packet

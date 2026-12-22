@@ -769,6 +769,7 @@ void ndsRendererAdapterSubmitItemDObjTreeReplay(void *dobj, u32 kind,
                                                 u32 initial_geometry_mode,
                                                 u32 item_kind);
 s32 ndsRendererAdapterPrepareNativeStageOwner(void *camera_gobj);
+void ndsRendererAdapterWarmNativeStageOwner(void *camera_gobj);
 s32 ndsRendererAdapterCommitNativeStageDisplay(void *display_gobj,
                                                 s32 link_id);
 void ndsRendererAdapterFinishNativeStageOwner(void);

@@ -2431,10 +2431,7 @@ NDS_COLD void ndsBattleWarmNativeStageTextures(void)
     {
         return;
     }
-    if (ndsRendererAdapterPrepareNativeStageOwner(camera) != FALSE)
-    {
-        ndsRendererAdapterFinishNativeStageOwner();
-    }
+    ndsRendererAdapterWarmNativeStageOwner(camera);
 }
 
 static void ndsStageGCDrawAllLoopSubmitHardwareFrame(void)

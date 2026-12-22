@@ -1763,7 +1763,7 @@ try {
                             } else { '0' }
                         $coarseBenchmarkCommands += ('printf "STAGE_HW=%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n", gNdsRendererProfileFrameCount, gNdsRendererTask36HardwareComposedDObjCount, gNdsRendererTask36CameraLoadCount, gNdsRendererTask36WorldMultCount, {0}, {1}, {2}, gNdsRendererStageHwAdapterRejectReason, gNdsRendererTask36RendererRejectReason, gNdsRendererTask36PrepareRunRejectReason, gNdsRendererM3PreflightFallbackCount, gNdsRendererM3PostArmFailureCount' -f $stageHwMismatchExpression, $stageHwDynamicLoExpression, $stageHwDynamicHiExpression)
                         if ($StageHwComposeMode -eq 2) {
-                            $coarseBenchmarkCommands += 'printf "STAGE_GX=%u,%u,%u,%u,%u,%u,%u,%u,%u\n", gNdsRendererProfileFrameCount, gNdsStageProgDraws, gNdsStageProgWords, gNdsStageProgLoads, gNdsStageProgBytes, gNdsStageProgDeclines, gNdsStageProgReason, gNdsStageProgNearRuns, gNdsStageProgDmas'
+                            $coarseBenchmarkCommands += 'printf "STAGE_GX=%u,%u,%u,%u,%u,%u,%u,%u,%u\n", gNdsRendererProfileFrameCount, gNdsStageProgDraws, gNdsStageProgWords, gNdsStageProgLoads, gNdsStageProgBytes, gNdsStageProgDeclines, gNdsStageProgReason, gNdsStageProgSegments, gNdsStageProgDmas'
                         }
                         if ($effectiveStageSteadyMode -eq 1) {
                             # Task 44 item 3 admission ledger. Admit + revalidate
@@ -5741,7 +5741,7 @@ try {
                             $m3StageMetricSummary = "Renderer M3 stage owner: attempts/success/fallback=$($m3Last[1])/$($m3Last[2])/$($m3Last[3]) segments/mask=$($m3Last[4])/$($m3Last[5]) postArm=$($m3Last[6]) dobjs/bindings/runs/triangles/epochs=$($m3Last[7])/$($m3Last[8])/$($m3Last[9])/$($m3Last[10])/$($m3Last[11]) materials=$($m3Last[12])/$($m3Last[13]) cross=$($m3Last[14])/$($m3Last[15])/$($m3Last[16]) topology=full$($m3Last[17])/hit$($m3Last[18])/mismatch$($m3Last[19])/inject$($m3Last[20])/revalidate$($m3Last[21])"
                             if ($StageHwComposeMode -eq 2) {
                                 $stageGxLast = $stageGxSamples[-1]
-                                $stageGxMetricSummary = "Compiled stage: draws=$($stageGxLast[1]) words=$($stageGxLast[2]) loads=$($stageGxLast[3]) bytes=$($stageGxLast[4]) declines=$($stageGxLast[5]) reason=$($stageGxLast[6]) near=$($stageGxLast[7]) dma=$($stageGxLast[8])"
+                                $stageGxMetricSummary = "Compiled stage: draws=$($stageGxLast[1]) words=$($stageGxLast[2]) loads=$($stageGxLast[3]) bytes=$($stageGxLast[4]) declines=$($stageGxLast[5]) reason=$($stageGxLast[6]) segments=$($stageGxLast[7]) dma=$($stageGxLast[8])"
                             }
                             if ($effectiveStageSteadyMode -eq 1) {
                                 $stageSteadyAdmitFirst = $stageSteadyAdmitSamples[0]

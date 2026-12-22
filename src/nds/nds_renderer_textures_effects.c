@@ -1883,6 +1883,7 @@ ndsRendererHardwareFindTexel1RefreshTexture(
 
         if ((resident != NULL) && (entry->ready != 0u) &&
             (entry->pinned == 0u) && (entry->admitted == 0u) &&
+            (entry->stage_warm == 0u) &&
             (resident->texel1_image != 0u) &&
             (entry->last_used_frame !=
              (sNdsRendererHardwareFrameSerial + 1u)) &&
@@ -2156,6 +2157,10 @@ ndsRendererHardwareReleaseTexture(
         sNdsRendererHardwareTextureKeyGeneration++;
     }
     gNdsTextureEpochBumpCount++;
+    if ((entry->stage_warm != 0u) || (entry->pinned != 0u))
+    {
+        gNdsStageTextureSerial++;
+    }
     memset(entry, 0, sizeof(*entry));
     return entry;
 }

@@ -1343,23 +1343,30 @@ void __attribute__((noinline, cold)) ndsGxDma0WaitSlow(u32 site)
 }
 
 static u32 sNdsFighterPacketDmaPending;
+/* A stage segment still queued goes out here, before whoever waits
+ * (nds_stage_gx.exec.inc, ndsStageGxKick). */
+static void __attribute__((noinline)) ndsFighterPacketDmaDrain(void)
+{
+    ndsStageGxKick();
+    /* P2-2p8 Phase 1 slice 1 (Phase 0 leftover): the next FIFO writer's
+     * DMA0 wait, counted only when it actually spins. */
+    if ((DMA_CR(0) & DMA_BUSY) != 0u)
+    {
+        u32 wait_start = cpuGetTiming();
+
+        ndsGxDma0WaitSlow(1u);
+        NDS_FTR_LEAN_CTR(gNdsFtrLean.packet_dma_waits++);
+        NDS_FTR_LEAN_CTR(gNdsFtrLean.packet_dma_wait_ticks +=
+                             cpuGetTiming() - wait_start);
+        (void)wait_start;
+    }
+    sNdsFighterPacketDmaPending = 0u;
+}
 static inline void ndsFighterPacketDmaWait(void)
 {
     if (sNdsFighterPacketDmaPending != 0u)
     {
-        /* P2-2p8 Phase 1 slice 1 (Phase 0 leftover): the next FIFO writer's
-         * DMA0 wait, counted only when it actually spins. */
-        if ((DMA_CR(0) & DMA_BUSY) != 0u)
-        {
-            u32 wait_start = cpuGetTiming();
-
-            ndsGxDma0WaitSlow(1u);
-            NDS_FTR_LEAN_CTR(gNdsFtrLean.packet_dma_waits++);
-            NDS_FTR_LEAN_CTR(gNdsFtrLean.packet_dma_wait_ticks +=
-                                 cpuGetTiming() - wait_start);
-            (void)wait_start;
-        }
-        sNdsFighterPacketDmaPending = 0u;
+        ndsFighterPacketDmaDrain();
     }
 }
 #define NDS_FIGHTER_PACKET_DMA_WAIT() ndsFighterPacketDmaWait()

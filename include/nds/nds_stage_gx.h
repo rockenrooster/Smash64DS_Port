@@ -1,39 +1,82 @@
-/* The stage GX program format: the opcode kinds by version, compiled by
- * scripts/stages/compile_nds_stage_gx.py and run by nds_stage_gx.exec.inc. */
+/* The stage GX program, format 11: a stage as a constant geometry command
+ * list. scripts/stages/compile_nds_stage_gx.py writes it (read its header
+ * first), src/nds/nds_stage_gx.exec.inc loads and sends it, and
+ * src/port/renderer_adapter_stage_live.c keeps its camera and moving worlds
+ * current. */
 
 #ifndef NDS_STAGE_GX_H
 #define NDS_STAGE_GX_H
 
 #include <stdint.h>
 
-enum { NDS_STAGE_GX_VIEW = 1, NDS_STAGE_GX_WORLD, NDS_STAGE_GX_NOZ,
-       NDS_STAGE_GX_COLOR, NDS_STAGE_GX_UV, NDS_STAGE_GX_PROJECTION,
-       NDS_STAGE_GX_COMPOSED_NOZ, NDS_STAGE_GX_CORNER_NOZ,
-       NDS_STAGE_GX_MATERIAL, NDS_STAGE_GX_COMPOSED,
-       NDS_STAGE_GX_CORNER_SOURCE,
-       /* Version 6: the translated painter -- one matrix a no-Z run, the
-        * depth stepped by MTX_TRANS (compile_nds_stage_gx.py). Keep these
-        * two last: the executors test kind >= NOZ_VIEW_RUN. */
-       NDS_STAGE_GX_NOZ_VIEW_RUN, NDS_STAGE_GX_NOZ_COMPOSED_RUN };
+#define NDS_STAGE_GX_MAGIC 0x31505847u
+#define NDS_STAGE_GX_VERSION 11u
+#define NDS_STAGE_GX_NO_WORD 0xffffu
+/* NDSStageGxPatch.dense: the corner's colour, else its texture coordinate. */
+#define NDS_STAGE_GX_PATCH_COLOR 0x8000u
+
+/* The file: this header, table_bytes of tables (the segment rows, the
+ * binding rows, one u16 a run), the command words, the patches. */
 typedef struct NDSStageGxHeader {
-    uint32_t magic, version, gkind, run_count, word_count, patch_count;
-    uint32_t segment_mask, source_hash, body_bytes, body_hash, static_world_lo, static_world_hi;
+    uint32_t magic, version, gkind, source_hash;
+    uint16_t segment_count, binding_count, run_count, reserved;
+    uint32_t word_count, patch_count, table_bytes, table_hash, patch_hash, reserved2;
 } NDSStageGxHeader;
-typedef struct NDSStageGxRun {
-    uint16_t first_word, word_count, first_patch, patch_count, triangles, segment;
-    int16_t minimum[3], maximum[3];
-    uint32_t binding_lo, binding_hi;
-} NDSStageGxRun;
-typedef struct NDSStageGxPatch {
-    uint16_t word, kind, index, aux;
-} NDSStageGxPatch;
-/* Version 9's trailer (after the body: a u32 count, then one row a packet
- * segment): the segment's slices of the run, patch and word tables, which
- * are consecutive from one segment to the next, and one FNV-1a over the
- * three slices in that order. */
 typedef struct NDSStageGxSegment {
-    uint16_t first_run, run_count, first_patch, patch_count, first_word, word_count;
-    uint32_t hash;
+    uint16_t first_word, word_count; /* none: a layer that draws nothing */
+    uint16_t camera_word;   /* the sixteen words of its camera matrix */
+    uint16_t depth_word;    /* the painter depth its projection starts at;
+                             * NO_WORD: a source-Z segment */
+    uint16_t triangles;
+    uint16_t alpha;         /* written at the load: 0x100 | the alpha test's
+                             * reference, 0 without one */
+    uint32_t hash;          /* FNV-1a over its words */
 } NDSStageGxSegment;
+typedef struct NDSStageGxBinding {
+    uint16_t world_word;    /* the twelve words of its MTX_MULT_4x3 */
+    uint16_t scale;         /* what its corners were divided by */
+} NDSStageGxBinding;
+/* A colour or texture coordinate only the prepared stage knows (a material's
+ * tile, an alpha ramp): written once, at the load. */
+typedef struct NDSStageGxPatch {
+    uint16_t word, dense;
+} NDSStageGxPatch;
+
+/* The battle's loaded program. No code reads words back through the cache:
+ * every write goes past it (the ARM946E-S allocates a line on a read miss
+ * only), so DMA0 finds them without a flush. */
+typedef struct NDSStageGxProgram {
+    uint32_t *words;
+    const NDSStageGxSegment *segments;
+    const NDSStageGxBinding *bindings;
+    const uint16_t *run_words;  /* per run: its POLYGON_ATTR, TEXIMAGE_PARAM
+                                 * and PLTT_BASE words */
+    uint32_t segment_mask;      /* the segments loaded and drawable */
+    uint32_t whole;             /* every segment that draws is in the mask */
+    uint32_t texture_serial;    /* gNdsStageTextureSerial its materials hold */
+} NDSStageGxProgram;
+extern NDSStageGxProgram gNdsStageGxProgram;
+/* Bumped when a texture a stage keeps for the battle is released. */
+extern uint32_t gNdsStageTextureSerial;
+
+/* Loads the active packet's program with `extra_bytes` of cached storage for
+ * its owner beside it (*extra), its materials written. The segments drawable
+ * from it, 0 when it has none or the heap is short. */
+uint32_t ndsStageGxLoad(uint32_t extra_bytes, void **extra);
+/* Writes the materials again after gNdsStageTextureSerial moved and the stage
+ * was prepared anew; FALSE drops the program. */
+int32_t ndsStageGxRefreshMaterials(void);
+/* A binding's runs reach the screen, or not (POLYGON_ATTR's two face bits). */
+void ndsStageGxSetBindingHidden(uint32_t binding, int32_t hidden);
+/* One display GObj's segment: queued with a neighbour committed just before
+ * it, else sent. */
+void ndsStageGxCommit(uint32_t segment_index);
+/* Sends what ndsStageGxCommit queued. Every geometry FIFO writer's DMA wait
+ * does it too. */
+void ndsStageGxKick(void);
+extern uint32_t gNdsStageGxQueuedWords;
+/* The owner is between its first write of a frame and its last commit: the
+ * program keeps its bytes (ndsStageGxYield). */
+extern uint32_t gNdsStageGxInFrame;
 
 #endif

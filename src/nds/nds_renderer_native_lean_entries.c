@@ -2308,6 +2308,10 @@ ndsFtrLeanPacketSubmit(u32 battle_slot)
             (u32)sNdsRendererRuntimeOwner] += packet->triangle_count;
     }
     NDS_FTR_LEAN_PART(submit_part_ticks, 3u, mark);
+    if (gNdsStageGxQueuedWords != 0u)
+    {
+        ndsStageGxKick();
+    }
     if ((DMA_CR(0) & DMA_BUSY) != 0u)
     {
         u32 wait_start = cpuGetTiming();
