@@ -1234,6 +1234,7 @@ extern void *ndsRelocResolvePointerFromFileBase(const void *file_base,
                                                 const void *ptr,
                                                 size_t size);
 extern void *ndsRelocResolveAuthoritativeForceFile(void *file);
+static u32 ndsRelocFileOffsetRange(const void *file_base, const u8 **data);
 
 static DObj *ndsLBCommonGetTreeDObjNextFromRoot(DObj *dobj, DObj *root_dobj)
 {
@@ -1277,41 +1278,33 @@ static DObj *ndsLBCommonGetTreeDObjNextFromRoot(DObj *dobj, DObj *root_dobj)
 
 void ndsAnimZeroCopyNoteBind(GObj *gobj, const void *figatree);
 
+/* Every AObj of a joint without a kind: the generic walker evaluates none. */
+static void ndsLBCommonRetireDObjTracks(DObj *dobj)
+{
+    AObj *aobj;
+
+    for (aobj = dobj->aobj; aobj != NULL; aobj = aobj->next)
+    {
+        aobj->kind = nGCAnimKindNone;
+    }
+}
+
 void lbCommonAddFighterPartsFigatree(DObj *root_dobj, void *figatree,
                                      f32 anim_frame)
 {
     figatree = ndsRelocResolveAuthoritativeForceFile(figatree);
+    void **figatree_entries = figatree;
+    DObj *current_dobj = root_dobj;
+    FTStruct *fp = NULL;
+    sb32 bind_anim_joint = FALSE;
+
     /* A zero-copy cache clip is now this fighter's binding (see
      * sNdsAnimPins in reloc_backend_assets.c). */
     if ((root_dobj != NULL) && (root_dobj->parent_gobj != NULL))
     {
         ndsAnimZeroCopyNoteBind(root_dobj->parent_gobj, figatree);
-    }
-    void **figatree_entries = figatree;
-    DObj *current_dobj = root_dobj;
-    /* P2-2p6: the fighter pose engine takes the attach when it can hold the
-     * walk. Counted first, because the engine's state is carved from the arena
-     * once per fighter at BattleShip's fixed fp->joints[] topology bound. That
-     * includes hidden parts ftMainSetStatus can materialise later; an attach it
-     * cannot hold must fall back to the generic bind as a whole -- never half a
-     * fighter. */
-    u32 pose_entries = 0u;
-    sb32 pose_engine;
-    sb32 bind_anim_joint = FALSE;
-
-    if ((root_dobj != NULL) && (root_dobj->parent_gobj != NULL))
-    {
         root_dobj->parent_gobj->anim_frame = anim_frame;
-    }
-    if (NDS_FT_POSE != 0)
-    {
-        DObj *walk = root_dobj;
-
-        while (walk != NULL)
-        {
-            pose_entries++;
-            walk = ndsLBCommonGetTreeDObjNextFromRoot(walk, root_dobj);
-        }
+        fp = ftGetStruct(root_dobj->parent_gobj);
     }
     /* BIND TO THE ENGINE THAT WILL ACTUALLY PLAY THIS MOTION.
      *
@@ -1333,121 +1326,77 @@ void lbCommonAddFighterPartsFigatree(DObj *root_dobj, void *figatree,
      *
      * The two sites now ask the identical question, which is the property that
      * matters: whichever engine binds a motion is the engine that plays it. */
+    bind_anim_joint = ((fp != NULL) && (fp->anim_desc.flags.is_anim_joint)) ?
+        TRUE : FALSE;
+    if ((NDS_FT_POSE != 0) && (fp != NULL) && (figatree != NULL) &&
+        (bind_anim_joint == FALSE))
     {
-        FTStruct *bind_fp = (root_dobj != NULL) ?
-            ftGetStruct(root_dobj->parent_gobj) : NULL;
+        const u8 *base;
+        const u32 size = ndsRelocFileOffsetRange(figatree, &base);
 
-        bind_anim_joint =
-            ((bind_fp != NULL) && (bind_fp->anim_desc.flags.is_anim_joint)) ?
-                TRUE : FALSE;
-        pose_engine = ((figatree_entries != NULL) &&
-                       (bind_anim_joint == FALSE)) ?
-            ndsFtPoseBindBegin(root_dobj, pose_entries) : FALSE;
-        if ((bind_anim_joint != FALSE) && (root_dobj != NULL) &&
-            (root_dobj->parent != NULL))
+        /* An attach the engine cannot hold is the generic bind's as a whole
+         * -- never half a fighter. */
+        if (ndsFtPoseBindTree(root_dobj, figatree, base, size,
+                              anim_frame) != FALSE)
         {
-            /* HAND-OVER FROM THE TRACK ENGINE. An event32 motion is played by
-             * the generic walker over every joint from TopN down, TopN
-             * included, while this attach walks TopN's child subtree only
-             * (ftmain.c:4704). The figatree motion before it ran on the R2
-             * track engine, whose AObjs sit on the live joints in Q form with
-             * no interpolate descriptor -- the descriptor lives in the track
-             * block. A leftover TraI track on TopN therefore reached
-             * syInterpCubic(NULL) the moment Mario's Appear bound after Planet
-             * Zebes' 56-frame entry pan (2026-09-07). BattleShip never sees
-             * this: its leftovers keep a valid descriptor. Retire TopN's
-             * tracks the way gcAddDObjAnimJoint retires a scripted joint's
-             * (objanim.c:141); the unscripted joints below get the same in
-             * their arm. */
-            AObj *stale = root_dobj->parent->aobj;
-
-            while (stale != NULL)
-            {
-                stale->kind = nGCAnimKindNone;
-                stale = stale->next;
-            }
+            return;
         }
     }
-    pose_entries = 0u;
+    if ((bind_anim_joint != FALSE) && (root_dobj->parent != NULL))
+    {
+        /* HAND-OVER FROM THE TRACK ENGINE. An event32 motion is played by
+         * the generic walker over every joint from TopN down, TopN
+         * included, while this attach walks TopN's child subtree only
+         * (ftmain.c:4704). The figatree motion before it ran on the R2
+         * track engine, whose AObjs sit on the live joints in Q form with
+         * no interpolate descriptor -- the descriptor lives in the track
+         * block. A leftover TraI track on TopN therefore reached
+         * syInterpCubic(NULL) the moment Mario's Appear bound after Planet
+         * Zebes' 56-frame entry pan (2026-09-07). BattleShip never sees
+         * this: its leftovers keep a valid descriptor. Retire TopN's
+         * tracks the way gcAddDObjAnimJoint retires a scripted joint's
+         * (objanim.c:141); the unscripted joints below get the same in
+         * their arm. */
+        ndsLBCommonRetireDObjTracks(root_dobj->parent);
+    }
     while ((current_dobj != NULL) && (figatree_entries != NULL))
     {
-        AObjEvent32 *anim_joint = *figatree_entries;
         FTParts *parts = ftGetParts(current_dobj);
+        AObjEvent32 *anim_joint = NULL;
+
         /* EXTRA's static part (nds_p4.h static_parts): unless a hidden part
          * of the motion is rooted at it, it has no track in the figatree and
          * takes no entry (StaticPart.asm skip_static_parts_). */
-        const sb32 static_skip =
-            ((parts != NULL) && (root_dobj->parent_gobj != NULL) &&
-             (ndsP4StaticPartSkipsAnim(ftGetStruct(root_dobj->parent_gobj),
-                                       parts->joint_id) != FALSE)) ?
-                TRUE : FALSE;
-
-        anim_joint = (static_skip != FALSE) ? NULL :
-            ndsRelocResolvePointerFromFileBase(figatree, anim_joint,
-                                               sizeof(*anim_joint));
+        if ((parts == NULL) || (fp == NULL) ||
+            (ndsP4StaticPartSkipsAnim(fp, parts->joint_id) == FALSE))
+        {
+            anim_joint = ndsRelocResolvePointerFromFileBase(
+                figatree, *figatree_entries, sizeof(*anim_joint));
+            figatree_entries++;
+        }
         if (anim_joint != NULL)
         {
-            if (pose_engine != FALSE)
-            {
-                ndsFtPoseBindEntry(pose_entries, current_dobj,
-                                   (AObjEvent16 *)anim_joint, anim_frame);
-            }
-            else
-            {
-                gcAddDObjAnimJoint(current_dobj, anim_joint, anim_frame);
-            }
+            gcAddDObjAnimJoint(current_dobj, anim_joint, anim_frame);
             NDS_DIAG(gNdsFighterNaturalMotionFigatreeAttachCount++);
-            if (parts != NULL)
-            {
-                parts->is_have_anim = TRUE;
-            }
         }
         else
         {
-            if (anim_joint == NULL)
-            {
-                NDS_DIAG(gNdsFighterNaturalMotionFigatreeNullCount++);
-            }
-            else
-            {
-                gNdsFighterNaturalMotionFigatreeAnimInvalidCount++;
-                gNdsFighterNaturalMotionUnsafeCount++;
-            }
-            if (pose_engine != FALSE)
-            {
-                ndsFtPoseBindEntry(pose_entries, current_dobj, NULL,
-                                   anim_frame);
-            }
-            else if (bind_anim_joint != FALSE)
+            NDS_DIAG(gNdsFighterNaturalMotionFigatreeNullCount++);
+            if (bind_anim_joint != FALSE)
             {
                 /* Same hand-over as TopN above: an unscripted joint keeps its
                  * AObjs, and the generic walker would evaluate the engine's
                  * Q-form leftovers. */
-                AObj *stale = current_dobj->aobj;
-
-                while (stale != NULL)
-                {
-                    stale->kind = nGCAnimKindNone;
-                    stale = stale->next;
-                }
+                ndsLBCommonRetireDObjTracks(current_dobj);
             }
             current_dobj->anim_wait = AOBJ_ANIM_NULL;
-            if (parts != NULL)
-            {
-                parts->is_have_anim = FALSE;
-            }
         }
-        if (static_skip == FALSE)
+        if (parts != NULL)
         {
-            figatree_entries++;
+            parts->is_have_anim = (anim_joint != NULL) ? TRUE : FALSE;
         }
-        pose_entries++;
         current_dobj =
             ndsLBCommonGetTreeDObjNextFromRoot(current_dobj, root_dobj);
-    }
-    if (pose_engine != FALSE)
-    {
-        ndsFtPoseBindEnd(pose_entries);
     }
 }
 

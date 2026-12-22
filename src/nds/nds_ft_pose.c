@@ -1,6 +1,6 @@
 /* Fighter poses from the dense animation tracks: binds a fighter's joints to
- * their tracks at a status change (ndsFtPoseBindBegin/Entry/End, from
- * ftmanager and the effect shims), evaluates them each tick, and tells the
+ * their tracks at a status change (ndsFtPoseBindTree, from
+ * lbCommonAddFighterPartsFigatree), evaluates them each tick, and tells the
  * source's animation which joints it owns (ndsFtPoseOwnsJoint) and whether
  * the body changed this tick. */
 
@@ -42,6 +42,7 @@ __attribute__((used)) volatile u32 gNdsFtPoseTraINullWitness[8];
 #include <nds/nds_f32_exact.h>
 #pragma GCC pop_options
 #include <nds/nds_startup.h>
+#include <nds/nds_p4.h>
 #if defined(ARM9)
 #include <nds/arm9/cache.h>
 #endif
@@ -79,7 +80,6 @@ _Static_assert(NDS_FT_POSE_FIGHTERS <= NDS_ARM9_WRAM_POSE_SLOTS,
                "one WRAM pose slot per pose fighter");
 _Static_assert(sizeof(NdsFtPoseBlock) <= NDS_ARM9_WRAM_POSE_SLOT_BYTES,
                "a pose slot's joints and tracks fit its WRAM slot");
-static NdsFtPose *sNdsFtPoseBinding;
 
 #define NDS_FT_POSE_KIND_NONE 0u
 #define NDS_FT_POSE_TRACK_TRAI ((u32)(nGCAnimTrackTraI - nGCAnimTrackJointStart))
@@ -227,6 +227,7 @@ static NdsFtPose *ndsFtPoseOpen(GObj *gobj, u32 count)
             (count <= pose->capacity))
         {
             pose->gobj = gobj;
+            pose->stale_kinds[0] = pose->stale_kinds[1] = 0xffffffffu;
             pose->body_evaluated = 1u;
             ndsFtPoseClear(pose);
             gNdsFtPoseSlotClaims++;
@@ -303,6 +304,7 @@ static NdsFtPose *ndsFtPoseOpen(GObj *gobj, u32 count)
     pose->gobj = gobj;
     pose->heap_generation = gNdsTaskmanHeapGeneration;
     pose->capacity = (u8)capacity;
+    pose->stale_kinds[0] = pose->stale_kinds[1] = 0xffffffffu;
     pose->body_evaluated = 1u;
     ndsFtPoseClear(pose);
     gNdsFtPoseSlotClaims++;
@@ -312,16 +314,85 @@ static NdsFtPose *ndsFtPoseOpen(GObj *gobj, u32 count)
 
 /* ---- bind ---------------------------------------------------------------- */
 
-sb32 ndsFtPoseBindBegin(DObj *walk_root, u32 count)
-{
-    GObj *gobj = (walk_root != NULL) ? walk_root->parent_gobj : NULL;
-    NdsFtPose *pose = (gobj != NULL) ? ndsFtPoseOpen(gobj, count) : NULL;
+extern void *ndsRelocResolvePointerFromFileBase(const void *file_base,
+                                                const void *ptr, size_t size);
 
-    sNdsFtPoseBinding = pose;
+/* The next joint of root's subtree (lb/lbcommon.c:757), a childless root its
+ * only one. */
+static inline __attribute__((always_inline)) DObj *
+ndsFtPoseWalkNext(DObj *dobj, const DObj *root)
+{
+    if (dobj->child != NULL)
+    {
+        return dobj->child;
+    }
+    if (dobj == root)
+    {
+        return NULL;
+    }
+    if (dobj->sib_next != NULL)
+    {
+        return dobj->sib_next;
+    }
+    while (dobj->parent != root)
+    {
+        dobj = dobj->parent;
+        if (dobj == NULL)
+        {
+            return NULL;
+        }
+        if (dobj->sib_next != NULL)
+        {
+            return dobj->sib_next;
+        }
+    }
+    return NULL;
+}
+
+/* A slot for a fighter without one, if one can hold root's subtree. */
+static NdsFtPose *__attribute__((noinline))
+ndsFtPoseOpenFor(DObj *root)
+{
+    u32 count = 0u;
+    DObj *dobj;
+
+    for (dobj = root; dobj != NULL; dobj = ndsFtPoseWalkNext(dobj, root))
+    {
+        count++;
+    }
+    return ndsFtPoseOpen(root->parent_gobj, count);
+}
+
+typedef u32 __attribute__((may_alias)) NdsFtPoseWord;
+_Static_assert(((offsetof(NdsFtPoseJoint, joint_id) & 3u) == 0u) &&
+               (offsetof(NdsFtPoseJoint, slot_of_track) ==
+                offsetof(NdsFtPoseJoint, joint_id) + 3u) &&
+               (NDS_FT_POSE_TRACKS == 10u), "ndsFtPoseBindTree's words");
+
+sb32 __attribute__((noinline, target("arm"), optimize("O2")))
+ndsFtPoseBindTree(DObj *root, void **figatree, const u8 *base, u32 size,
+                  f32 anim_frame)
+{
+    NdsFtPose *pose = ndsFtPoseFind(root->parent_gobj);
+    const FTStruct *fp = ftGetStruct(root->parent_gobj);
+    const void *file = figatree;
+    const sb32 has_static = ndsP4HasStaticParts(fp);
+    NdsFtPoseJoint *joint;
+    DObj *dobj = root;
+    s32 *due;
+    u32 bound[2] = { 0u, 0u };
+    u32 room;
+    u32 scripts = 0u;
+    s32 entry = 0;
+
     if (pose == NULL)
     {
-        gNdsFtPoseBindFull++;
-        return FALSE;
+        pose = ndsFtPoseOpenFor(root);
+        if (pose == NULL)
+        {
+            gNdsFtPoseBindFull++;
+            return FALSE;
+        }
     }
     ndsFtPoseClear(pose);
     memset(pose->tracks->set, 0, sizeof(pose->tracks->set));
@@ -332,9 +403,115 @@ sb32 ndsFtPoseBindBegin(DObj *walk_root, u32 count)
     pose->held = 0u;
     pose->held_q = 0;
     pose->scales = NULL;
-    gNdsFtPoseBinds++;
+    room = pose->capacity;
+    joint = pose->joints;
+    due = pose->due;
+
+    do
     {
-        u32 live = ndsAObjLiveCount();
+        FTParts *parts = ftGetParts(dobj);
+        const AObjEvent16 *script = NULL;
+        u32 joint_id = 0u;
+        u32 bit = 0u;
+        u32 *bits = bound;
+        u32 *stale = pose->stale_kinds;
+
+        if (room-- == 0u)
+        {
+            ndsFtPoseClear(pose);
+            gNdsFtPoseBindFull++;
+            return FALSE;
+        }
+        if (parts != NULL)
+        {
+            joint_id = parts->joint_id;
+            if (joint_id < 64u)
+            {
+                bit = 1u << (joint_id & 31u);
+                bits += joint_id >> 5;
+                stale += joint_id >> 5;
+                *bits |= bit;
+            }
+        }
+        /* EXTRA's static part (nds_p4.h static_parts): unless a hidden part
+         * of the motion is rooted at it, it has no track in the figatree and
+         * takes no entry (StaticPart.asm skip_static_parts_). */
+        if ((has_static == FALSE) || (parts == NULL) ||
+            (ndsP4StaticPartSkipsAnim(fp, joint_id) == FALSE))
+        {
+            const u32 raw = (u32)(uintptr_t)*figatree++;
+
+            if (raw != 0u)
+            {
+                const u32 at = (u32)(uintptr_t)base + raw;
+
+                script = ((raw <= size) && ((size - raw) >= sizeof(u32)) &&
+                          ((at & 3u) == 0u)) ?
+                    (const AObjEvent16 *)(uintptr_t)at :
+                    ndsRelocResolvePointerFromFileBase(
+                        file, (const void *)(uintptr_t)raw, sizeof(u32));
+            }
+        }
+        joint->dobj = dobj;
+        {
+            /* joint_id, body and ending 0, then no track on any id. */
+            NdsFtPoseWord *words = (NdsFtPoseWord *)(void *)&joint->joint_id;
+            const u32 body = ((parts == NULL) ||
+                              (joint_id >= nFTPartsJointCommonStart)) ? 1u : 0u;
+
+            words[0] = joint_id | (body << 8) |
+                ((u32)NDS_FT_POSE_NO_SLOT << 24);
+            words[1] = words[2] = NDS_FT_POSE_NO_SLOT * 0x01010101u;
+            joint->slot_of_track[9] = NDS_FT_POSE_NO_SLOT;
+        }
+        if (script != NULL)
+        {
+            /* The joint's own tracks stay without a kind, so that a generic
+             * player reaching it finds nothing to evaluate. */
+            if ((bit == 0u) || ((*stale & bit) != 0u))
+            {
+                AObj *aobj;
+
+                for (aobj = dobj->aobj; aobj != NULL; aobj = aobj->next)
+                {
+                    aobj->kind = nGCAnimKindNone;
+                }
+                *stale &= ~bit;
+            }
+            dobj->anim_joint.event16 = (AObjEvent16 *)script;
+            dobj->anim_wait = AOBJ_ANIM_CHANGED;
+            dobj->anim_frame = anim_frame;
+            joint->script = script;
+            joint->frame = (s32)ndsAnimFloatBits(anim_frame);
+            due[entry] = 0;
+            pose->last_run = entry;
+            scripts++;
+        }
+        else
+        {
+            dobj->anim_wait = AOBJ_ANIM_NULL;
+            due[entry] = NDS_FT_POSE_STOPPED;
+        }
+        if (parts != NULL)
+        {
+            parts->is_have_anim = (script != NULL) ? TRUE : FALSE;
+        }
+        joint++;
+        entry++;
+        dobj = ndsFtPoseWalkNext(dobj, root);
+    }
+    while (dobj != NULL);
+
+    pose->joint_mask_lo = bound[0];
+    pose->joint_mask_hi = bound[1];
+    pose->entry_count = (u8)entry;
+    pose->bound = 1u;
+    pose->attach_pending = 1u;
+    gNdsFtPoseBinds++;
+    NDS_DIAG(gNdsFighterNaturalMotionFigatreeAttachCount += scripts);
+    NDS_DIAG(gNdsFighterNaturalMotionFigatreeNullCount += (u32)entry - scripts);
+    {
+        const u32 live = ndsAObjLiveCount();
 
         if (live > gNdsFtPoseAObjLiveMax)
         {
@@ -344,79 +521,16 @@ sb32 ndsFtPoseBindBegin(DObj *walk_root, u32 count)
     return TRUE;
 }
 
-void ndsFtPoseBindEntry(u32 entry, DObj *dobj, AObjEvent16 *script,
-                        f32 anim_frame)
+void ndsFtPoseNoteKinds(DObj *dobj)
 {
-    NdsFtPose *pose = sNdsFtPoseBinding;
-    NdsFtPoseJoint *joint;
-    FTParts *parts;
-    AObj *aobj;
+    NdsFtPose *pose = ndsFtPoseFind(dobj->parent_gobj);
+    const FTParts *parts = ftGetParts(dobj);
 
-    if ((pose == NULL) || (entry >= pose->capacity))
+    if ((pose != NULL) && (parts != NULL) && (parts->joint_id < 64u))
     {
-        return;
+        pose->stale_kinds[parts->joint_id >> 5] |=
+            1u << (parts->joint_id & 31u);
     }
-    pose->due[entry] = NDS_FT_POSE_STOPPED;
-    if (dobj == NULL)
-    {
-        return;
-    }
-    joint = &pose->joints[entry];
-    parts = ftGetParts(dobj);
-    joint->dobj = dobj;
-    joint->joint_id = (parts != NULL) ? parts->joint_id : 0u;
-    joint->body = ((parts == NULL) ||
-                   (parts->joint_id >= nFTPartsJointCommonStart)) ? 1u : 0u;
-    joint->ending = 0u;
-    if (parts != NULL)
-    {
-        if (parts->joint_id < 32u)
-        {
-            pose->joint_mask_lo |= 1u << parts->joint_id;
-        }
-        else if (parts->joint_id < 64u)
-        {
-            pose->joint_mask_hi |= 1u << (parts->joint_id - 32u);
-        }
-    }
-    memset(joint->slot_of_track, NDS_FT_POSE_NO_SLOT,
-           sizeof(joint->slot_of_track));
-    if (script == NULL)
-    {
-        /* lbcommon.c:757's NULL entry: the joint simply does not animate. */
-        dobj->anim_wait = AOBJ_ANIM_NULL;
-        return;
-    }
-    /* gcAddDObjAnimJoint (sys/objanim.c:137), minus the port wrapper's
-     * admission test: a fighter figatree is what this is by construction. The
-     * AObj kinds are still reset so a generic player reaching one of these
-     * joints finds nothing to evaluate. */
-    for (aobj = dobj->aobj; aobj != NULL; aobj = aobj->next)
-    {
-        aobj->kind = nGCAnimKindNone;
-    }
-    dobj->anim_joint.event16 = script;
-    dobj->anim_wait = AOBJ_ANIM_CHANGED;
-    dobj->anim_frame = anim_frame;
-    joint->script = script;
-    joint->frame = (s32)ndsAnimFloatBits(anim_frame);
-    pose->due[entry] = 0;
-    pose->last_run = (s32)entry;
-}
-
-void ndsFtPoseBindEnd(u32 entry_count)
-{
-    NdsFtPose *pose = sNdsFtPoseBinding;
-
-    if (pose == NULL)
-    {
-        return;
-    }
-    pose->entry_count =
-        (u8)((entry_count <= pose->capacity) ? entry_count : pose->capacity);
-    pose->bound = 1u;
-    pose->attach_pending = 1u;
-    sNdsFtPoseBinding = NULL;
 }
 
 void ndsFtPoseUnbind(GObj *gobj)

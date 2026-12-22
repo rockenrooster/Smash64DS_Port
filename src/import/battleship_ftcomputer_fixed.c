@@ -26,6 +26,9 @@
 #include <nds/nds_hwmath_unit.h>
 #include <nds/nds_p4.h>
 
+/* The source's accessor, as in battleship_ftcomputer.c. */
+#define ftGetStruct(fighter_gobj) ((FTStruct *)(fighter_gobj)->user_data.p)
+
 extern sb32 func_ovl2_800F8FFC(Vec3f *position);
 extern FTComputerAttack *dFTComputerAttackList[];
 void ftComputerSetCommandWaitShort(FTStruct *fp, s32 index);
@@ -51,6 +54,42 @@ static int32_t __attribute__((noinline, target("arm"))) ndsComQ12(f32 value)
 /* r units, squared, at Q24. */
 #define NDS_COM_RANGE_SQ_Q24(r) ((uint64_t)((r) * 4096) * (uint64_t)((r) * 4096))
 
+/* This CPU's last search. ftComputerProcDefault searches, and so does the
+ * objective it picks (func_ovl3_8013837C), and nothing between them moves a
+ * fighter, a floor or the bounds: the second search is the first one's writes
+ * again. ftComputerProcessAll forgets it (ndsFTComputerForgetTarget), so it
+ * stands for one CPU's tick; fkind is asked because the port runs some
+ * objectives with a content's fkind out of range. */
+static struct
+{
+    const FTStruct *fp;         /* NULL: none */
+    s32 fkind;
+    FTStruct *target;           /* NULL: nobody */
+    f32 x, y, dist;
+    s32 line_id;
+} sNdsComTarget;
+
+void ndsFTComputerForgetTarget(void)
+{
+    sNdsComTarget.fp = NULL;
+}
+
+static sb32 ndsFTComputerStoreTarget(FTComputer *com)
+{
+    com->target_line_id = sNdsComTarget.line_id;
+    com->target_dist = sNdsComTarget.dist;
+    if (sNdsComTarget.target == NULL)
+    {
+        com->ftcom_flags_0x4A_b1 = FALSE;
+        return FALSE;
+    }
+    com->target_pos.x = sNdsComTarget.x;
+    com->target_pos.y = sNdsComTarget.y;
+    com->target_user = sNdsComTarget.target;
+    com->ftcom_flags_0x4A_b1 = TRUE;
+    return TRUE;
+}
+
 /* ftcomputer.c:3716. ARM state (2026-10-06): Thumb has no CLZ (__clzdi2
  * calls). */
 sb32 __attribute__((target("arm")))
@@ -67,6 +106,16 @@ ftComputerCheckFindTarget(FTStruct *this_fp)
     f32 other_pos_x;
     f32 other_pos_y;
 
+    if ((sNdsComTarget.fp == this_fp) &&
+        (sNdsComTarget.fkind == this_fp->fkind))
+    {
+        return ndsFTComputerStoreTarget(com);
+    }
+    sNdsComTarget.fp = this_fp;
+    sNdsComTarget.fkind = this_fp->fkind;
+    sNdsComTarget.target = NULL;
+    sNdsComTarget.dist = F32_MAX;
+    sNdsComTarget.line_id = -1;
     while (other_gobj != NULL)
     {
         if (other_gobj != this_fp->fighter_gobj)
@@ -105,9 +154,9 @@ ftComputerCheckFindTarget(FTStruct *this_fp)
 
                     if (square_xy < distance)
                     {
-                        com->target_pos.x = other_pos_x;
-                        com->target_pos.y = other_pos_y;
-                        com->target_user = other_fp;
+                        sNdsComTarget.x = other_pos_x;
+                        sNdsComTarget.y = other_pos_y;
+                        sNdsComTarget.target = other_fp;
 
                         distance = square_xy;
                     }
@@ -117,25 +166,18 @@ ftComputerCheckFindTarget(FTStruct *this_fp)
         other_gobj = other_gobj->link_next;
     }
 
-    if (distance == UINT64_MAX)
+    if (sNdsComTarget.target != NULL)
     {
-        com->target_line_id = -1;
-        com->target_dist = F32_MAX;
-        com->ftcom_flags_0x4A_b1 = FALSE;
+        sNdsComTarget.dist = ndsCollisionFixedToF32(
+            (int64_t)ndsHwMathSqrt64Fast(distance), 12u);
 
-        return FALSE;
+        if (sNdsComTarget.target->ga == nMPKineticsGround)
+        {
+            sNdsComTarget.line_id =
+                sNdsComTarget.target->coll_data.floor_line_id;
+        }
     }
-    com->ftcom_flags_0x4A_b1 = TRUE;
-    com->target_dist = ndsCollisionFixedToF32(
-        (int64_t)ndsHwMathSqrt64Fast(distance), 12u);
-
-    if (ftGetComTargetFighter(com)->ga == nMPKineticsGround)
-    {
-        com->target_line_id = ftGetComTargetFighter(com)->coll_data.floor_line_id;
-    }
-    else com->target_line_id = -1;
-
-    return TRUE;
+    return ndsFTComputerStoreTarget(com);
 }
 
 /* ftcomputer.c:3796. The source leads the opponent by three ticks of

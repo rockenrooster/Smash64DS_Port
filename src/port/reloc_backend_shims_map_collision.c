@@ -185,8 +185,31 @@ NDS_COLD void ndsNativeStageLendDeadSpans(u32 gkind)
     }
 }
 
+/* Moves on when a platform may have moved, been switched or been given a
+ * script, and when the lines are new: what was worked out from the platforms
+ * stands until then. That is the platform step, the three setters and the
+ * stage's setup, all in this file, and a script put on a platform's joint
+ * (gcAddDObjAnimJoint). */
+static u32 sNdsMPPlatformStamp = 1u;
+static u32 sNdsMPPlatformSeen;      /* the groups' */
+static u32 sNdsMPBoundsStamp;       /* gMPCollisionBounds.current's */
+static const GObj *sNdsMPPlatformGObj;  /* every platform's, NULL: unknown */
+
+void ndsMPPlatformsNoteScript(const DObj *dobj)
+{
+    if ((sNdsMPPlatformGObj == NULL) ||
+        (dobj->parent_gobj == sNdsMPPlatformGObj))
+    {
+        sNdsMPPlatformStamp++;
+    }
+}
+
+/* sNdsMPYakumonoIndex holds the stage's platforms. */
+static sb32 sNdsMPYakumonoIndexed;
+
 NDS_COLD void mpCollisionInitGroundData(void)
 {
+    sNdsMPYakumonoIndexed = FALSE;
     ndsMPCollisionInvalidateTopology();
     gMPCollisionGroundData = NULL;
     ndsMPCollisionSetGeometry(NULL);
@@ -445,6 +468,7 @@ NDS_COLD void mpCollisionClearYakumonoAll(void)
         gMPCollisionSpeeds[i].z = 0.0F;
     }
     gMPCollisionUpdateTic = 0;
+    sNdsMPPlatformStamp++;
 }
 
 static void ndsMPBoundsInitEmpty(MPBounds *bounds)
@@ -730,6 +754,10 @@ NDS_COLD void mpCollisionInitYakumonoAll(void)
                                         FALSE);
     }
 
+    /* The platforms are in place: the current bounds are due, and so is the
+     * index of them. */
+    sNdsMPPlatformStamp++;
+    sNdsMPYakumonoIndexed = FALSE;
     gMPCollisionBounds.start = bounds_moved;
     gMPCollisionBounds.stop = bounds_static;
     gMPCollisionBounds.current = bounds_moved;
@@ -753,6 +781,12 @@ void mpCollisionUpdateBoundsCurrent(void)
         gNdsPupupuGroundDeferredMask |= 1u << 5;
         return;
     }
+    /* They are the platforms' boxes: nothing moved, nothing to add up. */
+    if (sNdsMPBoundsStamp == sNdsMPPlatformStamp)
+    {
+        return;
+    }
+    sNdsMPBoundsStamp = sNdsMPPlatformStamp;
 
     bounds = gMPCollisionBounds.stop;
     /* An empty start box keeps the per-vertex else-if chain; see
@@ -825,12 +859,15 @@ extern u16 gMPCollisionUpdateTic;
  * ndsMPFindYakumonoDObjIndex for every DObj of the ground tree, and most of
  * them (Board the Platforms' platform parts) are no yakumono, so each scanned
  * all 64 slots: 15K ticks a tick on Purin's board. One open-addressed table
- * of slot + 1 per call answers the same question, first slot first. */
+ * of slot + 1 answers the same question, first slot first; the slots are
+ * filled when the stage is set up (mpCollisionInitYakumonoAll). */
 #define NDS_MP_YAKUMONO_INDEX_SLOTS (2u * NDS_MP_YAKUMONO_DOBJ_SLOTS)
 _Static_assert(((NDS_MP_YAKUMONO_INDEX_SLOTS &
                  (NDS_MP_YAKUMONO_INDEX_SLOTS - 1u)) == 0u) &&
                (NDS_MP_YAKUMONO_DOBJ_SLOTS < 255u),
                "the yakumono index stores slot + 1 in a byte, power-of-two table");
+
+static u8 sNdsMPYakumonoIndex[NDS_MP_YAKUMONO_INDEX_SLOTS];
 
 static inline u32 ndsMPYakumonoIndexHome(const DObj *dobj)
 {
@@ -943,7 +980,6 @@ __attribute__((used)) volatile u32 gNdsLabYakuAcc[10];
 void mpCollisionPlayYakumonoAnim(GObj *ground_gobj)
 {
     DObj *dobj;
-    u8 yakumono_index[NDS_MP_YAKUMONO_INDEX_SLOTS];
 #if defined(NDS_LAB_FOURCPU_SWEEP) && NDS_LAB_FOURCPU_SWEEP
     u32 lab_total = cpuGetTiming();
     u32 lab_mark = 0u;
@@ -979,7 +1015,11 @@ void mpCollisionPlayYakumonoAnim(GObj *ground_gobj)
     }
 
     dobj = DObjGetStruct(ground_gobj);
-    ndsMPYakumonoIndexBuild(yakumono_index);
+    if (sNdsMPYakumonoIndexed == FALSE)
+    {
+        ndsMPYakumonoIndexBuild(sNdsMPYakumonoIndex);
+        sNdsMPYakumonoIndexed = TRUE;
+    }
     NDS_LAB_YAKU_INC(9, 1u);
 #if defined(NDS_LAB_FOURCPU_SWEEP) && NDS_LAB_FOURCPU_SWEEP
     gNdsLabYakuAcc[7] = (u32)gMPCollisionYakumonosNum;
@@ -990,7 +1030,7 @@ void mpCollisionPlayYakumonoAnim(GObj *ground_gobj)
         s32 yakumono_id;
 
         NDS_LAB_YAKU_MARK(lab_mark);
-        yakumono_id = ndsMPYakumonoIndexFind(yakumono_index, dobj);
+        yakumono_id = ndsMPYakumonoIndexFind(sNdsMPYakumonoIndex, dobj);
         NDS_LAB_YAKU_ADD(1, lab_mark);
         NDS_LAB_YAKU_INC(5, 1u);
         NDS_LAB_YAKU_INC(8, (dobj->anim_joint.event32 != NULL) ? 1u : 0u);
@@ -1001,7 +1041,16 @@ void mpCollisionPlayYakumonoAnim(GObj *ground_gobj)
                 (dobj->user_data.s != nMPYakumonoStatusOff))
             {
                 u8 flags = dobj->flags;
+                Vec3f *const speed = &gMPCollisionSpeeds[yakumono_id];
 
+                /* A platform that stepped, or now steps, is not where the
+                 * line queries last found it. One that did neither is: its
+                 * place is that place plus nothing. */
+                if (((ndsFcmpBits(speed->x) | ndsFcmpBits(speed->y)) << 1) !=
+                    0u)
+                {
+                    sNdsMPPlatformStamp++;
+                }
                 /* A joint that plays nothing is where it was: both calls
                  * return at their first test, and the source's speed is a
                  * position less itself. */
@@ -1013,18 +1062,20 @@ void mpCollisionPlayYakumonoAnim(GObj *ground_gobj)
                     translate = dobj->translate.vec.f;
                     gcPlayDObjAnimJoint(dobj);
 
-                    gMPCollisionSpeeds[yakumono_id].x =
-                        dobj->translate.vec.f.x - translate.x;
-                    gMPCollisionSpeeds[yakumono_id].y =
-                        dobj->translate.vec.f.y - translate.y;
-                    gMPCollisionSpeeds[yakumono_id].z =
-                        dobj->translate.vec.f.z - translate.z;
+                    speed->x = dobj->translate.vec.f.x - translate.x;
+                    speed->y = dobj->translate.vec.f.y - translate.y;
+                    speed->z = dobj->translate.vec.f.z - translate.z;
+                    if (((ndsFcmpBits(speed->x) | ndsFcmpBits(speed->y)) <<
+                         1) != 0u)
+                    {
+                        sNdsMPPlatformStamp++;
+                    }
                 }
                 else
                 {
-                    gMPCollisionSpeeds[yakumono_id].x = 0.0F;
-                    gMPCollisionSpeeds[yakumono_id].y = 0.0F;
-                    gMPCollisionSpeeds[yakumono_id].z = 0.0F;
+                    speed->x = 0.0F;
+                    speed->y = 0.0F;
+                    speed->z = 0.0F;
                 }
 
                 if (flags == DOBJ_FLAG_NONE)
@@ -1032,11 +1083,13 @@ void mpCollisionPlayYakumonoAnim(GObj *ground_gobj)
                     if (dobj->flags != DOBJ_FLAG_NONE)
                     {
                         dobj->user_data.s = nMPYakumonoStatusHidden;
+                        sNdsMPPlatformStamp++;
                     }
                 }
                 else if (dobj->flags == DOBJ_FLAG_NONE)
                 {
                     dobj->user_data.s = nMPYakumonoStatusShow;
+                    sNdsMPPlatformStamp++;
                 }
 
                 if ((u32)yakumono_id ==
@@ -1118,6 +1171,8 @@ void mpCollisionPlayYakumonoAnim(GObj *ground_gobj)
 void mpCollisionSetYakumonoPosID(s32 line_id, Vec3f *yakumono_pos)
 {
     DObj *yakumono_dobj;
+    Vec3f *speed;
+    u32 was_moving;
 
     if ((line_id < 0) || (line_id >= NDS_MP_YAKUMONO_DOBJ_SLOTS) ||
         (yakumono_pos == NULL) || (gMPCollisionYakumonoDObjs == NULL) ||
@@ -1128,16 +1183,20 @@ void mpCollisionSetYakumonoPosID(s32 line_id, Vec3f *yakumono_pos)
     }
 
     yakumono_dobj = gMPCollisionYakumonoDObjs->dobjs[line_id];
-    gMPCollisionSpeeds[line_id].x =
-        yakumono_pos->x - yakumono_dobj->translate.vec.f.x;
-    gMPCollisionSpeeds[line_id].y =
-        yakumono_pos->y - yakumono_dobj->translate.vec.f.y;
-    gMPCollisionSpeeds[line_id].z =
-        yakumono_pos->z - yakumono_dobj->translate.vec.f.z;
+    speed = &gMPCollisionSpeeds[line_id];
+    was_moving = ((ndsFcmpBits(speed->x) | ndsFcmpBits(speed->y)) << 1);
+    speed->x = yakumono_pos->x - yakumono_dobj->translate.vec.f.x;
+    speed->y = yakumono_pos->y - yakumono_dobj->translate.vec.f.y;
+    speed->z = yakumono_pos->z - yakumono_dobj->translate.vec.f.z;
     yakumono_dobj->translate.vec.f.x = yakumono_pos->x;
     yakumono_dobj->translate.vec.f.y = yakumono_pos->y;
     yakumono_dobj->translate.vec.f.z = yakumono_pos->z;
-
+    /* Saffron City sets its closed gate down where it stands every tick. */
+    if ((was_moving |
+         ((ndsFcmpBits(speed->x) | ndsFcmpBits(speed->y)) << 1)) != 0u)
+    {
+        sNdsMPPlatformStamp++;
+    }
 }
 
 void mpCollisionSetYakumonoOnID(s32 line_id)
@@ -1147,6 +1206,11 @@ void mpCollisionSetYakumonoOnID(s32 line_id)
         (gMPCollisionYakumonoDObjs->dobjs[line_id] == NULL))
     {
         return;
+    }
+    if (gMPCollisionYakumonoDObjs->dobjs[line_id]->user_data.s !=
+        nMPYakumonoStatusOn)
+    {
+        sNdsMPPlatformStamp++;
     }
     gMPCollisionYakumonoDObjs->dobjs[line_id]->user_data.s =
         nMPYakumonoStatusOn;
@@ -1159,6 +1223,11 @@ void mpCollisionSetYakumonoOffID(s32 line_id)
         (gMPCollisionYakumonoDObjs->dobjs[line_id] == NULL))
     {
         return;
+    }
+    if (gMPCollisionYakumonoDObjs->dobjs[line_id]->user_data.s !=
+        nMPYakumonoStatusOff)
+    {
+        sNdsMPPlatformStamp++;
     }
     gMPCollisionYakumonoDObjs->dobjs[line_id]->user_data.s =
         nMPYakumonoStatusOff;

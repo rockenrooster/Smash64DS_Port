@@ -17,4 +17,8 @@ int32_t ndsF32ToFixed(float value, unsigned int frac_bits);
 float ndsFixedToF32(int32_t value, unsigned int frac_bits);
 float ndsFixed64ToF32(int64_t value, unsigned int frac_bits);
 
+/* `count` floats in a row as whole numbers, toward zero. 0 when any is 2^20 or
+ * more or not a number; its entry is then no use. In ITCM. */
+int32_t ndsF32Truncs(const float *v, int32_t *out, unsigned int count);
+
 #endif

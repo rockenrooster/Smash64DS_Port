@@ -25,13 +25,12 @@ extern u32 gNdsHbSearch;
 static inline sb32 ndsHbPairMisses(const Vec3f *attack,
                                    const FTDamageColl *damage)
 {
-    const u32 at = (u32)((uintptr_t)damage - (uintptr_t)gNdsHbPair.colls);
+    const u32 at = (u32)(damage - gNdsHbPair.colls);
 
     return ((gNdsHbPair.attack == attack) &&
             (gNdsHbPair.search == gNdsHbSearch) &&
-            (at < sizeof(((FTStruct *)0)->damage_colls)) &&
-            (((gNdsHbPair.missed >> (at / sizeof(FTDamageColl))) & 1u) !=
-             0u)) ? TRUE : FALSE;
+            (at < ARRAY_COUNT(((FTStruct *)0)->damage_colls)) &&
+            (((gNdsHbPair.missed >> at) & 1u) != 0u)) ? TRUE : FALSE;
 }
 
 #endif

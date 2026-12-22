@@ -18,6 +18,7 @@ static sb32 ndsMPProjectFloorGeometry(Vec3f *position, s32 *project_line_id,
     Vec3f best_angle = { 0.0F, 1.0F, 0.0F };
     u32 yakumono_count;
     u32 i;
+    const NDSMPKindGroup *groups;
     const sb32 boxed = ndsMPNearReady();
 
     if ((position == NULL) ||
@@ -30,7 +31,12 @@ static sb32 ndsMPProjectFloorGeometry(Vec3f *position, s32 *project_line_id,
     links = geometry->vertex_links;
     ids = geometry->vertex_id;
     verts = geometry->vertex_data;
-    yakumono_count = ndsMPGeometryYakumonoCount(geometry);
+    /* The groups that have floors, in the source's order, where they are
+     * known. */
+    groups = sNdsMPKindGroups[nMPLineKindFloor];
+    yakumono_count = (boxed != FALSE) ?
+        sNdsMPKindGroupCounts[nMPLineKindFloor] :
+        ndsMPGeometryYakumonoCount(geometry);
     if (yakumono_count > 64u)
     {
         yakumono_count = 64u;
@@ -47,14 +53,11 @@ static sb32 ndsMPProjectFloorGeometry(Vec3f *position, s32 *project_line_id,
      * evaporated under him during the countdown. */
     for (i = 0u; i < yakumono_count; i++)
     {
-        NDSMPO2RHalfwordView info = ndsMPLineInfoAt(line_info, i);
-        s32 line_first =
-            (s32)ndsMPLineInfoGroupID(info, nMPLineKindFloor);
-        s32 line_count =
-            (s32)ndsMPLineInfoLineCount(info, nMPLineKindFloor);
+        s32 line_first;
+        s32 line_count;
         s32 line_id;
         s32 line_end;
-        u32 yakumono_id = ndsMPLineInfoYakumonoID(info);
+        u32 yakumono_id;
         const DObj *yakumono_dobj;
         f32 vpdist_x = position->x;
         f32 vpdist_y = position->y;
@@ -63,6 +66,20 @@ static sb32 ndsMPProjectFloorGeometry(Vec3f *position, s32 *project_line_id,
         sb32 px_int;
         NDSMPLineBox near = { 0u, 0xffffffffu };
 
+        if (boxed != FALSE)
+        {
+            line_first = groups[i].first;
+            line_count = groups[i].count;
+            yakumono_id = groups[i].yakumono_id;
+        }
+        else
+        {
+            NDSMPO2RHalfwordView info = ndsMPLineInfoAt(line_info, i);
+
+            line_first = (s32)ndsMPLineInfoGroupID(info, nMPLineKindFloor);
+            line_count = (s32)ndsMPLineInfoLineCount(info, nMPLineKindFloor);
+            yakumono_id = ndsMPLineInfoYakumonoID(info);
+        }
         if ((line_count == 0) || (gMPCollisionYakumonoDObjs == NULL) ||
             (yakumono_id >= NDS_MP_YAKUMONO_DOBJ_SLOTS))
         {

@@ -69,96 +69,90 @@ static inline sb32 ndsMPWallSweepTruncInline(f32 v, s32 *out)
     return TRUE;
 }
 
-/* The same of `count` floats in a row; FALSE when any is past the bound. */
-static sb32 __attribute__((noinline, target("arm")))
-ndsMPNearTruncs(const f32 *v, s32 *out, u32 count)
-{
-    u32 past = 0u;
-
-    do
-    {
-        const u32 b = ndsFcmpBits(*v++);
-        const u32 e = (b << 1) >> 24;
-        /* A shift of 32 and up leaves 0: every magnitude below one. */
-        s32 t = 0;
-
-        if (e >= 127u)
-        {
-            t = (s32)(((b << 8) | 0x80000000u) >> ((158u - e) & 31u));
-            past |= (e >= 147u) ? 1u : 0u;
-        }
-        *out++ = ((b & 0x80000000u) != 0u) ? -t : t;
-    }
-    while (--count != 0u);
-    return (past == 0u) ? TRUE : FALSE;
-}
-
 #define NDS_MP_BOXES_MEET(q, line)                                     \
     (((((q).hi - (line)->lo) & ((line)->hi - (q).lo)) &                \
       NDS_MP_LINE_BOX_GUARD) == NDS_MP_LINE_BOX_GUARD)
 
-/* `box` as group `g`'s lines hold their boxes, in the group's own frame: a
- * line NDS_MP_BOXES_MEET says it misses cannot be hit. FALSE when the group is
- * switched off. */
-static sb32 __attribute__((noinline, target("arm")))
-ndsMPNearGroup(const NDSMPKindGroup *g, u32 line_kind, const NDSMPNearBox *box,
-               sb32 is_diff, NDSMPLineBox *q)
+/* Every group's platform as it stands. */
+static void __attribute__((noinline)) ndsMPPlatformsRefresh(void)
 {
-    const DObj *dobj;
-    s32 edge[2] = { 0, 0 };
-    s32 speed[2] = { 0, 0 };
-    s32 wide_x = NDS_MP_NEAR_SLACK;
-    s32 wide_y = NDS_MP_NEAR_SLACK;
-    u32 margin = box->margin;
+    const GObj *owner = NULL;
+    sb32 is_one_owner = TRUE;
+    u32 kind;
 
-    if (g->yakumono_id >= NDS_MP_YAKUMONO_DOBJ_SLOTS)
+    for (kind = 0u; kind < nMPLineKindEnumCount; kind++)
     {
-        goto every_line;
-    }
-    dobj = gMPCollisionYakumonoDObjs->dobjs[g->yakumono_id];
-    if (dobj != NULL)
-    {
-        if (dobj->user_data.s >= nMPYakumonoStatusOff)
+        NDSMPKindGroup *g = sNdsMPKindGroups[kind];
+        NDSMPKindGroup *const end = g + sNdsMPKindGroupCounts[kind];
+
+        for (; g < end; g++)
         {
-            return FALSE;
-        }
-        if ((dobj->anim_joint.event32 != NULL) ||
-            (dobj->user_data.s != nMPYakumonoStatusNone))
-        {
-            if (ndsMPNearTruncs(&dobj->translate.vec.f.x, edge, 2u) == FALSE)
+            const DObj *dobj;
+
+            g->state = 0u;
+            g->edge[0] = g->edge[1] = 0;
+            g->speed[0] = g->speed[1] = 0;
+            if (g->yakumono_id >= NDS_MP_YAKUMONO_DOBJ_SLOTS)
             {
-                goto every_line;
+                g->state = NDS_MP_GROUP_NONE | NDS_MP_GROUP_FAR;
+                continue;
             }
-            if ((is_diff != FALSE) && (gMPCollisionSpeeds != NULL))
+            dobj = gMPCollisionYakumonoDObjs->dobjs[g->yakumono_id];
+            if (dobj == NULL)
+            {
+                g->state = NDS_MP_GROUP_NONE;
+                continue;
+            }
+            is_one_owner = ((owner == NULL) || (owner == dobj->parent_gobj)) ?
+                is_one_owner : FALSE;
+            owner = dobj->parent_gobj;
+            if (dobj->user_data.s >= nMPYakumonoStatusOff)
+            {
+                g->state = NDS_MP_GROUP_OFF;
+                continue;
+            }
+            if ((dobj->anim_joint.event32 == NULL) &&
+                (dobj->user_data.s == nMPYakumonoStatusNone))
+            {
+                continue;
+            }
+            g->state = NDS_MP_GROUP_OWN;
+            if (ndsF32Truncs(&dobj->translate.vec.f.x, g->edge, 2u) ==
+                FALSE)
+            {
+                g->state |= NDS_MP_GROUP_FAR;
+            }
+            if (gMPCollisionSpeeds != NULL)
             {
                 const Vec3f *moved = &gMPCollisionSpeeds[g->yakumono_id];
-                s32 toward;
 
-                if (ndsMPNearTruncs(&moved->x, speed, 2u) == FALSE)
+                if (ndsF32Truncs(&moved->x, g->speed, 2u) == FALSE)
                 {
-                    goto every_line;
+                    g->state |= NDS_MP_GROUP_STEPS_FAR;
                 }
-                toward = (line_kind == nMPLineKindFloor) ? speed[1] :
-                                                           -speed[1];
-                speed[0] = (speed[0] < 0) ? -speed[0] : speed[0];
-                wide_x += speed[0];
-                wide_y += (speed[1] < 0) ? -speed[1] : speed[1];
-                /* The speed moves the segment's start. */
-                if ((line_kind < nMPLineKindRWall) &&
-                    ((ndsFcmpBits(moved->y) << 1) != 0u))
+                if ((ndsFcmpBits(moved->y) << 1) != 0u)
                 {
-                    margin =
-                        ((box->cross_min + toward) >=
-                         (NDS_MP_NEAR_SLACK + 3)) ? NDS_MP_MARGIN_DX :
-                        ((box->cross_max + toward) <= -NDS_MP_NEAR_SLACK) ?
-                            NDS_MP_MARGIN_NONE : NDS_MP_MARGIN_ANY;
+                    g->state |= NDS_MP_GROUP_STEPS;
+                }
+                if (g->speed[0] < 0)
+                {
+                    g->speed[0] = -g->speed[0];
                 }
             }
         }
     }
+    sNdsMPPlatformGObj = (is_one_owner != FALSE) ? owner : NULL;
+    sNdsMPPlatformSeen = sNdsMPPlatformStamp;
+}
+
+/* `box` moved by `edge` and grown, as the lines hold their boxes. */
+static inline __attribute__((always_inline)) void
+ndsMPNearQuery(const NDSMPNearBox *box, const s32 *edge, s32 wide_x,
+               s32 wide_y, u32 margin, NDSMPLineBox *q)
+{
     if (margin == NDS_MP_MARGIN_DX)
     {
-        wide_x += (box->x_hi - box->x_lo) + speed[0];
+        wide_x += box->x_hi - box->x_lo;
     }
     q->lo = ndsMPBoxLo(box->x_lo - edge[0] - wide_x) |
         (ndsMPBoxLo(box->y_lo - edge[1] - wide_y) << 16);
@@ -170,11 +164,53 @@ ndsMPNearGroup(const NDSMPKindGroup *g, u32 line_kind, const NDSMPNearBox *box,
         q->lo &= 0xffff0000u;
         q->hi |= 0x0000ffffu;
     }
-    return TRUE;
+}
 
-every_line:
-    q->lo = 0u;
-    q->hi = 0xffffffffu;
+/* `box` as group `g`'s lines hold their boxes, in the group's own frame: a
+ * line NDS_MP_BOXES_MEET says it misses cannot be hit. FALSE when the group is
+ * switched off. */
+static sb32 __attribute__((noinline, target("arm")))
+ndsMPNearGroup(const NDSMPKindGroup *g, u32 line_kind, const NDSMPNearBox *box,
+               sb32 is_diff, NDSMPLineBox *q)
+{
+    const u32 state = g->state;
+    s32 wide_x = NDS_MP_NEAR_SLACK;
+    s32 wide_y = NDS_MP_NEAR_SLACK;
+    u32 margin = box->margin;
+
+    if ((state & NDS_MP_GROUP_OFF) != 0u)
+    {
+        return FALSE;
+    }
+    if (((state & NDS_MP_GROUP_FAR) != 0u) ||
+        ((is_diff != FALSE) && ((state & NDS_MP_GROUP_STEPS_FAR) != 0u)))
+    {
+        q->lo = 0u;
+        q->hi = 0xffffffffu;
+        return TRUE;
+    }
+    if (is_diff != FALSE)
+    {
+        const s32 toward = (line_kind == nMPLineKindFloor) ? g->speed[1] :
+                                                             -g->speed[1];
+
+        wide_x += g->speed[0];
+        wide_y += (g->speed[1] < 0) ? -g->speed[1] : g->speed[1];
+        /* The speed moves the segment's start. */
+        if ((line_kind < nMPLineKindRWall) &&
+            ((state & NDS_MP_GROUP_STEPS) != 0u))
+        {
+            margin = ((box->cross_min + toward) >= (NDS_MP_NEAR_SLACK + 3)) ?
+                    NDS_MP_MARGIN_DX :
+                ((box->cross_max + toward) <= -NDS_MP_NEAR_SLACK) ?
+                    NDS_MP_MARGIN_NONE : NDS_MP_MARGIN_ANY;
+        }
+        if (margin == NDS_MP_MARGIN_DX)
+        {
+            wide_x += g->speed[0];
+        }
+    }
+    ndsMPNearQuery(box, g->edge, wide_x, wide_y, margin, q);
     return TRUE;
 }
 
@@ -182,23 +218,34 @@ every_line:
 static sb32 __attribute__((noinline, target("arm")))
 ndsMPNearLine(u32 line_kind, const NDSMPNearBox *box, sb32 is_diff, s32 except)
 {
+    static const s32 still_edge[2] = { 0, 0 };
     const NDSMPLineBox *const lines = sNdsMPLineBoxes;
     const NDSMPKindGroup *g = sNdsMPKindGroups[line_kind];
     const NDSMPKindGroup *const end = g + sNdsMPKindGroupCounts[line_kind];
+    NDSMPLineBox still;
 
+    /* What does not move is all in one frame. */
+    ndsMPNearQuery(box, still_edge, NDS_MP_NEAR_SLACK, NDS_MP_NEAR_SLACK,
+                   box->margin, &still);
     for (; g < end; g++)
     {
         const NDSMPLineBox *line = lines + g->first;
         const NDSMPLineBox *const line_end = line + g->count;
-        NDSMPLineBox q;
+        NDSMPLineBox own;
+        const NDSMPLineBox *q = &still;
 
-        if (ndsMPNearGroup(g, line_kind, box, is_diff, &q) == FALSE)
+        if ((g->state & (NDS_MP_GROUP_OFF | NDS_MP_GROUP_FAR |
+                         NDS_MP_GROUP_OWN)) != 0u)
         {
-            continue;
+            if (ndsMPNearGroup(g, line_kind, box, is_diff, &own) == FALSE)
+            {
+                continue;
+            }
+            q = &own;
         }
         for (; line < line_end; line++)
         {
-            if (NDS_MP_BOXES_MEET(q, line) && ((line - lines) != except))
+            if (NDS_MP_BOXES_MEET(*q, line) && ((line - lines) != except))
             {
                 return TRUE;
             }
@@ -224,15 +271,26 @@ static sb32 __attribute__((noinline)) ndsMPNearProve(void)
     }
     sNdsMPNearGeometry = geometry;
     sNdsMPNearGeneration = gNdsTaskmanHeapGeneration;
+    sNdsMPPlatformStamp++;
     return TRUE;
 }
 
 static inline sb32 ndsMPNearReady(void)
 {
-    return ((gMPCollisionGeometry == sNdsMPNearGeometry) &&
-            (gMPCollisionGeometry != NULL) &&
-            (sNdsMPNearGeneration == gNdsTaskmanHeapGeneration)) ?
-        TRUE : ndsMPNearProve();
+    if ((gMPCollisionGeometry != sNdsMPNearGeometry) ||
+        (gMPCollisionGeometry == NULL) ||
+        (sNdsMPNearGeneration != gNdsTaskmanHeapGeneration))
+    {
+        if (ndsMPNearProve() == FALSE)
+        {
+            return FALSE;
+        }
+    }
+    if (sNdsMPPlatformSeen != sNdsMPPlatformStamp)
+    {
+        ndsMPPlatformsRefresh();
+    }
+    return TRUE;
 }
 
 /* The margin a segment needs whose end lies `cross` whole units toward the
@@ -269,8 +327,8 @@ ndsMPNearSegment(const Vec3f *from, const Vec3f *to, u32 line_kind,
     s32 t[2];
 
     if ((from == NULL) || (to == NULL) || (ndsMPNearReady() == FALSE) ||
-        (ndsMPNearTruncs(&from->x, f, 2u) == FALSE) ||
-        (ndsMPNearTruncs(&to->x, t, 2u) == FALSE))
+        (ndsF32Truncs(&from->x, f, 2u) == FALSE) ||
+        (ndsF32Truncs(&to->x, t, 2u) == FALSE))
     {
         return NDS_MP_NEAR_UNKNOWN;
     }
@@ -332,8 +390,8 @@ typedef struct NDSMPNearPose
 static sb32 ndsMPNearPoseLoad(NDSMPNearPose *pose, const Vec3f *position,
                               const MPObjectColl *box)
 {
-    if ((ndsMPNearTruncs(&position->x, &pose->x, 2u) == FALSE) ||
-        (ndsMPNearTruncs(&box->top, &pose->top, 4u) == FALSE))
+    if ((ndsF32Truncs(&position->x, &pose->x, 2u) == FALSE) ||
+        (ndsF32Truncs(&box->top, &pose->top, 4u) == FALSE))
     {
         return FALSE;
     }
@@ -507,7 +565,7 @@ ndsMPNear(const MPCollData *coll_data, u32 parts)
         const Vec2f *reach = &coll_data->cliffcatch_coll;
         s32 at[2];
 
-        if ((ndsMPNearTruncs(&reach->x, at, 2u) == FALSE) ||
+        if ((ndsF32Truncs(&reach->x, at, 2u) == FALSE) ||
             (ndsMPNearSweep(coll_data, &was, &now, nMPLineKindFloor,
                             was.y + at[1], now.y + at[1], reach->y, reach->y,
                             (at[0] < 0) ? -at[0] : at[0], is_diff, -1) != 0u))
@@ -722,6 +780,25 @@ sb32 ndsMPProcessCheckTestWallCollisionAdjNew(MPCollData *coll_data,
     return is_collide;
 }
 
+/* The floor query of a stage without boxes, or past their range. */
+static sb32 __attribute__((noinline)) ndsMPFloorUnderAll(Vec3f *position)
+{
+    const MPLineGroup *floors = &gMPCollisionLineGroups[nMPLineKindFloor];
+    f32 floor_dist;
+    u32 i;
+
+    for (i = 0u; i < floors->line_count; i++)
+    {
+        if ((mpCollisionGetFCCommonFloor(floors->line_id[i], position,
+                 &floor_dist, NULL, NULL) != FALSE) &&
+            NDS_FCMP_LT_C(floor_dist, 0.001F))
+        {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
 /* "Is there floor under this point, or within 0.001 above it?" -- the CPU
  * players ask it of every target they weigh and every place they might go
  * (ftcomputer.c), ~16 times a tick with four of them, and the source asks
@@ -730,13 +807,11 @@ sb32 ndsMPProcessCheckTestWallCollisionAdjNew(MPCollData *coll_data,
  * ends lie well to either side of the point spans it -- a line's vertices are
  * joined, so one of its segments brackets any x between its ends -- and says
  * yes when it is wholly below; when it is flat, its height less the point's is
- * the query's own one subtraction. That settles nearly all of them, the ground
- * a fighter stands on included. Only a slope the point is close to, or a line
- * near its end, is asked. (An 8-entry memo of whole answers, 2026-09-28 to
- * 12-21, cost more to check than this does to work out.) */
-sb32 __attribute__((target("arm"))) func_ovl2_800F8FFC(Vec3f *position)
+ * the query's own one subtraction. Only a slope the point is close to, or a
+ * line near its end, is asked. */
+static sb32 __attribute__((noinline, target("arm")))
+ndsMPFloorUnder(Vec3f *position)
 {
-    const MPLineGroup *floors = &gMPCollisionLineGroups[nMPLineKindFloor];
     const NDSMPKindGroup *g;
     const NDSMPKindGroup *end;
     const NDSMPLineBox *lines;
@@ -747,28 +822,9 @@ sb32 __attribute__((target("arm"))) func_ovl2_800F8FFC(Vec3f *position)
     s32 at[2];
     u32 i;
 
-    if (position == NULL)
+    if (ndsF32Truncs(&position->x, at, 2u) == FALSE)
     {
-        return FALSE;
-    }
-    /* Boxes ready for this geometry are line groups built for it. */
-    if (ndsMPNearReady() == FALSE)
-    {
-        ndsMPCollisionEnsureLineGroups();
-    }
-    if ((ndsMPNearReady() == FALSE) ||
-        (ndsMPNearTruncs(&position->x, at, 2u) == FALSE))
-    {
-        for (i = 0u; i < floors->line_count; i++)
-        {
-            if ((mpCollisionGetFCCommonFloor(floors->line_id[i], position,
-                     &floor_dist, NULL, NULL) != FALSE) &&
-                NDS_FCMP_LT_C(floor_dist, 0.001F))
-            {
-                return TRUE;
-            }
-        }
-        return FALSE;
+        return ndsMPFloorUnderAll(position);
     }
     lines = sNdsMPLineBoxes;
     infos = gMPCollisionVertexInfo->vertex_info;
@@ -776,42 +832,26 @@ sb32 __attribute__((target("arm"))) func_ovl2_800F8FFC(Vec3f *position)
     end = g + sNdsMPKindGroupCounts[nMPLineKindFloor];
     for (; g < end; g++)
     {
-        const DObj *dobj = (g->yakumono_id < NDS_MP_YAKUMONO_DOBJ_SLOTS) ?
-            gMPCollisionYakumonoDObjs->dobjs[g->yakumono_id] : NULL;
         s32 line_id = g->first;
         const s32 line_end = line_id + g->count;
-        s32 edge[2] = { 0, 0 };
-        sb32 moves;
-        s32 y;
-        u32 q_lo;
-        u32 q_hi;
+        const s32 y = at[1] - g->edge[1];
+        u32 q_lo = 0u;
+        u32 q_hi = 0xffffffffu;
 
         /* No floor on a platform with no DObj, or one switched off. */
-        if ((dobj == NULL) || (dobj->user_data.s >= nMPYakumonoStatusOff))
+        if ((g->state & (NDS_MP_GROUP_NONE | NDS_MP_GROUP_OFF)) != 0u)
         {
             continue;
         }
-        moves = ((dobj->anim_joint.event32 != NULL) ||
-                 (dobj->user_data.s != nMPYakumonoStatusNone)) ? TRUE : FALSE;
-        if ((moves != FALSE) &&
-            (ndsMPNearTruncs(&dobj->translate.vec.f.x, edge, 2u) == FALSE))
+        if ((g->state & NDS_MP_GROUP_FAR) == 0u)
         {
-            /* Past the boxes' range: every line of it is asked. */
-            for (; line_id < line_end; line_id++)
-            {
-                if ((mpCollisionGetFCCommonFloor(line_id, position,
-                         &floor_dist, NULL, NULL) != FALSE) &&
-                    NDS_FCMP_LT_C(floor_dist, 0.001F))
-                {
-                    return TRUE;
-                }
-            }
-            continue;
+            const s32 x = at[0] - g->edge[0];
+
+            q_lo = ndsMPBoxLo(x - NDS_MP_NEAR_SLACK);
+            q_hi = ndsMPBoxHi(x + NDS_MP_NEAR_SLACK) |
+                (ndsMPBoxHi(y + NDS_MP_NEAR_SLACK) << 16) |
+                NDS_MP_LINE_BOX_GUARD;
         }
-        y = at[1] - edge[1];
-        q_lo = ndsMPBoxLo(at[0] - edge[0] - NDS_MP_NEAR_SLACK);
-        q_hi = ndsMPBoxHi(at[0] - edge[0] + NDS_MP_NEAR_SLACK) |
-            (ndsMPBoxHi(y + NDS_MP_NEAR_SLACK) << 16) | NDS_MP_LINE_BOX_GUARD;
         for (; line_id < line_end; line_id++)
         {
             const NDSMPLineBox *line = &lines[line_id];
@@ -838,9 +878,10 @@ sb32 __attribute__((target("arm"))) func_ovl2_800F8FFC(Vec3f *position)
                 {
                     f32 object_y = position->y;
 
-                    if (moves != FALSE)
+                    if ((g->state & NDS_MP_GROUP_OWN) != 0u)
                     {
-                        object_y -= dobj->translate.vec.f.y;
+                        object_y -= gMPCollisionYakumonoDObjs->dobjs
+                            [g->yakumono_id]->translate.vec.f.y;
                     }
                     if (NDS_FCMP_LT_C((f32)high - object_y, 0.001F))
                     {
@@ -871,4 +912,49 @@ sb32 __attribute__((target("arm"))) func_ovl2_800F8FFC(Vec3f *position)
         }
     }
     return FALSE;
+}
+
+/* The last answers by the point's bits, each for the platforms it was given
+ * for (sNdsMPPlatformStamp, the answer below it): four CPUs weigh the same
+ * four targets, most of them where they stood the tick before. */
+typedef struct NDSMPFloorAsked
+{
+    u32 x;
+    u32 y;
+    u32 stamp;
+} NDSMPFloorAsked;
+static NDSMPFloorAsked sNdsMPFloorAsked[16];
+
+sb32 __attribute__((target("arm"))) func_ovl2_800F8FFC(Vec3f *position)
+{
+    NDSMPFloorAsked *held;
+    u32 x;
+    u32 y;
+    u32 stamp;
+
+    if (position == NULL)
+    {
+        return FALSE;
+    }
+    /* Boxes ready for this geometry are line groups built for it. */
+    if (ndsMPNearReady() == FALSE)
+    {
+        ndsMPCollisionEnsureLineGroups();
+        if (ndsMPNearReady() == FALSE)
+        {
+            return ndsMPFloorUnderAll(position);
+        }
+    }
+    x = ndsFcmpBits(position->x);
+    y = ndsFcmpBits(position->y);
+    stamp = sNdsMPPlatformStamp << 1;
+    held = &sNdsMPFloorAsked[(x ^ (x >> 16) ^ y ^ (y >> 16)) &
+                             (ARRAY_COUNT(sNdsMPFloorAsked) - 1u)];
+    if ((held->x != x) || (held->y != y) || ((held->stamp ^ stamp) > 1u))
+    {
+        held->x = x;
+        held->y = y;
+        held->stamp = stamp | (u32)ndsMPFloorUnder(position);
+    }
+    return (sb32)(held->stamp & 1u);
 }

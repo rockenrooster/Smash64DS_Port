@@ -303,7 +303,7 @@ SECTIONS {
 		 * opening and ftParamUpdateAnimKeys (3.9 KB, under 1.3 ticks a byte). In:
 		 * the box test's inner half and small draw leaves called 4 to 200 times a
 		 * frame from far apart (4 to 29 ticks a byte). */
-		*(.text.ndsMPNearTruncs)
+		*(.text.ndsF32Truncs)
 		*(.text.ndsMPNearGroup)
 		*(.text.ndsRendererMtxLoadN64ToDS20p12)
 		*(.text.ndsFixed64ToF32)
@@ -318,6 +318,13 @@ SECTIONS {
 		*(.text.ndsRendererHardwareBlendPrimEnvTexel0)
 		*(.text.ndsRendererMtxMulRow3_20p12)
 		*(.text.ndsRendererMtxMulAffine20p12)
+		/* The joint walk of a world position (effects, a charged shot, a held
+		 * item), the pose engine's new tracks and the box test's one segment. */
+		*(.text.ndsHbLocalFromDObj)
+		*(.text.ndsHbCompose)
+		*(.text.ndsHbToFixed)
+		*(.text.ndsFtPoseNewTrack)
+		*(.text.ndsMPNearSweep*)
 		*.itcm.* (.text .stub .text.* .gnu.linkonce.t.*)
 		/* P2-2p8 2026-09-27: calico's thread scheduler and word copy/fill run from
 		 * main RAM. The census rents them under 800 cycles a byte, and

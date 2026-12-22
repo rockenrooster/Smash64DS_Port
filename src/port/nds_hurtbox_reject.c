@@ -46,6 +46,7 @@
     ndsHwMathCfxDiv64((int64_t)(numerator), (int64_t)(denominator))
 #define NDS_CFX_ISQRT64(value) ndsHwMathCfxIsqrt64(value)
 #include <nds/nds_collision_fixed.h>
+#include <nds/nds_fixed_convert.h>
 
 #define NDS_HB_CHAIN_MAX 18
 /* Four world units, Q12. */
@@ -144,27 +145,31 @@ static inline u32 ndsHbBits(f32 value)
 /* The relaxed local below. lbCommonSin's table index, (s32)(angle * K) with
  * K = 0xa2f983 * 2^-14, as mantissa * 0xa2f983 * 2^(exponent - 164) truncated:
  * the lean kernel's form (src/nds/nds_ftr_lean_kernel.c), without the float
- * multiply's rounding step. 0 = decline (|angle| >= 2^14 or not finite). */
-static int ndsHbAngleIndex(f32 angle, s32 *out)
+ * multiply's rounding step. The product's low word goes first: the mantissa
+ * is shifted up 8, so 24 of the shift is the high word. 0 = decline
+ * (|angle| >= 2^14 or not finite). */
+static inline __attribute__((always_inline)) int
+ndsHbAngleIndex(f32 angle, s32 *out)
 {
     const u32 bits = ndsHbBits(angle);
-    const u32 exponent = (bits >> 23) & 0xffu;
-    u32 magnitude;
+    const u32 exponent = (bits << 1) >> 24;
+    s32 index = 0;
 
-    if (exponent <= 116u)
-    {
-        *out = 0;
-        return 1;
-    }
     if (exponent > 140u)
     {
         return 0;
     }
-    magnitude = (u32)(((u64)((bits & 0x7fffffu) | 0x800000u) * 0xa2f983u) >>
-                      (164u - exponent));
-    *out = ((bits & 0x80000000u) != 0u) ? -(s32)magnitude : (s32)magnitude;
+    if (exponent > 116u)
+    {
+        index = (s32)((u32)(((u64)((bits << 8) | 0x80000000u) * 0xa2f983u) >>
+                            32) >> (140u - exponent));
+    }
+    *out = ((s32)bits < 0) ? -index : index;
     return 1;
 }
+
+/* A loop of three kept a loop: one copy of its body to fetch. */
+#define NDS_HB_LOOP_ONCE _Pragma("GCC unroll 1")
 
 /* The lean kernel's DTCM copy of the table's first half (the table is
  * symmetric about 0x3ff.5; src/nds/nds_ftr_lean_kernel.c), filled at its first
@@ -178,8 +183,7 @@ static inline s32 ndsHbSinQ15(const u16 *half, s32 index)
 {
     const u32 id = (u32)index & 0xfffu;
     const u32 h = id & 0x7ffu;
-    const s32 value = (half != NULL) ?
-        (s32)half[(h < 0x400u) ? h : (0x7ffu - h)] : (s32)gSYSinTable[h];
+    const s32 value = (s32)half[(h < 0x400u) ? h : (0x7ffu - h)];
 
     return ((id & 0x800u) != 0u) ? -value : value;
 }
@@ -202,14 +206,10 @@ static int32_t __attribute__((noinline)) ndsHbToFixed(f32 value,
  * translation past 131,072 units, an angle the index declines). */
 static int ndsHbLocalFromDObj(NDSCfxMtx *dst, const DObj *dobj)
 {
-    const f32 scale[3] = { dobj->scale.vec.f.x, dobj->scale.vec.f.y,
-                           dobj->scale.vec.f.z };
-    const f32 translate[3] = { dobj->translate.vec.f.x,
-                               dobj->translate.vec.f.y,
-                               dobj->translate.vec.f.z };
-    s32 ix;
-    s32 iy;
-    s32 iz;
+    const f32 *const rotate = &dobj->rotate.vec.f.x;
+    const f32 *const scale = &dobj->scale.vec.f.x;
+    const f32 *const translate = &dobj->translate.vec.f.x;
+    s32 trig[6]; /* the sine and cosine of x, y and z */
     s32 sx;
     s32 cx;
     s32 sy;
@@ -223,22 +223,28 @@ static int ndsHbLocalFromDObj(NDSCfxMtx *dst, const DObj *dobj)
     u32 row;
     u32 col;
 
-    if ((half != NULL) && (half[0x3ff] == 0u))
+    if ((half == NULL) || (half[0x3ff] == 0u))
     {
-        half = NULL;
+        half = gSYSinTable;
     }
-    if ((ndsHbAngleIndex(dobj->rotate.vec.f.x, &ix) == 0) ||
-        (ndsHbAngleIndex(dobj->rotate.vec.f.y, &iy) == 0) ||
-        (ndsHbAngleIndex(dobj->rotate.vec.f.z, &iz) == 0))
+    NDS_HB_LOOP_ONCE
+    for (row = 0u; row < 3u; row++)
     {
-        return 0;
+        s32 index;
+
+        if (ndsHbAngleIndex(rotate[row], &index) == 0)
+        {
+            return 0;
+        }
+        trig[row * 2u] = ndsHbSinQ15(half, index);
+        trig[(row * 2u) + 1u] = ndsHbSinQ15(half, index + 0x400);
     }
-    sx = ndsHbSinQ15(half, ix);
-    cx = ndsHbSinQ15(half, ix + 0x400);
-    sy = ndsHbSinQ15(half, iy);
-    cy = ndsHbSinQ15(half, iy + 0x400);
-    sz = ndsHbSinQ15(half, iz);
-    cz = ndsHbSinQ15(half, iz + 0x400);
+    sx = trig[0];
+    cx = trig[1];
+    sy = trig[2];
+    cy = trig[3];
+    sz = trig[4];
+    cz = trig[5];
     /* Pair products of Q15 entries are at most 2^30; each sum below is a
      * rotation cell, so it stays within 2^30 plus the table's rounding. */
     sxsy = sx * sy;
@@ -252,12 +258,14 @@ static int ndsHbLocalFromDObj(NDSCfxMtx *dst, const DObj *dobj)
     rot[2][0] = (s32)(((s64)cxsy * cz) >> 15) + (sx * sz);
     rot[2][1] = (s32)(((s64)cxsy * sz) >> 15) - (sx * cz);
     rot[2][2] = cx * cy;
+    NDS_HB_LOOP_ONCE
     for (row = 0u; row < 3u; row++)
     {
         int32_t s;
 
         if (ndsHbBits(scale[row]) == 0x3f800000u)
         {
+            NDS_HB_LOOP_ONCE
             for (col = 0u; col < 3u; col++)
             {
                 dst->r[row][col] = (rot[row][col] + 8) >> 4;
@@ -270,6 +278,7 @@ static int ndsHbLocalFromDObj(NDSCfxMtx *dst, const DObj *dobj)
         {
             return 0;
         }
+        NDS_HB_LOOP_ONCE
         for (col = 0u; col < 3u; col++)
         {
             /* Q30 x Q26 -> Q26: at most 2^58 before the shift. */
@@ -277,6 +286,7 @@ static int ndsHbLocalFromDObj(NDSCfxMtx *dst, const DObj *dobj)
                 (int32_t)ndsCfxShr((int64_t)rot[row][col] * s, 30u);
         }
     }
+    NDS_HB_LOOP_ONCE
     for (col = 0u; col < 3u; col++)
     {
         const int32_t t = ndsHbToFixed(translate[col], NDS_CFX_POS_BITS);
@@ -781,9 +791,9 @@ static int ndsHbLocalLock(NDSCfxMtx *dst, int32_t nscale[3],
     u32 row;
     u32 col;
 
-    if ((half != NULL) && (half[0x3ff] == 0u))
+    if ((half == NULL) || (half[0x3ff] == 0u))
     {
-        half = NULL;
+        half = gSYSinTable;
     }
     if ((ndsHbAngleIndex(dobj->rotate.vec.f.x, &ix) == 0) ||
         (ndsHbAngleIndex(dobj->rotate.vec.f.y, &iy) == 0) ||
@@ -1498,10 +1508,11 @@ static int ndsHbVictimMiss(const NDSHbAttackMemo *am, const Vec3f *attack,
     NDSHbVictim *v = &sNdsHbVictim;
     const FTStruct *fp = v->fp;
     const u32 epoch = gNdsHurtboxLatchEpoch;
-    uintptr_t at = (uintptr_t)damage - (uintptr_t)fp->damage_colls;
+    /* Another fighter's box is no index of these: past the end. */
+    u32 at = (u32)(damage - fp->damage_colls);
 
     if ((v->epoch != epoch) || (fp == NULL) ||
-        (at >= sizeof(fp->damage_colls)) || (v->lock != fp->is_use_animlocks))
+        (at >= ARRAY_COUNT(fp->damage_colls)) || (v->lock != fp->is_use_animlocks))
     {
         if ((damage->joint == NULL) || (damage->joint->parent_gobj == NULL))
         {
@@ -1512,8 +1523,8 @@ static int ndsHbVictimMiss(const NDSHbAttackMemo *am, const Vec3f *attack,
         {
             return -1;
         }
-        at = (uintptr_t)damage - (uintptr_t)fp->damage_colls;
-        if (at >= sizeof(fp->damage_colls))
+        at = (u32)(damage - fp->damage_colls);
+        if (at >= ARRAY_COUNT(fp->damage_colls))
         {
             return -1;
         }
@@ -1528,7 +1539,6 @@ static int ndsHbVictimMiss(const NDSHbAttackMemo *am, const Vec3f *attack,
     gNdsHbPair.colls = fp->damage_colls;
     gNdsHbPair.search = gNdsHbSearch;
     gNdsHbPair.missed = v->missed;
-    at /= sizeof(FTDamageColl);
     return (((v->boxes >> at) & 1u) == 0u) ? -1 :
         (int)((v->missed >> at) & 1u);
 }
@@ -2098,28 +2108,22 @@ static inline sb32 ndsAttackRangeHit(const Vec3f *attack, const Vec3f *obj,
         FALSE : TRUE;
 }
 
-/* A float of magnitude below 2^20 truncated toward zero (within 1 of it);
- * FALSE for anything larger, infinite or NaN. */
-static inline sb32 ndsAttackRangeTrunc(f32 v, s32 *out)
+/* The test in the source's own float operations. */
+static sb32 __attribute__((noinline, cold))
+ndsAttackRangeTestFloat(const Vec3f *pos_curr, const Vec3f *pos_prev,
+                        const Vec3f *obj, const Vec3f *range, f32 size)
 {
-    u32 b;
-    u32 e;
-    s32 t;
+    const f32 lo_x = -range->z - size;
+    const f32 hi_x = range->z + size;
+    const f32 lo_y = -range->y - size;
+    const f32 hi_y = range->x + size;
 
-    __builtin_memcpy(&b, &v, sizeof(b));
-    e = (b >> 23) & 0xffu;
-    if (e < 127u)
+    if (ndsAttackRangeHit(pos_curr, obj, lo_x, hi_x, lo_y, hi_y) != FALSE)
     {
-        *out = 0;
         return TRUE;
     }
-    if (e >= 147u)
-    {
-        return FALSE;
-    }
-    t = (s32)(((b & 0x7fffffu) | 0x800000u) >> (150u - e));
-    *out = ((b & 0x80000000u) != 0u) ? -t : t;
-    return TRUE;
+    return (pos_prev == NULL) ? FALSE :
+        ndsAttackRangeHit(pos_prev, obj, lo_x, hi_x, lo_y, hi_y);
 }
 
 /* ndsAttackRangeHit in integers (owner: "Replace ALL soft float with fixed
@@ -2128,57 +2132,53 @@ static inline sb32 ndsAttackRangeTrunc(f32 v, s32 *out)
  * truncated floats (each within 1), under 2^21 (rounding within 1/8), so
  * each is within 2.125 of its integer form here; outside 5 units of every
  * bound the float compares give the same answer. */
-static inline s32 ndsAttackRangeHitInt(const Vec3f *attack, s32 ox, s32 oy,
-                                       s32 lo_x, s32 hi_x, s32 lo_y, s32 hi_y)
+static s32 __attribute__((noinline))
+ndsAttackRangeHitInt(const Vec3f *attack, const s32 obj[2], const s32 lo[2],
+                     const s32 hi[2])
 {
-    s32 dx;
-    s32 dy;
+    s32 at[2];
+    s32 hit = 1;
+    u32 c;
 
-    if ((ndsAttackRangeTrunc(attack->x, &dx) == FALSE) ||
-        (ndsAttackRangeTrunc(attack->y, &dy) == FALSE))
+    if (ndsF32Truncs(&attack->x, at, 2u) == FALSE)
     {
         return -1;
     }
-    dx -= ox;
-    dy -= oy;
-    if ((dx < lo_x - 5) || (dx > hi_x + 5) || (dy < lo_y - 5) ||
-        (dy > hi_y + 5))
+    NDS_HB_LOOP_ONCE
+    for (c = 0u; c < 2u; c++)
     {
-        return 0;
+        const s32 d = at[c] - obj[c];
+
+        if ((d < (lo[c] - 5)) || (d > (hi[c] + 5)))
+        {
+            return 0;
+        }
+        if ((d <= (lo[c] + 5)) || (d >= (hi[c] - 5)))
+        {
+            hit = -1;
+        }
     }
-    if ((dx > lo_x + 5) && (dx < hi_x - 5) && (dy > lo_y + 5) &&
-        (dy < hi_y - 5))
-    {
-        return 1;
-    }
-    return -1;
+    return hit;
 }
 
+/* pos_prev is NULL when the previous position does not count. */
 static sb32 ndsAttackRangeTest(const Vec3f *pos_curr, const Vec3f *pos_prev,
-                               sb32 transfer, GObj *fighter_gobj, f32 size)
+                               GObj *fighter_gobj, f32 size)
 {
-    const Vec3f *range = &ftGetStruct(fighter_gobj)->attr->hit_detect_range;
+    const FTStruct *fp = fighter_gobj->user_data.p;
+    const Vec3f *range = &fp->attr->hit_detect_range;
     const Vec3f *obj = &DObjGetStruct(fighter_gobj)->translate.vec.f;
-    f32 lo_x;
-    f32 hi_x;
-    f32 lo_y;
-    f32 hi_y;
-    s32 ox;
-    s32 oy;
-    s32 rx;
-    s32 ry;
-    s32 rz;
+    s32 o[2];
+    s32 r[3];
     s32 sz;
 
-    if ((ndsAttackRangeTrunc(obj->x, &ox) != FALSE) &&
-        (ndsAttackRangeTrunc(obj->y, &oy) != FALSE) &&
-        (ndsAttackRangeTrunc(range->x, &rx) != FALSE) &&
-        (ndsAttackRangeTrunc(range->y, &ry) != FALSE) &&
-        (ndsAttackRangeTrunc(range->z, &rz) != FALSE) &&
-        (ndsAttackRangeTrunc(size, &sz) != FALSE))
+    if ((ndsF32Truncs(&obj->x, o, 2u) != FALSE) &&
+        (ndsF32Truncs(&range->x, r, 3u) != FALSE) &&
+        (ndsF32Truncs(&size, &sz, 1u) != FALSE))
     {
-        const s32 curr = ndsAttackRangeHitInt(pos_curr, ox, oy, -rz - sz,
-                                              rz + sz, -ry - sz, rx + sz);
+        const s32 lo[2] = { -r[2] - sz, -r[1] - sz };
+        const s32 hi[2] = { r[2] + sz, r[0] + sz };
+        const s32 curr = ndsAttackRangeHitInt(pos_curr, o, lo, hi);
 
         if (curr == 1)
         {
@@ -2186,9 +2186,8 @@ static sb32 ndsAttackRangeTest(const Vec3f *pos_curr, const Vec3f *pos_prev,
         }
         if (curr == 0)
         {
-            const s32 prev = (transfer != FALSE) ? 0 :
-                ndsAttackRangeHitInt(pos_prev, ox, oy, -rz - sz, rz + sz,
-                                     -ry - sz, rx + sz);
+            const s32 prev = (pos_prev == NULL) ? 0 :
+                ndsAttackRangeHitInt(pos_prev, o, lo, hi);
 
             if (prev >= 0)
             {
@@ -2196,19 +2195,7 @@ static sb32 ndsAttackRangeTest(const Vec3f *pos_curr, const Vec3f *pos_prev,
             }
         }
     }
-    lo_x = -range->z - size;
-    hi_x = range->z + size;
-    lo_y = -range->y - size;
-    hi_y = range->x + size;
-    if (ndsAttackRangeHit(pos_curr, obj, lo_x, hi_x, lo_y, hi_y) != FALSE)
-    {
-        return TRUE;
-    }
-    if (transfer != FALSE)
-    {
-        return FALSE;
-    }
-    return ndsAttackRangeHit(pos_prev, obj, lo_x, hi_x, lo_y, hi_y);
+    return ndsAttackRangeTestFloat(pos_curr, pos_prev, obj, range, size);
 }
 
 #if NDS_JOINT_RESIDENT
@@ -2280,8 +2267,9 @@ sb32 gmCollisionCheckFighterInFighterRange(FTAttackColl *attack_coll,
                                            GObj *fighter_gobj)
 {
     return ndsAttackRangeTest(
-        &attack_coll->pos_curr, &attack_coll->pos_prev,
-        (attack_coll->attack_state == nGMAttackStateTransfer) ? TRUE : FALSE,
+        &attack_coll->pos_curr,
+        (attack_coll->attack_state == nGMAttackStateTransfer) ?
+            NULL : &attack_coll->pos_prev,
         fighter_gobj, attack_coll->size);
 }
 
@@ -2290,8 +2278,8 @@ sb32 gmCollisionCheckWeaponInFighterRange(WPAttackColl *attack_coll,
 {
     return ndsAttackRangeTest(
         &attack_coll->attack_pos[attack_id].pos_curr,
-        &attack_coll->attack_pos[attack_id].pos_prev,
-        (attack_coll->attack_state == nGMAttackStateTransfer) ? TRUE : FALSE,
+        (attack_coll->attack_state == nGMAttackStateTransfer) ?
+            NULL : &attack_coll->attack_pos[attack_id].pos_prev,
         fighter_gobj, attack_coll->size);
 }
 
@@ -2300,7 +2288,7 @@ sb32 gmCollisionCheckItemInFighterRange(ITAttackColl *attack_coll,
 {
     return ndsAttackRangeTest(
         &attack_coll->attack_pos[attack_id].pos_curr,
-        &attack_coll->attack_pos[attack_id].pos_prev,
-        (attack_coll->attack_state == nGMAttackStateTransfer) ? TRUE : FALSE,
+        (attack_coll->attack_state == nGMAttackStateTransfer) ?
+            NULL : &attack_coll->attack_pos[attack_id].pos_prev,
         fighter_gobj, attack_coll->size);
 }

@@ -9,6 +9,7 @@
 #include "nds_scene_harness_config.h"
 
 #include <nds/nds_shield_pose.h>
+#include <nds/nds_ft_pose.h>
 
 #include <nds/nds_anim_fixed.h>
 #include <nds/nds_reloc_assets.h>
@@ -951,6 +952,7 @@ static s32 NDS_SHIELD_POSE_CODE ndsShieldPoseApplyScript(
                                                 view->h->scratch_words);
     }
     gNdsAnimAttachCount++;
+    ndsFtPoseNoteKinds(dobj);
     ndsBaseGcAddDObjAnimJoint(dobj, scratch, angle);
     gcParseDObjAnimJoint(dobj);
     /* A content on its own proportions (translate_scales, a P6 look) plays

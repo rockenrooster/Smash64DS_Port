@@ -633,6 +633,50 @@ static s32 ndsRelocFindKnownFileContaining(const void *ptr, size_t size,
                                             ptr, size, out_base, out_size);
 }
 
+/* The loaded file at file_base when its slot words are offsets by construction
+ * (ndsRelocMarkLoadedFileRelativeOffsets), else NULL. */
+static NDSRelocLoadedFile *ndsRelocFindRelativeFile(const void *file_base)
+{
+    NDSRelocLoadedFile *loaded = sNdsRelocRelativeOffsetsMemo;
+
+    if ((sNdsRelocRelativeOffsetsMemoBase == file_base) && (loaded != NULL) &&
+        (loaded->data == file_base) && (loaded->offsets_are_relative != FALSE))
+    {
+        return loaded;
+    }
+    loaded = ndsRelocFindLoadedFileByData((void *)file_base);
+    if ((loaded == NULL) || (loaded->offsets_are_relative == FALSE))
+    {
+        return NULL;
+    }
+    sNdsRelocRelativeOffsetsMemo = loaded;
+    sNdsRelocRelativeOffsetsMemoBase = file_base;
+    return loaded;
+}
+
+/* The bytes a file's slot words are offsets into, 0 of them when its words
+ * are not (ndsRelocResolvePointerFromFileBase answers for each then): a clip
+ * pinned in the cache, or a loaded file whose words are by construction. */
+static u32 ndsRelocFileOffsetRange(const void *file_base, const u8 **data)
+{
+    const NDSAnimPin *pin = ndsAnimPinForPayload(file_base);
+    const NDSRelocLoadedFile *loaded;
+
+    if (pin != NULL)
+    {
+        *data = pin->payload;
+        return pin->size;
+    }
+    loaded = ndsRelocFindRelativeFile(file_base);
+    if (loaded != NULL)
+    {
+        *data = loaded->data;
+        return loaded->data_size;
+    }
+    *data = NULL;
+    return 0u;
+}
+
 /* Offset counts the file-relative fallback below; Misalign counts the words that
  * fallback would have turned into an address no aligned type can live at, and
  * Value is the last one. Misalign > 0 is the freeze class being refused at its
@@ -732,26 +776,8 @@ void *ndsRelocResolvePointerFromFileBase(const void *file_base,
      * status buffers before rebasing it. Marking the registered file lets one
      * exact-base lookup answer offset-first and preserves the generic path for
      * every ordinary finalized O2R file. */
-    relative_loaded = NULL;
-    if ((sNdsRelocRelativeOffsetsMemoBase == file_base) &&
-        (sNdsRelocRelativeOffsetsMemo != NULL) &&
-        (sNdsRelocRelativeOffsetsMemo->data == file_base) &&
-        (sNdsRelocRelativeOffsetsMemo->offsets_are_relative != FALSE))
-    {
-        relative_loaded = sNdsRelocRelativeOffsetsMemo;
-    }
-    else
-    {
-        relative_loaded = ndsRelocFindLoadedFileByData((void *)file_base);
-        if ((relative_loaded != NULL) &&
-            (relative_loaded->offsets_are_relative != FALSE))
-        {
-            sNdsRelocRelativeOffsetsMemo = relative_loaded;
-            sNdsRelocRelativeOffsetsMemoBase = file_base;
-        }
-    }
-    if ((relative_loaded != NULL) &&
-        (relative_loaded->offsets_are_relative != FALSE))
+    relative_loaded = ndsRelocFindRelativeFile(file_base);
+    if (relative_loaded != NULL)
     {
         raw = (uintptr_t)ptr;
         if ((raw <= relative_loaded->data_size) &&
