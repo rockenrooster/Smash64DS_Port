@@ -464,23 +464,30 @@ static u32 sNdsRendererAdapterItemOtherModeHValid[NDS_RENDERER_STAGE_DL_HEADS];
 /* One G_SETOTHERMODE_L packet folded into the running value, using the same
  * shift/length decode as ndsRendererRecordOtherMode (nds_renderer.c:5869) so
  * the two cannot disagree about what a word means. */
-static void ndsRendererAdapterFoldDisplayProcOtherModeL(u32 w0, u32 w1)
+static inline __attribute__((always_inline)) u32
+ndsRendererAdapterFoldOtherModeL(u32 *value, u32 w0, u32 w1)
 {
     u32 bits = (w0 & 0xffu) + 1u;
     u32 pos = (w0 >> 8) & 0xffu;
-    u32 shift;
     u32 mask;
 
     if ((bits > 32u) || (pos >= 32u) || ((bits + pos) > 32u))
     {
-        return;
+        return 0u;
     }
-    shift = 32u - pos - bits;
-    mask = (bits >= 32u) ? 0xffffffffu : (((1u << bits) - 1u) << shift);
-    sNdsRendererAdapterEffectOtherModeL =
-        (sNdsRendererAdapterEffectOtherModeL & ~mask) | (w1 & mask);
-    sNdsRendererAdapterEffectOtherModeValid = 1u;
-    sNdsRendererAdapterEffectOtherModeThisProc = 1u;
+    mask = (0xffffffffu >> (32u - bits)) << (32u - pos - bits);
+    *value = (*value & ~mask) | (w1 & mask);
+    return 1u;
+}
+
+static void ndsRendererAdapterFoldDisplayProcOtherModeL(u32 w0, u32 w1)
+{
+    if (ndsRendererAdapterFoldOtherModeL(&sNdsRendererAdapterEffectOtherModeL,
+                                         w0, w1) != 0u)
+    {
+        sNdsRendererAdapterEffectOtherModeValid = 1u;
+        sNdsRendererAdapterEffectOtherModeThisProc = 1u;
+    }
 }
 
 static void ndsRendererAdapterFoldItemOtherMode(u32 *value, u32 *valid,
@@ -518,67 +525,71 @@ static inline sb32 ndsRendererAdapterDisplayProcSpanValid(const Gfx *cursor,
             (cursor < end)) ? TRUE : FALSE;
 }
 
-/* The span one display proc emitted. Folding is idempotent (last writer wins
- * per field), so scanning a span twice -- which the effect path does, once at
- * its own draw and once when the next proc re-marks -- costs nothing. */
-static void ndsRendererAdapterScanDisplayProcOtherMode(void)
+/* Close the span the previous display proc emitted before opening this one.
+ * The XLU and CLD brackets draw NOTHING, so they never reach the effect submit
+ * path and their span would otherwise be overwritten unread -- which is
+ * precisely the state the shield depends on. Folding is idempotent (last writer
+ * wins per field), so scanning a span twice -- which the effect path does, once
+ * at its own draw and once here -- costs nothing. ~9 a frame, each from a cold
+ * cache: one small loop, its state in registers. */
+static void __attribute__((noinline, target("arm")))
+ndsRendererAdapterCloseDisplayProcSpan(void)
 {
+    u32 mode = sNdsRendererAdapterEffectOtherModeL;
+    u32 folded = 0u;
     u32 head;
 
     for (head = 0u; head < NDS_RENDERER_STAGE_DL_HEADS; head++)
     {
         const Gfx *cursor = sNdsRendererAdapterDisplayProcHeadMark[head];
         const Gfx *end = gSYTaskmanDLHeads[head];
-        u32 scanned = 0u;
 
+        if (cursor == end)
+        {
+            continue;
+        }
+        sNdsRendererAdapterDisplayProcHeadMark[head] = end;
         if (ndsRendererAdapterDisplayProcSpanValid(cursor, end) == FALSE)
         {
             continue;
         }
-        while ((cursor < end) &&
-               (scanned < NDS_RENDERER_ADAPTER_DISPLAY_PROC_SCAN_MAX))
+        if (end - cursor > (ptrdiff_t)NDS_RENDERER_ADAPTER_DISPLAY_PROC_SCAN_MAX)
         {
-            if ((cursor->words.w0 >> 24) ==
-                NDS_FIGHTER_DL_OP_SETOTHERMODE_L)
+            end = cursor + NDS_RENDERER_ADAPTER_DISPLAY_PROC_SCAN_MAX;
+        }
+        for (; cursor != end; cursor++)
+        {
+            const u32 w0 = cursor->words.w0;
+
+            if ((w0 >> 24) == NDS_FIGHTER_DL_OP_SETOTHERMODE_L)
             {
-                ndsRendererAdapterFoldDisplayProcOtherModeL(
-                    cursor->words.w0, cursor->words.w1);
+                folded |= ndsRendererAdapterFoldOtherModeL(&mode, w0, cursor->words.w1);
             }
-            cursor++;
-            scanned++;
         }
     }
-}
-
-/* Close the previous proc's span before opening this one. The XLU and CLD
- * brackets draw NOTHING, so they never reach the effect submit path and their
- * span would otherwise be overwritten unread -- which is precisely the state
- * the shield depends on. */
-static void __attribute__((noinline)) ndsRendererAdapterCloseDisplayProcSpan(void)
-{
-    u32 i;
-
-    ndsRendererAdapterScanDisplayProcOtherMode();
-    for (i = 0u; i < NDS_RENDERER_STAGE_DL_HEADS; i++)
+    if (folded != 0u)
     {
-        sNdsRendererAdapterDisplayProcHeadMark[i] = gSYTaskmanDLHeads[i];
+        sNdsRendererAdapterEffectOtherModeL = mode;
+        sNdsRendererAdapterEffectOtherModeValid = 1u;
+        sNdsRendererAdapterEffectOtherModeThisProc = 1u;
     }
 }
 
-void __attribute__((section(".itcm")))
+/* The hook's mark. Most display procs write no source command at all: no head
+ * has moved, and the marks stand. ARM, as the hook it inlines into. */
+_Static_assert(NDS_RENDERER_STAGE_DL_HEADS == 4u, "one test for four heads");
+static inline __attribute__((always_inline, target("arm"))) void
 ndsRendererAdapterMarkDisplayProcHeads(void)
 {
-    u32 i;
+    const Gfx *const *const mark = sNdsRendererAdapterDisplayProcHeadMark;
+    Gfx *const *const head = gSYTaskmanDLHeads;
 
-    /* Most display procs write no source command at all: no head has moved,
-     * and the marks stand. */
-    for (i = 0u; i < NDS_RENDERER_STAGE_DL_HEADS; i++)
+    if ((((uintptr_t)mark[0] ^ (uintptr_t)head[0]) |
+         ((uintptr_t)mark[1] ^ (uintptr_t)head[1]) |
+         ((uintptr_t)mark[2] ^ (uintptr_t)head[2]) |
+         ((uintptr_t)mark[3] ^ (uintptr_t)head[3])) != 0u)
     {
-        if (sNdsRendererAdapterDisplayProcHeadMark[i] != gSYTaskmanDLHeads[i])
-        {
-            ndsRendererAdapterCloseDisplayProcSpan();
-            return;
-        }
+        ndsRendererAdapterCloseDisplayProcSpan();
     }
 }
 

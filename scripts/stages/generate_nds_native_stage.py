@@ -1192,8 +1192,18 @@ SOURCE_CLOSURE_POLICIES = (
     {
         "path": "src/port/reloc_backend_renderer_dl.c",
         "closure": "ndsStageLiveWatch",
+        "tracked_bases": ("group",),
+        "fields": {
+            **_classified(FIELD_CLASS_IMMUTABLE, "group.count"),
+            **_classified(FIELD_CLASS_LIVE, "group.driven group.quiet"),
+        },
+    },
+    {
+        "path": "src/port/reloc_backend_renderer_dl.c",
+        "closure": "ndsStageLiveWatchRows",
         "tracked_bases": ("dobj", "row"),
         "fields": {
+            **_classified(FIELD_CLASS_CALLBACK, "seen.changed seen.flags"),
             **_classified(FIELD_CLASS_IMMUTABLE, "row.dobj row.parent"),
             **_classified(FIELD_CLASS_CAMERA, "row.always"),
             **_classified(

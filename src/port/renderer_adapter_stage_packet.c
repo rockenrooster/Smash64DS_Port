@@ -1057,6 +1057,16 @@ static unsigned int ndsRendererAdapterPrepareNativeStageOwnerOnHotStack(
         camera_gobj_ptr);
 }
 
+/* What the display hook asks the stage about from here on. */
+static void ndsRendererAdapterArmDisplayHook(
+    const NDSRendererAdapterNativeStageWorkspace *workspace)
+{
+    gNdsStageHookBits =
+        ((workspace->packet_active != FALSE) || (gNdsStageGxQueuedWords != 0u)) ?
+            0xffffffffu :
+        (sNdsStageLive.drawing != 0u) ? workspace->segment_bloom : 0u;
+}
+
 /* A stage whose program is whole and stands takes only its live words
  * (renderer_adapter_stage_live.c). Any other frame -- the battle's first, a
  * segment with no program, the stage select's preview -- prepares the packet
@@ -1078,11 +1088,13 @@ s32 ndsRendererAdapterPrepareNativeStageOwner(void *camera_gobj_ptr)
         (ndsStageLiveFrame(workspace, camera_gobj, cobj) != FALSE))
     {
         workspace->active = TRUE;
+        ndsRendererAdapterArmDisplayHook(workspace);
         return TRUE;
     }
     if (ndsDtcmHotStackRun(ndsRendererAdapterPrepareNativeStageOwnerOnHotStack,
                            camera_gobj_ptr) == FALSE)
     {
+        gNdsStageHookBits = 0u;
         if ((sNdsStageLiveWarming == 0u) && (sNdsRendererAdapterStagePreviewMode == 0u))
         {
             ndsStageGxForgo();
@@ -1094,6 +1106,7 @@ s32 ndsRendererAdapterPrepareNativeStageOwner(void *camera_gobj_ptr)
     {
         (void)ndsStageLiveFrame(workspace, camera_gobj, cobj);
     }
+    ndsRendererAdapterArmDisplayHook(workspace);
     return TRUE;
 }
 
@@ -1486,8 +1499,7 @@ u32 ndsRendererAdapterStagePacketActive(void)
     return sNdsRendererAdapterNativeStageWorkspace.packet_active;
 }
 
-/* EVERY DISPLAY GOBJ OF THE BATTLE'S CAMERAS asks here before anything else
- * looks at it, ~40 a frame, and all but the stage's own leave on the bloom:
+/* A display GObj gNdsStageHookBits names, before anything else looks at it:
  * TRUE when the live stage drew it. After any other answer what draws next is
  * not the stage, so its queued words go now: a fighter whose bit is a
  * segment's kept them until its own list had to wait for them all. */
@@ -1534,6 +1546,7 @@ ndsRendererAdapterCommitLiveStageDisplay(void *display_gobj_ptr)
     {
         ndsStageGxKick();
     }
+    ndsRendererAdapterArmDisplayHook(workspace);
     return FALSE;
 }
 
@@ -1550,6 +1563,7 @@ void ndsRendererAdapterFinishNativeStageOwner(void)
     workspace->active = FALSE;
     workspace->packet_active = FALSE;
     workspace->next_segment = 0u;
+    gNdsStageHookBits = 0u;
 }
 
 /* Always compiled, unlike the validator below: this counts how often the

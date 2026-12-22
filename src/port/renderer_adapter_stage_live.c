@@ -78,6 +78,18 @@ typedef struct NDSStageLiveRow
     u8 pad;
 } NDSStageLiveRow;
 
+/* The rows of one GObj. Scripts and the ground's own code move a stage part,
+ * nothing else does: with every script at its end the rows stand until one is
+ * attached to anything (gNdsAnimAttachCount), and no frame reads them. */
+typedef struct NDSStageLiveGroup
+{
+    u8 count;                   /* its rows, in a run */
+    u8 quiet;
+    u8 driven;                  /* the ground's code moves it, or the camera */
+    u8 pad;
+} NDSStageLiveGroup;
+#define NDS_STAGE_LIVE_GROUPS 16u
+
 /* A watched DObj's world, or the unwatched parent's of one: a row's node is
  * its index past the parents. */
 typedef struct NDSStageLiveNode
@@ -127,6 +139,10 @@ typedef struct NDSStageLive
     const CObj *cobj;
     const u16 *sines;           /* ndsFtrLeanSinTable */
     u32 row_count, first_watched, board_count, actor_count;
+    NDSStageLiveGroup groups[NDS_STAGE_LIVE_GROUPS];
+    u32 group_count;
+    u32 attached;               /* gNdsAnimAttachCount as last seen */
+    u32 round;                  /* which quiet GObj is read all the same */
     u32 actor_opaque;           /* the actors' POLYGON_ATTR at full alpha */
     u32 actor_images;           /* the images they have, 1 for an animated one */
     NDSStageGxActorFace actor_faces[NDS_STAGE_GX_ACTOR_FACES];
@@ -148,6 +164,12 @@ static u32 sNdsStageLiveWarming;
 /* Moved worlds and armed programs: the live path's engagement. */
 volatile u32 gNdsStageLiveMoves;
 volatile u32 gNdsStageLiveArms;
+#if NDS_TICK_HUD
+/* Quiet rows found moved: something else than a script or a known ground
+ * moved them (lab, 0 on every stage). */
+volatile u32 gNdsStageLiveStirred;
+#endif
+extern volatile u32 gNdsAnimAttachCount;
 
 static u32 ndsStageLiveKind(const DObj *dobj)
 {
@@ -473,16 +495,20 @@ ndsStageLiveMoveNode(u32 index, DObj *dobj, u32 parent_index, u32 turned)
     }
 }
 
-/* The watched DObjs, parents before children: -> the flags that changed. */
-static u32 __attribute__((noinline, target("arm")))
-ndsStageLiveWatch(void)
+/* What a frame finds out about the rows, by node: a bit each, 1 moved and 2
+ * turned; bit 255 (NONE) never set. */
+typedef struct NDSStageLiveChange
 {
-    NDSStageLiveRow *row = sNdsStageLive.rows;
-    const NDSStageLiveRow *const end = row + sNdsStageLive.row_count;
-    /* A bit a node, 1 moved and 2 turned; bit 255 (NONE) never set. */
-    u32 changed[2][8] = { { 0u } };
-    u32 node = sNdsStageLive.first_watched;
-    u32 flags_changed = 0u;
+    u32 changed[2][8];
+    u32 flags;                  /* the DObj flags that changed */
+} NDSStageLiveChange;
+
+/* One GObj's watched DObjs, parents before children: -> any changed. */
+static inline __attribute__((always_inline, target("arm"))) u32
+ndsStageLiveWatchRows(NDSStageLiveRow *row, u32 count, u32 node, NDSStageLiveChange *seen)
+{
+    const NDSStageLiveRow *const end = row + count;
+    u32 any = 0u;
 
     for (; row != end; row++, node++)
     {
@@ -496,23 +522,81 @@ ndsStageLiveWatch(void)
 
         change |= (place != row->place) ? 1u : 0u;
         change |= (turn != row->turn) ? 2u : 0u;
-        change |= (changed[0][word] >> (parent & 31u)) & 1u;
-        change |= ((changed[1][word] >> (parent & 31u)) & 1u) << 1;
+        change |= (seen->changed[0][word] >> (parent & 31u)) & 1u;
+        change |= ((seen->changed[1][word] >> (parent & 31u)) & 1u) << 1;
+        any |= change;
         if (flags != row->flags)
         {
-            flags_changed |= flags ^ row->flags;
+            any = 1u;
+            seen->flags |= flags ^ row->flags;
             row->flags = (u8)flags;
         }
         if (change != 0u)
         {
             row->place = place;
             row->turn = turn;
-            changed[0][node >> 5] |= 1u << (node & 31u);
-            changed[1][node >> 5] |= (change >> 1) << (node & 31u);
+            seen->changed[0][node >> 5] |= 1u << (node & 31u);
+            seen->changed[1][node >> 5] |= (change >> 1) << (node & 31u);
             ndsStageLiveMoveNode(node, dobj, parent, change >> 1);
         }
     }
-    return flags_changed;
+    return any;
+}
+
+/* No script runs on any of a GObj's rows. */
+static sb32 __attribute__((noinline))
+ndsStageLiveScriptsEnded(const NDSStageLiveRow *row, u32 count)
+{
+    for (; count != 0u; row++, count--)
+    {
+        if (!NDS_FCMP_EQ_C(row->dobj->anim_wait, AOBJ_ANIM_NULL))
+        {
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+/* The watched DObjs that may have moved: -> the DObj flags that changed. One
+ * quiet GObj is read every eighth frame all the same: had something else moved
+ * it, it shows within a round and is read every frame from then on. */
+static u32 __attribute__((noinline, target("arm")))
+ndsStageLiveWatch(void)
+{
+    NDSStageLiveRow *row = sNdsStageLive.rows;
+    NDSStageLiveChange seen = { { { 0u } }, 0u };
+    u32 node = sNdsStageLive.first_watched;
+    const u32 attached = gNdsAnimAttachCount;
+    const u32 woken = attached ^ sNdsStageLive.attached;
+    const u32 round = sNdsStageLive.round;
+    u32 i;
+
+    sNdsStageLive.attached = attached;
+    sNdsStageLive.round = (round < sNdsStageLive.group_count * 8u) ? round + 1u : 0u;
+    for (i = 0u; i < sNdsStageLive.group_count; i++)
+    {
+        NDSStageLiveGroup *const group = &sNdsStageLive.groups[i];
+        const u32 count = group->count;
+        const u32 quiet = (woken == 0u) ? group->quiet : 0u;
+
+        if ((quiet == 0u) || (round == i * 8u))
+        {
+            const u32 any = ndsStageLiveWatchRows(row, count, node, &seen);
+
+            if ((quiet != 0u) && (any != 0u))
+            {
+                group->driven = 1u;
+#if NDS_TICK_HUD
+                gNdsStageLiveStirred++;
+#endif
+            }
+            group->quiet = ((any == 0u) && (group->driven == 0u) &&
+                            (ndsStageLiveScriptsEnded(row, count) != FALSE)) ? 1u : 0u;
+        }
+        row += count;
+        node += count;
+    }
+    return seen.flags;
 }
 
 /* The billboards. Kind 48's rows are the camera's right, the world's Y and
@@ -589,6 +673,21 @@ NDS_COLD static void ndsStageLiveFaceBoardsRolled(CObj *cobj, const NDSRendererM
     }
 }
 
+/* Sixteen words in two bursts. The cache never holds the program's words, and
+ * alone each store pays the bus its way in. */
+static inline __attribute__((always_inline, target("arm"))) void
+ndsStageLivePut16(u32 *to, const NDSRendererMatrix20p12 *from)
+{
+#if defined(__arm__)
+    __asm__ volatile("ldmia %1!, {r4-r11}\n\tstmia %0!, {r4-r11}\n\t"
+                     "ldmia %1, {r4-r11}\n\tstmia %0, {r4-r11}"
+                     : "+r"(to), "+r"(from) : :
+                     "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11", "memory");
+#else
+    memcpy(to, from, sizeof(*from));
+#endif
+}
+
 /* Each segment's camera: view x projection in hardware units (its last row
  * over 256), a painter's with no z column. */
 static void __attribute__((noinline, target("arm")))
@@ -596,28 +695,23 @@ ndsStageLiveWriteCamera(const NDSRendererMatrix20p12 *camera)
 {
     const NDSStageGxSegment *segment = gNdsStageGxProgram.segments;
     u32 mask = sNdsStageLive.segments;
-    s32 cells[16];
+    NDSRendererMatrix20p12 cells[2];        /* a painter's second */
     u32 i;
 
     for (i = 0u; i < 16u; i++)
     {
         const s32 cell = camera->m[i >> 2][i & 3u];
+        const s32 unit = (i < 12u) ? cell : ((cell + (1 << 7)) >> NDS_STAGE_LIVE_UNIT_SHIFT);
 
-        cells[i] = (i < 12u) ? cell : ((cell + (1 << 7)) >> NDS_STAGE_LIVE_UNIT_SHIFT);
+        cells[0].m[i >> 2][i & 3u] = unit;
+        cells[1].m[i >> 2][i & 3u] = ((i & 3u) == 2u) ? 0 : unit;
     }
     for (; mask != 0u; mask >>= 1u, segment++)
     {
         if ((mask & 1u) != 0u)
         {
-            u32 *words = &gNdsStageGxProgram.words[segment->camera_word];
-
-            for (i = 0u; i < 16u; i += 4u)
-            {
-                words[i] = (u32)cells[i];
-                words[i + 1u] = (u32)cells[i + 1u];
-                words[i + 2u] = (segment->depth_word != NDS_STAGE_GX_NO_WORD) ? 0u : (u32)cells[i + 2u];
-                words[i + 3u] = (u32)cells[i + 3u];
-            }
+            ndsStageLivePut16(&gNdsStageGxProgram.words[segment->camera_word],
+                              &cells[(segment->depth_word != NDS_STAGE_GX_NO_WORD) ? 1u : 0u]);
         }
     }
 }
@@ -1078,6 +1172,52 @@ static sb32 ndsStageLiveUpright(const NDSStageLiveWorld *world)
     return TRUE;
 }
 
+/* The ground's own code may move what hangs on this GObj: one it made itself,
+ * except on Dream Land, whose Whispy and flowers have only scripts, and one
+ * with a collision line's DObj (mpCollisionSetYakumonoPosID). */
+NDS_COLD static sb32 ndsStageLiveDriven(const DObj *dobj)
+{
+    u32 i;
+
+    if (gSCManagerBattleState->gkind != nGRKindPupupu)
+    {
+        for (i = 0u; (i < ARRAY_COUNT(gGRCommonLayerGObjs)) &&
+                     (gGRCommonLayerGObjs[i] != dobj->parent_gobj); i++)
+        {
+        }
+        if (i == ARRAY_COUNT(gGRCommonLayerGObjs))
+        {
+            return TRUE;
+        }
+    }
+    for (i = 0u; (gMPCollisionYakumonoDObjs != NULL) && (i < (u32)gMPCollisionYakumonosNum); i++)
+    {
+        if (gMPCollisionYakumonoDObjs->dobjs[i] == dobj)
+        {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+/* Puts the row about to be added into its GObj's group, a run of rows. Past
+ * the last there is one for all the rest, read every frame. */
+NDS_COLD static void ndsStageLiveGroupFor(const DObj *dobj, u32 always)
+{
+    const u32 rows = sNdsStageLive.row_count;
+    NDSStageLiveGroup *group;
+
+    if ((rows == 0u) || ((sNdsStageLive.rows[rows - 1u].dobj->parent_gobj != dobj->parent_gobj) &&
+                         (sNdsStageLive.group_count < NDS_STAGE_LIVE_GROUPS)))
+    {
+        memset(&sNdsStageLive.groups[sNdsStageLive.group_count++], 0, sizeof(NDSStageLiveGroup));
+    }
+    group = &sNdsStageLive.groups[sNdsStageLive.group_count - 1u];
+    group->count++;
+    group->driven |= ((always != 0u) || (sNdsStageLive.group_count == NDS_STAGE_LIVE_GROUPS) ||
+                      (ndsStageLiveDriven(dobj) != FALSE)) ? 1u : 0u;
+}
+
 /* Loads the stage's program for a DObj tree just admitted and prepared, and
  * writes every world once. */
 NDS_COLD static void ndsStageLiveArm(NDSRendererAdapterNativeStageWorkspace *workspace)
@@ -1096,6 +1236,7 @@ NDS_COLD static void ndsStageLiveArm(NDSRendererAdapterNativeStageWorkspace *wor
     sNdsStageLive.sines = ndsFtrLeanSinTable();
     sNdsStageLive.segments = 0u;
     sNdsStageLive.row_count = 0u;
+    sNdsStageLive.group_count = 0u;
     sNdsStageLive.board_count = 0u;
     sNdsStageLive.actor_count = 0u;
     sNdsStageLive.rolled = 0u;
@@ -1197,15 +1338,16 @@ NDS_COLD static void ndsStageLiveArm(NDSRendererAdapterNativeStageWorkspace *wor
                             (ndsStageLiveUpright(&node->world) != FALSE)) ? 1u : 0u;
             if (pass != 0u)
             {
-                NDSStageLiveRow *row = &sNdsStageLive.rows[sNdsStageLive.row_count++];
+                NDSStageLiveRow *row = &sNdsStageLive.rows[sNdsStageLive.row_count];
 
+                row->always = (node->kind == NDS_STAGE_LIVE_EYE) ? 2u : 0u;
+                ndsStageLiveGroupFor(source->dobj, row->always);
+                sNdsStageLive.row_count++;
                 row->dobj = source->dobj;
                 row->place = ndsStageLiveMark(&source->dobj->translate.vec.f.x, 0u);
                 row->turn = ndsStageLiveTurnMark(source->dobj);
                 row->parent = (u8)parent;
                 row->flags = (u8)(source->dobj->flags & NDS_STAGE_LIVE_HIDE_FLAGS);
-                row->always = (node->kind == NDS_STAGE_LIVE_EYE) ? 2u : 0u;
-                row->pad = 0u;
             }
         }
     }

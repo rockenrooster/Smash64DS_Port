@@ -556,6 +556,7 @@ NDS_RENDERER_COLD s32 __attribute__((noinline, cold)) ndsStageGxYield(size_t siz
  * first: its DMA wait (ndsFighterPacketDmaDrain, NDS_GX_DMA0_WAIT), the next
  * display that is not the stage's, or the end of the stage's frame. */
 u32 gNdsStageGxQueuedWords;
+u32 gNdsStageHookBits;
 static u32 sNdsStageGxQueuedFirst;
 
 void ndsStageGxKick(void)
@@ -607,6 +608,18 @@ void ndsStageGxCommit(u32 segment_index)
     if (gNdsStageGxQueuedWords == 0u)
     {
         sNdsStageGxQueuedFirst = s->first_word;
+        ndsRendererHardwareEndBatch();
+        /* The words move the engine's texture, matrix and polygon state behind
+         * every tracker's back, and libnds's texture names. Once for a queue:
+         * what sets a tracker writes to the engine, and sends the queue. */
+        ndsRendererHardwareInvalidateGXState(NDS_RENDERER_GX_STATE_ALL);
+        sNdsRendererHardwareBoundTextureName = 0u;
+        glGlobalData.activeTexture = 0;
+        glGlobalData.activePalette = 0;
+        sNdsRendererHardwareActiveTextureEntry = NULL;
+        sNdsGxLastProjection = NULL;
+        sNdsRendererHardwareMatrixLoaded = FALSE;
+        sNdsRendererHardwareSubmitted = TRUE;
     }
     else if (sNdsStageGxQueuedFirst + gNdsStageGxQueuedWords != s->first_word)
     {
@@ -614,23 +627,13 @@ void ndsStageGxCommit(u32 segment_index)
         sNdsStageGxQueuedFirst = s->first_word;
     }
     gNdsStageGxQueuedWords += s->word_count;
+    gNdsStageHookBits = 0xffffffffu;
     sNdsFighterPacketDmaPending = 1u;
 
     /* Registers outside the FIFO; the frame samples them once, at its end. */
-    ndsRendererHardwareEndBatch();
     GFX_CONTROL = (GFX_CONTROL & ~(u32)(GL_ALPHA_TEST | GL_FOG)) | GL_TEXTURE_2D |
         ((alpha != 0u) ? GL_ALPHA_TEST : 0u);
     if (alpha != 0u) { GFX_ALPHA_TEST = alpha & 0xffu; }
-    /* The words move the engine's texture, matrix and polygon state behind
-     * every tracker's back, and libnds's texture names. */
-    ndsRendererHardwareInvalidateGXState(NDS_RENDERER_GX_STATE_ALL);
-    sNdsRendererHardwareBoundTextureName = 0u;
-    glGlobalData.activeTexture = 0;
-    glGlobalData.activePalette = 0;
-    sNdsRendererHardwareActiveTextureEntry = NULL;
-    sNdsGxLastProjection = NULL;
-    sNdsRendererHardwareMatrixLoaded = FALSE;
-    sNdsRendererHardwareSubmitted = TRUE;
     NDS_DIAG(gNdsStageProgDraws++);
     NDS_DIAG(gNdsStageProgWords += s->word_count);
 }

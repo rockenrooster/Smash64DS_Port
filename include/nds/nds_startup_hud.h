@@ -746,7 +746,6 @@ s32 ndsRendererAdapterSetWorldQuadCameraBasisQ12(void *camera_gobj,
 /* Bracket a source proc_display so the effect submit can recover the prim/env
  * it emitted: Mark before the proc runs, Capture before the tree is submitted.
  * Both are no-ops outside NDS_RENDERER_HW_TRIANGLES. */
-void ndsRendererAdapterMarkDisplayProcHeads(void);
 void ndsRendererAdapterCaptureDisplayProcColors(void);
 void ndsRendererAdapterCaptureItemDisplayProcState(void);
 void ndsRendererAdapterSubmitEffectDObjTree(void *dobj, u32 kind,

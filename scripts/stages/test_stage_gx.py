@@ -323,6 +323,7 @@ static void ndsGxDma0WaitSlow(u32 site) { (void)site; waits++; count_ = 0; }
 static void armDrainWriteBuffer(void) { drains++; }
 static void ndsRendererHardwareInvalidateGXState(u32 mask) { assert(mask==7); }
 static void ndsRendererHardwareEndBatch(void) { ended++; }
+u32 gNdsStageHookBits;
 static u32 words[400];
 ''' + '\n'.join([function(depth, 'ndsRendererHardwareNextProjectedDepth'),
                   function(depth, 'ndsRendererHardwareEnterProjectedForeground')] +
@@ -361,16 +362,20 @@ int main(void) {
     ndsStageGxCommit(0);
     /* Queued, not sent; every FIFO writer now has to drain first. */
     assert(gNdsStageGxQueuedWords==100 && gNdsStageProgDmas==0 && sNdsFighterPacketDmaPending==1);
+    assert(gNdsStageHookBits==~0u);     /* whatever draws next sends it */
     assert(GFX_CONTROL==(GL_TEXTURE_2D|GL_ALPHA_TEST|0x40) && GFX_ALPHA_TEST==7 && ended==1);
     assert(glGlobalData.activeTexture==0 && glGlobalData.activePalette==0 && sNdsRendererHardwareSubmitted);
     ndsStageGxCommit(1);                /* the neighbour joins it */
     assert(gNdsStageGxQueuedWords==150 && gNdsStageProgDmas==0 && GFX_CONTROL==(GL_TEXTURE_2D|0x40));
+    assert(ended==1);                   /* the trackers are dropped once a queue */
     ndsStageGxCommit(2);                /* a stranger sends it */
     assert(gNdsStageProgDmas==1 && sent()==150 && source_==(u32)(uintptr_t)&words[0] && waits==0);
     assert(gNdsStageGxQueuedWords==30 && drains==1);
     count_ |= DMA_BUSY; ndsStageGxKick();       /* after the running transfer */
     assert(waits==1 && gNdsStageProgDmas==2 && sent()==30 && source_==(u32)(uintptr_t)&words[200]);
     ndsStageGxKick(); assert(gNdsStageProgDmas==2);
+    glGlobalData.activeTexture = 5; ndsStageGxCommit(0);
+    assert(ended==2 && glGlobalData.activeTexture==0); ndsStageGxKick();
 
     /* The painter depths are the renderer's counter's: background and
      * foreground, from wherever it stands. */

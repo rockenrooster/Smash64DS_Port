@@ -99,6 +99,10 @@ void ndsStageGxCommit(uint32_t segment_index);
  * does it too. */
 void ndsStageGxKick(void);
 extern uint32_t gNdsStageGxQueuedWords;
+/* The display GObjs the stage is asked about before they draw, by their bit
+ * (NDS_STAGE_SEGMENT_BLOOM_BIT): its own; and all of them while its words are
+ * queued, which go before anything else draws, or its full packet stands. */
+extern uint32_t gNdsStageHookBits;
 /* The owner is between its first write of a frame and its last commit: the
  * program keeps its bytes (ndsStageGxYield). */
 extern uint32_t gNdsStageGxInFrame;

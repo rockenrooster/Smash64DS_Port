@@ -2081,25 +2081,30 @@ static void ndsStageGCDrawAllLoopCensusCapture(GObj *display, s32 link_id)
 }
 #endif
 
-s32 NDS_ITCM_PACK2_CODE
+/* Every display GObj of every camera comes here, ~33 a frame, and nearly all
+ * leave behind the marks. ARM, and no call on that way. */
+s32 NDS_ITCM_PACK2_CODE __attribute__((target("arm")))
 ndsStageGCDrawAllLoopRecordCapturedDisplay(void *camera_gobj,
                                            void *display_gobj,
                                            s32 link_id)
 {
     GObj *display = display_gobj;
 
-    if ((ndsFighterMarioFoxStageGCDrawAllLoopProofActive() == FALSE) ||
+    if ((gNdsStageGCDrawAllLoopPrepared == 0u) ||
         (gNdsSceneManagerCurrIsBattle == 0u) ||
         ((sNdsFighterGCDrawAllLoopDisplayActive == FALSE) &&
          (sNdsStageGCDrawAllLoopHardwareSubmitActive == FALSE)))
     {
         return FALSE;
     }
-    gNdsStageGCDrawAllLoopCapturedDisplayCount++;
+    NDS_DIAG(gNdsStageGCDrawAllLoopCapturedDisplayCount++);
     sNdsStageGCDrawAllLoopCurrentCameraGObj = camera_gobj;
     sNdsStageGCDrawAllLoopCurrentDisplayGObj = display;
     sNdsStageGCDrawAllLoopCurrentDisplayLinkID = link_id;
-    if (ndsRendererAdapterCommitLiveStageDisplay(display) != FALSE)
+    if (((gNdsStageHookBits & NDS_STAGE_SEGMENT_BLOOM_BIT(display)) != 0u) &&
+        ((ndsRendererAdapterCommitLiveStageDisplay(display) != FALSE) ||
+         ((ndsRendererAdapterStagePacketActive() != 0u) &&
+          (ndsRendererAdapterCommitNativeStageDisplay(display, link_id) != FALSE))))
     {
 #if NDS_1P_GAME
         /* A platform board's pads draw with the camera and the link above. */
@@ -2122,19 +2127,6 @@ ndsStageGCDrawAllLoopRecordCapturedDisplay(void *camera_gobj,
 #if NDS_DIAG_COUNTERS || (defined(NDS_LAB_FOURCPU_SWEEP) && NDS_LAB_FOURCPU_SWEEP)
     ndsStageGCDrawAllLoopCensusCapture(display, link_id);
 #endif
-    if ((sNdsStageGCDrawAllLoopNativeStageArmed != FALSE) &&
-        (ndsRendererAdapterStagePacketActive() != 0u))
-    {
-        const s32 handled = ndsRendererAdapterCommitNativeStageDisplay(display, link_id);
-
-#if NDS_1P_GAME
-        if (handled != FALSE)
-        {
-            ndsStageGCDrawAllLoopSubmitForeignSubtrees(display);
-        }
-#endif
-        return handled;
-    }
     return FALSE;
 }
 
