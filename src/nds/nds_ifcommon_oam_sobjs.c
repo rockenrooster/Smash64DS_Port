@@ -595,24 +595,24 @@ static void ndsIFCommonPlayerTagPalettesBuild(void)
         u32 red = (u32)dIFCommonPlayerTagPrimColorsR[color_id];
         u32 green = (u32)dIFCommonPlayerTagPrimColorsG[color_id];
         u32 blue = (u32)dIFCommonPlayerTagPrimColorsB[color_id];
-        u16 *palette = (u16 *)sNdsIFCommonPlayerTagPalettes[color_id];
+        u32 *pairs = sNdsIFCommonPlayerTagPalettes[color_id];
         u32 i;
 
-        palette[0] = 0u;
-        for (i = 1u; i < 16u; i++)
-        {
-            palette[i] = (u16)((1u << 15) |
-                               ((ndsIFCommonDiv15(red * i + 7u) >> 3) & 31u) |
-                               (((ndsIFCommonDiv15(green * i + 7u) >> 3) & 31u)
-                                << 5) |
-                               (((ndsIFCommonDiv15(blue * i + 7u) >> 3) & 31u)
-                                << 10));
-        }
         /* Intensity 0 with kept alpha maps to entry 1 in the bake; the source
          * lerps prim over an all-zero env there, so entry 1 is black, not
          * prim/15 (review, 2026-09-06). Intensity-1 texels share it, one 5-bit
-         * step below their true value. */
-        palette[1] = (u16)(1u << 15);
+         * step below their true value. Entry 0 is the transparent one. */
+        pairs[0] = 1u << 31;
+        for (i = 2u; i < 16u; i++)
+        {
+            const u32 entry = (1u << 15) |
+                ((ndsIFCommonDiv15(red * i + 7u) >> 3) & 31u) |
+                (((ndsIFCommonDiv15(green * i + 7u) >> 3) & 31u) << 5) |
+                (((ndsIFCommonDiv15(blue * i + 7u) >> 3) & 31u) << 10);
+
+            pairs[i >> 1] = ((i & 1u) == 0u) ? entry :
+                (pairs[i >> 1] | (entry << 16));
+        }
     }
 }
 

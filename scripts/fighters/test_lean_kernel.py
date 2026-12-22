@@ -15,6 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 KERNEL = ROOT / 'src/nds/nds_ftr_lean_kernel.c'
 HEADER = ROOT / 'include/nds/renderer_fighter_lean.h'
+FIXED = ROOT / 'include/nds/nds_arm_fixed.h'
 SINE_SOURCE = ROOT / 'decomp/BattleShip-main/decomp/src/sys/sintable.c'
 # The game's own table, not a computed one: its half period runs over 2,047
 # steps, which is the symmetry the kernel's half table stands on.
@@ -76,7 +77,7 @@ def build(tmp_path):
     parts = [between('#define NDS_FTR_LEAN_LOCAL_NONE', '/* Slow local builder'),
              between('#define NDS_FTR_LEAN_ACCUM_ONE', '/* Composes `joint_count` joints.')]
     parts += re.findall(r'^#define NDS_FTR_LEAN_SITES_\w+ 0x\w+u.*$', header, re.M)
-    source = KERNEL.read_text(encoding='utf-8')
+    source = FIXED.read_text(encoding='utf-8') + KERNEL.read_text(encoding='utf-8')
     source = re.sub(r'^#include <.*>$', '', source, flags=re.M).replace('extern u16 gSYSinTable[0x800];', '')
     c = tmp_path / 'kernel.c'
     table = f'u16 gSYSinTable[0x800] = {{{",".join(map(str, SINE))}}};'

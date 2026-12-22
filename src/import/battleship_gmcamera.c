@@ -8,6 +8,7 @@
 #include <sys/rdp.h>
 #include <sys/taskman.h>
 
+#include <nds/nds_arm_fixed.h>
 #include <nds/nds_camera_fixed.h>
 
 #ifndef CObjGetStruct
@@ -500,17 +501,16 @@ static NDS_CAM_ARM_FN void ndsCameraLookAtReflectBuild(
  * renderer's) and its perspective three times (the particles' as well), from
  * the same numbers. Each is a function of its arguments alone, so the last one
  * built is kept with the words it was built from. */
-static u32 ndsCameraSameWords(u32 *kept, const f32 *now, u32 count)
+static u32 ndsCameraSameWords(u32 *kept, const u32 *now, u32 count)
 {
-    const u32 *words = (const u32 *)(const void *)now;
     u32 same = TRUE;
     u32 i;
 
     for (i = 0u; i < count; i++)
     {
-        if (kept[i] != words[i])
+        if (kept[i] != now[i])
         {
-            kept[i] = words[i];
+            kept[i] = now[i];
             same = FALSE;
         }
     }
@@ -528,8 +528,10 @@ NDS_CAM_ARM_FN void ndsCameraLookAtReflect20p12(
     static LookAt kept_look_at;
     static u32 words[9];
     static u32 valid;
-    const f32 now[9] = {
-        eye_x, eye_y, eye_z, at_x, at_y, at_z, up_x, up_y, up_z
+    const u32 now[9] = {
+        ndsArmBits(eye_x), ndsArmBits(eye_y), ndsArmBits(eye_z),
+        ndsArmBits(at_x), ndsArmBits(at_y), ndsArmBits(at_z),
+        ndsArmBits(up_x), ndsArmBits(up_y), ndsArmBits(up_z)
     };
 
     if ((ndsCameraSameWords(words, now, 9u) == FALSE) || (valid == FALSE))
@@ -644,7 +646,10 @@ NDS_CAM_ARM_FN void ndsCameraPerspFast20p12(
     static u16 kept_norm;
     static u32 words[5];
     static u32 valid;
-    const f32 now[5] = { fovy, aspect, near, far, scale };
+    const u32 now[5] = {
+        ndsArmBits(fovy), ndsArmBits(aspect), ndsArmBits(near),
+        ndsArmBits(far), ndsArmBits(scale)
+    };
 
     if ((ndsCameraSameWords(words, now, 5u) == FALSE) || (valid == FALSE))
     {

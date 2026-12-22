@@ -40,6 +40,7 @@
 
 #include <sys/obj.h>
 #include <ft/fighter.h>
+#include <nds/nds_arm_fixed.h>
 #include <nds/renderer_fighter_lean.h>
 
 extern u16 gSYSinTable[0x800];
@@ -91,14 +92,6 @@ typedef struct NDSFtrLeanWorld
                 : "=r"(r) : "r"(a), "r"(b), "r"(c)); \
         return r; \
     }
-/* A register LSR past 31 gives 0, which C leaves undefined. */
-NDS_FTR_LEAN_KERNEL_INLINE u32 ndsFtrLeanLsr(u32 value, u32 shift)
-{
-    u32 r;
-
-    __asm__("mov %0, %1, lsr %2" : "=r"(r) : "r"(value), "r"(shift));
-    return r;
-}
 #else
 #define NDS_FTR_LEAN_HALF_b(v) ((s32)(s16)(v))
 #define NDS_FTR_LEAN_HALF_t(v) ((v) >> 16)
@@ -118,10 +111,6 @@ NDS_FTR_LEAN_KERNEL_INLINE u32 ndsFtrLeanLsr(u32 value, u32 shift)
 #define NDS_FTR_LEAN_SMLA(op) \
     static inline s32 ndsSmla##op(s32 a, s32 b, s32 c) \
     { return (s32)((u32)NDS_FTR_LEAN_PRODUCT_##op(a, b) + (u32)c); }
-static inline u32 ndsFtrLeanLsr(u32 value, u32 shift)
-{
-    return ((shift & 0xffu) < 32u) ? (value >> (shift & 0xffu)) : 0u;
-}
 #endif
 NDS_FTR_LEAN_SMUL(bb)
 NDS_FTR_LEAN_SMUL(tb)
@@ -132,43 +121,6 @@ NDS_FTR_LEAN_SMLA(tb)
 NDS_FTR_LEAN_SMLA(tt)
 NDS_FTR_LEAN_SMLA(wb)
 NDS_FTR_LEAN_SMLA(wt)
-
-NDS_FTR_LEAN_KERNEL_INLINE u32 ndsFtrLeanBits(f32 value)
-{
-    union
-    {
-        f32 f;
-        u32 u;
-    } bits = { value };
-
-    return bits.u;
-}
-
-/* binary32 bits to fixed point, truncated toward zero. `bias` is 158 less the
- * fraction bits wanted: the significand, its leading one at bit 31, is worth
- * 2^(exponent - 158) a unit. Zero and anything below one unit give 0. */
-#define NDS_FTR_LEAN_BIAS(fraction) (158u - (fraction))
-NDS_FTR_LEAN_KERNEL_INLINE s32 ndsFtrLeanFixed(u32 bits, u32 bias)
-{
-    const s32 sign = (s32)bits >> 31;
-    const u32 magnitude = ndsFtrLeanLsr((bits << 8) | 0x80000000u,
-                                        bias - ((bits << 1) >> 24));
-
-    return (s32)(magnitude ^ (u32)sign) - sign;
-}
-
-/* An angle's index in 4096ths of a turn, truncated as the source's
- * (s32)(angle * (4096 / 2 pi)): 0xa2f9836e is that constant x 2^22, so the
- * product's high word is worth 2^(exponent - 148) a unit. */
-NDS_FTR_LEAN_KERNEL_INLINE s32 ndsFtrLeanAngleIndex(u32 bits)
-{
-    const s32 sign = (s32)bits >> 31;
-    const u32 high = (u32)(((u64)((bits << 8) | 0x80000000u) *
-                            0xa2f9836eu) >> 32);
-    const u32 magnitude = ndsFtrLeanLsr(high, 148u - ((bits << 1) >> 24));
-
-    return (s32)(magnitude ^ (u32)sign) - sign;
-}
 
 /* The kernel's sine table. gSYSinTable (u16[0x800], one half period) is
  * symmetric about 0x3ff.5 -- entry i equals entry 0x7ff - i for every i
@@ -192,36 +144,14 @@ static void __attribute__((noinline, cold)) ndsFtrLeanSinHalfFill(void)
     }
 }
 
-/* Sine and cosine of an index at Q15, from its quarter's two entries. 1.0 is
- * held at 32,767, so both fit a signed half. */
-NDS_FTR_LEAN_KERNEL_INLINE void ndsFtrLeanSinCos(s32 index, s32 *sine,
-                                                s32 *cosine)
+/* The table, filled: for a reader that may come before any fighter is drawn. */
+const u16 *ndsFtrLeanSinTable(void)
 {
-    const u32 h = (u32)index & (NDS_FTR_LEAN_SIN_HALF - 1u);
-    s32 rise = gNdsFtrLeanSinHalf[h];
-    s32 fall = gNdsFtrLeanSinHalf[(NDS_FTR_LEAN_SIN_HALF - 1u) - h];
-    s32 s;
-    s32 c;
-
-    rise -= rise >> 15;
-    fall -= fall >> 15;
-    if ((index & 0x400) != 0)
+    if (gNdsFtrLeanSinHalf[NDS_FTR_LEAN_SIN_HALF - 1u] == 0u)
     {
-        s = fall;
-        c = -rise;
+        ndsFtrLeanSinHalfFill();
     }
-    else
-    {
-        s = rise;
-        c = fall;
-    }
-    if ((index & 0x800) != 0)
-    {
-        s = -s;
-        c = -c;
-    }
-    *sine = s;
-    *cosine = c;
+    return gNdsFtrLeanSinHalf;
 }
 
 #define NDS_FTR_LEAN_ONE_BITS 0x3f800000u
@@ -246,7 +176,7 @@ NDS_FTR_LEAN_KERNEL_INLINE void ndsFtrLeanSinCos(s32 index, s32 *sine,
         z = ndsSmlatb(c2_, z2, z); \
         if (scaled != 0u) \
         { \
-            const s32 s_ = ndsFtrLeanFixed((scale), NDS_FTR_LEAN_BIAS(12u)); \
+            const s32 s_ = ndsArmFixed((scale), NDS_ARM_BIAS(12u)); \
             \
             x = ndsSmulwb(x, s_) * 16; \
             y = ndsSmulwb(y, s_) * 16; \
@@ -435,9 +365,9 @@ ndsFtrLeanKernelCompose(const NDSFtrLeanJoint *joint, u32 joint_count,
             const s32 b2 = parent->b2;
             const s32 z01 = parent->z01;
             const s32 z2 = parent->z2;
-            const u32 scale_x = ndsFtrLeanBits(dobj->scale.vec.f.x);
-            const u32 scale_y = ndsFtrLeanBits(dobj->scale.vec.f.y);
-            const u32 scale_z = ndsFtrLeanBits(dobj->scale.vec.f.z);
+            const u32 scale_x = ndsArmBits(dobj->scale.vec.f.x);
+            const u32 scale_y = ndsArmBits(dobj->scale.vec.f.y);
+            const u32 scale_z = ndsArmBits(dobj->scale.vec.f.z);
             const u32 scaled = (scale_x ^ NDS_FTR_LEAN_ONE_BITS) |
                 (scale_y ^ NDS_FTR_LEAN_ONE_BITS) |
                 (scale_z ^ NDS_FTR_LEAN_ONE_BITS);
@@ -452,18 +382,18 @@ ndsFtrLeanKernelCompose(const NDSFtrLeanJoint *joint, u32 joint_count,
             s32 siny;
             s32 cosy;
 
-            local = ndsFtrLeanFixed(ndsFtrLeanBits(dobj->translate.vec.f.x),
-                                    NDS_FTR_LEAN_BIAS(16u));
+            local = ndsArmFixed(ndsArmBits(dobj->translate.vec.f.x),
+                                    NDS_ARM_BIAS(16u));
             x = ndsSmlawb(local, b0, x);
             y = ndsSmlawt(local, b0, y);
             z = ndsSmlawb(local, z01, z);
-            local = ndsFtrLeanFixed(ndsFtrLeanBits(dobj->translate.vec.f.y),
-                                    NDS_FTR_LEAN_BIAS(16u));
+            local = ndsArmFixed(ndsArmBits(dobj->translate.vec.f.y),
+                                    NDS_ARM_BIAS(16u));
             x = ndsSmlawb(local, b1, x);
             y = ndsSmlawt(local, b1, y);
             z = ndsSmlawt(local, z01, z);
-            local = ndsFtrLeanFixed(ndsFtrLeanBits(dobj->translate.vec.f.z),
-                                    NDS_FTR_LEAN_BIAS(16u));
+            local = ndsArmFixed(ndsArmBits(dobj->translate.vec.f.z),
+                                    NDS_ARM_BIAS(16u));
             x = ndsSmlawb(local, b2, x);
             y = ndsSmlawt(local, b2, y);
             z = ndsSmlawb(local, z2, z);
@@ -474,14 +404,17 @@ ndsFtrLeanKernelCompose(const NDSFtrLeanJoint *joint, u32 joint_count,
             dst[10] = (u32)(y >> shift);
             dst[11] = (u32)(z >> shift);
 
-            ndsFtrLeanSinCos(
-                ndsFtrLeanAngleIndex(ndsFtrLeanBits(dobj->rotate.vec.f.x)),
+            ndsArmSinCos(
+                gNdsFtrLeanSinHalf,
+                ndsArmAngleIndex(ndsArmBits(dobj->rotate.vec.f.x)), TRUE,
                 &sinr, &cosr);
-            ndsFtrLeanSinCos(
-                ndsFtrLeanAngleIndex(ndsFtrLeanBits(dobj->rotate.vec.f.y)),
+            ndsArmSinCos(
+                gNdsFtrLeanSinHalf,
+                ndsArmAngleIndex(ndsArmBits(dobj->rotate.vec.f.y)), TRUE,
                 &sinp, &cosp);
-            ndsFtrLeanSinCos(
-                ndsFtrLeanAngleIndex(ndsFtrLeanBits(dobj->rotate.vec.f.z)),
+            ndsArmSinCos(
+                gNdsFtrLeanSinHalf,
+                ndsArmAngleIndex(ndsArmBits(dobj->rotate.vec.f.z)), TRUE,
                 &siny, &cosy);
             NDS_FTR_LEAN_ROW(ndsSmulbb(cosp, cosy), ndsSmulbb(cosp, siny),
                              -(sinp * 32768), scale_x);
