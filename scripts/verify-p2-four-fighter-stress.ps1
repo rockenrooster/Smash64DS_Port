@@ -104,9 +104,6 @@ $memoryGlobals = @(
     'gNdsRendererTextureScratchParticleAtlasBytesHighWater',
     'gNdsRendererTextureScratchDamageSlashBytesHighWater',
     'gNdsRendererTextureScratchDynamicUploadBytesHighWater',
-    'gNdsRendererTextureRefreshCompactRequestBytesHighWater',
-    'gNdsRendererTextureRefreshSmallBytesHighWater',
-    'gNdsRendererTextureRefreshLargeBytesHighWater',
     'gNdsRendererTextureKeyPoolEntriesHighWater',
     'gNdsRendererAdapterOwnerSelectedRootsHighWater',
     'gNdsRendererAdapterOwnerMaterialsPerRootHighWater',
@@ -965,9 +962,6 @@ $memory = [PSCustomObject]@{
     textureScratchParticleAtlasBytesHighWater = $extra['gNdsRendererTextureScratchParticleAtlasBytesHighWater']
     textureScratchDamageSlashBytesHighWater = $extra['gNdsRendererTextureScratchDamageSlashBytesHighWater']
     textureScratchDynamicUploadBytesHighWater = $extra['gNdsRendererTextureScratchDynamicUploadBytesHighWater']
-    textureRefreshCompactRequestBytesHighWater = $extra['gNdsRendererTextureRefreshCompactRequestBytesHighWater']
-    textureRefreshSmallBytesHighWater = $extra['gNdsRendererTextureRefreshSmallBytesHighWater']
-    textureRefreshLargeBytesHighWater = $extra['gNdsRendererTextureRefreshLargeBytesHighWater']
     textureKeyPoolEntriesHighWater = $extra['gNdsRendererTextureKeyPoolEntriesHighWater']
     ownerSelectedRootsHighWater = $extra['gNdsRendererAdapterOwnerSelectedRootsHighWater']
     ownerMaterialsPerRootHighWater = $extra['gNdsRendererAdapterOwnerMaterialsPerRootHighWater']

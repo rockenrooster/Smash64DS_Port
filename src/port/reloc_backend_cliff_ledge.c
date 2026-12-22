@@ -155,10 +155,6 @@ static void ndsFighterMarioFoxStageGCDrawAllLoopReset(void)
     gNdsEffectDLXformVertexCount = 0u;
     gNdsEffectDLHwVertexCount = 0u;
     gNdsEffectDLHwTriangleCount = 0u;
-    gNdsEffectDLVtx0[0] = 0;
-    gNdsEffectDLVtx0[1] = 0;
-    gNdsEffectDLVtx0[2] = 0;
-    gNdsEffectDLVtx0[3] = 0;
     gNdsEffectDLColorMask = 0u;
     gNdsEffectDLPrimColor = 0u;
     gNdsEffectDLEnvColor = 0u;

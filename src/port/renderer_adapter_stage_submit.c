@@ -618,17 +618,6 @@ static void __attribute__((noinline)) ndsRendererAdapterSubmitStageDLBody(
             render_stats->hardware_vertex_count - effect_hw_vertex_before;
         gNdsEffectDLHwTriangleCount =
             render_stats->hardware_triangle_count - effect_hw_triangle_before;
-        if (sNdsRendererAdapterStagePersistentActive != FALSE)
-        {
-            gNdsEffectDLVtx0[0] =
-                sNdsRendererAdapterStageVertexCache.transformed_vertices[0].x;
-            gNdsEffectDLVtx0[1] =
-                sNdsRendererAdapterStageVertexCache.transformed_vertices[0].y;
-            gNdsEffectDLVtx0[2] =
-                sNdsRendererAdapterStageVertexCache.transformed_vertices[0].z;
-            gNdsEffectDLVtx0[3] =
-                sNdsRendererAdapterStageVertexCache.transformed_vertices[0].w;
-        }
         gNdsEffectDLBlocker = render_stats->blocker;
         gNdsEffectDLCommandCount = render_stats->command_count;
         gNdsEffectDLFirstOpcode = render_stats->first_opcode;

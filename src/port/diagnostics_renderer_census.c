@@ -31,7 +31,6 @@ NDSFtrDrawMemoRouteCell gNdsFtrDrawMemoRoute
  * visible rather than silently counted as a hit. */
 volatile u32 gNdsRendererProfileTextureUploads;
 volatile u32 gNdsRendererProfileTextureUploadBytes;
-volatile u32 gNdsRendererProfileTextureCi4DirectPixels;
 volatile u32 gNdsRendererProfileTextureBinds;
 volatile u32 gNdsRendererProfileTextureCacheAliasAvoidCount;
 volatile u32 gNdsRendererProfileTextureLookupCallCount;
@@ -42,7 +41,6 @@ volatile u32 gNdsRendererProfileTextureLookupMissCount;
 volatile u32 gNdsRendererProfileTexel1CompositeCount;
 volatile u32 gNdsRendererProfileTexel1LoadMatchCount;
 volatile u32 gNdsRendererProfileTexel1RejectCount;
-volatile u32 gNdsRendererProfileTexel1FractionRefreshCount;
 volatile u32 gNdsRendererProfileTextureCacheEvictCount;
 volatile s32 gNdsRendererProfileTextureCoordMinS;
 volatile s32 gNdsRendererProfileTextureCoordMaxS;
@@ -57,10 +55,6 @@ volatile u32 gNdsRendererProfileHardwareBatchReuseCount;
 volatile u32 gNdsRendererProfileHardwareBatchEndCount;
 volatile u32 gNdsRendererProfileTexturePrepareCount;
 volatile u32 gNdsRendererProfileTexturePrepareReuseCount;
-volatile u32 gNdsRendererProfileCi4IndexCacheBuildCount;
-volatile u32 gNdsRendererProfileCi4IndexCacheReuseCount;
-volatile u32 gNdsRendererProfileCi4RepresentativePixelCount;
-volatile u32 gNdsRendererProfileCi4ReusePixelCount;
 volatile u32 gNdsRendererProfileHardwareOverLimit;
 volatile u32 gNdsRendererProfileOracleSamples;
 volatile u32 gNdsRendererProfileOracleMismatches;
@@ -276,15 +270,6 @@ volatile u32 gNdsEffectRendererCallbackKindMask;
 volatile u32 gNdsEffectRendererRejectedKindMask;
 volatile u32 gNdsEffectRendererDObjFlagsMask;
 volatile u32 gNdsEffectRendererDObjFieldMask;
-/* G1 stage texture-site memo: runtime route + census. Route 0 reproduces the
- * shipped behaviour exactly (memo off for fast-run mode 9). See
- * include/nds/nds_renderer.h for why these are not profile-gated. */
-volatile u32 gNdsG1SiteCacheRoute;
-volatile u32 gNdsG1SiteConsults;
-volatile u32 gNdsG1SiteHits;
-volatile u32 gNdsG1SiteRemembers;
-volatile u32 gNdsG1SiteOverwrites;
-volatile u32 gNdsG1SiteOccupancy;
 volatile u32 gNdsEffectRendererTriangleCount;
 volatile u32 gNdsEffectRendererTextureReadyCount;
 volatile u32 gNdsEffectRendererTextureRejectCount;
@@ -304,7 +289,6 @@ volatile u32 gNdsEffectDLMatrixCmd;
 volatile u32 gNdsEffectDLXformVertexCount;
 volatile u32 gNdsEffectDLHwVertexCount;
 volatile u32 gNdsEffectDLHwTriangleCount;
-volatile s32 gNdsEffectDLVtx0[4];
 volatile u32 gNdsEffectDLColorMask;
 volatile u32 gNdsEffectDLPrimColor;
 volatile u32 gNdsEffectDLEnvColor;

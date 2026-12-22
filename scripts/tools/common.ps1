@@ -56,7 +56,7 @@ function Select-S64ContentFlags([string[]]$Flags) {
     return @($Flags | Where-Object { $drop -notcontains $_ })
 }
 # The sweep ROM's lab-only ITCM evictions (memory lab-build-needs-itcm-evictions).
-$S64SweepEvictions = @('ndsRendererInitVertexCache', 'ndsF32ToFixed')
+$S64SweepEvictions = @('ndsF32ToFixed')
 
 # P4 content id -> the fighter kind it is set up as (its parent).
 $S64ContentParent = @{ 1 = 1; 2 = 7; 3 = 1; 4 = 6; 5 = 7; 6 = 7; 7 = 0; 8 = 1; 9 = 0; 10 = 0;

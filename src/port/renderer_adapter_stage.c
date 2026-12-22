@@ -362,7 +362,6 @@ sb32 ndsRendererSubmitNativeItemIwark(
 
 static NDSFighterDLDrawState sNdsRendererAdapterStagePersistentState;
 static NDSRendererStats sNdsRendererAdapterStagePersistentStats;
-static NDSRendererVertexCache sNdsRendererAdapterStageVertexCache;
 static sb32 sNdsRendererAdapterStagePersistentActive;
 /* Set only while an EFFECT tree submit is on the stack. The stage, the weapons
  * and the effects all reach the hardware through the same SubmitStageDL, and
@@ -712,7 +711,6 @@ void ndsRendererAdapterBeginStageTraversal(void)
             sNdsFighterDisplayCurrentLight.l.dir[2];
         sNdsRendererAdapterStagePersistentStats.light_dir_mask = 1u;
     }
-    ndsRendererInitVertexCache(&sNdsRendererAdapterStageVertexCache);
     sNdsRendererAdapterStagePersistentActive = TRUE;
     ndsRendererProfileSetOwner(NDS_RENDERER_PROFILE_OWNER_STAGE);
 }

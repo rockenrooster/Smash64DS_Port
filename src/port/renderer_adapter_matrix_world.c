@@ -704,7 +704,6 @@ static void ndsRendererAdapterResetGxSlotTables(void);
 
 static void ndsRendererAdapterResetSceneCaches(void)
 {
-    ndsRendererHardwareResetSourceCaches();
     ndsRendererResetNativeStageValidationCache();
 #if NDS_STAGE_SECTOR
     gNdsSectorArwingBasisDecline = 0u;

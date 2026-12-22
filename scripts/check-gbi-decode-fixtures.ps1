@@ -600,175 +600,6 @@ function Blend-Texel01Rgb5551 {
     return [uint16]($red -bor ($green -shl 5) -bor ($blue -shl 10) -bor
         ($alpha -shl 15))
 }
-function Get-Texel01Ci4LutValue {
-    param(
-        [uint16]$Texel0,
-        [uint16]$Texel1,
-        [uint32]$Fraction
-    )
-    if ($Fraction -gt 0xff) { $Fraction = 0xff }
-    $inverse = 0x100 - $Fraction
-    $r0 = (((($Texel0 -shr 0) -band 0x1f) -shl 3) -bor ((($Texel0 -shr 0) -band 0x1f) -shr 2))
-    $g0 = (((($Texel0 -shr 5) -band 0x1f) -shl 3) -bor ((($Texel0 -shr 5) -band 0x1f) -shr 2))
-    $b0 = (((($Texel0 -shr 10) -band 0x1f) -shl 3) -bor ((($Texel0 -shr 10) -band 0x1f) -shr 2))
-    $r1 = (((($Texel1 -shr 0) -band 0x1f) -shl 3) -bor ((($Texel1 -shr 0) -band 0x1f) -shr 2))
-    $g1 = (((($Texel1 -shr 5) -band 0x1f) -shl 3) -bor ((($Texel1 -shr 5) -band 0x1f) -shr 2))
-    $b1 = (((($Texel1 -shr 10) -band 0x1f) -shl 3) -bor ((($Texel1 -shr 10) -band 0x1f) -shr 2))
-    $red = ((($r0 * $inverse) + ($r1 * $Fraction)) -shr 8) -shr 3
-    $green = ((($g0 * $inverse) + ($g1 * $Fraction)) -shr 8) -shr 3
-    $blue = ((($b0 * $inverse) + ($b1 * $Fraction)) -shr 8) -shr 3
-    $alphaCoverage = (((($Texel0 -shr 15) -band 1) * 0x100 * $inverse) +
-        ((($Texel1 -shr 15) -band 1) * 0x100 * $Fraction)) -shr 8
-    return [uint32]($red -bor ($green -shl 5) -bor ($blue -shl 10) -bor
-        ($alphaCoverage -shl 15))
-}
-function Resolve-Texel01Ci4LutValue {
-    param(
-        [uint32]$Value,
-        [uint32]$X,
-        [uint32]$Y
-    )
-    $bayer = @(0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5)
-    $threshold = ($bayer[(($Y -band 3) -shl 2) -bor ($X -band 3)] -shl 4) + 8
-    $alpha = if (($Value -shr 15) -gt $threshold) { 1 } else { 0 }
-    return [uint16](($Value -band 0x7fff) -bor ($alpha -shl 15))
-}
-function Get-Ci4HashedRepresentatives {
-    param(
-        [int[]]$Source0,
-        [int[]]$Source1
-    )
-    $table = [uint32[]]::new(256)
-    $representatives = [int[]]::new($Source0.Count)
-    $unique = 0
-    $collisionProbes = 0
-
-    Assert-Equal $Source1.Count $Source0.Count 'CI4 hashed representative maps have different lengths.'
-    for ($i = 0; $i -lt $Source0.Count; $i++) {
-        $key = [uint32]((($i -band 3) -shl 16) -bor
-            (($Source1[$i] -band 0xff) -shl 8) -bor
-            ($Source0[$i] -band 0xff))
-        $storedKey = [uint32]($key + 1)
-        $product = ([uint64]$key * [uint64]2654435761) -band [uint64]4294967295
-        $slot = [int](($product -shr 24) -band 0xff)
-
-        while ($table[$slot] -ne 0) {
-            $entry = $table[$slot]
-            if (($entry -band 0x7ffff) -eq $storedKey) {
-                $representatives[$i] = [int]($entry -shr 19)
-                break
-            }
-            $collisionProbes++
-            $slot = ($slot + 1) -band 0xff
-        }
-        if ($table[$slot] -eq 0) {
-            $table[$slot] = [uint32](([uint32]$i -shl 19) -bor $storedKey)
-            $representatives[$i] = $i
-            $unique++
-        }
-    }
-    return [PSCustomObject]@{
-        Representatives = $representatives
-        Unique = $unique
-        CollisionProbes = $collisionProbes
-    }
-}
-function Test-Ci4RepresentativeExpansion {
-    param(
-        [int[]]$Source0S,
-        [int[]]$Source1S,
-        [int[]]$Source0T,
-        [int[]]$Source1T
-    )
-    $width = $Source0S.Count
-    $height = $Source0T.Count
-    $representativeS = [int[]]::new($width)
-    $representativeT = [int[]]::new($height)
-    $uniqueS = 0
-    $uniqueT = 0
-
-    Assert-Equal $Source1S.Count $width 'CI4 representative S maps have different widths.'
-    Assert-Equal $Source1T.Count $height 'CI4 representative T maps have different heights.'
-    for ($x = 0; $x -lt $width; $x++) {
-        for ($prior = 0; $prior -lt $x; $prior++) {
-            if (($Source0S[$x] -eq $Source0S[$prior]) -and
-                ($Source1S[$x] -eq $Source1S[$prior]) -and
-                (($x -band 3) -eq ($prior -band 3))) {
-                break
-            }
-        }
-        $representativeS[$x] = $prior
-        if ($prior -eq $x) { $uniqueS++ }
-    }
-    for ($y = 0; $y -lt $height; $y++) {
-        for ($prior = 0; $prior -lt $y; $prior++) {
-            if (($Source0T[$y] -eq $Source0T[$prior]) -and
-                ($Source1T[$y] -eq $Source1T[$prior]) -and
-                (($y -band 3) -eq ($prior -band 3))) {
-                break
-            }
-        }
-        $representativeT[$y] = $prior
-        if ($prior -eq $y) { $uniqueT++ }
-    }
-    $hashedS = Get-Ci4HashedRepresentatives -Source0 $Source0S -Source1 $Source1S
-    $hashedT = Get-Ci4HashedRepresentatives -Source0 $Source0T -Source1 $Source1T
-    Assert-Equal ([string]::Join(',', $hashedS.Representatives)) `
-        ([string]::Join(',', $representativeS)) `
-        'CI4 hashed S representatives diverged from first exact matches.'
-    Assert-Equal ([string]::Join(',', $hashedT.Representatives)) `
-        ([string]::Join(',', $representativeT)) `
-        'CI4 hashed T representatives diverged from first exact matches.'
-    $representativeS = $hashedS.Representatives
-    $representativeT = $hashedT.Representatives
-    $uniqueS = $hashedS.Unique
-    $uniqueT = $hashedT.Unique
-
-    $direct = [uint16[]]::new($width * $height)
-    $expanded = [uint16[]]::new($width * $height)
-    for ($y = 0; $y -lt $height; $y++) {
-        for ($x = 0; $x -lt $width; $x++) {
-            $value = (($Source0S[$x] * 109) +
-                ($Source1S[$x] * 521) +
-                ($Source0T[$y] * 1237) +
-                ($Source1T[$y] * 3571) +
-                (($x -band 3) * 8191) +
-                (($y -band 3) * 16381)) -band 0xffff
-            $direct[($y * $width) + $x] = [uint16]$value
-        }
-    }
-    for ($y = 0; $y -lt $height; $y++) {
-        if ($representativeT[$y] -ne $y) { continue }
-        $row = $y * $width
-        for ($x = 0; $x -lt $width; $x++) {
-            if ($representativeS[$x] -eq $x) {
-                $expanded[$row + $x] = $direct[$row + $x]
-            } else {
-                $expanded[$row + $x] =
-                    $expanded[$row + $representativeS[$x]]
-            }
-        }
-    }
-    for ($y = $height - 1; $y -ge 0; $y--) {
-        $representativeY = $representativeT[$y]
-        if ($representativeY -eq $y) { continue }
-        for ($x = 0; $x -lt $width; $x++) {
-            $expanded[($y * $width) + $x] =
-                $expanded[($representativeY * $width) + $x]
-        }
-    }
-
-    Assert-Equal ([string]::Join(',', $expanded)) ([string]::Join(',', $direct)) `
-        'CI4 representative expansion diverged from direct per-pixel evaluation.'
-    return [PSCustomObject]@{
-        UniqueS = $uniqueS
-        UniqueT = $uniqueT
-        UniquePixels = $uniqueS * $uniqueT
-        ReusedPixels = ($width * $height) - ($uniqueS * $uniqueT)
-        HashCollisionProbes = $hashedS.CollisionProbes +
-            $hashedT.CollisionProbes
-    }
-}
 function Convert-N64Rgba16ToDs {
     param(
         [uint16]$Color,
@@ -1462,7 +1293,7 @@ $relocRendererDL = Get-CTranslationUnitSource -Root $root -RelativePath 'src/por
 $relocMPCollision = Get-Content (Join-Path $root 'src/port/reloc_backend_mp_collision.c') -Raw
 $objAnimImport = Get-Content (Join-Path $root 'src/import/battleship_sys_objanim.c') -Raw
 $scVSBattleImport = Get-Content (Join-Path $root 'src/import/battleship_scvsbattle.c') -Raw
-Assert-True ($renderer -match '(?s)void ndsRendererHardwareDiscardTextureCache\(void\).*?ndsRendererHardwareReleaseFoxGunTexture\(\);.*?ndsRendererHardwareResetSourceCaches\(\);') `
+Assert-True ($renderer -match '(?s)void ndsRendererHardwareDiscardTextureCache\(void\).*?ndsRendererHardwareReleaseFoxGunTexture\(\);') `
     'Fox gun texture allocation and identity are no longer released with the generic texture cache.'
 Assert-True ($relocRendererDL -match '(?s)ndsRendererAdapterFoxGunGameplayOwner.*?nFTPlayerKindMan.*?nFTPlayerKindCom.*?nFTPlayerKindGameKey') `
     'Fox gun overlay is no longer restricted to real gameplay fighter owners; Results Demo fighters can inherit it.'
@@ -1640,69 +1471,6 @@ for ($coverageY = 0; $coverageY -lt 4; $coverageY++) {
     }
 }
 Assert-Equal $coverageCount 4 'Dream Land A1 coverage approximation did not retain the source quarter-alpha mean.'
-$lutPalette0 = [uint16[]](0..15 | ForEach-Object {
-    (($_ * 3) -band 0x1f) -bor (((($_ * 5) -band 0x1f)) -shl 5) -bor
-        (((($_ * 7) -band 0x1f)) -shl 10) -bor ((($_ -band 1)) -shl 15)
-})
-$lutPalette1 = [uint16[]](0..15 | ForEach-Object {
-    (((31 - $_ * 2) -band 0x1f)) -bor (((($_ * 11) -band 0x1f)) -shl 5) -bor
-        (((($_ * 13) -band 0x1f)) -shl 10) -bor (((($_ + 1) -band 1)) -shl 15)
-})
-$alphaPhasePrefix = [uint16[]](
-    0x0000, 0x0001, 0x0401, 0x0405, 0x0505, 0x0525,
-    0x8525, 0x85a5, 0xa5a5, 0xa5a7, 0xada7, 0xadaf,
-    0xafaf, 0xafbf, 0xefbf, 0xefff, 0xffff
-)
-foreach ($lutFraction in @(0, 1, 0x40, 0x72, 0xff)) {
-    for ($lutIndex0 = 0; $lutIndex0 -lt 16; $lutIndex0++) {
-        for ($lutIndex1 = 0; $lutIndex1 -lt 16; $lutIndex1++) {
-            $lutValue = Get-Texel01Ci4LutValue `
-                -Texel0 $lutPalette0[$lutIndex0] `
-                -Texel1 $lutPalette1[$lutIndex1] `
-                -Fraction $lutFraction
-            for ($lutY = 0; $lutY -lt 4; $lutY++) {
-                for ($lutX = 0; $lutX -lt 4; $lutX++) {
-                    $lutExpected = Blend-Texel01Rgb5551 `
-                        -Texel0 $lutPalette0[$lutIndex0] `
-                        -Texel1 $lutPalette1[$lutIndex1] `
-                        -Fraction $lutFraction -X $lutX -Y $lutY
-                    $lutActual = Resolve-Texel01Ci4LutValue `
-                        -Value $lutValue -X $lutX -Y $lutY
-                    if ($lutActual -ne $lutExpected) {
-                        throw "TEXEL0/TEXEL1 CI4 lookup diverged at pair $lutIndex0/$lutIndex1, fraction $lutFraction, pixel $lutX/${lutY}: expected $lutExpected, got $lutActual."
-                    }
-                    $alphaCoverage = $lutValue -shr 15
-                    $alphaPrefixCount = [Math]::Min(16, (($alphaCoverage + 7) -shr 4))
-                    $phase = (($lutY -band 3) -shl 2) -bor ($lutX -band 3)
-                    $phaseAlpha = ($alphaPhasePrefix[$alphaPrefixCount] -shr $phase) -band 1
-                    $phaseActual = ($lutValue -band 0x7fff) -bor ($phaseAlpha -shl 15)
-                    if ($phaseActual -ne $lutExpected) {
-                        throw "TEXEL0/TEXEL1 CI4 phase mask diverged at pair $lutIndex0/$lutIndex1, fraction $lutFraction, pixel $lutX/${lutY}: expected $lutExpected, got $phaseActual."
-                    }
-                }
-            }
-        }
-    }
-}
-$phaseOnlyMap = Test-Ci4RepresentativeExpansion `
-    -Source0S ([int[]](0..7 | ForEach-Object { 0 })) `
-    -Source1S ([int[]](0..7 | ForEach-Object { 0 })) `
-    -Source0T ([int[]](0..7 | ForEach-Object { 0 })) `
-    -Source1T ([int[]](0..7 | ForEach-Object { 0 }))
-Assert-Equal $phaseOnlyMap.UniqueS 4 'CI4 representative S map collapsed distinct ordered-coverage phases.'
-Assert-Equal $phaseOnlyMap.UniqueT 4 'CI4 representative T map collapsed distinct ordered-coverage phases.'
-$nonperiodicSource0S = [int[]](0..127 | ForEach-Object { [Math]::Min($_, 31) })
-$nonperiodicSource1S = [int[]](0..127 | ForEach-Object { ($_ + 13) -band 31 })
-$nonperiodicSource0T = [int[]](0..127 | ForEach-Object { [Math]::Min($_, 30) })
-$nonperiodicSource1T = [int[]](0..127 | ForEach-Object { ($_ + 7) -band 31 })
-$nonperiodicMap = Test-Ci4RepresentativeExpansion `
-    -Source0S $nonperiodicSource0S -Source1S $nonperiodicSource1S `
-    -Source0T $nonperiodicSource0T -Source1T $nonperiodicSource1T
-Assert-True ($nonperiodicMap.UniquePixels -gt 0 -and
-    ($nonperiodicMap.UniquePixels * 2) -le (128 * 128) -and
-    $nonperiodicMap.ReusedPixels -ge $nonperiodicMap.UniquePixels -and
-    $nonperiodicMap.HashCollisionProbes -gt 0) `
-    'CI4 nonperiodic representative fixture no longer exercises the retained large-texture reuse threshold.'
 $pondMObj = Convert-MObjSubMixedFields -Pad00 0x0202 -Fmt 0 -Siz 0 -Flags 0x0200 -BlockFmt 0x6b -BlockSiz 0
 Assert-True ($pondMObj.Pad00 -eq 0 -and $pondMObj.Fmt -eq 2 -and $pondMObj.Siz -eq 2 -and $pondMObj.Flags -eq 0x006b -and $pondMObj.BlockFmt -eq 2 -and $pondMObj.BlockSiz -eq 0) 'Dream Land water MObjSub mixed fields did not recover the source layout.'
 $whispyMObj = Convert-MObjSubMixedFields -Pad00 0x0202 -Fmt 0 -Siz 0 -Flags 0x0200 -BlockFmt 1 -BlockSiz 0
@@ -1955,23 +1723,11 @@ Assert-True ($renderer -match '(?s)ndsRendererHardwareSubmitVertex\(\s*NDSRender
 Assert-True ($renderer -match '(?s)if \(state->texture_prepare_valid == 0u\).*?state->texture_prepare_scale_s = texture_scale_s;\s*state->texture_prepare_scale_t = texture_scale_t;\s*state->texture_prepare_origin_s = render_tile->uls;\s*state->texture_prepare_origin_t = render_tile->ult;\s*state->texture_prepare_offset = texture_offset;') 'Renderer no longer prepares invariant texture coordinates once per exact state epoch.'
 Assert-True ($renderer -match '(?s)state->texture_prepare_vertex_flags =\s*\(state->texture_prepare_vertex_flags &\s*NDS_RENDERER_VERTEX_CONTEXT_PREPARED_MASK\).*?#if NDS_RENDERER_PROFILE_LEVEL >= 2\s*vertex_submit_start = cpuGetTiming\(\);.*?ndsRendererHardwareSubmitVertex\(stats, state, i0, projected_z\[0\]\s*#if NDS_RENDERER_PROFILE_LEVEL >= 2\s*, &semantic_event\.vertex\[0\]\s*#endif\s*\);\s*ndsRendererHardwareSubmitVertex\(stats, state, i1, projected_z\[1\]\s*#if NDS_RENDERER_PROFILE_LEVEL >= 2\s*, &semantic_event\.vertex\[1\]\s*#endif\s*\);\s*ndsRendererHardwareSubmitVertex\(stats, state, i2, projected_z\[2\]\s*#if NDS_RENDERER_PROFILE_LEVEL >= 2\s*, &semantic_event\.vertex\[2\]\s*#endif\s*\);') 'Renderer does not retain one exact prepared context before the measured three-vertex sequence with profile-2-only timing and semantic capture.'
 Assert-True ([regex]::Matches($renderer, '(?s)ndsRendererHardwareSubmitVertex\(stats, state, i[0-2], projected_z\[[0-2]\]\s*#if NDS_RENDERER_PROFILE_LEVEL >= 2\s*, &semantic_event\.vertex\[[0-2]\]\s*#endif\s*\);').Count -eq 3 -and $renderer -match '(?s)#if NDS_RENDERER_PROFILE_LEVEL >= 2\s*NDSRendererSemanticEvent semantic_event;\s*#endif' -and -not ($renderer -match 's32 projected_z\s*,\s*NDSRendererSemanticVertex') -and -not ($renderer -match 'projected_z\[[0-2]\]\s*,\s*&semantic_event')) 'Renderer exposes semantic vertex argument/storage outside profile-2 guards.'
-Assert-True ($harnessScript.Contains('RENDER_CI4LUT=')) 'Mode 163 does not expose exact animated CI4 LUT build/reuse coverage.'
 Assert-True ($fireballVerifier.Contains("`$target = 'smash64ds-battle-playable-hwtri'") -and $fireballVerifier.Contains('NDS_DEV_LIVE_INPUT_PREVIEW=1') -and $fireballVerifier.Contains('NDS_HARNESS_FAST_LOGIC=0') -and $fireballVerifier.Contains('NDS_RENDERER_HW_TRIANGLES=1') -and $fireballVerifier.Contains('NDS_RENDERER_PROFILE_LEVEL=0') -and $fireballVerifier.Contains("`$hv[1] -eq 163")) 'Live Fireball verifier no longer uses the published realtime hardware-triangle profile-0 mode-163 ROM.'
 Assert-True ($fireballVerifier.Contains('tbreak scVSBattleStartBattle') -and $fireballVerifier.Contains('set gNdsBattlePlayableFoxCpuEnabled = 0') -and $fireballVerifier.Contains('tbreak ftmariospecialn.c:ftMarioSpecialNSetStatus') -and $fireballVerifier.Contains('tbreak battleship_mario_fireball.c:wpMarioFireballMakeWeapon')) 'Live Fireball verifier no longer selects the documented fast-iteration switch and drives real input through unambiguous original Mario special and weapon source paths.'
 Assert-True ($fireballVerifier.Contains('WEAPON_RENDER=') -and $fireballVerifier.Contains('gNdsWeaponRendererFireballVisibleDrawCount')) 'Live Fireball verifier no longer exposes hardware-render coverage.'
 Assert-True ($fireballVerifier.Contains("`$wv[12] -eq (2 * `$wv[11])") -and $fireballVerifier.Contains("`$wv[13] -eq `$wv[11]") -and $fireballVerifier.Contains("`$wv[6] -eq 0") -and $fireballVerifier.Contains("`$wv[14] -eq 0") -and $fireballVerifier.Contains("`$wv[8] -eq 0x444c4831") -and $fireballVerifier.Contains("`$mv[2] -ge 131072")) 'Live Fireball verifier no longer requires every source DLHEAD1 callback to be a visible, rejection-free two-triangle draw above the P1 reserve floor.'
 Assert-True ($fireballVerifier.Contains('Get-ElfCallsiteAddress') -and $fireballVerifier.Contains('FIREBALL_TERMINAL=') -and $fireballVerifier.Contains('Measure-FireballRoi') -and $fireballVerifier.Contains("`$terminalY -lt `$term[4]") -and $fireballVerifier.Contains("`$term[11] -eq 0")) 'Live Fireball verifier lost its exact source destroy callsite, bottom-bound state, next-frame absence, or screenshot ROI gate.'
-Assert-True ($renderer.Contains('NDS_RENDERER_HW_CI4_INDEX_CACHE_COUNT 2u') -and $renderer.Contains('NDS_RENDERER_HW_CI4_INDEX_CACHE_TEXELS 1024u')) 'Performance renderer CI4 source-index cache lost its exact two-plane 32x32 bound.'
-Assert-True ($renderer.Contains('sizeof(sNdsRendererHardwareCi4IndexCache) == 2080u')) 'Performance renderer CI4 source-index cache exceeded its measured 2080-byte DS bound.'
-Assert-True ($renderer.Contains('== 512u') -and $renderer.Contains('CI4 representative maps must stay within 512 bytes')) 'Performance renderer CI4 representative maps exceeded their measured 512-byte DS bound.'
-Assert-True ($renderer -match '(?s)ndsRendererHardwareGetCi4Indices.*?entry->source == source.*?entry->source_texels == source_texels.*?entry->byte_lane_xor == byte_lane_xor.*?entry->indices\[i\] = ndsRendererHardwareReadCi4Direct') 'Performance renderer CI4 source-index cache no longer keys and decodes the exact immutable packed source plane.'
-Assert-True ($renderer -match '(?s)replace_index = sNdsRendererHardwareCi4IndexCacheNext;.*?indices ==\s*protected_indices.*?replace_index = \(replace_index \+ 1u\).*?sNdsRendererHardwareCi4IndexCacheNext =\s*\(replace_index \+ 1u\)') 'CI4 pair acquisition can evict the first returned source plane during the second lookup.'
-Assert-True ($renderer -match '(?s)if \(\(indices0 != NULL\) && \(indices1 != NULL\)\).*?index0 = indices0\[.*?index1 = indices1\[.*?return;') 'Performance CI4 source-index cache no longer preserves live tile addressing.'
-Assert-True ($renderer.Contains('NDS_RENDERER_HW_CI4_CLASS_TABLE_COUNT 256u') -and $renderer.Contains('CI4 representative class table must stay within 1 KiB')) 'Performance CI4 representative class table lost its measured half-full 1 KiB bound.'
-Assert-True ($renderer -match '(?s)ndsRendererHardwareBuildCi4RepresentativeMap.*?key = \(\(i & 3u\) << 16\).*?source1\[i\] << 8.*?source0\[i\].*?entry & NDS_RENDERER_HW_CI4_CLASS_KEY_MASK.*?stored_key.*?slot = \(slot \+ 1u\).*?representative\[i\] = \(u8\)i') 'Performance CI4 representative hash no longer preserves both source addresses, ordered-coverage phase, collision probing, and first exact match.'
-Assert-True ($renderer -match '(?s)unique_s = ndsRendererHardwareBuildCi4RepresentativeMap\(\s*sNdsRendererHardwareTexel01Ci4Source0S.*?unique_t = ndsRendererHardwareBuildCi4RepresentativeMap\(\s*sNdsRendererHardwareTexel01Ci4Source0T') 'Performance CI4 S/T representative maps no longer share the exact bounded class index.'
-Assert-True ($renderer -match '(?s)unique_texels \* 2u\) <= texels.*?representative_x != x.*?dst_index \+ representative_x.*?for \(y = height; y != 0u; \).*?memcpy\(') 'Performance CI4 representative path no longer applies its measured threshold or expands from already-written first representatives.'
-Assert-True ($harnessScript.Contains('RENDER_CI4MAP=') -and $harnessScript.Contains('Forensic renderer unexpectedly reused performance CI4 representative maps.')) 'Mode 163 no longer proves representative-map reuse while keeping the forensic decoder independent.'
 Assert-True ($renderer.Contains('NDS_RENDERER_HW_TEXTURE_LOOKUP_COUNT 512u') -and $renderer.Contains('texture lookup must retain an empty cluster terminator')) 'Performance texture lookup lost its 512-slot byte table (254 slots, slice 2c) or half-full terminator bound.'
 Assert-True ($renderer.Contains('sizeof(NDSRendererHardwareTextureKey) == 236u') -and $renderer.Contains('entry->key_hash == key_hash') -and $renderer.Contains('ndsRendererHardwareEntryKeyEqual(entry, key)')) 'Performance texture lookup no longer pairs its compact fingerprint with the full exact key oracle.'
 Assert-True ($renderer -match '(?s)#if NDS_RENDERER_PROFILE_LEVEL < 2.*?entry = .*?sNdsRendererHardwareActiveTextureEntry.*?sNdsRendererHardwareTextureLookup\[slot\].*?value - 1u.*?#else\s*\(void\)key_hash;\s*for \(i = 0u; i < NDS_RENDERER_HW_TEXTURE_CACHE_COUNT; i\+\+\)') 'Texture lookup no longer keeps the open-address performance path independent from the forensic linear oracle.'
@@ -2032,9 +1788,6 @@ Add-TextureLookupFixtureEntry $textureLookupTable $textureLookupEntries 3
 Assert-Equal $textureLookupTable[7] 4 'Texture lookup did not append a new collision after cluster repair.'
 Remove-TextureLookupFixtureEntry $textureLookupTable $textureLookupEntries 0
 Assert-Equal (Find-TextureLookupFixtureEntry $textureLookupTable $textureLookupEntries 261 'D') 3 'Texture lookup lost a replacement after deleting the collision-chain head.'
-Assert-True ($renderer -match '(?s)#endif\s*for \(y = 0u; y < height; y\+\+\).*?index0 = ndsRendererHardwareReadCi4Direct.*?index1 = ndsRendererHardwareReadCi4Direct') 'Performance CI4 cache no longer retains the independent bytewise fallback.'
-Assert-True ($rendererHeader.Contains('ndsRendererHardwareResetSourceCaches')) 'Renderer API cannot invalidate source-pointer caches before reloc scene storage is reused.'
-Assert-True ($relocRendererDL -match '(?s)static void ndsRendererAdapterResetSceneCaches.*?ndsRendererHardwareResetSourceCaches\(\)') 'Reloc scene reset no longer invalidates immutable renderer source caches before pointer reuse.'
 Assert-True ($harnessScript.Contains('Forensic renderer unexpectedly bypassed its independent bytewise CI4 source decoder.')) 'Mode 163 no longer pins the forensic bytewise CI4 decoder independently of the performance cache.'
 Assert-True ($renderer.Contains('ndsRendererTransformVertex20p12')) 'Renderer vertex transform helper is missing.'
 Assert-True ($renderer.Contains('NDS_RENDERER_OP_MTX 0xdau')) 'Renderer G_MTX opcode support is missing.'
@@ -2171,23 +1924,9 @@ Assert-True ($renderer.Contains('ndsRendererHardwarePrepareTexel1Source')) 'Rend
 Assert-True ($renderer.Contains('key.texel1_image = load->image')) 'Renderer composite cache key omits the TEXEL1 source image.'
 Assert-True ($renderer.Contains('key.prim_lod_fraction = stats->prim_lod_fraction')) 'Renderer composite cache key omits the source blend fraction.'
 Assert-True ($renderer.Contains('ndsRendererHardwareBlendTexel01')) 'Renderer does not precompose the source TEXEL0/TEXEL1 result for DS hardware.'
-Assert-True ($renderer.Contains('ndsRendererHardwareBuildTexel01Ci4Lut')) 'Renderer does not precompute the exact 16x16 CI4 palette-pair blend table.'
-Assert-True ($renderer.Contains('sizeof(sNdsRendererHardwareTexel01Ci4PairLut) == 1024u')) 'Renderer phase-masked CI4 pair lookup lost its measured 1 KiB bound.'
-Assert-True ($renderer.Contains('sNdsRendererHardwareTexel01Ci4PairLut[lut_index] =') -and $renderer.Contains('(u32)alpha_phase_mask << 16')) 'Renderer CI4 build does not retain exact RGB and ordered-coverage mask for every palette pair.'
-Assert-True ($renderer.Contains('alpha_phase_mask = alpha_phase_prefix[alpha_prefix_count]') -and $renderer.Contains('pair >> (16u + phase)')) 'Renderer CI4 lookup does not resolve the exact ordered-coverage phase mask.'
-Assert-True ($renderer.Contains('sNdsRendererHardwareTexel01Ci4Source1S[x]') -and $renderer.Contains('ndsRendererHardwareTextureAddressCoord(')) 'Renderer does not precompute animated TEXEL1 addressing through the exact generic address function.'
-Assert-True ($renderer.Contains('ndsRendererHardwareResolveTexel01Ci4Lut(') -and $renderer.Contains('u32 lut_index = (index0 << 4) | index1;')) 'Renderer direct CI4 loop is not keyed by both source indices and the exact 4x4 phase.'
-Assert-True (-not $renderer.Contains('ndsRendererHardwareResolveCi4PackedPair')) 'Renderer restored the mostly failing adjacent-pair branch instead of the measured single-pixel CI4 loop.'
-Assert-True ($renderer.Contains('ndsRendererHardwareConvertTexel01Ci4Direct')) 'Renderer does not directly resolve the two CI4 source nibbles.'
-Assert-True ($renderer.Contains('ndsRendererProfileRecordTextureCi4Direct(width * height)')) 'Renderer does not publish direct CI4 conversion coverage once per texture.'
-Assert-True ($renderer.Contains('u16 *destination = (compact_output != FALSE) ?') -and $renderer.Contains('sNdsRendererHardwareTextureRefreshLarge :') -and $renderer.Contains('if ((compact_row_output == FALSE)') -and $renderer.Contains('ndsRendererHardwareStageUniqueTextureRows(')) 'Renderer warm CI4 refresh no longer writes exact unique rows directly while retaining the full-scratch fallback.'
-Assert-True ($taskman.Contains('gNdsRendererProfileTextureCi4DirectPixels = 0;')) 'Renderer direct CI4 conversion coverage is not reset with the frame profile.'
-Assert-True ($taskman.Contains('gNdsRendererProfileCi4RepresentativePixelCount = 0;') -and $taskman.Contains('gNdsRendererProfileCi4ReusePixelCount = 0;')) 'Renderer CI4 representative coverage is not reset with the frame profile.'
 Assert-True (
     $harnessScript.Contains('$effectiveStaticTextureAotMode = if ($usesPublishedIntrinsicRendererDefaults) {') -and
     $harnessScript.Contains('Assert-Condition ($rp[12] -eq 0 -and $rp[13] -eq 0)') -and
-    $harnessScript.Contains('Assert-Condition ($renderCi4Lut.Success -and (($rci4lut | Measure-Object -Sum).Sum -eq 0))') -and
-    $harnessScript.Contains('Assert-Condition ($renderCi4Map.Success -and (($rci4map | Measure-Object -Sum).Sum -eq 0))') -and
     $harnessScript.Contains('Assert-Condition ($renderTexel1.Success -and $rt1[0] -eq 2 -and $rt1[1] -eq $rt1[0] -and $rt1[2] -eq 0 -and $rt1[9] -eq 0 -and $rt1[10] -eq 0 -and $rt1[11] -eq 0)')
 ) 'Canonical renderer verifier no longer requires zero upload and live CI4/TEXEL1 gameplay work after exactly two pre-GO water composites.'
 Assert-True ($harnessScript.Contains('RENDER_ADAPTER_CACHE=') -and $harnessScript.Contains('gNdsRendererProfileDObjWorldCacheOverflowCount')) 'Forensic renderer verifier does not prove bounded frame-local matrix-cache reuse.'
@@ -2195,20 +1934,10 @@ Assert-True ($harnessScript.Contains('RENDER_STAGE_WORLD_CACHE=') -and $harnessS
 Assert-True ($harnessScript.Contains('RENDER_AFFINE_MATRIX=') -and $harnessScript.Contains('gNdsRendererProfileAffineMatrixMismatches')) 'Forensic renderer verifier does not compare affine DObj composition with the former exact generic multiply.'
 Assert-True ($renderer.Contains('texel1_palette_entries = texel1_source.palette_base +') -and $renderer.Contains('texel1_source.size == NDS_RENDERER_HW_TEXTURE_SIZ_4B')) 'Renderer TLUT pointer validation does not cover the TEXEL1 CI palette bank.'
 Assert-True ($renderer.Contains('texel1_palette_entries > palette_entries')) 'Renderer does not resolve the maximum TEXEL0/TEXEL1 CI4 palette span.'
-Assert-True ($renderer.Contains('use_texel1_ci4_lut != FALSE')) 'Renderer upload loop does not select the CI4 TEXEL0/TEXEL1 lookup path.'
 Assert-True ($renderer.Contains('if ((width != upload_width) || (height != upload_height))') -and $renderer.Contains('memset(sNdsRendererHardwareTextureScratch, 0, upload_bytes)')) 'Renderer texture conversion does not limit padding clears to non-exact upload extents.'
 Assert-True ($renderer.Contains('color, color1, stats->prim_lod_fraction')) 'Renderer retained generic TEXEL0/TEXEL1 fallback does not consume both source texels and the original fraction.'
 Assert-True ($renderer.Contains('preserve_transparent_rgb')) 'Renderer composite decode does not preserve transparent source RGB before color lerp.'
-Assert-True ($renderer.Contains('ndsRendererHardwareFindTexel1RefreshTexture')) 'Static-off TEXEL1 fallback does not retain one allocation across source water animation updates.'
-Assert-True ($renderer.Contains('entry->last_used_frame !=')) 'Renderer does not prevent incompatible same-frame composite allocation reuse.'
-Assert-True ($renderer.Contains('glGetTexturePointer(entry->name)')) 'Renderer fraction refresh does not resolve the resident DS texture allocation.'
-Assert-True ($renderer.Contains('dmaCopyWords(0, texture, (u8 *)vram_address + offset,') -and $renderer.Contains('offset += staged_bytes')) 'Renderer fraction refresh does not update the complete resident texture VRAM span.'
-Assert-True ($renderer.Contains('ndsRendererHardwareQueueTextureRefresh') -and $renderer.Contains('ndsRendererHardwareCommitPendingTextureRefreshes')) 'Renderer animated refreshes are not staged for the VBlank commit boundary.'
-Assert-True ($renderer.Contains('ndsRendererHardwareStageUniqueTextureRows') -and $renderer.Contains('sNdsRendererHardwareTexel01Ci4RepresentativeRowsValid')) 'Renderer does not reuse the exact CI4 representative-row proof for compact VBlank staging.'
-Assert-True ($renderer.Contains('row_map[y] = row_map[representative];') -and $renderer.Contains('*staged_bytes = unique_rows * row_bytes;')) 'Renderer compact staging does not preserve the exact representative row map and byte span.'
-Assert-True ($renderer.Contains('(refresh->row_count != 0u) ? refresh->row_map : NULL') -and $renderer.Contains('(const u8 *)texture + (source_row * row_bytes)')) 'Renderer VBlank commit does not expand the exact staged row map into resident texture VRAM.'
 Assert-True ($renderer.Contains('ndsRendererHardwareFencedGlDeleteTextures(1, &entry->name)')) 'Renderer cache eviction does not release the old libnds texture allocation through the post-GO fence.'
-Assert-Equal ([regex]::Matches($taskman, 'gNdsRendererProfileTexel1FractionRefreshCount = 0;').Count) 1 'Renderer composite refresh proof is still cleared every presented frame.'
 Assert-Equal ([regex]::Matches($taskman, 'gNdsRendererProfileTextureCacheEvictCount = 0;').Count) 1 'Renderer texture-eviction proof is still cleared every presented frame.'
 Assert-True ($renderer.Contains('key.texel1_image_format = load->image_format')) 'Renderer composite cache key omits TEXEL1 image format.'
 Assert-True ($renderer.Contains('key.texel1_image_size = load->image_size')) 'Renderer composite cache key omits TEXEL1 transfer size.'
@@ -2534,7 +2263,6 @@ Assert-True ($rendererHeader.Contains('NDS_RENDERER_MATRIX_SNAPSHOT_CAPACITY 64u
 Assert-True ($rendererHeader.Contains('matrix_snapshots[NDS_RENDERER_MATRIX_SNAPSHOT_CAPACITY]')) 'Persistent renderer vertex cache does not own its matrix snapshot table.'
 Assert-True ($rendererHeader.Contains('vertex_matrix_snapshot[NDS_RENDERER_VERTEX_CACHE_SIZE]')) 'Persistent renderer vertex cache lacks per-slot matrix snapshot IDs.'
 Assert-True ($rendererHeader.Contains('vertex_clip_snapshot[NDS_RENDERER_VERTEX_CACHE_SIZE]')) 'Persistent renderer vertex cache lacks per-slot clip transform IDs.'
-Assert-True ($rendererHeader.Contains('ndsRendererInitVertexCache')) 'Renderer vertex-cache boundary initializer is missing.'
 $startupHeader = Get-Content (Join-Path $root 'include/nds/nds_startup.h') -Raw
 Assert-True ($startupHeader.Contains('gNdsFighterDLAllDrawHardwareTextureReadyCount')) 'All-DL hardware texture diagnostics are missing from the startup header.'
 Assert-True ($startupHeader.Contains('gNdsFighterDLAllDrawP0HardwareZBufferTriangleCount')) 'All-DL hardware z-buffer diagnostics are missing from the startup header.'
@@ -2856,21 +2584,12 @@ Assert-Equal (($modifyVtxW0 -band 0xffff) / 2) 1 'G_MODIFYVTX fixture no longer 
 # requiring the duplicate execute visitor to remain absent instead of requiring
 # its dead cached-vertex implementation.
 Assert-True (-not $rendererAdapter.Contains('ndsFighterMarioFoxVisitDLExecuteCommand')) 'Retired Battle DL execute probe was reintroduced.'
-Assert-True ($rendererAdapter.Contains('NDSRendererVertexCache sNdsRendererAdapterStageVertexCache')) 'Stage traversal renderer vertex cache is missing.'
-Assert-True ($rendererAdapter -match '(?s)ndsRendererAdapterBeginStageTraversal\(void\).*?sNdsFighterDisplayCurrentLightValid.*?sNdsFighterDisplayCurrentLight\.l\.dir\[0\].*?light_dir_mask = 1u;.*?ndsRendererInitVertexCache\(&sNdsRendererAdapterStageVertexCache\)') 'Stage traversal does not seed the source-captured VS light direction before resetting source RSP vertex-cache validity and snapshot ownership.'
-# The invariant is that every stage DObj shares ONE source RSP vertex cache,
-# not that a particular executor receives it: the generic display-list
-# executor is poisoned in ROM code since the native-only migration
-# (see the pragma in include/nds/nds_renderer.h), so the cache is now
-# carried by the native stage path. Pin the single shared instance.
-Assert-True ($rendererAdapter -match '(?s)static NDSRendererVertexCache sNdsRendererAdapterStageVertexCache;.*?ndsRendererInitVertexCache\(&sNdsRendererAdapterStageVertexCache\);') 'Stage DObjs do not share the source RSP vertex cache.'
+Assert-True ($rendererAdapter -match '(?s)ndsRendererAdapterBeginStageTraversal\(void\).*?sNdsFighterDisplayCurrentLightValid.*?sNdsFighterDisplayCurrentLight\.l\.dir\[0\].*?light_dir_mask = 1u;') 'Stage traversal does not seed the source-captured VS light direction.'
 Assert-True ($rendererAdapter -match '(?s)#if NDS_RENDERER_HW_TRIANGLES && \(NDS_RENDERER_PROFILE_LEVEL < 2\).*?ndsFighterDLDrawResetTransientRendererStats.*?offsetof\(NDSRendererStats, othermode_h\).*?prim_depth_command_count = 0u;') 'Profiles 0/1 no longer reset the exact transient renderer fields before reusing live ordered-list state.'
 Assert-True ($rendererAdapter -match '(?s)ndsFighterDLDrawResetRuntimeRendererStats.*?blocker = NDS_RENDERER_BLOCKER_NONE;.*?command_count = 0u;.*?unsupported_command_count = 0u;.*?end_command_count = 0u;.*?hardware_triangle_count = 0u;.*?hardware_texture_reject_count = 0u;') 'Profiles 0/1 null-callback traversal no longer clears only execution guards and owner-level hardware totals.'
 Assert-True ($rendererAdapter -match '(?s)render_stats = &sNdsRendererAdapterStagePersistentStats;.*?ndsFighterDLDrawResetTransientRendererStats\(render_stats\).*?#if NDS_RENDERER_PROFILE_LEVEL >= 2.*?ndsFighterDLDrawCopyPersistentRendererState') 'Stage runtime/forensic renderer-state ownership split regressed.'
 Assert-True ($rendererAdapter -match '(?s)detailed_output = \(ndsRendererHardwareNoOracleEnabled\(\) == FALSE\).*?state\.segment_e_base = NULL;.*?state\.segment_e_base =\s*sNdsRendererAdapterStagePersistentState\.segment_e_base;.*?sNdsRendererAdapterStagePersistentState\.segment_e_base =\s*state\.segment_e_base;') 'Profiles 0/1 stage traversal no longer keeps null-callback resolver state separate from profile-2 software-preview vertex carry.'
 Assert-True ($rendererAdapter -match '(?s)detailed_output = \(\(pixels != NULL\) \|\| \(no_oracle == FALSE\)\).*?persistent_state\.segment_e_base = NULL;.*?current_state = \(detailed_output != FALSE\) \? &states\[i\] :\s*&persistent_state;.*?runtime_hardware_triangle_count \+=\s*current_stats->hardware_triangle_count;.*?gNdsFighterDLAllDrawP0HardwareTriangleCount \+=\s*runtime_hardware_triangle_count;') 'Profiles 0/1 no longer keep null-callback fighter traversal out of the per-part software-preview/proof ledger while publishing one owner-level triangle total.'
-Assert-True ($rendererAdapter.Contains('ndsRendererInitVertexCache(&persistent_renderer_vertices)')) 'Fighter traversal does not reset its persistent RSP vertex/snapshot cache at the fighter boundary.'
-Assert-True ($rendererAdapter.Contains('static NDSRendererVertexCache persistent_renderer_vertices')) 'Fighter matrix snapshots returned to BattleShip task-stack storage.'
 Assert-True ($rendererAdapter.Contains('nGCMatrixKindVecTraRotRpyRSca')) 'Battle DL renderer vector DObj matrix cases are missing.'
 Assert-True ($rendererAdapter.Contains('ndsRendererAdapterBuildBillboardMtx')) 'Battle DL renderer billboard DObj matrix cases are missing.'
 Assert-True ($rendererAdapter.Contains('nGCMatrixKindRecalcRotRpyRSca')) 'Battle DL renderer recalc DObj matrix cases are missing.'

@@ -2110,80 +2110,6 @@
       "path": "src/nds/nds_renderer.c"
     },
     {
-      "closure": "ndsRendererStageTextureSiteRemember",
-      "fields": [
-        {
-          "access": "candidate.site",
-          "classification": "callback_visible_mutation_output"
-        },
-        {
-          "access": "entry.key_generation",
-          "classification": "live_camera_independent"
-        },
-        {
-          "access": "entry.ready",
-          "classification": "live_camera_independent"
-        },
-        {
-          "access": "plan.entry",
-          "classification": "callback_visible_mutation_output"
-        },
-        {
-          "access": "plan.entry_generation",
-          "classification": "callback_visible_mutation_output"
-        },
-        {
-          "access": "plan.format",
-          "classification": "callback_visible_mutation_output"
-        },
-        {
-          "access": "plan.height",
-          "classification": "callback_visible_mutation_output"
-        },
-        {
-          "access": "plan.prim_lod_fraction",
-          "classification": "callback_visible_mutation_output"
-        },
-        {
-          "access": "plan.site",
-          "classification": "callback_visible_mutation_output"
-        },
-        {
-          "access": "plan.size",
-          "classification": "callback_visible_mutation_output"
-        },
-        {
-          "access": "plan.state_hash1",
-          "classification": "callback_visible_mutation_output"
-        },
-        {
-          "access": "plan.state_hash2",
-          "classification": "callback_visible_mutation_output"
-        },
-        {
-          "access": "plan.uses_texel1",
-          "classification": "callback_visible_mutation_output"
-        },
-        {
-          "access": "plan.width",
-          "classification": "callback_visible_mutation_output"
-        },
-        {
-          "access": "state.source_command_site",
-          "classification": "live_camera_independent"
-        },
-        {
-          "access": "stats.texture_source_hash1",
-          "classification": "live_camera_independent"
-        },
-        {
-          "access": "stats.texture_source_hash2",
-          "classification": "live_camera_independent"
-        }
-      ],
-      "path": "src/nds/nds_renderer.c"
-    },
-    {
       "closure": "ndsRendererInitTraversalState",
       "fields": [
         {
@@ -2284,10 +2210,6 @@
         },
         {
           "access": "state.raw_vertex_fit_mask",
-          "classification": "callback_visible_mutation_output"
-        },
-        {
-          "access": "state.source_command_site",
           "classification": "callback_visible_mutation_output"
         },
         {
@@ -3719,7 +3641,6 @@
         "ndsRendererHardwareTextureImplicitStateOn",
         "ndsRendererActiveTextureTile",
         "ndsRendererHardwareTextureFilterOffsetForSourceFrame",
-        "ndsRendererStageTextureSiteRemember",
         "ndsRendererInitTraversalState",
         "ndsRendererResolveDataPointer"
       ],

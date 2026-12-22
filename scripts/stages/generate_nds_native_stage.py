@@ -805,28 +805,6 @@ SOURCE_CLOSURE_POLICIES = (
     },
     {
         "path": "src/nds/nds_renderer.c",
-        "closure": "ndsRendererStageTextureSiteRemember",
-        "tracked_bases": ("entry", "state", "stats"),
-        "fields": {
-            **_classified(
-                FIELD_CLASS_LIVE,
-                """
-                entry.key_generation entry.ready state.source_command_site
-                stats.texture_source_hash1 stats.texture_source_hash2
-                """,
-            ),
-            **_classified(
-                FIELD_CLASS_CALLBACK,
-                """
-                candidate.site plan.entry plan.entry_generation plan.format
-                plan.height plan.prim_lod_fraction plan.site plan.size
-                plan.state_hash1 plan.state_hash2 plan.uses_texel1 plan.width
-                """,
-            ),
-        },
-    },
-    {
-        "path": "src/nds/nds_renderer.c",
         "closure": "ndsRendererInitTraversalState",
         "tracked_bases": ("config", "state"),
         "fields": {
@@ -853,7 +831,7 @@ SOURCE_CLOSURE_POLICIES = (
                 state.prepared_texcoord_valid_mask
                 state.prepared_vertex_color_valid_mask state.projection
                 state.projection_valid state.raw_vertex_fit_mask
-                state.source_command_site state.texture_prepare_valid state.vertex_clip_snapshot
+                state.texture_prepare_valid state.vertex_clip_snapshot
                 state.vertex_color_valid_mask state.vertex_colors
                 state.vertex_matrix_snapshot state.vertex_valid_mask
                 state.vertices stats.hardware_matrix_seed_count
@@ -6055,7 +6033,6 @@ def build_consumed_fields_manifest(
                     "ndsRendererHardwareTextureImplicitStateOn",
                     "ndsRendererActiveTextureTile",
                     "ndsRendererHardwareTextureFilterOffsetForSourceFrame",
-                    "ndsRendererStageTextureSiteRemember",
                     "ndsRendererInitTraversalState",
                     "ndsRendererResolveDataPointer",
                 ],

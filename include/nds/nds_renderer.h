@@ -109,39 +109,11 @@
 #define NDS_RENDERER_FAST_RUN_MARIO_ONLY 1u
 #define NDS_RENDERER_FAST_RUN_FIGHTERS 2u
 #define NDS_RENDERER_FAST_RUN_ALL_RAW_CURRENT 3u
-#define NDS_RENDERER_FAST_RUN_STAGE_TEXTURE_SITES 4u
 #define NDS_RENDERER_FAST_RUN_NATIVE_MARIO 5u
 #define NDS_RENDERER_FAST_RUN_NATIVE_FOX 6u
 #define NDS_RENDERER_FAST_RUN_NATIVE_FIGHTERS 7u
 #define NDS_RENDERER_FAST_RUN_NATIVE_FIGHTER_OWNER_PRODUCTION 8u
 #define NDS_RENDERER_FAST_RUN_NATIVE_COMPLETE_STAGE 9u
-
-/* G1 -- the stage texture-site memo's runtime route and its census.
- *
- * ndsRendererProfileSetOwner enables sNdsRendererStageTextureSites only for
- * fast-run modes 4/7/8, and every measured ROM builds mode 9, so the memo has
- * never executed in battle. Route 0 is that behaviour byte for byte; route 1
- * adds mode 9. One binary carries both arms because this ROM's pacing is
- * placement-sensitive and separately-linked A/B ROMs have confused two
- * comparisons (board standing rule 7).
- *
- * The counters are deliberately NOT guarded by NDS_RENDERER_PROFILE_LEVEL: the
- * tick-HUD measuring target builds at profile 0, and a proof-scoped counter
- * reads 0 there indistinguishably from a clean one.
- *
- * Overwrites is the load-bearing number, not the hit rate. The refuted
- * (dl-pointer, bind-ordinal) memo took 471 hits on 10,336 consults with 7,517
- * evictions of 7,525 fills against a working set estimated at ~175 keys; this
- * table holds 128. If the working set still overflows, Remember's round-robin
- * fallback thrashes and the memo pays a probe walk to miss. */
-extern volatile u32 gNdsG1SiteCacheRoute;
-extern volatile u32 gNdsG1SiteConsults;
-extern volatile u32 gNdsG1SiteHits;
-extern volatile u32 gNdsG1SiteRemembers;
-extern volatile u32 gNdsG1SiteOverwrites;
-extern volatile u32 gNdsG1SiteOccupancy;
-
-
 
 #if (0 < NDS_RENDERER_BENCHMARK_NONE) || (0 > NDS_RENDERER_BENCHMARK_WARM_NO_UPLOAD)
 #error "NDS_RENDERER_BENCHMARK_MODE must be 0 through 4"
@@ -988,8 +960,6 @@ typedef struct NDSRendererStats
     s32 fog_min;
     s32 fog_max;
     u32 fog_status;
-    u32 texture_source_hash1;
-    u32 texture_source_hash2;
 } NDSRendererStats;
 
 /* DS-native fixed-mesh effect submit. ImpactWave is the first owner: source
@@ -1300,7 +1270,6 @@ void ndsRendererTransformVertex20p12(const NDSRendererMatrix20p12 *mtx,
                                      const NDSRendererInputVertex *vtx,
                                      NDSRendererClipVertex20p12 *out);
 void ndsRendererInitStats(NDSRendererStats *stats);
-void ndsRendererInitVertexCache(NDSRendererVertexCache *vertex_cache);
 typedef enum NDSRendererNativeFailureDomain {
     NDS_NATIVE_FAILURE_FIGHTER = 1,
     NDS_NATIVE_FAILURE_STAGE,
@@ -1499,7 +1468,6 @@ s32 ndsRendererValidateNativeFighterOwner(
     u32 root_count,
     const u32 *root_offsets,
     const u32 *material_counts);
-void ndsRendererHardwareResetSourceCaches(void);
 void ndsRendererHardwareDiscardTextureCache(void);
 /* Scene-owned texture-VRAM lifecycle (R2-07 E3/E4 root cause; see the comment on
  * the definition). Every entry into the battle scene resets libnds's texture and
@@ -1795,7 +1763,6 @@ void ndsRendererHardwareSetNoOracle(u32 enabled);
 u32 ndsRendererHardwareNoOracleEnabled(void);
 void ndsRendererHardwareSetTexelAlphaGraded(u32 enabled);
 u32 ndsRendererHardwareConsumeSubmittedFrame(void);
-u32 ndsRendererHardwareCommitPendingTextureRefreshes(void);
 void ndsRendererCommitDeferredPalettes(void);
 void ndsRendererProfileSetOwner(NDSRendererProfileOwner owner);
 void ndsRendererProfileSetSourceProvenance(u32 owner_occurrence,

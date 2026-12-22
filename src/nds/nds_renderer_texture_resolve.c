@@ -22,7 +22,6 @@ static s32 ndsRendererHardwareResolveOrBindTexture(
 #endif
     NDSRendererHardwareTextureKey key;
     NDSRendererHardwareTextureCacheEntry *entry;
-    NDSRendererHardwareTextureCacheEntry *fraction_entry;
     NDSRendererHardwareTexel1Source texel1_source;
     const NDSRendererTextureLoadState *primary_load;
     const u8 *texels_src;
@@ -35,12 +34,9 @@ static s32 ndsRendererHardwareResolveOrBindTexture(
     u32 upload_height;
     u32 upload_bytes;
     u32 resident_upload_bytes;
-    u32 staged_bytes;
-    u32 staged_row_bytes = 0u;
-    u32 staged_row_count = 0u;
-    u8 staged_row_map[NDS_RENDERER_HW_TEXTURE_MAX_HEIGHT];
     u32 texels;
     u32 bytes;
+    u32 value_lut_count = 0u;
     u32 loaded_bytes;
     u32 source_extent_width;
     u32 source_extent_height;
@@ -85,15 +81,9 @@ static s32 ndsRendererHardwareResolveOrBindTexture(
     s32 intensity_white = FALSE;
     s32 blendpe_coverage = FALSE;
     s32 ia_graded_alpha = FALSE;
-    s32 use_texel1_ci4_lut = FALSE;
-    s32 use_texel1_ci4_direct = FALSE;
-    s32 queue_texture_refresh = FALSE;
-    s32 compact_row_output = FALSE;
     s32 texel1_origin_delta_s = 0;
     s32 texel1_origin_delta_t = 0;
     const NDSRendererTileState *render_tile;
-    u32 green_texels = 0u;
-    u32 nonwhite_texels = 0u;
     u16 resident_palette[16];
     u32 resident_palette_entries = 0u;
     u32 resident_color0_transparent = FALSE;
@@ -102,19 +92,11 @@ static s32 ndsRendererHardwareResolveOrBindTexture(
     int size_y;
     u32 x;
     u32 y;
-    u16 *upload_buffer = sNdsRendererHardwareTextureScratch;
 
+    (void)state;
     if (stats == NULL)
     {
         return FALSE;
-    }
-    /* Hierarchy preflight must remain a pure resident lookup.  The stage-site
-     * shortcut performs the live bind/apply side effects, so only the normal
-     * execution path may take it. */
-    if ((resolved == NULL) &&
-        (ndsRendererStageTextureSiteTryBind(stats, state, config) != FALSE))
-    {
-        return TRUE;
     }
     ndsRendererSyncTextureTile(stats);
     render_tile_index = ndsRendererActiveTextureTile(stats);
@@ -696,7 +678,6 @@ static s32 ndsRendererHardwareResolveOrBindTexture(
     }
 #endif
 
-    fraction_entry = NULL;
     entry = ndsRendererHardwareFindTexture(&key, key_hash);
     params = ndsRendererHardwareTextureParams(stats, render_tile,
                                                upload_width, upload_height);
@@ -727,8 +708,7 @@ static s32 ndsRendererHardwareResolveOrBindTexture(
         {
             ndsRendererHardwareBindTextureName(stats, (u32)entry->name);
             /* The offline key deliberately excludes DS sampler bits. Resolve
-             * them from the first live BattleShip state, then let the existing
-             * site cache reuse the exact entry. */
+             * them from the live BattleShip state. */
             entry->params = ndsRendererHardwareMergeTextureParams(params);
             ndsRendererHardwareApplyTextureParams(entry->params);
             sNdsRendererHardwareActiveTextureEntry = entry;
@@ -744,8 +724,6 @@ static s32 ndsRendererHardwareResolveOrBindTexture(
         stats->hardware_texture_format = format;
         stats->hardware_texture_width = width;
         stats->hardware_texture_height = height;
-        ndsRendererStageTextureSiteRemember(
-            state, stats, entry, format, size, width, height);
         return TRUE;
     }
     if (resolved != NULL)
@@ -819,12 +797,6 @@ static s32 ndsRendererHardwareResolveOrBindTexture(
                       sizeof(gNdsLabTexMissCount));
     }
 #endif
-    if (use_texel1 != FALSE)
-    {
-        fraction_entry =
-            ndsRendererHardwareFindTexel1RefreshTexture(&key);
-    }
-
 
     texels = width * height;
     bytes = ndsRendererHardwareTextureSourceBytes(
@@ -989,44 +961,6 @@ static s32 ndsRendererHardwareResolveOrBindTexture(
     NDS_RENDERER_CAPACITY_HIGH_WATER(
         gNdsRendererTextureScratchDynamicUploadBytesHighWater, upload_bytes);
     resident_upload_bytes = upload_bytes;
-    staged_bytes = upload_bytes;
-    if (fraction_entry != NULL)
-    {
-        if ((upload_bytes <=
-             sizeof(sNdsRendererHardwareTextureRefreshSmall)) &&
-            (ndsRendererHardwareTextureRefreshUses(
-                 sNdsRendererHardwareTextureRefreshSmall) == FALSE))
-        {
-            upload_buffer =
-                sNdsRendererHardwareTextureRefreshSmall;
-            queue_texture_refresh = TRUE;
-        }
-        else if ((upload_bytes >
-                  sizeof(sNdsRendererHardwareTextureRefreshSmall)) &&
-                 (ndsRendererHardwareTextureRefreshUses(
-                      sNdsRendererHardwareTextureRefreshLarge) == FALSE))
-        {
-            upload_buffer =
-                sNdsRendererHardwareTextureRefreshLarge;
-            queue_texture_refresh = TRUE;
-        }
-    }
-    if ((use_texel1 != FALSE) &&
-        (format == NDS_RENDERER_HW_TEXTURE_FMT_CI) &&
-        (size == NDS_RENDERER_HW_TEXTURE_SIZ_4B) &&
-        (texel1_source.format == NDS_RENDERER_HW_TEXTURE_FMT_CI) &&
-        (texel1_source.size == NDS_RENDERER_HW_TEXTURE_SIZ_4B))
-    {
-        /* The source pond's two CI4 inputs can produce only 16x16 palette
-         * pairs for a given primitive LOD fraction. Precompute exact RGB and
-         * the 16-bit ordered-coverage mask once per pair so the animated pixel
-         * loop avoids per-pixel color blending. */
-        ndsRendererHardwareBuildTexel01Ci4Lut(
-            config, tlut_src, tlut_count, palette_base,
-            texel1_source.palette_base, stats->prim_lod_fraction);
-        use_texel1_ci4_lut = TRUE;
-        use_texel1_ci4_direct = TRUE;
-    }
 
     /* A BLENDPE SURFACE OVER AN I TILE KEEPS ITS COVERAGE LEVELS.
      *
@@ -1047,9 +981,7 @@ static s32 ndsRendererHardwareResolveOrBindTexture(
      * in place. PRIM and ENV are in the key already (modes 1 and 2 bake them),
      * so two cards over one image keep one entry each. */
     graded_coverage =
-        ((use_texel1 == FALSE) && (fraction_entry == NULL) &&
-         (upload_buffer == sNdsRendererHardwareTextureScratch) &&
-         (alpha_ignores_texels == FALSE) &&
+        ((use_texel1 == FALSE) && (alpha_ignores_texels == FALSE) &&
          (((format == NDS_RENDERER_HW_TEXTURE_FMT_I16) &&
            ((size == NDS_RENDERER_HW_TEXTURE_SIZ_4B) ||
             (size == NDS_RENDERER_HW_TEXTURE_SIZ_8B)) &&
@@ -1065,55 +997,123 @@ static s32 ndsRendererHardwareResolveOrBindTexture(
     {
         memset(sNdsRendererHardwareTextureScratch, 0, upload_bytes);
     }
-    if (use_texel1_ci4_direct != FALSE)
+    /* Per-value colours (P2-2p8, 2026-10-07). For a 4- or 8-bit CI, IA
+     * or I texel without TEXEL1 or graded coverage, the loop's whole
+     * chain -- the palette or intensity decode, the PRIM/ENV bake and
+     * the opaque rule -- is a function of the stored value alone, so it
+     * runs once a value and the loop reads the value and looks it up.
+     * The same words reach the scratch image; a first-use 64x64 paid the
+     * chain 4,096 times (~60 cycles each, the bulk of a 300-500K-cycle
+     * Saffron first sight). An 8-bit table pays 256 values, so it waits
+     * for images with more texels than that. */
+    if ((use_texel1 == FALSE) && (graded_coverage == FALSE) &&
+        ((format == NDS_RENDERER_HW_TEXTURE_FMT_CI) ||
+         (format == NDS_RENDERER_HW_TEXTURE_FMT_IA) ||
+         (format == NDS_RENDERER_HW_TEXTURE_FMT_I16)) &&
+        ((size == NDS_RENDERER_HW_TEXTURE_SIZ_4B) ||
+         ((size == NDS_RENDERER_HW_TEXTURE_SIZ_8B) &&
+          ((width * height) > 1024u))))
     {
-        compact_row_output = ndsRendererHardwareConvertTexel01Ci4Direct(
-            config, texels_src, source_texels, source_width, source_origin_s,
-            source_origin_t, render_tile, materialize_s, materialize_t,
-            &texel1_source, texel1_origin_delta_s, texel1_origin_delta_t,
-            texel1_alpha_from_texel1, width, height, upload_width,
-            ((upload_buffer == sNdsRendererHardwareTextureRefreshLarge) &&
-             (queue_texture_refresh != FALSE) &&
-             (width == upload_width) && (height == upload_height)) ?
-                staged_row_map : NULL,
-            &staged_bytes, &green_texels, &nonwhite_texels);
-        ndsRendererProfileRecordTextureCi4Direct(width * height);
-    }
-    else
-    {
-        /* Per-value colours (P2-2p8, 2026-10-07). For a 4- or 8-bit CI, IA
-         * or I texel without TEXEL1 or graded coverage, the loop's whole
-         * chain -- the palette or intensity decode, the PRIM/ENV bake and
-         * the opaque rule -- is a function of the stored value alone, so it
-         * runs once a value and the loop reads the value and looks it up.
-         * The same words reach the scratch image; a first-use 64x64 paid the
-         * chain 4,096 times (~60 cycles each, the bulk of a 300-500K-cycle
-         * Saffron first sight). An 8-bit table pays 256 values, so it waits
-         * for images with more texels than that. */
-        u32 value_lut_count = 0u;
+        u32 v;
 
-        if ((use_texel1_ci4_lut == FALSE) && (use_texel1 == FALSE) &&
-            (graded_coverage == FALSE) &&
-            ((format == NDS_RENDERER_HW_TEXTURE_FMT_CI) ||
-             (format == NDS_RENDERER_HW_TEXTURE_FMT_IA) ||
-             (format == NDS_RENDERER_HW_TEXTURE_FMT_I16)) &&
-            ((size == NDS_RENDERER_HW_TEXTURE_SIZ_4B) ||
-             ((size == NDS_RENDERER_HW_TEXTURE_SIZ_8B) &&
-              ((width * height) > 1024u))))
+        value_lut_count =
+            (size == NDS_RENDERER_HW_TEXTURE_SIZ_4B) ? 16u : 256u;
+        for (v = 0u; v < value_lut_count; v++)
         {
-            u32 v;
+            u16 color = ndsRendererHardwareTextureValueColor(
+                config, format, size, tlut_src, tlut_count,
+                palette_base, v,
+                (alpha_ignores_texels != FALSE) ? TRUE : FALSE);
 
-            value_lut_count =
-                (size == NDS_RENDERER_HW_TEXTURE_SIZ_4B) ? 16u : 256u;
-            for (v = 0u; v < value_lut_count; v++)
+            if (prim_env_blend_mode ==
+                NDS_RENDERER_PRIM_ENV_BLEND_PRIM_RGB_TEXEL0_ALPHA)
             {
-                u16 color = ndsRendererHardwareTextureValueColor(
-                    config, format, size, tlut_src, tlut_count,
-                    palette_base, v,
-                    (alpha_ignores_texels != FALSE) ? TRUE : FALSE);
+                color = ndsRendererHardwarePrimRgbTexel0Alpha(
+                    color, stats->prim_color);
+            }
+            else if (prim_env_blend_mode !=
+                     NDS_RENDERER_PRIM_ENV_BLEND_NONE)
+            {
+                color = ndsRendererHardwareBlendPrimEnvTexel0(
+                    color, stats->prim_color, stats->env_color);
+            }
+            if (alpha_ignores_texels != FALSE)
+            {
+                color |= 0x8000u;
+            }
+            sNdsRendererHardwareTextureValueLut[v] = color;
+        }
+    }
+    for (y = 0u; y < height; y++)
+    {
+        u32 source_y = (materialize_t != FALSE) ?
+            ndsRendererHardwareTextureMaskedAddress(
+                y, render_tile->cmt, render_tile->maskt) : y;
 
-                if (prim_env_blend_mode ==
-                    NDS_RENDERER_PRIM_ENV_BLEND_PRIM_RGB_TEXEL0_ALPHA)
+        for (x = 0u; x < width; x++)
+        {
+            u32 source_x = (materialize_s != FALSE) ?
+                ndsRendererHardwareTextureMaskedAddress(
+                    x, render_tile->cms, render_tile->masks) : x;
+            u32 src_index =
+                ((source_origin_t + source_y) * source_width) +
+                source_origin_s + source_x;
+            u32 dst_index = (y * upload_width) + x;
+            u16 color;
+
+            if (value_lut_count != 0u)
+            {
+                color = sNdsRendererHardwareTextureValueLut[
+                    (size == NDS_RENDERER_HW_TEXTURE_SIZ_4B) ?
+                        ndsRendererReadTexturePackedNibble(
+                            config, texels_src, src_index, format, size) :
+                        ndsRendererReadTextureByte(
+                            config, texels_src, src_index, format,
+                            size)];
+            }
+            else
+            {
+                color = ndsRendererHardwareTextureColor(
+                    config, format, size, texels_src, tlut_src,
+                    tlut_count, palette_base, src_index,
+                    ((use_texel1 != FALSE) ||
+                     (alpha_ignores_texels != FALSE)) ? TRUE : FALSE);
+                if (use_texel1 != FALSE)
+                {
+                    u16 color1 = ndsRendererHardwareTexel1Color(
+                        &texel1_source, config, tlut_src,
+                        tlut_count,
+                        texel1_origin_delta_s, texel1_origin_delta_t,
+                        x, y);
+
+                    color = ndsRendererHardwareBlendTexel01(
+                        color, color1, stats->prim_lod_fraction, x, y);
+                    if (texel1_alpha_from_texel1 != FALSE)
+                    {
+                        color = (u16)(
+                            (color & NDS_RENDERER_HW_TEXEL01_RGB_MASK) |
+                            (color1 & 0x8000u));
+                    }
+                }
+                else if (ia_graded_alpha != FALSE)
+                {
+                    /* The packed byte itself: the alpha nibble widened
+                     * to five bits over the intensity's top three. */
+                    u32 value = ndsRendererReadTextureByte(
+                        config, texels_src, src_index, format, size);
+                    u32 alpha = value & 0xfu;
+
+                    color = (u16)((((alpha << 1) | (alpha >> 3)) << 3) |
+                                  (value >> 5));
+                }
+                else if (graded_coverage != FALSE)
+                {
+                    /* The I conversion wrote intensity >> 3 into every
+                     * lane; one lane is the 5-bit coverage. */
+                    color = (u16)(color & 0x1fu);
+                }
+                else if (prim_env_blend_mode ==
+                         NDS_RENDERER_PRIM_ENV_BLEND_PRIM_RGB_TEXEL0_ALPHA)
                 {
                     color = ndsRendererHardwarePrimRgbTexel0Alpha(
                         color, stats->prim_color);
@@ -1124,125 +1124,21 @@ static s32 ndsRendererHardwareResolveOrBindTexture(
                     color = ndsRendererHardwareBlendPrimEnvTexel0(
                         color, stats->prim_color, stats->env_color);
                 }
-                if (alpha_ignores_texels != FALSE)
-                {
-                    color |= 0x8000u;
-                }
-                sNdsRendererHardwareTextureValueLut[v] = color;
             }
-        }
-        for (y = 0u; y < height; y++)
-        {
-            u32 source_y = (materialize_t != FALSE) ?
-                ndsRendererHardwareTextureMaskedAddress(
-                    y, render_tile->cmt, render_tile->maskt) : y;
-
-            for (x = 0u; x < width; x++)
+            if (alpha_ignores_texels != FALSE)
             {
-                u32 source_x = (materialize_s != FALSE) ?
-                    ndsRendererHardwareTextureMaskedAddress(
-                        x, render_tile->cms, render_tile->masks) : x;
-                u32 src_index =
-                    ((source_origin_t + source_y) * source_width) +
-                    source_origin_s + source_x;
-                u32 dst_index = (y * upload_width) + x;
-                u16 color;
-
-                if (value_lut_count != 0u)
-                {
-                    color = sNdsRendererHardwareTextureValueLut[
-                        (size == NDS_RENDERER_HW_TEXTURE_SIZ_4B) ?
-                            ndsRendererReadTexturePackedNibble(
-                                config, texels_src, src_index, format, size) :
-                            ndsRendererReadTextureByte(
-                                config, texels_src, src_index, format,
-                                size)];
-                }
-                else if (use_texel1_ci4_lut != FALSE)
-                {
-                    u32 index0 = ndsRendererReadTexturePackedNibble(
-                        config, texels_src, src_index, format, size);
-                    u32 source1_index = ndsRendererHardwareTexel1SourceIndex(
-                        &texel1_source, texel1_origin_delta_s,
-                        texel1_origin_delta_t, x, y);
-                    u32 index1 = ndsRendererReadTexturePackedNibble(
-                        config, texel1_source.texels, source1_index,
-                        texel1_source.format, texel1_source.size);
-
-                    color = ndsRendererHardwareResolveTexel01Ci4Lut(
-                        index0, index1, x, y, texel1_alpha_from_texel1);
-                }
-                else
-                {
-                    color = ndsRendererHardwareTextureColor(
-                        config, format, size, texels_src, tlut_src,
-                        tlut_count, palette_base, src_index,
-                        ((use_texel1 != FALSE) ||
-                         (alpha_ignores_texels != FALSE)) ? TRUE : FALSE);
-                    if (use_texel1 != FALSE)
-                    {
-                        u16 color1 = ndsRendererHardwareTexel1Color(
-                            &texel1_source, config, tlut_src,
-                            tlut_count,
-                            texel1_origin_delta_s, texel1_origin_delta_t,
-                            x, y);
-
-                        color = ndsRendererHardwareBlendTexel01(
-                            color, color1, stats->prim_lod_fraction, x, y);
-                        if (texel1_alpha_from_texel1 != FALSE)
-                        {
-                            color = (u16)(
-                                (color & NDS_RENDERER_HW_TEXEL01_RGB_MASK) |
-                                (color1 & 0x8000u));
-                        }
-                    }
-                    else if (ia_graded_alpha != FALSE)
-                    {
-                        /* The packed byte itself: the alpha nibble widened
-                         * to five bits over the intensity's top three. */
-                        u32 value = ndsRendererReadTextureByte(
-                            config, texels_src, src_index, format, size);
-                        u32 alpha = value & 0xfu;
-
-                        color = (u16)((((alpha << 1) | (alpha >> 3)) << 3) |
-                                      (value >> 5));
-                    }
-                    else if (graded_coverage != FALSE)
-                    {
-                        /* The I conversion wrote intensity >> 3 into every
-                         * lane; one lane is the 5-bit coverage. */
-                        color = (u16)(color & 0x1fu);
-                    }
-                    else if (prim_env_blend_mode ==
-                             NDS_RENDERER_PRIM_ENV_BLEND_PRIM_RGB_TEXEL0_ALPHA)
-                    {
-                        color = ndsRendererHardwarePrimRgbTexel0Alpha(
-                            color, stats->prim_color);
-                    }
-                    else if (prim_env_blend_mode !=
-                             NDS_RENDERER_PRIM_ENV_BLEND_NONE)
-                    {
-                        color = ndsRendererHardwareBlendPrimEnvTexel0(
-                            color, stats->prim_color, stats->env_color);
-                    }
-                }
-                if (alpha_ignores_texels != FALSE)
-                {
-                    /* DS texture alpha participates in modulation even when
-                     * the N64 combiner ignores TEXEL alpha.  Preserve the
-                     * resolved source colour and make the DS texel opaque so
-                     * polygon/vertex alpha remains the only live alpha. */
-                    color |= 0x8000u;
-                }
-                sNdsRendererHardwareTextureScratch[dst_index] = color;
+                /* DS texture alpha participates in modulation even when
+                 * the N64 combiner ignores TEXEL alpha.  Preserve the
+                 * resolved source colour and make the DS texel opaque so
+                 * polygon/vertex alpha remains the only live alpha. */
+                color |= 0x8000u;
             }
+            sNdsRendererHardwareTextureScratch[dst_index] = color;
         }
     }
     /* Source tile smaller than its upload: see the helper for why the padding
-     * of a clamped axis must carry the edge texel. The CI4 direct path writes
-     * its own rows and is left alone. */
-    if ((use_texel1_ci4_direct == FALSE) &&
-        ((width != upload_width) || (height != upload_height)))
+     * of a clamped axis must carry the edge texel. */
+    if ((width != upload_width) || (height != upload_height))
     {
         ndsRendererHardwareReplicateClampPadding(
             sNdsRendererHardwareTextureScratch, width, height,
@@ -1250,12 +1146,10 @@ static s32 ndsRendererHardwareResolveOrBindTexture(
     }
     /* The stage select's preview low-passes its uploads (see
      * gNdsRendererTexturePrefilter): direct-colour words only, so not the
-     * coverage encodings, TEXEL1's images or the CI4 direct rows. */
+     * coverage encodings or TEXEL1's images. */
     if ((gNdsRendererTexturePrefilter != NULL) &&
         (graded_coverage == FALSE) && (intensity_coverage == FALSE) &&
-        (blendpe_coverage == FALSE) && (use_texel1 == FALSE) &&
-        (use_texel1_ci4_direct == FALSE) && (fraction_entry == NULL) &&
-        (upload_buffer == sNdsRendererHardwareTextureScratch))
+        (blendpe_coverage == FALSE) && (use_texel1 == FALSE))
     {
         gNdsRendererTexturePrefilter(sNdsRendererHardwareTextureScratch,
                                      upload_width, upload_height);
@@ -1263,11 +1157,9 @@ static s32 ndsRendererHardwareResolveOrBindTexture(
     /* Preserve the canonical lane-observation totals while paying one volatile
      * update per converted texture instead of one per texel. */
 
-    /* TEXEL1 is the one path that may refresh an existing direct-colour
-     * allocation in place when only the blend fraction changes. Keep that
-     * refresh representation unchanged. Every other miss is immutable for its
-     * exact 236-byte key, so compact the already-resolved final image whenever
-     * it fits losslessly in PAL16. This is especially important in 3+/4-player
+    /* A miss is immutable for its exact 236-byte key, so compact the
+     * already-resolved final image whenever it fits losslessly in PAL16 (a
+     * blend of two images does not). This is especially important in 3+/4-player
      * battles: BattleShip correctly selects Low fighter detail there, and the
      * fourth owner's late material must not fail merely because earlier dynamic
      * images consumed texture VRAM as 16bpp direct colour. */
@@ -1318,8 +1210,7 @@ static s32 ndsRendererHardwareResolveOrBindTexture(
         resident_upload_bytes = texel_count;
         NDS_DIAG(gNdsRendererGradedCoverageUploadCount++);
     }
-    else if ((use_texel1 == FALSE) &&
-        (upload_buffer == sNdsRendererHardwareTextureScratch))
+    else if (use_texel1 == FALSE)
     {
         resident_palette_entries = ndsRendererHardwarePackResolvedPal16(
             sNdsRendererHardwareTextureScratch,
@@ -1340,142 +1231,60 @@ static s32 ndsRendererHardwareResolveOrBindTexture(
      * at NDS_RENDERER_PROFILE_LEVEL >= 1 and the tick-HUD build is level 0. */
     tickhud_upload_mark = cpuGetTiming();
 #endif
-    if (upload_buffer == sNdsRendererHardwareTextureRefreshLarge)
-    {
-        staged_row_bytes = upload_width * sizeof(u16);
-        staged_row_count = upload_height;
-        if ((compact_row_output == FALSE) &&
-            (ndsRendererHardwareStageUniqueTextureRows(
-                sNdsRendererHardwareTextureScratch, upload_buffer,
-                sizeof(sNdsRendererHardwareTextureRefreshLarge),
-                staged_row_map, staged_row_bytes, staged_row_count,
-                &staged_bytes) == FALSE))
-        {
-            upload_buffer = sNdsRendererHardwareTextureScratch;
-            queue_texture_refresh = FALSE;
-            staged_bytes = upload_bytes;
-            staged_row_bytes = 0u;
-            staged_row_count = 0u;
-        }
-    }
-    else if (upload_buffer != sNdsRendererHardwareTextureScratch)
-    {
-        memcpy(upload_buffer, sNdsRendererHardwareTextureScratch,
-               staged_bytes);
-    }
-#if NDS_TICK_HUD
-    if ((queue_texture_refresh != FALSE) &&
-        (upload_buffer == sNdsRendererHardwareTextureRefreshSmall))
-    {
-        NDS_RENDERER_CAPACITY_HIGH_WATER(
-            gNdsRendererTextureRefreshSmallBytesHighWater, staged_bytes);
-    }
-    else if ((queue_texture_refresh != FALSE) &&
-             (upload_buffer == sNdsRendererHardwareTextureRefreshLarge))
-    {
-        NDS_RENDERER_CAPACITY_HIGH_WATER(
-            gNdsRendererTextureRefreshLargeBytesHighWater, staged_bytes);
-    }
-#endif
-    entry = fraction_entry;
-    if (entry != NULL)
-    {
-        s32 refresh_ready = FALSE;
-
-        if (queue_texture_refresh != FALSE)
-        {
-            refresh_ready = ndsRendererHardwareQueueTextureRefresh(
-                entry, upload_buffer, staged_bytes, upload_bytes,
-                (staged_row_count != 0u) ? staged_row_map : NULL,
-                staged_row_bytes, staged_row_count);
-        }
-        if ((refresh_ready == FALSE) &&
-            (ndsRendererHardwareReplaceTextureData(
-                 entry, upload_buffer, staged_bytes, upload_bytes, NULL, 0u,
-                 0u) != FALSE))
-        {
-            refresh_ready = TRUE;
-        }
-        if (refresh_ready == FALSE)
-        {
-            entry = ndsRendererHardwareReleaseTexture(entry);
-            entry = NULL;
-        }
-        else
-        {
-            ndsRendererProfileRecordTexel1Refresh();
-        }
-    }
+    entry = ndsRendererHardwareAllocTexture();
     if (entry == NULL)
     {
-        entry = ndsRendererHardwareAllocTexture();
-        if (entry == NULL)
+        ndsRendererHardwareRejectTexture(
+            stats, format, size, NDS_RENDERER_HW_TEXREJECT_ALLOC);
+        return FALSE;
+    }
+    /* Slice 2c: the admission carves -- its own VRAM, no libnds name or
+     * record, no libc -- and names the entry NDS_FTR_CARVE_NAME_BASE |
+     * slot. The bind below then goes through the carved words. */
+    if ((sNdsFtrCarveActive != 0u) && (entry->name == 0))
+    {
+        ndsRendererHardwareEndBatch();
+        if (ndsFtrCarveUpload(entry, (u32)resident_texture_type,
+                              (u32)size_x, (u32)size_y, params,
+                              sNdsRendererHardwareTextureScratch,
+                              resident_palette_entries,
+                              resident_palette) == FALSE)
         {
             ndsRendererHardwareRejectTexture(
-                stats, format, size, NDS_RENDERER_HW_TEXREJECT_ALLOC);
+                stats, format, size, NDS_RENDERER_HW_TEXREJECT_TEXIMAGE);
             return FALSE;
         }
-        /* Slice 2c: the admission carves -- its own VRAM, no libnds name or
-         * record, no libc -- and names the entry NDS_FTR_CARVE_NAME_BASE |
-         * slot. The bind below then goes through the carved words. */
-        if ((sNdsFtrCarveActive != 0u) && (entry->name == 0))
+    }
+    else
+    {
+    if (entry->name == 0)
+    {
+        if (ndsRendererHardwareFencedGlGenTextures(
+                1, &entry->name) == 0)
         {
-            ndsRendererHardwareEndBatch();
-            if (ndsFtrCarveUpload(entry, (u32)resident_texture_type,
-                                  (u32)size_x, (u32)size_y, params,
-                                  sNdsRendererHardwareTextureScratch,
-                                  resident_palette_entries,
-                                  resident_palette) == FALSE)
-            {
-                ndsRendererHardwareRejectTexture(
-                    stats, format, size, NDS_RENDERER_HW_TEXREJECT_TEXIMAGE);
-                return FALSE;
-            }
+            ndsRendererHardwareRejectTexture(
+                stats, format, size, NDS_RENDERER_HW_TEXREJECT_GENTEX);
+            return FALSE;
         }
-        else
-        {
-        if (entry->name == 0)
-        {
-            if (ndsRendererHardwareFencedGlGenTextures(
-                    1, &entry->name) == 0)
-            {
-                ndsRendererHardwareRejectTexture(
-                    stats, format, size, NDS_RENDERER_HW_TEXREJECT_GENTEX);
-                return FALSE;
-            }
-        }
+    }
 
-        ndsRendererHardwareEndBatch();
-        ndsRendererHardwareBindTextureName(stats, (u32)entry->name);
-        upload_attempts = 0u;
-        holes_open = FALSE;
-        while (ndsRendererHardwareFencedGlTexImage2D(
-                   GL_TEXTURE_2D, 0, resident_texture_type, size_x, size_y, 0,
-                   params, sNdsRendererHardwareTextureScratch) == 0)
+    ndsRendererHardwareEndBatch();
+    ndsRendererHardwareBindTextureName(stats, (u32)entry->name);
+    upload_attempts = 0u;
+    holes_open = FALSE;
+    while (ndsRendererHardwareFencedGlTexImage2D(
+               GL_TEXTURE_2D, 0, resident_texture_type, size_x, size_y, 0,
+               params, sNdsRendererHardwareTextureScratch) == 0)
+    {
+        (void)ndsRendererHardwareReleaseTexture(entry);
+        upload_attempts++;
+        if ((upload_attempts >= NDS_RENDERER_HW_TEXTURE_CACHE_COUNT) ||
+            (ndsRendererHardwareEvictTexture(entry) == FALSE))
         {
-            (void)ndsRendererHardwareReleaseTexture(entry);
-            upload_attempts++;
-            if ((upload_attempts >= NDS_RENDERER_HW_TEXTURE_CACHE_COUNT) ||
-                (ndsRendererHardwareEvictTexture(entry) == FALSE))
-            {
-                /* Nothing in the cache may go: once more with A+B's holes
-                 * (ndsFtrLeanAdmitOpenHoles), then refuse. */
-                if ((holes_open != FALSE) ||
-                    (ndsFtrLeanAdmitOpenHoles() == FALSE))
-                {
-                    if (holes_open != FALSE)
-                    {
-                        ndsFtrLeanAdmitCloseHoles();
-                    }
-                    ndsRendererHardwareRejectTexture(
-                        stats, format, size,
-                        NDS_RENDERER_HW_TEXREJECT_TEXIMAGE);
-                    return FALSE;
-                }
-                holes_open = TRUE;
-            }
-            if (ndsRendererHardwareFencedGlGenTextures(
-                    1, &entry->name) == 0)
+            /* Nothing in the cache may go: once more with A+B's holes
+             * (ndsFtrLeanAdmitOpenHoles), then refuse. */
+            if ((holes_open != FALSE) ||
+                (ndsFtrLeanAdmitOpenHoles() == FALSE))
             {
                 if (holes_open != FALSE)
                 {
@@ -1483,21 +1292,34 @@ static s32 ndsRendererHardwareResolveOrBindTexture(
                 }
                 ndsRendererHardwareRejectTexture(
                     stats, format, size,
-                    NDS_RENDERER_HW_TEXREJECT_GENTEX);
+                    NDS_RENDERER_HW_TEXREJECT_TEXIMAGE);
                 return FALSE;
             }
-            ndsRendererHardwareBindTextureName(stats, (u32)entry->name);
+            holes_open = TRUE;
         }
-        if (holes_open != FALSE)
+        if (ndsRendererHardwareFencedGlGenTextures(
+                1, &entry->name) == 0)
         {
-            ndsFtrLeanAdmitCloseHoles();
+            if (holes_open != FALSE)
+            {
+                ndsFtrLeanAdmitCloseHoles();
+            }
+            ndsRendererHardwareRejectTexture(
+                stats, format, size,
+                NDS_RENDERER_HW_TEXREJECT_GENTEX);
+            return FALSE;
         }
-        if (resident_palette_entries != 0u)
-        {
-            glColorTableEXT(GL_TEXTURE_2D, 0, (int)resident_palette_entries,
-                            0, 0, resident_palette);
-        }
-        }
+        ndsRendererHardwareBindTextureName(stats, (u32)entry->name);
+    }
+    if (holes_open != FALSE)
+    {
+        ndsFtrLeanAdmitCloseHoles();
+    }
+    if (resident_palette_entries != 0u)
+    {
+        glColorTableEXT(GL_TEXTURE_2D, 0, (int)resident_palette_entries,
+                        0, 0, resident_palette);
+    }
     }
     ndsRendererHardwareBindTextureName(stats, (u32)entry->name);
 #if NDS_TICK_HUD
@@ -1520,8 +1342,6 @@ static s32 ndsRendererHardwareResolveOrBindTexture(
     /* Slice 2a (lab): the distinct fighter textures each slot uploads. */
     ndsVramCensusNoteCacheKey(entry, &key, resident_palette_entries);
 #endif
-    (void)green_texels;
-    (void)nonwhite_texels;
     entry->last_used_frame = sNdsRendererHardwareFrameSerial + 1u;
     entry->ready = TRUE;
     ndsRendererHardwareTextureLookupInsert(entry);
@@ -1533,7 +1353,5 @@ static s32 ndsRendererHardwareResolveOrBindTexture(
     stats->hardware_texture_height = height;
     ndsRendererHardwareApplyTextureParams(entry->params);
     ndsRendererProfileRecordTextureUpload(resident_upload_bytes);
-    ndsRendererStageTextureSiteRemember(
-        state, stats, entry, format, size, width, height);
     return TRUE;
 }
