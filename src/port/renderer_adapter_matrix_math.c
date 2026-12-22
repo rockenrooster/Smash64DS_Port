@@ -781,6 +781,28 @@ static sb32 ndsRendererAdapterBuildFighterPartsMtx(
  * call. */
 static f32 sNdsRendererAdapterMvpRecalcScaleX = 1.0F;
 
+/* A fighter joint's world for a draw that hangs from it: the fixed-point world
+ * the collision keeps, else the source's float walk, whose guards (a fighter
+ * GObj, an FTParts) the caller has made. */
+static void ndsRendererAdapterJointWorld(DObj *joint, FTParts *parts,
+                                         NDSRendererMatrix20p12 *out)
+{
+    Mtx mtx;
+
+#if NDS_JOINT_RESIDENT
+    if (ndsJointWorldMatrix(joint, out->m, NULL) != 0)
+    {
+        return;
+    }
+#endif
+    func_ovl2_800EDBA4(joint);
+    if (ndsRendererAdapterF2LFixedWExact(&parts->mtx_translate, &mtx) == FALSE)
+    {
+        syMatrixF2LFixedW(&parts->mtx_translate, &mtx);
+    }
+    ndsRendererAdapterMtxFromN64(&mtx, out);
+}
+
 static sb32 ndsRendererAdapterBuildJointAttachMtx(
     DObj *dobj, NDSRendererMatrix20p12 *out)
 {
@@ -803,6 +825,13 @@ static sb32 ndsRendererAdapterBuildJointAttachMtx(
     {
         return FALSE;
     }
+#if NDS_JOINT_RESIDENT
+    if (ndsJointWorldMatrix(attach, out->m,
+                            &sNdsRendererAdapterMvpRecalcScaleX) != 0)
+    {
+        return TRUE;
+    }
+#endif
     /* func_ovl2_800EDBA4 walks to the joint root and dereferences ftGetStruct and
      * ftGetParts without a guard, so both are checked above before the call. */
     func_ovl2_800EDBA4(attach);
@@ -903,9 +932,13 @@ ndsRendererAdapterCopyJointPitchToRoll(DObj *dobj)
     {
         return;
     }
-    func_ovl2_800EDBA4(attach);
-    dobj->rotate.vec.f.z = (parts->mtx_translate[0][2] > 0.0F) ?
-        attach->rotate.vec.f.x : -attach->rotate.vec.f.x;
+    {
+        NDSRendererMatrix20p12 world;
+
+        ndsRendererAdapterJointWorld(attach, parts, &world);
+        dobj->rotate.vec.f.z = (world.m[0][2] > 0) ?
+            attach->rotate.vec.f.x : -attach->rotate.vec.f.x;
+    }
     sNdsRendererAdapterCustom4ARollDObj = dobj;
     gNdsRendererAdapterCustom4AWitness[0]++;
     DC_FlushRange((const void *)(uintptr_t)gNdsRendererAdapterCustom4AWitness,

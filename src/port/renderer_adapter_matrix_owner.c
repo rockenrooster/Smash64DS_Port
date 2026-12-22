@@ -418,7 +418,6 @@ static sb32 ndsRendererAdapterBuildFoxGunJointMtx(
 {
     DObj *joint;
     FTParts *parts;
-    Mtx mtx;
     NDSRendererMatrix20p12 world;
     NDSRendererMatrix20p12 camera_projection;
     NDSRendererMatrix20p12 camera_modelview;
@@ -466,12 +465,7 @@ static sb32 ndsRendererAdapterBuildFoxGunJointMtx(
     {
         return FALSE;
     }
-    func_ovl2_800EDBA4(joint);
-    if (ndsRendererAdapterF2LFixedWExact(&parts->mtx_translate, &mtx) == FALSE)
-    {
-        syMatrixF2LFixedW(&parts->mtx_translate, &mtx);
-    }
-    ndsRendererAdapterMtxFromN64(&mtx, &world);
+    ndsRendererAdapterJointWorld(joint, parts, &world);
 
     /* The same two multiplies a fighter root gets, in the same order. The
      * binding pass seeds its forward compose with the camera modelview and then
@@ -506,7 +500,6 @@ static sb32 ndsRendererAdapterBuildFoxGunJointMatrices(
 {
     DObj *joint;
     FTParts *parts;
-    Mtx mtx;
     NDSRendererMatrix20p12 camera_modelview;
     u32 camera_projection_valid = FALSE;
     u32 camera_modelview_valid = FALSE;
@@ -529,12 +522,7 @@ static sb32 ndsRendererAdapterBuildFoxGunJointMatrices(
     {
         return FALSE;
     }
-    func_ovl2_800EDBA4(joint);
-    if (ndsRendererAdapterF2LFixedWExact(&parts->mtx_translate, &mtx) == FALSE)
-    {
-        syMatrixF2LFixedW(&parts->mtx_translate, &mtx);
-    }
-    ndsRendererAdapterMtxFromN64(&mtx, modelview);
+    ndsRendererAdapterJointWorld(joint, parts, modelview);
     ndsRendererAdapterGetFrameCameraMatrices(
         cobj, projection, &camera_projection_valid,
         &camera_modelview, &camera_modelview_valid,
@@ -555,7 +543,6 @@ static sb32 ndsRendererAdapterBuildKirbyHatJointMatrices(
 {
     DObj *joint;
     FTParts *parts;
-    Mtx mtx;
     NDSRendererMatrix20p12 camera_modelview;
     u32 camera_projection_valid = FALSE;
     u32 camera_modelview_valid = FALSE;
@@ -576,12 +563,7 @@ static sb32 ndsRendererAdapterBuildKirbyHatJointMatrices(
     {
         return FALSE;
     }
-    func_ovl2_800EDBA4(joint);
-    if (ndsRendererAdapterF2LFixedWExact(&parts->mtx_translate, &mtx) == FALSE)
-    {
-        syMatrixF2LFixedW(&parts->mtx_translate, &mtx);
-    }
-    ndsRendererAdapterMtxFromN64(&mtx, modelview);
+    ndsRendererAdapterJointWorld(joint, parts, modelview);
     ndsRendererAdapterGetFrameCameraMatrices(
         cobj, projection, &camera_projection_valid,
         &camera_modelview, &camera_modelview_valid,

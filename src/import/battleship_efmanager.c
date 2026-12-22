@@ -2640,6 +2640,9 @@ static u32 ndsEFManagerShieldTexture(s32 player)
  *
  * Guard set is that builder's, for that builder's reason: func_ovl2_800EDBA4
  * dereferences ftGetStruct and ftGetParts without checking either. */
+#if NDS_JOINT_RESIDENT
+int ndsJointWorldMatrix(DObj *joint, s32 m[4][4], f32 *row0);
+#endif
 static void ndsEFManagerShieldQuadProcDisplay(GObj *effect_gobj)
 {
     EFStruct *ep = efGetStruct(effect_gobj);
@@ -2660,15 +2663,27 @@ static void ndsEFManagerShieldQuadProcDisplay(GObj *effect_gobj)
         f32 guard_scale;
         f32 half_bubble;
         f32 depth_bias;
+#if NDS_JOINT_RESIDENT
+        s32 world[4][4];
 
-        func_ovl2_800EDBA4(attach);
-        world_pos.x = parts->mtx_translate[3][0];
-        world_pos.y = parts->mtx_translate[3][1];
-        world_pos.z = parts->mtx_translate[3][2];
-        guard_scale =
-            sqrtf((parts->mtx_translate[0][0] * parts->mtx_translate[0][0]) +
-                  (parts->mtx_translate[0][1] * parts->mtx_translate[0][1]) +
-                  (parts->mtx_translate[0][2] * parts->mtx_translate[0][2]));
+        if (ndsJointWorldMatrix(attach, world, &guard_scale) != 0)
+        {
+            world_pos.x = (f32)world[3][0] / 4096.0F;
+            world_pos.y = (f32)world[3][1] / 4096.0F;
+            world_pos.z = (f32)world[3][2] / 4096.0F;
+        }
+        else
+#endif
+        {
+            func_ovl2_800EDBA4(attach);
+            world_pos.x = parts->mtx_translate[3][0];
+            world_pos.y = parts->mtx_translate[3][1];
+            world_pos.z = parts->mtx_translate[3][2];
+            guard_scale = sqrtf(
+                (parts->mtx_translate[0][0] * parts->mtx_translate[0][0]) +
+                (parts->mtx_translate[0][1] * parts->mtx_translate[0][1]) +
+                (parts->mtx_translate[0][2] * parts->mtx_translate[0][2]));
+        }
         /* DK moves farther than Fox by construction, not by a table: the same
          * guard_scale that sizes the bubble also sizes this bias. Half the
          * radius left a big body's front showing through the disc (owner

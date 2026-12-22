@@ -419,6 +419,7 @@ extern Vec2f dFTDisplayMainShufflePositions[][4];
 /* src/port/nds_hurtbox_reject.c: fighter joint worlds resident in fixed
  * point for the latch epoch (owner ruling D13). */
 int ndsJointItemAttach(DObj *attach, const Vec2f *shuffle, s32 m[4][4]);
+int ndsJointWorldMatrix(DObj *joint, s32 m[4][4], f32 *row0);
 #endif
 
 #if defined(__arm__)

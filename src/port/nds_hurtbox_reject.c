@@ -2085,6 +2085,53 @@ int ndsJointItemAttach(DObj *attach, const Vec2f *shuffle, s32 m[4][4])
     m[3][3] = NDS_CFX_POS_ONE;
     return 1;
 }
+
+/* lbcommon.c func_ovl0_800C994C's matrix (kind 0x4F): a fighter joint's world
+ * as it stands, every scale on its chain in it, as the Q20.12 matrix the GX
+ * takes. `row0`, when wanted, is the length of its first row, the source's
+ * gGCScaleX. 0 = decline, nothing written (the caller runs the float walk,
+ * ~20K ticks for a hand). */
+int ndsJointWorldMatrix(DObj *joint, s32 m[4][4], f32 *row0)
+{
+    NDSCfxMtx scratch;
+    const NDSCfxMtx *w;
+    u32 row;
+    u32 col;
+
+    if ((joint == NULL) || (joint == DOBJ_PARENT_NULL) ||
+        (joint->parent_gobj == NULL) ||
+        (joint->parent_gobj->id != nGCCommonKindFighter))
+    {
+        return 0;
+    }
+    w = ndsJointWorldOf(joint, &scratch);
+    if (w == NULL)
+    {
+        return 0;
+    }
+    for (row = 0u; row < 3u; row++)
+    {
+        for (col = 0u; col < 3u; col++)
+        {
+            m[row][col] = (w->r[row][col] + (1 << 13)) >> 14;
+        }
+        m[row][3] = 0;
+        m[3][row] = w->t[row];
+    }
+    m[3][3] = NDS_CFX_POS_ONE;
+    if (row0 != NULL)
+    {
+        uint64_t square = 0u;
+
+        for (col = 0u; col < 3u; col++)
+        {
+            square += (uint64_t)((int64_t)w->r[0][col] * w->r[0][col]);
+        }
+        *row0 = ndsCollisionFixedToF32((int64_t)ndsHwMathSqrt64(square),
+                                       NDS_CFX_ROT_BITS);
+    }
+    return 1;
+}
 #endif /* NDS_JOINT_RESIDENT */
 
 /* gm/gmcollision.c's three "is this attack near that fighter" tests
