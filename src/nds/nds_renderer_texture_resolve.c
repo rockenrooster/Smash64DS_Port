@@ -37,6 +37,7 @@ static s32 ndsRendererHardwareResolveOrBindTexture(
     u32 texels;
     u32 bytes;
     u32 value_lut_count = 0u;
+    u32 filled = FALSE;
     u32 loaded_bytes;
     u32 source_extent_width;
     u32 source_extent_height;
@@ -998,53 +999,75 @@ static s32 ndsRendererHardwareResolveOrBindTexture(
         memset(sNdsRendererHardwareTextureScratch, 0, upload_bytes);
     }
     /* Per-value colours (P2-2p8, 2026-10-07). For a 4- or 8-bit CI, IA
-     * or I texel without TEXEL1 or graded coverage, the loop's whole
-     * chain -- the palette or intensity decode, the PRIM/ENV bake and
-     * the opaque rule -- is a function of the stored value alone, so it
-     * runs once a value and the loop reads the value and looks it up.
+     * or I texel without TEXEL1, the loop's whole chain -- the palette or
+     * intensity decode, the PRIM/ENV bake, the coverage word and the opaque
+     * rule -- is a function of the stored value alone, so it runs once a value
+     * and the loop reads the value and looks it up.
      * The same words reach the scratch image; a first-use 64x64 paid the
      * chain 4,096 times (~60 cycles each, the bulk of a 300-500K-cycle
      * Saffron first sight). An 8-bit table pays 256 values, so it waits
-     * for images with more texels than that. */
-    if ((use_texel1 == FALSE) && (graded_coverage == FALSE) &&
+     * for images with more texels than that (256 since 2026-12-22: the fill
+     * behind the table is quick, a texel through the chain is not). */
+    if ((use_texel1 == FALSE) &&
         ((format == NDS_RENDERER_HW_TEXTURE_FMT_CI) ||
          (format == NDS_RENDERER_HW_TEXTURE_FMT_IA) ||
          (format == NDS_RENDERER_HW_TEXTURE_FMT_I16)) &&
         ((size == NDS_RENDERER_HW_TEXTURE_SIZ_4B) ||
          ((size == NDS_RENDERER_HW_TEXTURE_SIZ_8B) &&
-          ((width * height) > 1024u))))
+          ((width * height) > 256u))))
     {
-        u32 v;
+        const NDSRendererValueTable table = {
+            .config = config,
+            .format = format,
+            .size = size,
+            .tlut = tlut_src,
+            .tlut_count = tlut_count,
+            .palette_base = palette_base,
+            .opaque = (alpha_ignores_texels != FALSE) ? 1u : 0u,
+            .coverage = (ia_graded_alpha != FALSE) ? 2u :
+                ((graded_coverage != FALSE) ? 1u : 0u),
+            .blend = prim_env_blend_mode,
+            .prim_color = stats->prim_color,
+            .env_color = stats->env_color,
+        };
 
         value_lut_count =
             (size == NDS_RENDERER_HW_TEXTURE_SIZ_4B) ? 16u : 256u;
-        for (v = 0u; v < value_lut_count; v++)
-        {
-            u16 color = ndsRendererHardwareTextureValueColor(
-                config, format, size, tlut_src, tlut_count,
-                palette_base, v,
-                (alpha_ignores_texels != FALSE) ? TRUE : FALSE);
-
-            if (prim_env_blend_mode ==
-                NDS_RENDERER_PRIM_ENV_BLEND_PRIM_RGB_TEXEL0_ALPHA)
-            {
-                color = ndsRendererHardwarePrimRgbTexel0Alpha(
-                    color, stats->prim_color);
-            }
-            else if (prim_env_blend_mode !=
-                     NDS_RENDERER_PRIM_ENV_BLEND_NONE)
-            {
-                color = ndsRendererHardwareBlendPrimEnvTexel0(
-                    color, stats->prim_color, stats->env_color);
-            }
-            if (alpha_ignores_texels != FALSE)
-            {
-                color |= 0x8000u;
-            }
-            sNdsRendererHardwareTextureValueLut[v] = color;
-        }
+        ndsRendererHardwareFillValueTable(&table, value_lut_count);
     }
-    for (y = 0u; y < height; y++)
+    if ((value_lut_count != 0u) ||
+        ((format == NDS_RENDERER_HW_TEXTURE_FMT_RGBA16) &&
+         (size == NDS_RENDERER_HW_TEXTURE_SIZ_16B) && (use_texel1 == FALSE) &&
+         (graded_coverage == FALSE) &&
+         (prim_env_blend_mode == NDS_RENDERER_PRIM_ENV_BLEND_NONE)))
+    {
+        const NDSRendererTexelFill fill = {
+            .texels = texels_src,
+            .lut = (value_lut_count != 0u) ?
+                sNdsRendererHardwareTextureValueLut : NULL,
+            .tile = render_tile,
+            .materialize_s = (u32)materialize_s,
+            .materialize_t = (u32)materialize_t,
+            .size = size,
+            .swapped = (ndsRendererTextureDataLayout(config) ==
+                        NDS_RENDERER_TEXTURE_DATA_O2R_WORD_SWAPPED) ? 1u : 0u,
+            .first = (source_origin_t * source_width) + source_origin_s,
+            .source_width = source_width,
+            .width = width,
+            .height = height,
+            .upload_width = upload_width,
+            .opaque = (alpha_ignores_texels != FALSE) ? 1u : 0u,
+        };
+
+        ndsRendererHardwareFillTexels(&fill,
+                                      sNdsRendererHardwareTextureScratch);
+        filled = TRUE;
+#if NDS_TICK_HUD
+        gNdsTexelFillVerified[0] += (gNdsTexelFillVerify != 0u) ? 1u : 0u;
+        filled = (gNdsTexelFillVerify != 0u) ? 2u : filled;
+#endif
+    }
+    for (y = 0u; (filled != TRUE) && (y < height); y++)
     {
         u32 source_y = (materialize_t != FALSE) ?
             ndsRendererHardwareTextureMaskedAddress(
@@ -1133,6 +1156,13 @@ static s32 ndsRendererHardwareResolveOrBindTexture(
                  * polygon/vertex alpha remains the only live alpha. */
                 color |= 0x8000u;
             }
+#if NDS_TICK_HUD
+            if ((filled != FALSE) &&
+                (sNdsRendererHardwareTextureScratch[dst_index] != color))
+            {
+                gNdsTexelFillVerified[1]++;
+            }
+#endif
             sNdsRendererHardwareTextureScratch[dst_index] = color;
         }
     }
@@ -1165,21 +1195,12 @@ static s32 ndsRendererHardwareResolveOrBindTexture(
      * images consumed texture VRAM as 16bpp direct colour. */
     if (graded_coverage != FALSE)
     {
-        u8 *packed = (u8 *)sNdsRendererHardwareTextureScratch;
         u32 texel_count = upload_width * upload_height;
         u32 i;
 
-        /* alpha5 in bits 3-7, palette index in bits 0-2. Byte i lands at or
-         * below word i's own bytes, so the forward pass never overwrites a
-         * word it has not read. */
-        for (i = 0u; i < texel_count; i++)
-        {
-            u32 coverage = sNdsRendererHardwareTextureScratch[i] & 0x1fu;
-
-            packed[i] = (ia_graded_alpha != FALSE) ?
-                (u8)sNdsRendererHardwareTextureScratch[i] :
-                (u8)((coverage << 3) | (coverage >> 2));
-        }
+        ndsRendererHardwarePackCoverage(sNdsRendererHardwareTextureScratch,
+                                        texel_count,
+                                        (ia_graded_alpha != FALSE) ? 1u : 0u);
         /* Each palette step is the endpoint lerp at the midpoint of the
          * coverage band it serves, through the same helper the RGB5A1 bake
          * uses, so the colours agree with every other BLENDPE surface. */

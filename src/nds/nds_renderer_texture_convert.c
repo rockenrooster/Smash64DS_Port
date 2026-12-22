@@ -88,7 +88,8 @@ static u16 ndsRendererHardwareConvertIA(u8 intensity, u8 alpha,
  * `pixels` is packed in place. The packed write cursor is always behind the
  * unread u16 cursor, so a separate scratch allocation is unnecessary. Returns
  * the palette entry count, or zero when the image needs direct colour. */
-static u32 ndsRendererHardwarePackResolvedPal16(
+static u32 __attribute__((noinline, target("arm")))
+ndsRendererHardwarePackResolvedPal16(
     u16 *pixels, u32 pixel_count, u16 palette[16], u32 *color0_transparent)
 {
     /* Colour -> palette index through a 32-slot open-addressed table and a
@@ -573,6 +574,174 @@ static u16 ndsRendererHardwareTextureValueColor(
     }
     return ndsRendererHardwareConvertI((u8)value);
 }
+
+/* The table: what the resolver's loop makes of each value, in its order. Its
+ * own function, like the fill below, so that it stays in the cache. */
+typedef struct NDSRendererValueTable
+{
+    const NDSRendererConfig *config;
+    u32 format;
+    u32 size;
+    const u16 *tlut;
+    u32 tlut_count;
+    u32 palette_base;
+    u32 opaque;                 /* the texel's alpha is not read */
+    u32 coverage;               /* 1: a 5-bit coverage word; 2: IA8's byte */
+    u32 blend;                  /* NDS_RENDERER_PRIM_ENV_BLEND_* */
+    u32 prim_color;
+    u32 env_color;
+} NDSRendererValueTable;
+
+static u16 ndsRendererHardwarePrimRgbTexel0Alpha(u16 texel0, u32 primitive);
+
+static void __attribute__((noinline))
+ndsRendererHardwareFillValueTable(const NDSRendererValueTable *t, u32 count)
+{
+    u32 v;
+
+    for (v = 0u; v < count; v++)
+    {
+        u16 color;
+
+        if (t->coverage == 2u)
+        {
+            /* The packed byte itself: the alpha nibble widened to five bits
+             * over the intensity's top three. */
+            const u32 alpha = v & 0xfu;
+
+            color = (u16)((((alpha << 1) | (alpha >> 3)) << 3) | (v >> 5));
+        }
+        else
+        {
+            color = ndsRendererHardwareTextureValueColor(
+                t->config, t->format, t->size, t->tlut, t->tlut_count,
+                t->palette_base, v, (t->opaque != 0u) ? TRUE : FALSE);
+            if (t->coverage != 0u)
+            {
+                color = (u16)(color & 0x1fu);
+            }
+            else if (t->blend ==
+                     NDS_RENDERER_PRIM_ENV_BLEND_PRIM_RGB_TEXEL0_ALPHA)
+            {
+                color = ndsRendererHardwarePrimRgbTexel0Alpha(color,
+                                                              t->prim_color);
+            }
+            else if (t->blend != NDS_RENDERER_PRIM_ENV_BLEND_NONE)
+            {
+                color = ndsRendererHardwareBlendPrimEnvTexel0(
+                    color, t->prim_color, t->env_color);
+            }
+        }
+        sNdsRendererHardwareTextureValueLut[v] =
+            (t->opaque != 0u) ? (u16)(color | 0x8000u) : color;
+    }
+}
+
+/* An image each of whose texels depends on one stored value (2026-12-22): a
+ * 4- or 8-bit texel through the table above, or an RGBA16 word as it is. The
+ * resolver's own loop reads a texel through three calls, over more code than
+ * the instruction cache holds: ~100 ticks a texel, so the first bomb, the first
+ * charge shot and every item's first sight cost a 32x32 picture's 100K in the
+ * middle of a fight. This one stays in the cache. */
+typedef struct NDSRendererTexelFill
+{
+    const u8 *texels;
+    const u16 *lut;             /* NULL: RGBA16 */
+    const NDSRendererTileState *tile;
+    u32 materialize_s;
+    u32 materialize_t;
+    u32 size;
+    u32 swapped;                /* O2R word-swapped data */
+    u32 first;                  /* the origin's texel */
+    u32 source_width;
+    u32 width;
+    u32 height;
+    u32 upload_width;
+    u32 opaque;                 /* RGBA16: the texel's alpha is not read */
+} NDSRendererTexelFill;
+
+static void __attribute__((noinline, target("arm")))
+ndsRendererHardwareFillTexels(const NDSRendererTexelFill *f, u16 *out)
+{
+    u8 column[NDS_RENDERER_HW_TEXTURE_MAX_WIDTH];
+    const u8 *const texels = f->texels;
+    const u16 *const lut = f->lut;
+    const u32 width = f->width;
+    const u32 swap = (f->swapped != 0u) ? 3u : 0u;
+    u32 x;
+    u32 y;
+
+    for (x = 0u; x < width; x++)
+    {
+        column[x] = (u8)((f->materialize_s != FALSE) ?
+            ndsRendererHardwareTextureMaskedAddress(
+                x, f->tile->cms, f->tile->masks) : x);
+    }
+    for (y = 0u; y < f->height; y++, out += f->upload_width)
+    {
+        const u32 row = f->first + (f->source_width *
+            ((f->materialize_t != FALSE) ?
+                 ndsRendererHardwareTextureMaskedAddress(
+                     y, f->tile->cmt, f->tile->maskt) : y));
+
+        if (lut == NULL)
+        {
+            const u16 *const words = (const u16 *)(const void *)texels;
+
+            for (x = 0u; x < width; x++)
+            {
+                const u32 c = words[(row + column[x]) ^ (swap & 1u)];
+
+                out[x] = ((c & 1u) | f->opaque) == 0u ? 0u :
+                    (u16)(((c >> 11) & 0x1fu) | ((c >> 1) & 0x3e0u) |
+                          ((c << 9) & 0x7c00u) |
+                          (((c & 1u) | f->opaque) << 15));
+            }
+        }
+        else if (f->size == NDS_RENDERER_HW_TEXTURE_SIZ_4B)
+        {
+            for (x = 0u; x < width; x++)
+            {
+                const u32 i = row + column[x];
+                const u32 pair = texels[(i >> 1) ^ swap];
+
+                out[x] = lut[((i & 1u) != 0u) ? (pair & 0xfu) : (pair >> 4)];
+            }
+        }
+        else
+        {
+            for (x = 0u; x < width; x++)
+            {
+                out[x] = lut[texels[(row + column[x]) ^ swap]];
+            }
+        }
+    }
+}
+
+/* Coverage words to A5I3 bytes, in place: alpha5 in bits 3-7, palette index in
+ * bits 0-2 (`whole`: the words are the bytes already). Byte i lands at or below
+ * word i's own bytes, so the forward pass never overwrites a word it has not
+ * read. */
+static void __attribute__((noinline, target("arm")))
+ndsRendererHardwarePackCoverage(u16 *words, u32 count, u32 whole)
+{
+    u8 *const packed = (u8 *)words;
+    u32 i;
+
+    for (i = 0u; i < count; i++)
+    {
+        const u32 word = words[i];
+
+        packed[i] = (whole != 0u) ? (u8)word :
+            (u8)(((word & 0x1fu) << 3) | ((word & 0x1fu) >> 2));
+    }
+}
+#if NDS_TICK_HUD
+/* Lab (poke Verify 1): the resolver's own loop checks every image filled above:
+ * [0] images, [1] texels that differ. */
+volatile u32 gNdsTexelFillVerify;
+volatile u32 gNdsTexelFillVerified[2];
+#endif
 
 
 /* Stage textures whose palette read ran past a short LOADTLUT (see the
