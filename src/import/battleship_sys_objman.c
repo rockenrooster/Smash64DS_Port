@@ -261,14 +261,24 @@ void ndsGcDonateFighterObjs(void)
 #define NDS_GC_EFFECT_ARENA_FLOOR_BYTES 8192u
 volatile u32 gNdsGcEffectArenaFloorRefusals;
 
-#define NDS_GC_NDL_SERIAL_SLOTS 128u
-typedef struct NDSGcNdlSerialSlot
-{
-    const GObj *gobj;
-    u32 serial;
-} NDSGcNdlSerialSlot;
+/* The serial lives in the GObj: buffer_mask is 8-aligned, so the word after
+ * camera_tag belongs to no field. Until 2026-12-22 a table of 128 slots by
+ * address held it, and of two objects that shared a slot the older one had no
+ * serial from then on: it drew by the generic path for the rest of its life,
+ * at a multiple of the cost, and Link's bomb half a texel off. */
+_Static_assert(offsetof(GObj, buffer_mask) ==
+                   (offsetof(GObj, camera_tag) + (2u * sizeof(u32))),
+               "a GObj has no free word after camera_tag");
+typedef u32 __attribute__((may_alias)) NDSGcNdlSerial;
 
-static NDSGcNdlSerialSlot sNdsGcNdlSerialSlots[NDS_GC_NDL_SERIAL_SLOTS];
+static inline NDSGcNdlSerial *ndsGcNdlSerial(const GObj *gobj)
+{
+    return (NDSGcNdlSerial *)((uintptr_t)gobj + offsetof(GObj, camera_tag) +
+                              sizeof(u32));
+}
+
+/* Never restarted: a record of the scene before (renderer_adapter_stage.c
+ * keeps 64) must not match an object of this one. */
 static u32 sNdsGcNdlNextSerial = 1u;
 volatile u32 gNdsGcNdlLifetimeStampCount;
 volatile u32 gNdsGcNdlLifetimeReuseCount;
@@ -288,7 +298,6 @@ static sb32 ndsGcIsNdlLifetimeKind(u32 id)
 
 static void ndsGcRecordNdlLifetime(GObj *gobj)
 {
-    u32 slot;
     u32 kind_index;
     u32 old_serial;
     u32 new_serial;
@@ -305,12 +314,15 @@ static void ndsGcRecordNdlLifetime(GObj *gobj)
     case nGCCommonKindGround: kind_index = 3u; break;
     default: return;
     }
-    slot = ((uintptr_t)gobj >> 4) & (NDS_GC_NDL_SERIAL_SLOTS - 1u);
-    old_serial = (sNdsGcNdlSerialSlots[slot].gobj == gobj) ?
-        sNdsGcNdlSerialSlots[slot].serial : 0u;
     if (sNdsGcNdlNextSerial == 0u)
     {
         sNdsGcNdlNextSerial = 1u;
+    }
+    /* A slot of the pool that never was a tracked object holds anything. */
+    old_serial = *ndsGcNdlSerial(gobj);
+    if (old_serial >= sNdsGcNdlNextSerial)
+    {
+        old_serial = 0u;
     }
     new_serial = sNdsGcNdlNextSerial++;
     if (old_serial != 0u)
@@ -323,24 +335,16 @@ static void ndsGcRecordNdlLifetime(GObj *gobj)
     }
     gNdsGcNdlLifetimeStampCount++;
     gNdsGcNdlLifetimeStampKindCount[kind_index]++;
-    /* O(1) is part of the witness contract: this runs in the display hot path.
-     * A hash collision is deliberately a safe false negative for the displaced
-     * object, whose lookup then returns zero and uses its source draw. */
-    sNdsGcNdlSerialSlots[slot].gobj = gobj;
-    sNdsGcNdlSerialSlots[slot].serial = new_serial;
+    *ndsGcNdlSerial(gobj) = new_serial;
 }
 
 u32 ndsGcGetGObjLifetimeSerial(const GObj *gobj)
 {
-    u32 slot;
-
-    if (gobj == NULL)
+    if ((gobj == NULL) || (ndsGcIsNdlLifetimeKind(gobj->id) == FALSE))
     {
         return 0u;
     }
-    slot = ((uintptr_t)gobj >> 4) & (NDS_GC_NDL_SERIAL_SLOTS - 1u);
-    return (sNdsGcNdlSerialSlots[slot].gobj == gobj) ?
-        sNdsGcNdlSerialSlots[slot].serial : 0u;
+    return *ndsGcNdlSerial(gobj);
 }
 
 GObj *gcMakeGObjSPAfter(u32 id, void (*func_run)(GObj*), u8 link, u32 priority)
@@ -582,9 +586,6 @@ void gcSetupObjman(GCSetup *setup)
     gNdsBattleDeadSpanServedBytes = 0u;
     gNdsBattleDeadSpanServedCount = 0u;
     u32 aobj_pool_count = NDS_AOBJ_POOL_COUNT;
-
-    memset(sNdsGcNdlSerialSlots, 0, sizeof(sNdsGcNdlSerialSlots));
-    sNdsGcNdlNextSerial = 1u;
 
     if ((gSCManagerSceneData.scene_curr == nSCKindVSBattle) &&
         (gSCManagerBattleState != NULL))

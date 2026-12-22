@@ -1692,9 +1692,11 @@ volatile u32 gNdsNdlItemRejectStep;
 
 static NDSNdlRecord sNdsNdlRecords[NDS_NDL_RECORD_COUNT];
 
-static u32 ndsNdlRecordIndex(const GObj *gobj)
+/* By serial: the last 64 objects made have a record each. (By address, two on
+ * screen could share one and bind it again every frame.) */
+static u32 ndsNdlRecordIndex(u32 serial)
 {
-    return ((u32)(uintptr_t)gobj >> 4) & (NDS_NDL_RECORD_COUNT - 1u);
+    return serial & (NDS_NDL_RECORD_COUNT - 1u);
 }
 
 static sb32 ndsNdlDObjVisible(const DObj *dobj)
@@ -2459,7 +2461,7 @@ ndsRendererAdapterNdlDispatchEffect(void *camera_gobj_ptr,
     {
         const u32 serial = ndsGcGetGObjLifetimeSerial(gobj);
         const NDSNdlRecord *record =
-            &sNdsNdlRecords[ndsNdlRecordIndex(gobj)];
+            &sNdsNdlRecords[ndsNdlRecordIndex(serial)];
 
         if ((serial == 0u) ||
             ((record->gobj == gobj) && (record->serial == serial) &&
@@ -2493,7 +2495,7 @@ static s32 ndsRendererAdapterNdlDispatchEffectBody(GObj *camera_gobj,
     {
         return FALSE;
     }
-    record = &sNdsNdlRecords[ndsNdlRecordIndex(gobj)];
+    record = &sNdsNdlRecords[ndsNdlRecordIndex(serial)];
     if ((record->gobj != gobj) || (record->serial != serial) ||
         ((record->flags & NDS_NDL_FLAG_BOUND) == 0u))
     {
