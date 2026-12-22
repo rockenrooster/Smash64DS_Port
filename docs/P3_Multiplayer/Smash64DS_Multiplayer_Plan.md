@@ -110,6 +110,8 @@ Choose the lowest fixed setting that passes end-to-end delivery and playability 
 
 Keep delay fixed during a match. Any later adaptive-delay feature requires an explicit synchronized change that cannot duplicate or omit inputs. Do not add it to version one.
 
+*Since 2026-12-22 the delay adapts, and needs no synchronized change: a record names the tick it is for, so how far ahead a console samples its own pad is its own affair. Records are still made once each, in order, for every tick (P3_STATUS.md, Lockstep).*
+
 ### 6.3 Bounded producer/consumer protocol
 
 At entry to a new logical batch `b`, each peer captures its local input once for a future batch `b + D`, queues it for transmission, and then checks whether batch `b` is ready. Bootstrap the first `D` input batches with an explicitly agreed neutral sequence.

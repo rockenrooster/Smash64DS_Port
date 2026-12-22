@@ -6,9 +6,10 @@
  * sent as-is. This file owns INPUT (and the lab's HELLO/START); the lobby's
  * messages are nds_net_lobby.c's.
  *
- *   INPUT      every tick: port, first tick, record count, the sender's
- *              receive horizon for every port, its newest digest, and up to
- *              NDS_NET_INPUT_MAX records from first tick on
+ *   INPUT      every tick: port, record count, the tick the sender is at
+ *              (its low 16 bits), first tick, its receive horizon for every
+ *              port, its newest digest, and up to NDS_NET_INPUT_MAX records
+ *              from first tick on
  *
  * A record is one tick of one port's pad: buttons (u16, source button bits),
  * stick x, stick y. Records are produced once and never rewritten; a
@@ -16,18 +17,18 @@
  * ignored.
  *
  * LOCKSTEP. Ticks are what the consoles agree on. At the gate of tick t a
- * console samples its pad for tick t + NDS_NET_DELAY_TICKS (the first ticks
- * are neutral on every console), broadcasts, then waits until it holds tick t
+ * console samples its pad for tick t + gNdsNetDelay (the first ticks are
+ * neutral on every console), broadcasts, then waits until it holds tick t
  * of every human port. How many ticks a console puts in a frame is its own
  * affair: in a lockstep match a tick computes the same whether or not a draw
  * follows it (gNdsBattleExactTicks, taskman_seam_battle_host.c), so one that
  * is short of time may show 30 frames a second while the others show 60.
  *
  * Every packet repeats all records a peer has not acknowledged, and a record
- * travels NDS_NET_DELAY_TICKS ticks before it is needed, so a match rides out
- * that many lost packets less one. A wait runs no gameplay: the last frame
- * stays on screen and the radio keeps being serviced. It ends the moment the
- * record is in, not at the next retrace.
+ * travels gNdsNetDelay ticks before it is needed, so a match rides out that
+ * many lost packets less one. A wait runs no gameplay: the last frame stays on
+ * screen and the radio keeps being serviced. It ends the moment the record is
+ * in, not at the next retrace.
  *
  * After every second tick the net digest (the replay digest plus the battle
  * state's results fields, ndsNetDigest) is folded and carried by the next
@@ -82,6 +83,8 @@
  * VBlanks a wait looks for it every few scanlines, then once a VBlank. */
 #define NDS_NET_STALL_FINE          3u
 #define NDS_NET_STALL_LOOK_TICKS    8000u     /* cpuGetTiming: 0.24 ms */
+/* The buttons a pad sample that makes no record hands to the next one. */
+#define NDS_NET_TAP_KEYS (KEY_A | KEY_B | KEY_X | KEY_Y | KEY_L | KEY_R)
 /* A guest leaves a running match by holding START this long. */
 #define NDS_NET_LEAVE_HOLD_VBLANKS  (60u * 2u)
 /* Battle end: how long to wait for the peers' terminal digests, and how long
@@ -172,6 +175,97 @@ static void ndsNetStoreRecord(u32 port, u32 tick, u32 value)
     sNetHave[port] = tick + 1u;
 }
 
+/* --- This console's input delay ------------------------------------------- *
+ *
+ * The pad is sampled for the tick gNdsNetDelay ahead. No peer needs to know
+ * that number: it only waits for the record of the tick it has reached. So
+ * each console keeps its own, as short as its link allows. It starts at the
+ * least, and a peer's packets say how it does: the tick the peer is at, and how
+ * many of this console's records it holds. A peer sends once at a gate and again
+ * at every VBlank it still waits there, so a second packet from one gate is a
+ * wait that cost it a frame; the usual one, 2 ms, costs nothing. If the record it
+ * lacks went out at an earlier gate (its packets were lost, or came late), that
+ * counts, and three in three seconds make the delay a tick longer. A record made
+ * only just now is this console's pace, which no delay cures.
+ * After half a minute without one the delay tries a tick less; the time doubles
+ * with every rise, so that a poor link settles. */
+#define NDS_NET_DELAY_LATE_MAX      3u
+#define NDS_NET_DELAY_LATE_TICKS    180u
+#define NDS_NET_DELAY_CALM_TICKS    1800u
+
+volatile u32 gNdsNetDelay = NDS_NET_DELAY_LEAST;
+volatile u32 gNdsNetDelayRises;         /* this match */
+static struct
+{
+    u32 gate[NDS_NET_PORTS]; /* where a peer last lacked a record: tick + 1 */
+    u32 late;           /* frames our records cost a peer since late_from */
+    u32 late_from;
+    u32 late_tick;      /* the last one's tick + 1 */
+    u32 calm_from;      /* the last late frame, or change of the delay */
+    u32 keys;           /* buttons of a pad sample that made no record */
+} sNetDelay;
+#if NDS_NET_LAB_LOBBY
+volatile u32 gNdsNetLabDelay __attribute__((used)); /* poke: a fixed delay */
+#endif
+
+static void ndsNetDelayBegin(void)
+{
+    memset(&sNetDelay, 0, sizeof(sNetDelay));
+    gNdsNetDelay = NDS_NET_DELAY_LEAST;
+    gNdsNetDelayRises = 0u;
+}
+
+/* A peer was at the gate of tick `at` and held our records below `have`. */
+static void ndsNetDelayHeard(u32 port, u32 at, u32 have)
+{
+    if ((have > at) || (sNetHave[gNdsNetLocalPort] <= at + 1u))
+        return;
+    if (sNetDelay.gate[port] != at + 1u)
+    {
+        sNetDelay.gate[port] = at + 1u;
+        return;
+    }
+    if (sNetDelay.late_tick == at + 1u)
+        return;
+    sNetDelay.late_tick = at + 1u;
+    sNetDelay.calm_from = sNetTick;
+    if ((at - sNetDelay.late_from) > NDS_NET_DELAY_LATE_TICKS)
+    {
+        sNetDelay.late_from = at;
+        sNetDelay.late = 0u;
+    }
+    sNetDelay.late++;
+}
+
+/* Once a gate, before the pad's record. */
+static void ndsNetDelayAdapt(void)
+{
+#if NDS_NET_LAB_LOBBY
+    if (gNdsNetLabDelay != 0u)
+    {
+        gNdsNetDelay = gNdsNetLabDelay;
+        return;
+    }
+#endif
+    if ((sNetDelay.late >= NDS_NET_DELAY_LATE_MAX) &&
+        (gNdsNetDelay < NDS_NET_DELAY_MOST))
+    {
+        gNdsNetDelay++;
+        gNdsNetDelayRises++;
+        sNetDelay.late = 0u;
+        /* The longer delay reaches the peers only now. */
+        sNetDelay.late_from = sNetTick;
+        sNetDelay.calm_from = sNetTick;
+    }
+    else if ((gNdsNetDelay > NDS_NET_DELAY_LEAST) &&
+             ((sNetTick - sNetDelay.calm_from) >=
+              (NDS_NET_DELAY_CALM_TICKS << (gNdsNetDelayRises - 1u))))
+    {
+        gNdsNetDelay--;
+        sNetDelay.calm_from = sNetTick;
+    }
+}
+
 /* --- INPUT packets ------------------------------------------------------- */
 
 static void ndsNetSendInput(void)
@@ -199,8 +293,8 @@ static void ndsNetSendInput(void)
     n = ndsNetHeader(buf, NDS_NET_KIND_INPUT);
     buf[n++] = (u8)me;
     buf[n++] = (u8)count;
-    buf[n++] = 0u;
-    buf[n++] = 0u;
+    buf[n++] = (u8)sNetTick;
+    buf[n++] = (u8)(sNetTick >> 8);
     ndsNetPut32(buf + n, first);
     n += 4u;
     for (p = 0u; p < NDS_NET_PORTS; p++)
@@ -267,6 +361,10 @@ static void ndsNetHandleInput(const u8 *buf, u32 len)
         return;
     }
     sNetPeerHaveMine[port] = ndsNetGet32(buf + 16 + gNdsNetLocalPort * 4u);
+    ndsNetDelayHeard(port,
+                     sNetTick + (u32)(s32)(s16)((buf[10] | (buf[11] << 8)) -
+                                                sNetTick),
+                     sNetPeerHaveMine[port]);
     digest_pair = ndsNetGet32(buf + 32);
     digest = ndsNetGet32(buf + 36);
     rec = buf + 40;
@@ -426,13 +524,14 @@ void ndsNetBattleBegin(void)
     sNetLastDigestPair = 0xFFFFFFFFu;
     sNetTick = 0u;
     gNdsNetBatch = 0u;
-    /* The first NDS_NET_DELAY_TICKS ticks are neutral on every console: their
+    ndsNetDelayBegin();
+    /* The first NDS_NET_DELAY_LEAST ticks are neutral on every console: their
      * records are the zeros above. */
     for (p = 0u; p < NDS_NET_PORTS; p++)
     {
         sNetHave[p] = (((gNdsNetHumanMask >> p) & 1u) != 0u) ?
-            NDS_NET_DELAY_TICKS : 0u;
-        sNetPeerHaveMine[p] = NDS_NET_DELAY_TICKS;
+            NDS_NET_DELAY_LEAST : 0u;
+        sNetPeerHaveMine[p] = NDS_NET_DELAY_LEAST;
     }
     ndsControllerPlaybackReset();
     ndsControllerPlaybackSetEnabled(TRUE);
@@ -665,23 +764,32 @@ void ndsNetBattleGate(void)
         ndsNetLockstepAbort();
         return;
     }
-    /* This console's record for the tick NDS_NET_DELAY_TICKS ahead, once. */
-    if (sNetHave[me] <= sNetTick + NDS_NET_DELAY_TICKS)
+    /* This console's records up to the tick gNdsNetDelay ahead: one, or two or
+     * none where the delay has just changed. */
+    (void)ndsPlatformReadInput();
+    ndsNetDelayAdapt();
+    if (sNetHave[me] > sNetTick + gNdsNetDelay)
+    {
+        /* No record for this sample: a button tapped just now still counts. */
+        sNetDelay.keys |= ndsNetLocalKeys(sNetHave[me]) & NDS_NET_TAP_KEYS;
+    }
+    while (sNetHave[me] <= sNetTick + gNdsNetDelay)
     {
         u16 button;
         s8 sx;
         s8 sy;
 
-        (void)ndsPlatformReadInput();
-        ndsControllerMapKeys(ndsNetLocalKeys(sNetHave[me]), &button, &sx, &sy);
+        ndsControllerMapKeys(ndsNetLocalKeys(sNetHave[me]) | sNetDelay.keys,
+                             &button, &sx, &sy);
+        sNetDelay.keys = 0u;
         ndsNetStoreRecord(me, sNetHave[me],
                           (u32)button | ((u32)(u8)sx << 16) |
                               ((u32)(u8)sy << 24));
-        if (ndsNetHoldsLeave(0u) != 0u)
-        {
-            ndsNetLeaveMatch();
-            return;
-        }
+    }
+    if (ndsNetHoldsLeave(0u) != 0u)
+    {
+        ndsNetLeaveMatch();
+        return;
     }
     ndsNetPump();
     if (gNdsNetSessionState != NDS_NET_SESSION_RUNNING)

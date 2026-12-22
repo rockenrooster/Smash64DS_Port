@@ -52,15 +52,28 @@ console that has used wireless cannot exit back to its loader menu.
 
 Ticks are what the consoles agree on (since 2026-12-22; until then pairs of
 ticks, which held every wireless match at 30 frames a second). At the gate of
-tick t a console samples its pad for tick t+3 (input delay: 50 ms, 67 before),
-broadcasts every record a peer has not acknowledged, and runs the tick only
-once it holds that tick's record for every human port. A wait looks for the
+tick t a console samples its pad for a tick two to four ahead (its input delay,
+below), broadcasts every record a peer has not acknowledged, and runs the tick
+only once it holds that tick's record for every human port. A wait looks for the
 missing record every 0.24 ms for three VBlanks, then once a VBlank; nothing
 runs meanwhile and the last frame stays on screen, and after 20 VBlanks the
 lower screen says so. Records travel in the existing controller playback pads,
 so the source's own input pipeline derives the edges. Only the host's START
 reaches the game, so only the host can pause. The seed is installed at the VS
 battle scene start, before its setup draws a random number.
+
+The input delay is each console's own (since 2026-12-22; a fixed 50 ms before,
+67 until that day). No peer needs to know it: a peer only waits for the record
+of the tick it has reached. It starts every match at two ticks, 33 ms. Every
+INPUT packet says which tick its sender is at and which records it holds, and a
+console that waits past a VBlank sends again, so each console sees when a record
+it had sent in good time still cost a peer a frame. Three of those in three
+seconds make its delay a tick longer, up to four (67 ms); half a minute without
+one makes it a tick shorter again, and that time doubles with every rise in a
+match (`ndsNetDelayHeard`, `ndsNetDelayAdapt`). Two consoles in the harness, two
+one-minute matches each with items and CPUs: with nothing lost both stay at two
+ticks, 58.3-59.5 FPS; with 3% and 10% of the packets lost the delay goes to
+three and four, 57.6-58.6 FPS; 0 desyncs, 0 aborts.
 
 How many ticks a console draws in one frame is its own affair, by its own
 clock (`docs/HOW_IT_WORKS.md`, Timing): one short of time shows 30 frames a
