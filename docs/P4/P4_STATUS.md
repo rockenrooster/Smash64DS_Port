@@ -1922,6 +1922,14 @@ identical (DGSA/DGSB as before).
 
 ## The stage select's 3D previews (owner bug, 2026-10-12)
 
+Replaced on 2026-12-22: the previews are baked on the PC
+(`scripts/stages/generate_stage_previews.py`) and drawn by
+`src/nds/nds_stage_preview.c`; `ndsMNMapsPreview*` is gone. What follows is how
+the first version worked. Its open point on Dream Land is settled: the source's
+camera thread keeps the target height of the stage the screen opened with, so a
+stage reached from another one stands lower or higher than one booted straight
+(the baked previews do the same), and the tree's stars have the source's size.
+
 The stage select showed only the panel's 2D art: the menu shell compiles
 out mnMapsStartScene, which makes the source's preview camera and model.
 `battleship_mnmaps.c` now builds the preview the way mnMapsMakePreview

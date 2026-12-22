@@ -406,7 +406,7 @@ battleship_%.o: CFLAGS += -Wno-missing-braces -Wno-unused-parameter
 # translation units never execute inside a battle frame, so size-optimizing
 # them costs no battle tick. The -Os harness ROMs already prove this code
 # generation end to end.
-battleship_mn%.o nds_menu_shell.o nds_ui_kit.o: CFLAGS += -Os
+battleship_mn%.o nds_menu_shell.o nds_ui_kit.o nds_card_read.o nds_stage_preview.o: CFLAGS += -Os
 # Same rule for the other scenes that never host a battle frame: the opening
 # movies, staff roll, how-to-play, and the 1P intro / stage-clear / challenger
 # screens. sc1pgame, training, bonus stages and the auto demo ARE battles and

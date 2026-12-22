@@ -764,6 +764,52 @@ void ndsRendererEntryPartsEnd(void)
     sNdsRendererHardwareSubmitted = TRUE;
 }
 
+/* A group's corners: a lit one brings its normal, a textured one its texture
+ * coordinate. (`lit` and `textured` are constants at each call.) */
+static inline __attribute__((always_inline)) void
+ndsRendererEntryPartCorners(const NDSEntryPartGroup *group, u32 lit, u32 textured)
+{
+    const u32 shift = 12u - NDS_RENDERER_HW_WORLD_UNIT_SHIFT;
+    const u16 *position = &sNdsEntryCornerPosition[group->first_vertex];
+    const u16 *normal = &sNdsEntryCornerColor[group->first_vertex];
+    const NDS_ENTRY_EFFECT_UV_INDEX_T *s = &sNdsEntryCornerS[group->first_vertex];
+    const NDS_ENTRY_EFFECT_UV_INDEX_T *t = &sNdsEntryCornerT[group->first_vertex];
+    u32 left = group->corner_count;
+
+    do
+    {
+        const NDSEntryEffectPosition *const p = &sNdsEntryEffectPositions[*position++];
+        const u32 xy = ((u32)p->y << (16u + shift)) | (((u32)p->x << shift) & 0xffffu);
+        const u32 z = ((u32)p->z << shift) & 0xffffu;
+        u32 texcoord = 0u;
+
+        if (textured != 0u)
+        {
+            texcoord = TEXTURE_PACK(sNdsEntryEffectS[*s], sNdsEntryEffectT[*t]);
+            s++;
+            t++;
+        }
+        if ((lit & textured) != 0u)
+        {
+            ndsGxsCornerTwo(NDS_GX_CMD_NORMAL, sNdsEntryEffectNormalWords[*normal++],
+                            texcoord, xy, z);
+        }
+        else if (lit != 0u)
+        {
+            ndsGxsCornerOne(NDS_GX_CMD_NORMAL, sNdsEntryEffectNormalWords[*normal++],
+                            xy, z);
+        }
+        else if (textured != 0u)
+        {
+            ndsGxsCornerOne(NDS_GX_CMD_TEXCOORD, texcoord, xy, z);
+        }
+        else
+        {
+            NDS_GX_VERTEX16(xy, z);
+        }
+    } while (--left != 0u);
+}
+
 /* `draw->projection` NULL: the modelview holds it all. */
 static inline __attribute__((always_inline)) void
 ndsRendererEntryPartLoadProjection(const NDSEntryPartDraw *draw)
@@ -983,35 +1029,26 @@ ndsRendererEntryPartDraw(const NDSEntryPart *part, const NDSEntryPartDraw *draw)
         }
         else
         {
-            const u32 shift = 12u - NDS_RENDERER_HW_WORLD_UNIT_SHIFT;
-            const u16 *position = &sNdsEntryCornerPosition[group->first_vertex];
-            const u16 *normal = &sNdsEntryCornerColor[group->first_vertex];
-            const NDS_ENTRY_EFFECT_UV_INDEX_T *s = &sNdsEntryCornerS[group->first_vertex];
-            const NDS_ENTRY_EFFECT_UV_INDEX_T *t = &sNdsEntryCornerT[group->first_vertex];
-            u32 left = group->corner_count;
-
             if ((flags & NDS_PART_LIT) == 0u)
             {
                 GFX_COLOR = color;
-            }
-            do
-            {
-                const NDSEntryEffectPosition *const p = &sNdsEntryEffectPositions[*position++];
-
-                if ((flags & NDS_PART_LIT) != 0u)
-                {
-                    GFX_NORMAL = sNdsEntryEffectNormalWords[*normal++];
-                }
                 if ((flags & NDS_PART_TEXTURED) != 0u)
                 {
-                    GFX_TEX_COORD = TEXTURE_PACK(sNdsEntryEffectS[*s], sNdsEntryEffectT[*t]);
-                    s++;
-                    t++;
+                    ndsRendererEntryPartCorners(group, 0u, 1u);
                 }
-                GFX_VERTEX16 = ((u32)p->y << (16u + shift)) |
-                               (((u32)p->x << shift) & 0xffffu);
-                GFX_VERTEX16 = ((u32)p->z << shift) & 0xffffu;
-            } while (--left != 0u);
+                else
+                {
+                    ndsRendererEntryPartCorners(group, 0u, 0u);
+                }
+            }
+            else if ((flags & NDS_PART_TEXTURED) != 0u)
+            {
+                ndsRendererEntryPartCorners(group, 1u, 1u);
+            }
+            else
+            {
+                ndsRendererEntryPartCorners(group, 1u, 0u);
+            }
         }
     }
     if ((part->flags & NDS_ENTRY_PART_STARTUP) != 0u)
@@ -1074,14 +1111,15 @@ u32 ndsRendererVisualEffectDraw(u32 template_index,
     ndsRendererHardwareFighterSetMatrixMode(GL_MODELVIEW);
     ndsRendererHardwareFighterLoadMatrix4x4(
         (projection != NULL) ? projection : &sNdsGxIdentity20p12);
+    ndsGxsPut(NDS_GX_CMD_MTX_MULT4X4);
     for (row = 0u; row < 4u; row++)
     {
         const u32 scaled = (row == 3u) ? NDS_RENDERER_HW_WORLD_UNIT_SHIFT : 0u;
 
         for (col = 0u; col < 4u; col++)
         {
-            MATRIX_MULT4x4 = ndsRendererRoundShiftS32Signed(modelview->m[row][col],
-                                                            scaled);
+            ndsGxsPut((u32)ndsRendererRoundShiftS32Signed(modelview->m[row][col],
+                                                          scaled));
         }
     }
     GFX_TEX_FORMAT = 0u;
@@ -1094,8 +1132,8 @@ u32 ndsRendererVisualEffectDraw(u32 template_index,
         const NDSRendererInputVertex *const v = &vertices[*index++];
 
         GFX_COLOR = RGB15(v->r >> 3, v->g >> 3, v->b >> 3);
-        GFX_VERTEX16 = ((u32)v->y << (16u + shift)) | (((u32)v->x << shift) & 0xffffu);
-        GFX_VERTEX16 = ((u32)v->z << shift) & 0xffffu;
+        NDS_GX_VERTEX16(((u32)v->y << (16u + shift)) | (((u32)v->x << shift) & 0xffffu),
+                        ((u32)v->z << shift) & 0xffffu);
     }
     ndsRendererEntryPartsEnd();
     return group->triangle_count;

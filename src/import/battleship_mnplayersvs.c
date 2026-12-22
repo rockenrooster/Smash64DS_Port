@@ -57,6 +57,7 @@ extern s32 ndsRelocExternTreeSliceStep(void *cursor, u32 byte_budget,
                                        u32 *out_payload_bytes);
 extern void ndsRelocExternTreeSliceCancel(void *cursor);
 extern void ndsFighterRendererInvalidateMaterialCachesForSlot(u32 slot);
+extern u32 cpuGetTiming(void);
 
 extern void mnPlayersVSFuncLights(Gfx **dls);
 void mnPlayersVSFuncStart(void);
@@ -502,50 +503,33 @@ static u32 ndsCssPreviewKindDetail(s32 kind)
 #define NDS_PLAYERS_VS_RESIDENT_BLOCKS GMCOMMON_PLAYERS_MAX
 #define NDS_PLAYERS_VS_LOAD_CHUNK_BYTES (8u * 1024u)
 #define NDS_PLAYERS_VS_LOAD_CHUNK_NODES 4u
-/* M03. ONE aggregate read/decode span per CSS update, shared by all four
- * slots -- not a budget each. The compact transaction spends it in units of
- * NDS_PLAYERS_VS_LOAD_STEP_BYTES, so no single work unit inside the loader can
- * hold the main thread (and therefore the filesystem mutex the BGM refill
- * needs) for longer than one such unit. The shell loop's own per-frame
- * ndsAudioBgmUpdate is what services the stream between units; the preview
- * path no longer suspends the track at all.
- *
- * Sizing: the largest shipped preview pack is Link's at 32,032 data bytes, so
- * 8 KiB per update finishes its read in four updates while leaving the frame's
- * own work room. Both values are deliberately named so a measurement can move
- * the aggregate without changing the unit that bounds the audio gap. */
-#define NDS_PLAYERS_VS_PREVIEW_SERVICE_BYTES (8u * 1024u)
+/* The pack is read and decoded in units of this size, so that an update can
+ * stop between two (ndsMNPlayersVSPreviewStepBegin). */
 #define NDS_PLAYERS_VS_LOAD_STEP_BYTES (2u * 1024u)
-/* M04. The 13-tic dwell existed only to stop a full-speed roster pass from
- * starting a BLOCKING closure it would immediately regret: a 45-pixel portrait
- * cell at 4 pixels per tic is at most 12 consecutive tics of one kind. With the
- * load sliced and cancellable, an abandoned request now costs at most the units
- * already spent, so stabilization only has to reject genuine cursor transit.
- * Two stable updates is the candidate value to measure; a kind that is already
- * resident pays one, because reusing a warm block moves no bytes at all.
- *
- * Measured too short (owner, 2026-10-11: "CSS slowness/stuttering when
- * panning over fighter portraits"). A carried token crossing the P4 grid's
- * cells (about 28 source pixels at 4 a tic) rests 7 tics on each, so every
- * portrait it passed started a load: 34 hovers in one pan made 30 loads,
- * each update then spent ~9 ms reading its 8 KiB, the select fell to two
- * VBlanks a frame, and the unsliced stages (owner images, the rebuild)
- * stalled it 6-17 VBlanks. Eight stable tics outlast a cell's transit, so a
- * pan loads nothing and the portrait the token stops on loads once. */
-#define NDS_PLAYERS_VS_PREVIEW_DWELL_TICKS 8u
-#define NDS_PLAYERS_VS_PREVIEW_DWELL_WARM_TICKS 1u
 
 /* Stages of the compact transaction AFTER its pack has been read, decoded and
- * relocated. Each is one aggregate action, so two of them never land on the
- * same update. READY is not a stage: it is the commit the caller performs. */
+ * relocated. READY is not a stage: it is the commit the caller performs. */
 enum {
     NDS_PLAYERS_VS_PREPARE_COMMIT = 0, /* owner boundary: publish + capacity */
-    NDS_PLAYERS_VS_PREPARE_ANIM_IDLE,
-    NDS_PLAYERS_VS_PREPARE_ANIM_SELECTED,
-    NDS_PLAYERS_VS_PREPARE_OWNER_HIGH,
-    NDS_PLAYERS_VS_PREPARE_OWNER_LOW,
+    NDS_PLAYERS_VS_PREPARE_CLIPS,      /* the idle and the Selected clip */
+    NDS_PLAYERS_VS_PREPARE_OWNER,      /* the one owner image the kind draws */
     NDS_PLAYERS_VS_PREPARE_READY
 };
+
+/* The steps an update's loading is made of, for what each last cost. */
+enum {
+    NDS_PLAYERS_VS_STEP_RETIRE = 0,
+    NDS_PLAYERS_VS_STEP_OPEN,
+    NDS_PLAYERS_VS_STEP_READ,
+    NDS_PLAYERS_VS_STEP_COMMIT,
+    NDS_PLAYERS_VS_STEP_CLIPS,
+    NDS_PLAYERS_VS_STEP_OWNER,
+    NDS_PLAYERS_VS_STEP_BUILD,
+    NDS_PLAYERS_VS_STEP_COUNT
+};
+_Static_assert((NDS_PLAYERS_VS_STEP_OWNER - NDS_PLAYERS_VS_STEP_COMMIT) ==
+                   NDS_PLAYERS_VS_PREPARE_OWNER,
+               "the preparation stages' steps follow in their order");
 
 typedef enum NDSPlayersVSResidentAcquireResult {
     nNDSPlayersVSResidentAcquireFail = 0,
@@ -584,6 +568,9 @@ typedef struct NDSPlayersVSResidentBlock {
      * outlived a scene rewind is rejected instead of published. */
     u32 load_stage;
     u32 load_generation;
+    /* When the closure was last taken or let go (sNdsPlayersVSPreviewUseClock):
+     * the one left alone longest makes room first. */
+    u32 last_use;
     /* The block's own copy of an owner image another kind's preview shares
      * (Mario's and Fox's, P8 R7), NULL for every other kind: the slot binds
      * one copy, and is handed to this one before the block holding that copy
@@ -593,7 +580,6 @@ typedef struct NDSPlayersVSResidentBlock {
 
 typedef struct NDSPlayersVSPreviewPending {
     s32 fkind;
-    u32 stable_tics;
     sb32 seen_request;
     sb32 acquire_pending;
     /* M04 measures selection-change -> first correct visible preview, which is
@@ -601,6 +587,9 @@ typedef struct NDSPlayersVSPreviewPending {
      * the source updates the request waited and which class it started in. */
     u32 request_updates;
     sb32 request_warm;
+#if NDS_PLAYTEST_LINES
+    u32 wait_from; /* VBlank count + 1 at the request, 0 when none waits */
+#endif
 } NDSPlayersVSPreviewPending;
 
 /* Upper bounds, in source updates, of buckets 0..6; bucket 7 is everything
@@ -659,14 +648,32 @@ volatile u32 gNdsPlayersVSPreviewBlockSlackMin;
 static f32 sNdsPlayersVSReleasedRotationY[GMCOMMON_PLAYERS_MAX];
 static NDSPlayersVSPreviewPending
     sNdsPlayersVSPreviewPending[GMCOMMON_PLAYERS_MAX];
-/* SyncRules is the once-per-CSS-tic entry immediately before the four slot
- * syncs. After the entry sync, permit at most one physical residency action
- * (one zero-ref retirement OR one closure load) across all four slots. */
-static u32 sNdsPlayersVSPreviewResidencyActionBudget;
-/* The aggregate read/decode span the whole screen may still spend this update.
- * Stepping an in-flight closure spends bytes; structural actions (begin,
- * retire, cancel, one preparation stage) spend the action budget above. */
-static u32 sNdsPlayersVSPreviewServiceByteBudget;
+/* WHAT AN UPDATE MAY SPEND ON LOADING: time, not a count (2026-12-22; before,
+ * one step an update, and Link's load stood waiting for 9 of its 21 VBlanks).
+ * The four slots' steps run one after another for as long as the VBlank this
+ * frame is presented at leaves room for the previews' own run and draw, by
+ * what they last took on such a tic, and for the rest of the frame. A step
+ * starts only if what its kind last cost still fits; one that has found no
+ * room for two updates runs all the same, so a busy screen loads too. The
+ * music waits for none of this: the ARM7 reads its own packets, between two
+ * parts of whatever it is reading for us (nds_audio_main.c). */
+#define NDS_PLAYERS_VS_PREVIEW_STEP_COST_MAX 300000u
+#define NDS_PLAYERS_VS_PREVIEW_FRAME_COST_MAX 300000u
+#define NDS_PLAYERS_VS_PREVIEW_FRAME_REST 50000u
+static u32 sNdsPlayersVSPreviewStepCost[NDS_PLAYERS_VS_STEP_COUNT] = {
+    45000u, 220000u, 50000u, 30000u, 90000u, 180000u, 140000u
+};
+static u32 sNdsPlayersVSPreviewStepStart;
+static u32 sNdsPlayersVSPreviewStepVBlank;  /* the one this update runs to */
+static u32 sNdsPlayersVSPreviewSteps;       /* run in this update */
+static sb32 sNdsPlayersVSPreviewStepRefused;
+static u32 sNdsPlayersVSPreviewStepStarved; /* updates that ran none */
+/* A preview frame's run, and its run with a draw. */
+static u32 sNdsPlayersVSPreviewFrameCost[2];
+static u32 sNdsPlayersVSPreviewUseClock;
+/* A slot whose token is being carried over the grid
+ * (ndsMNPlayersVSPreviewSetTravelling). */
+static sb32 sNdsPlayersVSPreviewTravelling[GMCOMMON_PLAYERS_MAX];
 /* Entry construction runs before CSS BGM starts and is a declared load frame,
  * so the four initial previews may still be driven to completion there. Every
  * live browsing update afterwards is bounded. */
@@ -749,6 +756,7 @@ volatile u32 gNdsPlayersVSPreviewDwellCommitCount;
 volatile u32 gNdsPlayersVSPreviewServiceStepCount;
 volatile u32 gNdsPlayersVSPreviewServiceByteMax;
 volatile u32 gNdsPlayersVSPreviewServiceUpdateByteMax;
+static u32 sNdsPlayersVSPreviewServiceUpdateBytes;
 volatile u32 gNdsPlayersVSPreviewStaleCommitRejectCount;
 volatile u32 gNdsPlayersVSPreviewWarmCommitCount;
 volatile u32 gNdsPlayersVSPreviewPrepareStageCount;
@@ -784,6 +792,50 @@ _Static_assert((nFTKindPlayableEnd + 1) == NDS_MENU_SHELL_FIGHTER_KINDS,
                "PlayersVS production telemetry must cover every playable kind");
 _Static_assert(nFTKindPlayableEnd < 32,
                "PlayersVS resident-kind mask must cover every playable kind");
+
+/* TRUE when this update has the time for a step of this kind (above). */
+static sb32 ndsMNPlayersVSPreviewStepBegin(u32 step)
+{
+    if (sNdsPlayersVSPreviewEntryDrain == FALSE)
+    {
+        const u32 need = sNdsPlayersVSPreviewStepCost[step] +
+            sNdsPlayersVSPreviewFrameCost[
+                (sNdsPlayersVSPreviewDrawPhase == 0u) ? 1u : 0u] +
+            NDS_PLAYERS_VS_PREVIEW_FRAME_REST;
+
+        if ((ndsPlatformTicksUntilVBlank(sNdsPlayersVSPreviewStepVBlank) <
+             need) &&
+            ((sNdsPlayersVSPreviewSteps != 0u) ||
+             (sNdsPlayersVSPreviewStepStarved < 2u)))
+        {
+            sNdsPlayersVSPreviewStepRefused = TRUE;
+            return FALSE;
+        }
+    }
+    sNdsPlayersVSPreviewSteps++;
+    sNdsPlayersVSPreviewStepStart = cpuGetTiming();
+    return TRUE;
+}
+
+static void ndsMNPlayersVSPreviewStepEnd(u32 step)
+{
+    const u32 ticks = cpuGetTiming() - sNdsPlayersVSPreviewStepStart;
+
+    sNdsPlayersVSPreviewStepCost[step] =
+        (ticks < NDS_PLAYERS_VS_PREVIEW_STEP_COST_MAX) ?
+            ticks : NDS_PLAYERS_VS_PREVIEW_STEP_COST_MAX;
+}
+
+static void ndsMNPlayersVSPreviewStepUpdate(void)
+{
+    sNdsPlayersVSPreviewStepStarved =
+        ((sNdsPlayersVSPreviewStepRefused != FALSE) &&
+         (sNdsPlayersVSPreviewSteps == 0u)) ?
+            (sNdsPlayersVSPreviewStepStarved + 1u) : 0u;
+    sNdsPlayersVSPreviewStepRefused = FALSE;
+    sNdsPlayersVSPreviewSteps = 0u;
+    sNdsPlayersVSPreviewStepVBlank = ndsPlatformVBlankCount() + 1u;
+}
 
 static void ndsMNPlayersVSPreviewValidatePermanentFailures(void)
 {
@@ -860,9 +912,8 @@ static sb32 ndsMNPlayersVSPreviewOwnerImageSlot(s32 fkind, u32 *out_slot)
     return FALSE;
 }
 
-/* One owner image is one preparation stage: it is the largest single read the
- * transaction still makes (30,160 bytes for Kirby's high-detail image), so the
- * two details never share an update. */
+/* The largest single read the transaction makes (30,160 bytes for Kirby's
+ * high-detail image). */
 static sb32 ndsMNPlayersVSPreviewEnsureOwnerImage(s32 fkind, u32 detail)
 {
     u32 slot;
@@ -987,7 +1038,8 @@ static sb32 ndsMNPlayersVSPreviewPrepareResidentStage(
     s32 fkind, SYMallocRegion *anim_region, u32 stage)
 {
     FTData *data;
-    const void *initial_anim_file;
+    s32 selected_row;
+    u32 i;
     u64 kind_bit;
 
     if (ndsCssPreviewKindValid(fkind) == FALSE)
@@ -1006,23 +1058,11 @@ static sb32 ndsMNPlayersVSPreviewPrepareResidentStage(
         gNdsPlayersVSPreviewResidentMainFailMask |= kind_bit;
         return FALSE;
     }
-    if (stage == NDS_PLAYERS_VS_PREPARE_OWNER_HIGH)
+    if (stage == NDS_PLAYERS_VS_PREPARE_OWNER)
     {
-        /* Only the detail the preview draws (ndsCssPreviewKindDetail). */
-        if (ndsCssPreviewKindDetail(fkind) != 0u)
-        {
-            return TRUE;
-        }
-        return ndsMNPlayersVSPreviewEnsureOwnerImage(fkind, 0u);
-    }
-    if (stage == NDS_PLAYERS_VS_PREPARE_OWNER_LOW)
-    {
-        if (ndsCssPreviewKindDetail(fkind) != 1u)
-        {
-            gNdsPlayersVSPreviewResidentReadyMask |= kind_bit;
-            return TRUE;
-        }
-        if (ndsMNPlayersVSPreviewEnsureOwnerImage(fkind, 1u) == FALSE)
+        /* Only the detail the preview draws. */
+        if (ndsMNPlayersVSPreviewEnsureOwnerImage(
+                fkind, ndsCssPreviewKindDetail(fkind)) == FALSE)
         {
             return FALSE;
         }
@@ -1037,70 +1077,49 @@ static sb32 ndsMNPlayersVSPreviewPrepareResidentStage(
         return TRUE;
     }
 
-    /* ftManagerMakeFighter gives demo fighters nFTDemoStatusNull before the CSS
-     * applies its Selected status. BattleShip maps that to Opening2/submotion 0.
-     * Mario/Fox already hit resident animation infrastructure there; P2-3
-     * Luigi/Donkey previously read Anim000 synchronously while BGM was live.
-     * Warm the exact source submotion-0 token for every admitted kind so this
-     * predicate proves fighter creation itself is storage-free. */
     if (data->submotion == NULL)
     {
         gNdsPlayersVSPreviewResidentSubmotionFailMask |= kind_bit;
         return FALSE;
     }
-    if (stage == NDS_PLAYERS_VS_PREPARE_ANIM_IDLE)
+    /* The two clips the preview plays, read ahead of the fighter: submotion 0,
+     * which ftManagerMakeFighter's nFTDemoStatusNull plays, and the demo pose
+     * scSubsysFighterSetStatus applies once the puck lands
+     * (mnPlayersVSGetStatusSelected, mnplayersvs.c:1553-1593: Win1..Win4 are
+     * rows 1..4), unless that one is in the compiled-in tables
+     * (ndsBattleShipLoadCSSSelectedFigatree; heap NULL only asks).
+     *
+     * A clip the cache has no room for is no reason to show no fighter. The
+     * cache's arena is reserved for the original cast's idle clips, an added
+     * fighter's clips are stored in it as they play, and after five of those
+     * Pikachu, Yoshi and Ness failed here and stayed blank for the rest of the
+     * visit (2026-12-22). It is read when it plays instead, as every added
+     * fighter's is: the slot's heap holds the kind's largest. */
+    selected_row = mnPlayersVSGetStatusSelected(
+        ndsCssPreviewKindParent(fkind)) - nFTDemoStatusNull;
+    if ((selected_row <= 0) || (selected_row > 4))
     {
-        initial_anim_file = (const void *)(uintptr_t)
-            data->submotion->motion_desc[0].anim_file_id;
-        if ((initial_anim_file == NULL) ||
-            (ndsMNPlayersVSPreviewPreloadAnimFile(initial_anim_file,
-                                                  anim_region) == FALSE))
-        {
-            gNdsPlayersVSPreviewResidentAnimFailMask |= kind_bit;
-            return FALSE;
-        }
-        return TRUE;
+        gNdsPlayersVSPreviewResidentAnimFailMask |= kind_bit;
+        return FALSE;
     }
-    /* mnPlayersVSGetStatusSelected chooses the demo pose scSubsysFighterSetStatus
-     * applies once the puck lands (mnplayersvs.c:1553-1593): Win1..Win4 select
-     * submotion rows 1..4 (DemoNull is row 0, warmed above). Yoshi/Purin/Ness
-     * take Win2, so their Selected clip (Yoshi file 444) is first touched at
-     * selection time unless it is resident now. The Selected clips live in the
-     * compiled-in tables answered by ndsBattleShipLoadCSSSelectedFigatree, the
-     * same path the force loader takes before any NitroFS/fallback accounting,
-     * so a hit here keeps ndsRelocForceFighterAnimFallbackCount at zero on
-     * selection. Heap NULL probes residency without copying; a non-resident
-     * row falls back to the same cache preload as row 0. */
+    for (i = 0u; i < 2u; i++)
     {
-        s32 selected_status =
-            mnPlayersVSGetStatusSelected(ndsCssPreviewKindParent(fkind));
-        s32 selected_row = selected_status - nFTDemoStatusNull;
-        const void *selected_anim_file;
+        const void *clip = (const void *)(uintptr_t)
+            data->submotion->motion_desc[(i == 0u) ? 0 : selected_row]
+                .anim_file_id;
 
-        if ((selected_row <= 0) || (selected_row > 4))
+        if (clip == NULL)
         {
             gNdsPlayersVSPreviewResidentAnimFailMask |= kind_bit;
             return FALSE;
         }
-        selected_anim_file = (const void *)(uintptr_t)
-            data->submotion->motion_desc[selected_row].anim_file_id;
-        if (selected_anim_file == NULL)
+        if (((i == 0u) ||
+             (ndsBattleShipLoadCSSSelectedFigatree(clip, NULL) == NULL)) &&
+            (ndsMNPlayersVSPreviewPreloadAnimFile(clip, anim_region) == FALSE))
         {
             gNdsPlayersVSPreviewResidentAnimFailMask |= kind_bit;
-            return FALSE;
-        }
-        if (ndsBattleShipLoadCSSSelectedFigatree(selected_anim_file, NULL) ==
-            NULL)
-        {
-            if (ndsMNPlayersVSPreviewPreloadAnimFile(
-                    selected_anim_file, anim_region) == FALSE)
-            {
-                gNdsPlayersVSPreviewResidentAnimFailMask |= kind_bit;
-                return FALSE;
-            }
         }
     }
-
     return TRUE;
 }
 
@@ -2032,10 +2051,6 @@ static void ndsMNPlayersVSPreviewServiceLoadCancel(void)
     u32 i;
     u32 pending_index;
 
-    if (sNdsPlayersVSPreviewResidencyActionBudget == 0u)
-    {
-        return;
-    }
     for (i = 0u; i < NDS_PLAYERS_VS_RESIDENT_BLOCKS; i++)
     {
         NDSPlayersVSResidentBlock *block = &sNdsPlayersVSResidentBlocks[i];
@@ -2060,9 +2075,13 @@ static void ndsMNPlayersVSPreviewServiceLoadCancel(void)
             {
                 continue;
             }
-            sNdsPlayersVSPreviewResidencyActionBudget--;
+            if (ndsMNPlayersVSPreviewStepBegin(NDS_PLAYERS_VS_STEP_RETIRE) ==
+                FALSE)
+            {
+                return;
+            }
             (void)ndsMNPlayersVSPreviewCancelResidentLoad(block);
-            return;
+            ndsMNPlayersVSPreviewStepEnd(NDS_PLAYERS_VS_STEP_RETIRE);
         }
     }
 }
@@ -2148,10 +2167,9 @@ static void ndsMNPlayersVSPreviewAbandonCompactLoad(
  * Every return point has already restored the caller's malloc region, and
  * nothing this builds is reachable as an authoritative global fighter-file
  * pointer until COMMIT runs ftManagerSetupFilesAllKind, which publishes the
- * whole closure at the source's own owner boundary. The BGM fence the
- * single-call form wrapped around all of this is gone: no unit below can hold
- * the main thread -- and therefore the filesystem mutex a stream refill needs
- * -- for longer than one bounded span. */
+ * whole closure at the source's own owner boundary. It goes on from step to
+ * step while the update has the time (ndsMNPlayersVSPreviewStepBegin), and
+ * resumes where it stopped. */
 static NDSPlayersVSResidentAcquireResult
 ndsMNPlayersVSPreviewServiceCompactLoad(NDSPlayersVSResidentBlock *block,
                                         s32 fkind)
@@ -2161,8 +2179,7 @@ ndsMNPlayersVSPreviewServiceCompactLoad(NDSPlayersVSResidentBlock *block,
     u32 payload_before;
     u32 payload_delta;
     u32 step_bytes;
-    u32 unit_bytes = 0u;
-    u32 budget;
+    u32 kind_of_step;
     s32 step;
     sb32 drain = sNdsPlayersVSPreviewEntryDrain;
     sb32 ok;
@@ -2170,9 +2187,8 @@ ndsMNPlayersVSPreviewServiceCompactLoad(NDSPlayersVSResidentBlock *block,
     if (block->load_cursor == NULL)
     {
         /* REQUEST. Opening the transaction reads the pack header and section
-         * table -- under 200 bytes -- and moves no payload. A cursor that is
-         * abandoned on the next update therefore costs nothing but the open. */
-        if (sNdsPlayersVSPreviewResidencyActionBudget == 0u)
+         * table -- under 200 bytes -- and moves no payload. */
+        if (ndsMNPlayersVSPreviewStepBegin(NDS_PLAYERS_VS_STEP_OPEN) == FALSE)
         {
             gNdsPlayersVSPreviewAcquireRetryCount++;
             return nNDSPlayersVSResidentAcquireRetry;
@@ -2184,7 +2200,6 @@ ndsMNPlayersVSPreviewServiceCompactLoad(NDSPlayersVSResidentBlock *block,
             gNdsPlayersVSPreviewAcquireRetryCount++;
             return nNDSPlayersVSResidentAcquireRetry;
         }
-        sNdsPlayersVSPreviewResidencyActionBudget--;
         data = ndsCssPreviewKindData(fkind);
         gNdsPlayersVSPreviewAcquireLoadCount++;
         syMallocReset(&block->arena);
@@ -2210,8 +2225,7 @@ ndsMNPlayersVSPreviewServiceCompactLoad(NDSPlayersVSResidentBlock *block,
         block->cancel_requested = FALSE;
         block->load_stage = NDS_PLAYERS_VS_PREPARE_COMMIT;
         block->load_generation = gNdsTaskmanHeapGeneration;
-        gNdsPlayersVSPreviewAcquireRetryCount++;
-        return nNDSPlayersVSResidentAcquireRetry;
+        ndsMNPlayersVSPreviewStepEnd(NDS_PLAYERS_VS_STEP_OPEN);
     }
 
     if (block->load_generation != gNdsTaskmanHeapGeneration)
@@ -2225,70 +2239,27 @@ ndsMNPlayersVSPreviewServiceCompactLoad(NDSPlayersVSResidentBlock *block,
         return nNDSPlayersVSResidentAcquireFail;
     }
 
-    if (block->load_tree_done == FALSE)
+    while (block->load_tree_done == FALSE)
     {
-        budget = NDS_PLAYERS_VS_LOAD_STEP_BYTES;
-        if (drain == FALSE)
+        if (ndsMNPlayersVSPreviewStepBegin(NDS_PLAYERS_VS_STEP_READ) == FALSE)
         {
-            if (sNdsPlayersVSPreviewServiceByteBudget == 0u)
-            {
-                gNdsPlayersVSPreviewAcquireRetryCount++;
-                return nNDSPlayersVSResidentAcquireRetry;
-            }
-            if (budget > sNdsPlayersVSPreviewServiceByteBudget)
-            {
-                budget = sNdsPlayersVSPreviewServiceByteBudget;
-            }
+            gNdsPlayersVSPreviewAcquireRetryCount++;
+            return nNDSPlayersVSResidentAcquireRetry;
         }
+        step_bytes = 0u;
         payload_before = gNdsRelocAssetPayloadReadCount;
         previous = ndsTaskmanSwapMallocRegion(&block->arena);
-        do
-        {
-            step_bytes = 0u;
-            step = ndsRelocPreviewFighterLoadStep(block->load_cursor,
-                                                  (drain != FALSE) ? 0u : budget,
-                                                  &step_bytes);
-            gNdsPlayersVSPreviewServiceStepCount++;
-            unit_bytes += step_bytes;
-            if (step_bytes > gNdsPlayersVSPreviewServiceByteMax)
-            {
-                gNdsPlayersVSPreviewServiceByteMax = step_bytes;
-            }
-            if (drain == FALSE)
-            {
-                /* SPEND THE AGGREGATE BUDGET, WHICH IS WHAT IT IS FOR.
-                 *
-                 * The loop's continuation used to be gated on `drain`, which
-                 * is entry-only, so a browsing cursor got exactly ONE
-                 * NDS_PLAYERS_VS_LOAD_STEP_BYTES unit per CSS update and left
-                 * three quarters of sNdsPlayersVSPreviewServiceByteBudget
-                 * unspent every tic. That is the owner's hover delay: the
-                 * aggregate span is a property of the UPDATE, not of a unit.
-                 *
-                 * Each unit is still capped at NDS_PLAYERS_VS_LOAD_STEP_BYTES,
-                 * so the audio-gap bound that constant exists to enforce is
-                 * unchanged; only the number of units inside one update moves.
-                 * A unit that moved nothing cannot extend the loop, because
-                 * such a step can only be followed by DONE. */
-                u32 remaining =
-                    (sNdsPlayersVSPreviewServiceByteBudget > unit_bytes) ?
-                        (sNdsPlayersVSPreviewServiceByteBudget - unit_bytes) :
-                        0u;
-
-                budget = (remaining > NDS_PLAYERS_VS_LOAD_STEP_BYTES) ?
-                    (u32)NDS_PLAYERS_VS_LOAD_STEP_BYTES : remaining;
-                if (budget == 0u)
-                {
-                    break;
-                }
-            }
-        } while (step == NDS_PREVIEW_PACK_STEP_IN_PROGRESS);
+        step = ndsRelocPreviewFighterLoadStep(
+            block->load_cursor,
+            (drain != FALSE) ? 0u : NDS_PLAYERS_VS_LOAD_STEP_BYTES,
+            &step_bytes);
         ndsTaskmanSwapMallocRegion(previous);
-        if (drain == FALSE)
+        ndsMNPlayersVSPreviewStepEnd(NDS_PLAYERS_VS_STEP_READ);
+        gNdsPlayersVSPreviewServiceStepCount++;
+        sNdsPlayersVSPreviewServiceUpdateBytes += step_bytes;
+        if (step_bytes > gNdsPlayersVSPreviewServiceByteMax)
         {
-            sNdsPlayersVSPreviewServiceByteBudget =
-                (sNdsPlayersVSPreviewServiceByteBudget > unit_bytes) ?
-                    (sNdsPlayersVSPreviewServiceByteBudget - unit_bytes) : 0u;
+            gNdsPlayersVSPreviewServiceByteMax = step_bytes;
         }
         payload_delta = gNdsRelocAssetPayloadReadCount - payload_before;
         gNdsPlayersVSPreviewAcquirePayloadReadCount += payload_delta;
@@ -2296,10 +2267,10 @@ ndsMNPlayersVSPreviewServiceCompactLoad(NDSPlayersVSResidentBlock *block,
         {
             gNdsPlayersVSPreviewAcquirePayloadReadMax = payload_delta;
         }
-        gNdsPlayersVSPreviewAcquireTreePayloadByteCount += unit_bytes;
-        if (unit_bytes > gNdsPlayersVSPreviewAcquireTreePayloadByteMax)
+        gNdsPlayersVSPreviewAcquireTreePayloadByteCount += step_bytes;
+        if (step_bytes > gNdsPlayersVSPreviewAcquireTreePayloadByteMax)
         {
-            gNdsPlayersVSPreviewAcquireTreePayloadByteMax = unit_bytes;
+            gNdsPlayersVSPreviewAcquireTreePayloadByteMax = step_bytes;
         }
         if (step == NDS_PREVIEW_PACK_STEP_FAIL)
         {
@@ -2308,30 +2279,17 @@ ndsMNPlayersVSPreviewServiceCompactLoad(NDSPlayersVSResidentBlock *block,
             gNdsPlayersVSPreviewAcquireFailCount++;
             return nNDSPlayersVSResidentAcquireFail;
         }
-        if (step != NDS_PREVIEW_PACK_STEP_DONE)
-        {
-            gNdsPlayersVSPreviewAcquireRetryCount++;
-            return nNDSPlayersVSResidentAcquireRetry;
-        }
-        block->load_tree_done = TRUE;
-        if (drain == FALSE)
-        {
-            gNdsPlayersVSPreviewAcquireRetryCount++;
-            return nNDSPlayersVSResidentAcquireRetry;
-        }
+        block->load_tree_done = (step == NDS_PREVIEW_PACK_STEP_DONE) ?
+            TRUE : FALSE;
     }
 
     while (block->load_stage != NDS_PLAYERS_VS_PREPARE_READY)
     {
-        if ((drain == FALSE) &&
-            (sNdsPlayersVSPreviewResidencyActionBudget == 0u))
+        kind_of_step = NDS_PLAYERS_VS_STEP_COMMIT + block->load_stage;
+        if (ndsMNPlayersVSPreviewStepBegin(kind_of_step) == FALSE)
         {
             gNdsPlayersVSPreviewAcquireRetryCount++;
             return nNDSPlayersVSResidentAcquireRetry;
-        }
-        if (drain == FALSE)
-        {
-            sNdsPlayersVSPreviewResidencyActionBudget--;
         }
         gNdsPlayersVSPreviewPrepareStageCount++;
         payload_before = gNdsRelocAssetPayloadReadCount;
@@ -2369,12 +2327,13 @@ ndsMNPlayersVSPreviewServiceCompactLoad(NDSPlayersVSResidentBlock *block,
             ok = ndsMNPlayersVSPreviewPrepareResidentStage(fkind, previous,
                                                             block->load_stage);
             if ((ok != FALSE) &&
-                (block->load_stage == NDS_PLAYERS_VS_PREPARE_OWNER_LOW))
+                (block->load_stage == NDS_PLAYERS_VS_PREPARE_OWNER))
             {
                 ok = ndsMNPlayersVSPreviewKeepOwnerImageCopy(block, fkind);
             }
         }
         ndsTaskmanSwapMallocRegion(previous);
+        ndsMNPlayersVSPreviewStepEnd(kind_of_step);
         payload_delta = gNdsRelocAssetPayloadReadCount - payload_before;
         gNdsPlayersVSPreviewAcquirePayloadReadCount += payload_delta;
         if (payload_delta > gNdsPlayersVSPreviewAcquirePayloadReadMax)
@@ -2390,12 +2349,6 @@ ndsMNPlayersVSPreviewServiceCompactLoad(NDSPlayersVSResidentBlock *block,
             return nNDSPlayersVSResidentAcquireFail;
         }
         block->load_stage++;
-        if ((drain == FALSE) &&
-            (block->load_stage != NDS_PLAYERS_VS_PREPARE_READY))
-        {
-            gNdsPlayersVSPreviewAcquireRetryCount++;
-            return nNDSPlayersVSResidentAcquireRetry;
-        }
     }
 
     /* READY. Asset closure, native owner, textures, first pose and reference
@@ -2403,17 +2356,53 @@ ndsMNPlayersVSPreviewServiceCompactLoad(NDSPlayersVSResidentBlock *block,
      * can ever draw a half-relocated preview. */
     block->fkind = fkind;
     block->refs = 1u;
+    block->last_use = ++sNdsPlayersVSPreviewUseClock;
     ndsMNPlayersVSPreviewBlockTrim(block);
     ndsMNPlayersVSPreviewResetResidentLoadState(block);
     gNdsPlayersVSPreviewAcquireLoadFinishCount++;
     return nNDSPlayersVSResidentAcquireReady;
 }
 
+/* One unreferenced closure makes room: FALSE when this update has no time for
+ * it or there is none. */
+static sb32 ndsMNPlayersVSPreviewRetireForRoom(
+    NDSPlayersVSResidentBlock *victim)
+{
+    sb32 retired;
+
+    if ((victim == NULL) ||
+        (ndsMNPlayersVSPreviewStepBegin(NDS_PLAYERS_VS_STEP_RETIRE) == FALSE))
+    {
+        return FALSE;
+    }
+    retired = ndsMNPlayersVSPreviewRetireResidentBlock(
+        victim, nNDSPlayersVSResidentRetireReuse);
+    ndsMNPlayersVSPreviewStepEnd(NDS_PLAYERS_VS_STEP_RETIRE);
+    return retired;
+}
+
+/* A slot waits for this closure: loaded or not, it makes no room for
+ * another's. */
+static sb32 ndsMNPlayersVSPreviewKindIsAwaited(s32 fkind)
+{
+    u32 i;
+
+    for (i = 0u; i < ARRAY_COUNT(sNdsPlayersVSPreviewPending); i++)
+    {
+        if ((sNdsPlayersVSPreviewPending[i].acquire_pending != FALSE) &&
+            (sNdsPlayersVSPreviewPending[i].fkind == fkind))
+        {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
 static NDSPlayersVSResidentAcquireResult
 ndsMNPlayersVSPreviewAcquireResidentKind(s32 fkind)
 {
-    NDSPlayersVSResidentBlock *block = NULL;
-    NDSPlayersVSResidentBlock *victim = NULL;
+    NDSPlayersVSResidentBlock *block;
+    NDSPlayersVSResidentBlock *victim;
     u32 i;
 
     if ((ndsCssPreviewKindValid(fkind) == FALSE) ||
@@ -2427,6 +2416,9 @@ ndsMNPlayersVSPreviewAcquireResidentKind(s32 fkind)
         return nNDSPlayersVSResidentAcquireFail;
     }
     gNdsPlayersVSPreviewAcquireCount++;
+again:
+    block = NULL;
+    victim = NULL;
     for (i = 0u; i < NDS_PLAYERS_VS_RESIDENT_BLOCKS; i++)
     {
         NDSPlayersVSResidentBlock *candidate =
@@ -2443,6 +2435,7 @@ ndsMNPlayersVSPreviewAcquireResidentKind(s32 fkind)
                 gNdsPlayersVSPreviewAcquireCachedHitCount++;
             }
             candidate->refs++;
+            candidate->last_use = ++sNdsPlayersVSPreviewUseClock;
             /* M04's warm case: a ready block is reused in this same update,
              * with no byte moved and no action spent. */
             gNdsPlayersVSPreviewWarmCommitCount++;
@@ -2467,38 +2460,27 @@ ndsMNPlayersVSPreviewAcquireResidentKind(s32 fkind)
         {
             block = candidate;
         }
-        else if ((candidate->fkind != nFTKindNull) && (victim == NULL))
+        /* The closure left alone longest: taking the first one found threw
+         * out the kind the token had just left, so a step back to it loaded
+         * it again. */
+        else if ((candidate->fkind != nFTKindNull) &&
+                 (ndsMNPlayersVSPreviewKindIsAwaited(candidate->fkind) ==
+                  FALSE) &&
+                 ((victim == NULL) ||
+                  ((s32)(candidate->last_use - victim->last_use) < 0)))
         {
             victim = candidate;
         }
     }
     if (block == NULL)
     {
-        /* All four bytes ranges are preallocated forever; a zero-ref cached
-         * occupant is the only thing that can make a free range look busy.
-         * Retire at most one such occupant this tic, then let the next tic do
-         * the replacement load so scan-heavy retirement and NitroFS never
-         * stack on the same successful browsing frame. */
-        if (victim != NULL)
+        if (ndsMNPlayersVSPreviewRetireForRoom(victim) != FALSE)
         {
-            if (sNdsPlayersVSPreviewResidencyActionBudget == 0u)
-            {
-                gNdsPlayersVSPreviewAcquireRetryCount++;
-                return nNDSPlayersVSResidentAcquireRetry;
-            }
-            sNdsPlayersVSPreviewResidencyActionBudget--;
-            if (ndsMNPlayersVSPreviewRetireResidentBlock(
-                    victim, nNDSPlayersVSResidentRetireReuse) == FALSE)
-            {
-                gNdsPlayersVSPreviewAcquireRetryCount++;
-                return nNDSPlayersVSResidentAcquireRetry;
-            }
-            gNdsPlayersVSPreviewAcquireRetryCount++;
-            return nNDSPlayersVSResidentAcquireRetry;
+            goto again;
         }
-        /* All four closures are referenced by live slots. Ownership can change
-         * on a later CSS tic, so this is resource contention, not a permanent
-         * fighter failure. */
+        /* No time, or all four closures are referenced by live slots:
+         * ownership can change on a later CSS tic, so this is resource
+         * contention, not a permanent fighter failure. */
         gNdsPlayersVSPreviewAcquireRetryCount++;
         return nNDSPlayersVSResidentAcquireRetry;
     }
@@ -2514,14 +2496,10 @@ ndsMNPlayersVSPreviewAcquireResidentKind(s32 fkind)
         (ndsMNPlayersVSRegionTake(ndsMNPlayersVSPreviewBlockBytes(fkind)) ==
          NULL))
     {
-        if (sNdsPlayersVSPreviewResidencyActionBudget == 0u)
+        if (ndsMNPlayersVSPreviewRetireForRoom(victim) != FALSE)
         {
-            gNdsPlayersVSPreviewAcquireRetryCount++;
-            return nNDSPlayersVSResidentAcquireRetry;
+            goto again;
         }
-        sNdsPlayersVSPreviewResidencyActionBudget--;
-        (void)ndsMNPlayersVSPreviewRetireResidentBlock(
-            victim, nNDSPlayersVSResidentRetireReuse);
         gNdsPlayersVSPreviewAcquireRetryCount++;
         return nNDSPlayersVSResidentAcquireRetry;
     }
@@ -2608,6 +2586,7 @@ static sb32 ndsMNPlayersVSPreviewReleaseResidentKind(s32 fkind)
             continue;
         }
         block->refs--;
+        block->last_use = ++sNdsPlayersVSPreviewUseClock;
         /* Keep a zero-ref closure intact. The block is already part of the
          * fixed four-slot allocation, so this cannot grow memory usage; it only
          * postpones the relocation-table retirement until a real miss needs
@@ -2831,14 +2810,18 @@ void ndsMNPlayersVSPreviewInit(void)
         sNdsPlayersVSPreviewShownKind[i] = nFTKindNull;
         sNdsPlayersVSPreviewEntryCostume[i] = -1;
         ndsP4SetPreviewContent((u32)i, 0u);
-        sNdsPlayersVSPreviewPending[i].stable_tics = 0u;
+        sNdsPlayersVSPreviewTravelling[i] = FALSE;
         sNdsPlayersVSPreviewPending[i].seen_request = FALSE;
         sNdsPlayersVSPreviewPending[i].acquire_pending = FALSE;
         sNdsPlayersVSPreviewPending[i].request_updates = 0u;
         sNdsPlayersVSPreviewPending[i].request_warm = FALSE;
+#if NDS_PLAYTEST_LINES
+        sNdsPlayersVSPreviewPending[i].wait_from = 0u;
+#endif
     }
-    sNdsPlayersVSPreviewResidencyActionBudget = 0u;
-    sNdsPlayersVSPreviewServiceByteBudget = 0u;
+    ndsMNPlayersVSPreviewStepUpdate();
+    sNdsPlayersVSPreviewStepStarved = 0u;
+    sNdsPlayersVSPreviewServiceUpdateBytes = 0u;
     sNdsPlayersVSPreviewEntryDrain = FALSE;
     sNdsPlayersVSPreviewEntrySyncPending = TRUE;
     /* The native shell seeds the actual rule/team values immediately after its
@@ -2875,31 +2858,22 @@ void ndsMNPlayersVSPreviewSyncRules(sb32 is_team_battle, const u8 *teams,
     {
         /* The router calls the first sync before CSS BGM starts. Preserve that
          * load-boundary behavior and allow all four initial previews to become
-         * resident there. Every live CSS tic after it gets one action. */
-        sNdsPlayersVSPreviewResidencyActionBudget =
-            NDS_PLAYERS_VS_RESIDENT_BLOCKS;
+         * resident there. */
         sNdsPlayersVSPreviewEntryDrain = TRUE;
         sNdsPlayersVSPreviewEntrySyncPending = FALSE;
     }
     else
     {
-        sNdsPlayersVSPreviewResidencyActionBudget = 1u;
         sNdsPlayersVSPreviewEntryDrain = FALSE;
     }
-    if ((NDS_PLAYERS_VS_PREVIEW_SERVICE_BYTES -
-         sNdsPlayersVSPreviewServiceByteBudget) >
+    if (sNdsPlayersVSPreviewServiceUpdateBytes >
         gNdsPlayersVSPreviewServiceUpdateByteMax)
     {
         gNdsPlayersVSPreviewServiceUpdateByteMax =
-            NDS_PLAYERS_VS_PREVIEW_SERVICE_BYTES -
-            sNdsPlayersVSPreviewServiceByteBudget;
+            sNdsPlayersVSPreviewServiceUpdateBytes;
     }
-    /* ONE aggregate span budget for the whole screen, refreshed here and then
-     * spent by whichever slots have work. Four slots do not get four budgets:
-     * the point of the bound is the wall-clock length of one update, and that
-     * is a property of the screen, not of a slot. */
-    sNdsPlayersVSPreviewServiceByteBudget =
-        NDS_PLAYERS_VS_PREVIEW_SERVICE_BYTES;
+    sNdsPlayersVSPreviewServiceUpdateBytes = 0u;
+    ndsMNPlayersVSPreviewStepUpdate();
     ndsMNPlayersVSPreviewServiceLoadCancel();
     new_team_battle = (is_team_battle != FALSE) ? TRUE : FALSE;
     mode_changed = ((sNdsPlayersVSPreviewRulesReady != FALSE) &&
@@ -2975,6 +2949,7 @@ static void ndsMNPlayersVSPreviewRebuildChangedKind(u32 slot, s32 pkind,
     sMNPlayersVSSlots[slot].is_selected = is_selected;
     sMNPlayersVSSlots[slot].is_fighter_selected = is_selected;
 
+    sNdsPlayersVSPreviewStepStart = cpuGetTiming();
     payload_before = gNdsRelocAssetPayloadReadCount;
     ndsMNPlayersVSPreviewUpdateFighter(slot);
     payload_delta = gNdsRelocAssetPayloadReadCount - payload_before;
@@ -3001,6 +2976,54 @@ static void ndsMNPlayersVSPreviewRebuildChangedKind(u32 slot, s32 pkind,
     {
         ndsFighterManagerRegisterDisplayFighter(fighter_gobj, slot);
     }
+    ndsMNPlayersVSPreviewStepEnd(NDS_PLAYERS_VS_STEP_BUILD);
+}
+
+/* The slot's wanted closure, acquired as far as this update has the time, and
+ * its fighter once it is there: a closure whose load has used the time up
+ * waits in its block, and the next update makes the fighter. */
+static void ndsMNPlayersVSPreviewServiceRequest(
+    u32 slot, NDSPlayersVSPreviewPending *pending, s32 pkind, sb32 is_selected)
+{
+    const s32 fkind = pending->fkind;
+    const sb32 warm = ndsMNPlayersVSPreviewKindIsWarm(fkind);
+    NDSPlayersVSResidentAcquireResult acquire_result;
+
+    if ((ndsMNPlayersVSPreviewReserveSlotHeap(slot, fkind) == FALSE) ||
+        ((warm != FALSE) &&
+         (ndsMNPlayersVSPreviewStepBegin(NDS_PLAYERS_VS_STEP_BUILD) == FALSE)))
+    {
+        return;
+    }
+    acquire_result = ndsMNPlayersVSPreviewAcquireResidentKind(fkind);
+    if ((acquire_result == nNDSPlayersVSResidentAcquireReady) &&
+        (warm == FALSE) &&
+        (ndsMNPlayersVSPreviewStepBegin(NDS_PLAYERS_VS_STEP_BUILD) == FALSE))
+    {
+        (void)ndsMNPlayersVSPreviewReleaseResidentKind(fkind);
+        return;
+    }
+    if (acquire_result == nNDSPlayersVSResidentAcquireRetry)
+    {
+        /* A slot whose block found no room holds no heap while it waits, so
+         * the slots after it can still fit theirs. */
+        if (ndsMNPlayersVSPreviewKindHasBlock(fkind) == FALSE)
+        {
+            ndsMNPlayersVSPreviewDropSlotHeap(slot);
+        }
+        return;
+    }
+    pending->acquire_pending = FALSE;
+    if (acquire_result != nNDSPlayersVSResidentAcquireReady)
+    {
+        sMNPlayersVSSlots[slot].pkind = pkind;
+        ndsCssPreviewSetShown(slot, nFTKindNull);
+        sMNPlayersVSSlots[slot].is_selected = FALSE;
+        sMNPlayersVSSlots[slot].is_fighter_selected = FALSE;
+        return;
+    }
+    ndsMNPlayersVSPreviewRecordLatency(pending);
+    ndsMNPlayersVSPreviewRebuildChangedKind(slot, pkind, fkind, is_selected);
 }
 
 /* P4: the Remix content each slot's next sync asks for (0 = the original on
@@ -3016,6 +3039,19 @@ void ndsMNPlayersVSPreviewSetContent(u32 slot, u32 content)
     }
 }
 
+/* Whether the slot's token is on its way over the grid at the next sync. A
+ * carried token crosses a portrait in seven tics, and a load begun under each
+ * is thrown away seven tics later (owner, 2026-10-11: "CSS
+ * slowness/stuttering when panning over fighter portraits"), so a travelling
+ * slot keeps its fighter and starts nothing. */
+void ndsMNPlayersVSPreviewSetTravelling(u32 slot, sb32 is_travelling)
+{
+    if (slot < GMCOMMON_PLAYERS_MAX)
+    {
+        sNdsPlayersVSPreviewTravelling[slot] = is_travelling;
+    }
+}
+
 void ndsMNPlayersVSPreviewSync(u32 slot, s32 pkind, s32 fkind,
                                sb32 is_selected)
 {
@@ -3024,10 +3060,8 @@ void ndsMNPlayersVSPreviewSync(u32 slot, s32 pkind, s32 fkind,
     sb32 old_selected;
     GObj *fighter_gobj;
     NDSPlayersVSPreviewPending *pending;
-    NDSPlayersVSResidentAcquireResult acquire_result;
     sb32 initial_request = FALSE;
     sb32 update_fighter;
-    u32 dwell;
 
     /* BattleShip's PlayersVS state is four independent player slots. P2-2's
      * renderer now separates that INSTANCE slot from the generated Mario/Fox
@@ -3112,7 +3146,6 @@ void ndsMNPlayersVSPreviewSync(u32 slot, s32 pkind, s32 fkind,
     {
         pending->seen_request = TRUE;
         pending->fkind = fkind;
-        pending->stable_tics = 0u;
         pending->acquire_pending = FALSE;
         pending->request_updates = 0u;
         sMNPlayersVSSlots[slot].pkind = pkind;
@@ -3122,70 +3155,37 @@ void ndsMNPlayersVSPreviewSync(u32 slot, s32 pkind, s32 fkind,
         return;
     }
 
-    /* The router's entry sync happens before CSS BGM starts. Do not make that
-     * load boundary wait 13 tics: the dwell exists for interactive roster
-     * browsing, not for initial screen construction. */
     if (pending->seen_request == FALSE)
     {
         pending->seen_request = TRUE;
         pending->fkind = fkind;
-        pending->stable_tics = NDS_PLAYERS_VS_PREVIEW_DWELL_TICKS;
         initial_request = TRUE;
     }
 
     /* A committed replacement owns no old fighter anymore. If the cursor keeps
      * the same request, resume its acquire stage. If it moved again before that
-     * acquire ran, abandon the target with no residency leak and start a fresh
-     * dwell from the now-empty preview panel. */
+     * acquire was done, abandon the target with no residency leak. */
     if (pending->acquire_pending != FALSE)
     {
         if (fkind == pending->fkind)
         {
-            if (ndsMNPlayersVSPreviewReserveSlotHeap(slot, fkind) == FALSE)
-            {
-                return;
-            }
-            acquire_result = ndsMNPlayersVSPreviewAcquireResidentKind(fkind);
-            if (acquire_result == nNDSPlayersVSResidentAcquireRetry)
-            {
-                /* A slot whose block found no room holds no heap while it
-                 * waits, so the slots after it can still fit theirs. */
-                if (ndsMNPlayersVSPreviewKindHasBlock(fkind) == FALSE)
-                {
-                    ndsMNPlayersVSPreviewDropSlotHeap(slot);
-                }
-                return;
-            }
-            pending->acquire_pending = FALSE;
-            pending->stable_tics = 0u;
-            if (acquire_result != nNDSPlayersVSResidentAcquireReady)
-            {
-                sMNPlayersVSSlots[slot].pkind = pkind;
-                ndsCssPreviewSetShown(slot, nFTKindNull);
-                sMNPlayersVSSlots[slot].is_selected = FALSE;
-                sMNPlayersVSSlots[slot].is_fighter_selected = FALSE;
-                return;
-            }
-            ndsMNPlayersVSPreviewRecordLatency(pending);
-            ndsMNPlayersVSPreviewRebuildChangedKind(slot, pkind, fkind,
-                                                     is_selected);
+            ndsMNPlayersVSPreviewServiceRequest(slot, pending, pkind,
+                                                is_selected);
             return;
         }
         gNdsPlayersVSPreviewDwellSkipCount++;
         ndsMNPlayersVSPreviewRequestLoadCancel(pending->fkind, slot);
         pending->acquire_pending = FALSE;
         pending->fkind = fkind;
-        /* The ordinary dwell path below accounts for this same tic. Seed zero
-         * here so a target changed during an acquire wait cannot count twice. */
-        pending->stable_tics = 0u;
         gNdsPlayersVSPreviewDwellRequestCount++;
     }
 
-    /* Returning to the kind that is already displayed cancels any uncommitted
-     * dwell and keeps the source's same-kind player/grab events immediate. */
+    /* Returning to the kind that is already displayed drops any request not
+     * yet committed and keeps the source's same-kind player/grab events
+     * immediate. */
     if (fkind == old_fkind)
     {
-        if ((pending->stable_tics != 0u) && (pending->fkind != fkind))
+        if (pending->fkind != fkind)
         {
             gNdsPlayersVSPreviewDwellSkipCount++;
         }
@@ -3196,7 +3196,6 @@ void ndsMNPlayersVSPreviewSync(u32 slot, s32 pkind, s32 fkind,
             ndsMNPlayersVSPreviewRecordLatency(pending);
         }
         pending->fkind = fkind;
-        pending->stable_tics = 0u;
 
         sMNPlayersVSSlots[slot].pkind = pkind;
         ndsCssPreviewSetShown(slot, fkind);
@@ -3242,47 +3241,33 @@ void ndsMNPlayersVSPreviewSync(u32 slot, s32 pkind, s32 fkind,
         return;
     }
 
-    /* Interactive kind changes stabilize before they own residency. The old
-     * 13-tic value was sized so a full-speed roster pass could never START the
-     * blocking closure; now that the closure is sliced and cancellable, an
-     * abandoned request costs only the units already spent, so stabilization
-     * only has to reject genuine cursor transit. A kind that is already
-     * resident costs nothing to show and takes the shorter warm interval.
-     * A completed selection and closing an NA slot are explicit user decisions
-     * and may commit sooner; even then the acquire is staged to a later tic.
-     * During this interval the previous 3D fighter keeps rendering. */
+    /* A token on its way loads nothing (ndsMNPlayersVSPreviewSetTravelling),
+     * and the previous fighter goes on drawing; the wait that is measured
+     * starts where it rests. A completed selection and closing a slot are
+     * decisions and go at once. */
     if (initial_request == FALSE)
     {
-        dwell = (ndsMNPlayersVSPreviewKindIsWarm(fkind) != FALSE) ?
-            NDS_PLAYERS_VS_PREVIEW_DWELL_WARM_TICKS :
-            NDS_PLAYERS_VS_PREVIEW_DWELL_TICKS;
         if (pending->fkind != fkind)
         {
-            if (pending->stable_tics != 0u)
-            {
-                gNdsPlayersVSPreviewDwellSkipCount++;
-            }
             pending->fkind = fkind;
-            pending->stable_tics = 1u;
             gNdsPlayersVSPreviewDwellRequestCount++;
         }
-        else if (pending->stable_tics < dwell)
-        {
-            pending->stable_tics++;
-        }
-        if ((pending->stable_tics < dwell) &&
+        if ((sNdsPlayersVSPreviewTravelling[slot] != FALSE) &&
             (is_selected == FALSE) && (pkind != nFTPlayerKindNot))
         {
+            pending->request_updates = 0u;
             gNdsPlayersVSPreviewDwellHoldTicCount++;
             return;
         }
         gNdsPlayersVSPreviewDwellCommitCount++;
+#if NDS_PLAYTEST_LINES
+        pending->wait_from = (fkind == nFTKindNull) ? 0u :
+            (ndsPlatformVBlankCount() + 1u);
+#endif
     }
 
-    /* Commit is deliberately only the ownership half of the change. Destroy
-     * the old source fighter, drop its reference, and return with an empty
-     * preview. The replacement acquire starts on a later tic, which guarantees
-     * release-before-acquire while preventing both operations from stacking. */
+    /* The old source fighter goes and its reference is dropped before the
+     * replacement is acquired. */
     ndsFighterManagerRegisterDisplayFighter(NULL, slot);
     ndsFighterRendererInvalidateMaterialCachesForSlot(slot);
     if (fighter_gobj != NULL)
@@ -3311,7 +3296,6 @@ void ndsMNPlayersVSPreviewSync(u32 slot, s32 pkind, s32 fkind,
     sMNPlayersVSSlots[slot].is_selected = FALSE;
     sMNPlayersVSSlots[slot].is_fighter_selected = FALSE;
     pending->fkind = fkind;
-    pending->stable_tics = 0u;
 
     if (fkind == nFTKindNull)
     {
@@ -3322,32 +3306,8 @@ void ndsMNPlayersVSPreviewSync(u32 slot, s32 pkind, s32 fkind,
         return;
     }
 
-    /* Initial CSS construction is already a load frame and precedes BGM. Keep
-     * its previous behavior; live kind changes always take the staged return
-     * above and resume here on a later tic. */
-    if ((initial_request != FALSE)
-        && (ndsMNPlayersVSPreviewReserveSlotHeap(slot, fkind) != FALSE)
-        )
-    {
-        acquire_result = ndsMNPlayersVSPreviewAcquireResidentKind(fkind);
-        if (acquire_result == nNDSPlayersVSResidentAcquireReady)
-        {
-            ndsMNPlayersVSPreviewRecordLatency(pending);
-            ndsMNPlayersVSPreviewRebuildChangedKind(slot, pkind, fkind,
-                                                     is_selected);
-            return;
-        }
-        if (acquire_result == nNDSPlayersVSResidentAcquireFail)
-        {
-            pending->acquire_pending = FALSE;
-            return;
-        }
-        if (ndsMNPlayersVSPreviewKindHasBlock(fkind) == FALSE)
-        {
-            ndsMNPlayersVSPreviewDropSlotHeap(slot);
-        }
-    }
     pending->acquire_pending = TRUE;
+    ndsMNPlayersVSPreviewServiceRequest(slot, pending, pkind, is_selected);
 }
 
 /* P2-3 (owner, 2026-08-23: "should be able to change skins by selecting the 3d
@@ -3501,6 +3461,10 @@ sb32 ndsMNPlayersVSPreviewSettled(u32 slot)
 
 void ndsMNPlayersVSPreviewFrame(void)
 {
+    const u32 frame_start = cpuGetTiming();
+    u32 *cost = &sNdsPlayersVSPreviewFrameCost[
+        (sNdsPlayersVSPreviewDrawPhase == 0u) ? 1u : 0u];
+    u32 ticks;
     u32 slot;
 
     if (sNdsPlayersVSPreviewActive == FALSE)
@@ -3595,8 +3559,30 @@ void ndsMNPlayersVSPreviewFrame(void)
         func_80004AB0();
         gcDrawAll();
         gNdsPlayersVSPreviewDrawCount++;
+#if NDS_PLAYTEST_LINES
+        for (slot = 0u; slot < ARRAY_COUNT(sMNPlayersVSSlots); slot++)
+        {
+            u32 *from = &sNdsPlayersVSPreviewPending[slot].wait_from;
+
+            if ((*from != 0u) &&
+                ((gNdsPlayersVSPreviewVisibleMask & (1u << slot)) != 0u))
+            {
+                /* On screen from the next VBlank. */
+                ndsMenuShellPreviewWait(ndsPlatformVBlankCount() + 2u - *from);
+                *from = 0u;
+            }
+        }
+#endif
     }
     sNdsPlayersVSPreviewDrawPhase ^= 1u;
+    /* What the loading leaves the next frame of this sort
+     * (ndsMNPlayersVSPreviewStepBegin): up at once, down slowly. */
+    ticks = cpuGetTiming() - frame_start;
+    if (ticks > NDS_PLAYERS_VS_PREVIEW_FRAME_COST_MAX)
+    {
+        ticks = NDS_PLAYERS_VS_PREVIEW_FRAME_COST_MAX;
+    }
+    *cost = (ticks > *cost) ? ticks : (*cost - ((*cost - ticks) >> 3));
 }
 
 void ndsMNPlayersVSPreviewExit(void)

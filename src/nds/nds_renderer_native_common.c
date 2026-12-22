@@ -820,8 +820,7 @@ ndsRendererImpactWaveDraw(u32 colors, u32 prim_color)
         const u32 *const corner = sNdsImpactWaveCorners[sNdsImpactWaveOrder[i]];
 
         GFX_TEX_COORD = corner[0];
-        GFX_VERTEX16 = corner[1];
-        GFX_VERTEX16 = corner[2];
+        NDS_GX_VERTEX16(corner[1], corner[2]);
     }
 }
 

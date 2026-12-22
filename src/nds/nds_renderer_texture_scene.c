@@ -844,7 +844,8 @@ static void ndsRendererHardwareServiceFighterTintTiles(void)
             for (i = 0u; i < sNdsFighterTintCount; i++)
             {
                 if (((u16)((u16)sNdsRendererHardwareFrameSerial -
-                           sNdsFighterTints[i].last_used) >= 2u) &&
+                           sNdsFighterTints[i].last_used) >=
+                     ((sNdsRendererFramesBehind != 0u) ? 3u : 2u)) &&
                     ((victim == NDS_FIGHTER_TINT_SLOTS) ||
                      ((s16)(sNdsFighterTints[i].last_used -
                             sNdsFighterTints[victim].last_used) < 0)))

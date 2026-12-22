@@ -55,6 +55,7 @@
 #include <sys/malloc.h>
 #include <wp/weapon.h>
 
+#include <nds/nds_battle.h>
 #include <nds/nds_controller.h>
 #include <nds/nds_match_config.h>
 #include <nds/nds_net.h>
@@ -180,11 +181,12 @@ static void ndsNetStoreRecord(u32 port, u32 tick, u32 value)
  * The pad is sampled for the tick gNdsNetDelay ahead. No peer needs to know
  * that number: it only waits for the record of the tick it has reached. So
  * each console keeps its own, as short as its link allows. It starts at the
- * least, and a peer's packets say how it does: the tick the peer is at, and how
- * many of this console's records it holds. A peer sends once at a gate and again
- * at every VBlank it still waits there, so a second packet from one gate is a
- * wait that cost it a frame; the usual one, 2 ms, costs nothing. If the record it
- * lacks went out at an earlier gate (its packets were lost, or came late), that
+ * least, and a peer's packets say how it does: the tick the peer is at, how many
+ * of this console's records it holds, and whether its frame is late if the tick
+ * does not begin now. A peer sends once at a gate and again at every VBlank it
+ * still waits there. Most waits cost it nothing: 2 ms, or a VBlank that a frame
+ * waiting in its queue covers (nds_platform.c). One that costs a frame, for a
+ * record that went out at an earlier gate (its packets were lost, or came late),
  * counts, and three in three seconds make the delay a tick longer. A record made
  * only just now is this console's pace, which no delay cures.
  * After half a minute without one the delay tries a tick less; the time doubles
@@ -197,7 +199,6 @@ volatile u32 gNdsNetDelay = NDS_NET_DELAY_LEAST;
 volatile u32 gNdsNetDelayRises;         /* this match */
 static struct
 {
-    u32 gate[NDS_NET_PORTS]; /* where a peer last lacked a record: tick + 1 */
     u32 late;           /* frames our records cost a peer since late_from */
     u32 late_from;
     u32 late_tick;      /* the last one's tick + 1 */
@@ -215,17 +216,13 @@ static void ndsNetDelayBegin(void)
     gNdsNetDelayRises = 0u;
 }
 
-/* A peer was at the gate of tick `at` and held our records below `have`. */
-static void ndsNetDelayHeard(u32 port, u32 at, u32 have)
+/* A peer was at the gate of tick `at`, held our records below `have`, and its
+ * frame was `overdue`. */
+static void ndsNetDelayHeard(u32 at, u32 have, u32 overdue)
 {
-    if ((have > at) || (sNetHave[gNdsNetLocalPort] <= at + 1u))
-        return;
-    if (sNetDelay.gate[port] != at + 1u)
-    {
-        sNetDelay.gate[port] = at + 1u;
-        return;
-    }
-    if (sNetDelay.late_tick == at + 1u)
+    if ((overdue == 0u) || (have > at) ||
+        (sNetHave[gNdsNetLocalPort] <= at + 1u) ||
+        (sNetDelay.late_tick == at + 1u))
         return;
     sNetDelay.late_tick = at + 1u;
     sNetDelay.calm_from = sNetTick;
@@ -292,7 +289,7 @@ static void ndsNetSendInput(void)
 
     n = ndsNetHeader(buf, NDS_NET_KIND_INPUT);
     buf[n++] = (u8)me;
-    buf[n++] = (u8)count;
+    buf[n++] = (u8)(count | (ndsHostBattleTickOverdue() << 7));
     buf[n++] = (u8)sNetTick;
     buf[n++] = (u8)(sNetTick >> 8);
     ndsNetPut32(buf + n, first);
@@ -351,7 +348,7 @@ static void ndsNetHandleInput(const u8 *buf, u32 len)
         return;
     }
     port = buf[8];
-    count = buf[9];
+    count = buf[9] & 0x7fu;
     first = ndsNetGet32(buf + 12);
     if (port >= NDS_NET_PORTS || port == gNdsNetLocalPort ||
         ((gNdsNetHumanMask >> port) & 1u) == 0u ||
@@ -361,10 +358,9 @@ static void ndsNetHandleInput(const u8 *buf, u32 len)
         return;
     }
     sNetPeerHaveMine[port] = ndsNetGet32(buf + 16 + gNdsNetLocalPort * 4u);
-    ndsNetDelayHeard(port,
-                     sNetTick + (u32)(s32)(s16)((buf[10] | (buf[11] << 8)) -
+    ndsNetDelayHeard(sNetTick + (u32)(s32)(s16)((buf[10] | (buf[11] << 8)) -
                                                 sNetTick),
-                     sNetPeerHaveMine[port]);
+                     sNetPeerHaveMine[port], buf[9] >> 7);
     digest_pair = ndsNetGet32(buf + 32);
     digest = ndsNetGet32(buf + 36);
     rec = buf + 40;

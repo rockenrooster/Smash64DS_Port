@@ -560,6 +560,23 @@ $(NITROFS_DIR)/stages/yoster.gxp: $(NDS_NATIVE_ACTOR_YOSTER_PREREQ)
 $(NITROFS_DIR)/stages/jungle.gxp: $(NDS_NATIVE_ACTOR_TARU_PREREQ)
 $(NITROFS_DIR)/stages/inishie.gxp: $(NDS_R2_INISHIE_PAKKUN_INC)
 $(OUTPUT).nds: $(NDS_STAGE_GX_FILES)
+# The stage select's 3D previews, every offered stage baked whole
+# (src/nds/nds_stage_preview.c): the source's nine, or the cells of P5's grid.
+ifeq ($(NDS_MENU_SHELL),1)
+NDS_STAGE_PREVIEWS := $(NITROFS_DIR)/menus/stage_previews.bin
+ifeq ($(NDS_P5),1)
+NDS_STAGE_PREVIEW_ARGS := --sss "$(NDS_P5_SSS_DIR)/sss.json" --stages-root "$(NDS_P5_STAGES_DIR)"
+$(NDS_STAGE_PREVIEWS): $(NDS_P5_SSS_DIR)/sss.json $(NDS_P5_RUNTIME_OUT) \
+	$(PROJECT_ROOT)/scripts/p5/stages.json $(PROJECT_ROOT)/scripts/p5/p5_stages.py \
+	$(PROJECT_ROOT)/scripts/p5/stage_generate.py
+endif
+$(NDS_STAGE_PREVIEWS): $(NDS_NATIVE_STAGE_GENERATOR_PREREQ) $(PROJECT_ROOT)/include/reloc_data.h \
+		$(addprefix $(PROJECT_ROOT)/scripts/stages/,generate_stage_previews.py \
+			stage_preview_material.py stage_preview_model.py compile_nds_stage_gx.py)
+	@mkdir -p $(dir $@)
+	python "$(PROJECT_ROOT)/scripts/stages/generate_stage_previews.py" --output "$@" $(NDS_STAGE_PREVIEW_ARGS)
+$(OUTPUT).nds: $(NDS_STAGE_PREVIEWS)
+endif
 # Under src/nds/generated/ because that whole directory is gitignored (.gitignore
 # line 39); at src/nds/ the header matched no ignore pattern (the neighbouring
 # rule only covers nds_native_stage_*.generated.inc) and would have shown up

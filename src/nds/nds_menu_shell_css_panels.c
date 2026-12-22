@@ -718,7 +718,7 @@ static void ndsMenuShellCssStepDoors(void)
 
             sliding[i] = 1u;
             if ((underlay != NULL) &&
-                (ndsUiKitBlitSurfaceCopy(sCssPanelSurface[i], underlay) != FALSE))
+                (ndsUiKitBlitSurfaceCopy(sCssPanelSurface[i], underlay, FALSE) != FALSE))
             {
                 NDS_DIAG(gNdsMenuShellCssUnderlayBlitCount++);
                 continue;

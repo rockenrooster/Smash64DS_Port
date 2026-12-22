@@ -372,13 +372,15 @@ static NdsUiKitSurfaceId sSssPlaqueFrontSurface;
 static u32 sSssCursorSlot;
 static u32 sSssScrollWait;
 
-/* The stage's 3D preview, mnMapsMakePreview's (src/import/battleship_mnmaps.c):
- * built at the screen's entry, asked for the stage the cursor rests on, run
- * and drawn every tic, retired at the exit. */
-void ndsMNMapsPreviewInit(s32 gkind);
-void ndsMNMapsPreviewRequest(s32 gkind);
-void ndsMNMapsPreviewFrame(void);
-void ndsMNMapsPreviewExit(void);
+/* The panel art of a slot, NONE where this build has none. */
+static NdsUiKitSurfaceId ndsMenuShellSssPanelSurface(u32 slot)
+{
+#if NDS_P5
+    return ndsMenuShellSssPreviewOfGkind((u32)kNdsSssSlotGkind[slot]);
+#else
+    return kNdsSssPreviewSurface[slot];
+#endif
+}
 
 static void ndsMenuShellSssCue(u32 id)
 {
@@ -580,63 +582,67 @@ static s32 ndsMenuShellSssIconY(u32 slot)
 #endif
 }
 
-/* THE TWO SURFACES THE CURSOR OWNS, at most `budget` of them a frame.
- *
- * Shaped exactly like `ndsMenuShellVsSyncButtons`, and for the reason P2-1j
- * MEASURED there: re-blitting every changed surface on the frame the change
- * happens put 12,328 B of NitroFS inside one 60 Hz frame and priced it at
- * 606,336 ticks against a 560,190-tick budget. A move between Dream Land and
- * RANDOM changes BOTH surfaces (8,162 B of plaque and 11,748 B of preview), so
- * the same burst is available here; spending one a frame retires it in two
- * frames against a 12-tic scroll wait, and the CURSOR still moves on the press
- * because OAM costs nothing.
- *
- * A refused blit leaves the tracker alone so the next frame retries, rather
- * than recording a state the screen is not showing. */
-static void ndsMenuShellSssSyncSurfaces(u32 budget)
+/* One of the two surfaces the cursor owns. nds_stage_preview.c reads them
+ * ahead of it, and a copy in RAM is a small part of a frame; from the card a
+ * surface was a whole one. One still on its way is waited for: the tracker
+ * stays, and the next frame asks again. A refused blit leaves it alone too. */
+static void ndsMenuShellSssSyncSurface(NdsUiKitSurfaceId wanted,
+                                       NdsUiKitSurfaceId *shown,
+                                       sb32 is_foreground)
 {
-    NdsUiKitSurfaceId wanted;
-    u32 count = 0u;
+    s32 pending = FALSE;
+    s32 done;
+    const u8 *copy;
 
+    if ((wanted == NDS_MENU_VS_SURFACE_NONE) || (wanted == *shown))
+    {
+        return;
+    }
+    copy = ndsStagePreviewSurface(wanted, &pending);
+    if (pending != FALSE)
+    {
+        return;
+    }
+    if (is_foreground != FALSE)
+    {
+        ndsUiKitClearForegroundSurfaceRect(wanted);
+    }
+    if (copy != NULL)
+    {
+        done = ndsUiKitBlitSurfaceCopy(wanted, copy, is_foreground);
+    }
+    else
+    {
+        done = (is_foreground != FALSE) ?
+            ndsUiKitBlitForegroundSurfaces(&wanted, 1u) :
+            ndsUiKitBlitSurfaces(&wanted, 1u);
+    }
+    if (done != FALSE)
+    {
+        *shown = wanted;
+        gNdsMenuShellSssPlaqueBlitCount++;
+    }
+}
+
+static void ndsMenuShellSssSyncSurfaces(void)
+{
+    ndsMenuShellSssSyncSurface(ndsMenuShellSssPanelSurface(sSssCursorSlot),
+                               &sSssPreviewSurface, FALSE);
     /* The plaque goes to BG3 alone: its copy there holds the wooden circle,
      * the labels and the name and emblem, opaque wherever BG2's plaque box
      * could differ between two stages, so BG2 keeps SSS_SCREEN's plain box. */
-    wanted = kNdsSssPlaqueFrontSurface[sSssCursorSlot];
-    if ((wanted != sSssPlaqueFrontSurface) && (count < budget))
-    {
-        ndsUiKitClearForegroundSurfaceRect(wanted);
-        if (ndsUiKitBlitForegroundSurfaces(&wanted, 1u) != FALSE)
-        {
-            sSssPlaqueFrontSurface = wanted;
-            gNdsMenuShellSssPlaqueBlitCount++;
-        }
-        count++;
-    }
-#if NDS_P5
-    wanted = ndsMenuShellSssPreviewOfGkind((u32)kNdsSssSlotGkind[sSssCursorSlot]);
-#else
-    wanted = kNdsSssPreviewSurface[sSssCursorSlot];
-#endif
-    if ((wanted != NDS_MENU_VS_SURFACE_NONE) &&
-        (wanted != sSssPreviewSurface) && (count < budget))
-    {
-        if (ndsUiKitBlitSurfaces(&wanted, 1u) != FALSE)
-        {
-            sSssPreviewSurface = wanted;
-            gNdsMenuShellSssPlaqueBlitCount++;
-        }
-        count++;
-    }
+    ndsMenuShellSssSyncSurface(kNdsSssPlaqueFrontSurface[sSssCursorSlot],
+                               &sSssPlaqueFrontSurface, TRUE);
 }
 
 /* mnMapsMakeNameAndEmblem, mnmaps.c:1015: the name follows the cursor, and
  * RANDOM has no name (the source draws only the question-mark emblem for it).
  * The preview panel follows it too -- mnMapsMakePreview:1096. */
-static void ndsMenuShellSssShowSelection(u32 budget)
+static void ndsMenuShellSssShowSelection(void)
 {
     u32 gkind = (u32)kNdsSssSlotGkind[sSssCursorSlot];
 
-    ndsMenuShellSssSyncSurfaces(budget);
+    ndsMenuShellSssSyncSurfaces();
     ndsUiKitSetSprite(NDS_SSS_SPRITE_CURSOR, NDS_MN_UI_KIT_IMAGE_MAP_CURSOR,
                       NDS_SSS_DS(ndsMenuShellSssIconX(sSssCursorSlot) +
                                  NDS_SSS_CURSOR_DX),
@@ -657,12 +663,7 @@ static void ndsMenuShellSssPopulate(void)
      * cell. P2-1L (9) took the preview panel the same way, so the CURSOR is
      * the only OBJ this screen still owns and `ndsMenuShellHideRows` (called by
      * the screen entry, before this) is the only thing that has to clear the
-     * previous screen's slots.
-     *
-     * The ENTRY frame spends both surfaces at once, as the VS menu's entry
-     * does: it is already the frame that blits 98,304 B of SSS_SCREEN, and a
-     * screen whose first present had no stage name or preview on it would show
-     * the panel empty for two frames. */
+     * previous screen's slots. */
     /* The parts in front of the 3D preview, on BG3 (the screen entry cleared
      * it), before the plaque's copy overwrites its own box of them. */
     {
@@ -692,7 +693,7 @@ static void ndsMenuShellSssPopulate(void)
         }
     }
 #endif
-    ndsMenuShellSssShowSelection(2u);
+    ndsMenuShellSssShowSelection();
 }
 
 /* One cell of travel, with the source's own wrap. `step` is +1 or -1 and the
@@ -725,12 +726,8 @@ static void ndsMenuShellSssMoveTo(u32 slot)
     sSssCursorSlot = slot;
     gNdsMenuShellSssMoveCount++;
     ndsMenuShellSssCue(NDS_SSS_FGM_SCROLL2);
-    ndsMNMapsPreviewRequest((s32)kNdsSssSlotGkind[slot]);
-    /* Budget ZERO: the cursor moves on the press, the surfaces follow from the
-     * next frame's sync. This frame already carries the FGM cue's own sample
-     * read, and P2-1j's measurement is that a cue frame is exactly the wrong
-     * one to hang a NitroFS blit on. */
-    ndsMenuShellSssShowSelection(0u);
+    ndsStagePreviewMove(slot);
+    ndsMenuShellSssShowSelection();
 }
 
 #if NDS_P5
@@ -912,11 +909,9 @@ static void ndsMenuShellSssNetGuest(u32 held)
 
 static void ndsMenuShellUpdateSss(u32 held, u32 taps)
 {
-    /* ONE surface a frame, and never more (see ndsMenuShellSssSyncSurfaces).
-     * Ahead of the input gate on purpose: a move made on the frame before the
-     * gate closes still has its surfaces retired. A frame on which nothing
-     * changed compares two bytes and returns. */
-    ndsMenuShellSssSyncSurfaces(1u);
+    /* What was still on its way at the move. A frame on which nothing changed
+     * compares two bytes and returns. */
+    ndsMenuShellSssSyncSurfaces();
 
     if (ndsNetRole() == NDS_NET_ROLE_GUEST)
     {
@@ -1075,4 +1070,25 @@ static void ndsMenuShellSssInit(void)
     sSssPreviewSurface = NDS_MENU_VS_SURFACE_NONE;
     sSssPlaqueFrontSurface = NDS_MENU_VS_SURFACE_NONE;
     sSssEnterCount++;
+}
+
+/* The previews of every ground the select offers; the cursor never lands on a
+ * locked cell. */
+static void ndsMenuShellSssStartPreviews(void)
+{
+    NdsStagePreviewCell cells[NDS_SSS_SLOTS];
+    u32 slot;
+
+    for (slot = 0u; slot < NDS_SSS_SLOTS; slot++)
+    {
+        const sb32 locked = ndsMenuShellSssSlotLocked(slot);
+
+        cells[slot].gkind = (locked != FALSE) ? -1 :
+            (s32)kNdsSssSlotGkind[slot];
+        cells[slot].surfaces[0] = (locked != FALSE) ?
+            NDS_MENU_VS_SURFACE_NONE : ndsMenuShellSssPanelSurface(slot);
+        cells[slot].surfaces[1] = (locked != FALSE) ?
+            NDS_MENU_VS_SURFACE_NONE : kNdsSssPlaqueFrontSurface[slot];
+    }
+    ndsStagePreviewInit(cells, NDS_SSS_SLOTS, NDS_SSS_ROW, sSssCursorSlot);
 }

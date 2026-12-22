@@ -2562,9 +2562,7 @@ ndsFtrLeanPacketSubmit(u32 battle_slot)
         (void)waited;
     }
     NDS_FTR_LEAN_PART(submit_part_ticks, 1u, mark);
-    DMA_SRC(0) = (u32)(uintptr_t)words;
-    DMA_DEST(0) = (u32)(uintptr_t)&GFX_FIFO;
-    DMA_CR(0) = DMA_FIFO | packet->word_count;
+    ndsGxsCall(words, packet->word_count);
     sNdsFighterPacketDmaPending = 1u;
 
     ndsRendererHardwareInvalidateGXState(NDS_RENDERER_GX_STATE_ALL);
@@ -2581,6 +2579,17 @@ ndsFtrLeanPacketSubmit(u32 battle_slot)
 }
 
 /* ---- the steady draw (renderer_fighter_lean.h) ---------------------------- */
+
+void ndsFtrLeanPacketAgain(u32 battle_slot)
+{
+    NDSFtrLeanEntryState *state;
+    const NDSFighterPacket *const packet = ndsFtrLeanActive(battle_slot, &state);
+
+    if (packet != NULL)
+    {
+        ndsGxsKeep(packet->words, packet->word_count);
+    }
+}
 
 u32 ndsFtrLeanPacketSteadyArm(u32 battle_slot, NDSFtrLeanSteadyList *list)
 {
@@ -2827,11 +2836,14 @@ u32 ndsFtrLeanPacketCompareKept(u32 battle_slot, u32 *first)
  * active list's POLY_FORMAT alphas are scaled in place for its one DMA and
  * put back before the next lean draw or frame end
  * (ndsFtrLeanPacketAlphaRestore): the DMA reads them asynchronously, and a
- * rematerialization must find the list as it was built. */
+ * rematerialization must find the list as it was built. A recorded frame only
+ * names the list: its alphas go back once the frame has been sent, before the
+ * next one is drawn (nds_platform.c, THE FRAME QUEUE). */
 #define NDS_FTR_LEAN_ALPHA_SITES 192u
 static u32 *sNdsFtrLeanAlphaWords;
 static u32 sNdsFtrLeanAlphaBytes;
 static u32 sNdsFtrLeanAlphaCount;
+static u32 sNdsFtrLeanAlphaSerial;
 static u16 sNdsFtrLeanAlphaSite[NDS_FTR_LEAN_ALPHA_SITES];
 static u8 sNdsFtrLeanAlphaOrig[NDS_FTR_LEAN_ALPHA_SITES];
 u32 gNdsFtrLeanAlphaPending;
@@ -2864,7 +2876,9 @@ NDS_RENDERER_COLD void __attribute__((noinline, cold)) ndsFtrLeanPacketAlphaRest
 {
     u32 i;
 
-    if (gNdsFtrLeanAlphaPending == 0u)
+    if ((gNdsFtrLeanAlphaPending == 0u) ||
+        ((ndsGxsRecording() != 0u) &&
+         (sNdsFtrLeanAlphaSerial == ndsGxsSerial())))
     {
         return;
     }
@@ -2893,7 +2907,14 @@ NDS_RENDERER_COLD void __attribute__((noinline, cold)) ndsFtrLeanPacketSetAlpha(
     u32 sites = 0u;
     u32 i = 0u;
 
-    ndsFtrLeanPacketAlphaRestore();
+    if (gNdsFtrLeanAlphaPending != 0u)
+    {
+        /* A second translucent fighter in the frame: the first one's list goes
+         * ahead. */
+        ndsGxsKeep(sNdsFtrLeanAlphaWords, sNdsFtrLeanAlphaBytes / sizeof(u32));
+        sNdsFtrLeanAlphaSerial = ndsGxsSerial() - 1u;
+        ndsFtrLeanPacketAlphaRestore();
+    }
     packet = ndsFtrLeanActive(battle_slot, &state);
     alpha5 = (alpha * 31u + 127u) / 255u;
     if ((packet == NULL) || (alpha5 >= 31u))
@@ -2949,6 +2970,7 @@ NDS_RENDERER_COLD void __attribute__((noinline, cold)) ndsFtrLeanPacketSetAlpha(
     sNdsFtrLeanAlphaWords = words;
     sNdsFtrLeanAlphaBytes = count * sizeof(u32);
     sNdsFtrLeanAlphaCount = sites;
+    sNdsFtrLeanAlphaSerial = ndsGxsSerial();
     DC_FlushRange(words, sNdsFtrLeanAlphaBytes);
     gNdsFtrLeanAlphaPending = (sites != 0u) ? 1u : 0u;
     (void)state;

@@ -409,6 +409,31 @@ static void ndsMenuShellRecordPresent(void)
     sMenuFrameArmed = 1u;
 }
 
+#if NDS_PLAYTEST_LINES
+/* Under the FPS rows, for a photo of a real console: the last wait for a 3D
+ * preview and the longest of this visit. */
+void ndsMenuShellPreviewWait(u32 vblanks)
+{
+    static u32 sEntries;
+    static u32 sWorst;
+    const u32 entries = (gNdsMenuShellEnterCount[sMenuScreen] << 8) |
+        sMenuScreen;
+    const u32 ms = (vblanks * 16715u + 500u) / 1000u;
+
+    if (entries != sEntries)
+    {
+        sEntries = entries;
+        sWorst = 0u;
+    }
+    if (ms > sWorst)
+    {
+        sWorst = ms;
+    }
+    ndsNetUiLine(2u, "PREVIEW %lu MS  WORST %lu", (unsigned long)ms,
+                 (unsigned long)sWorst);
+}
+#endif
+
 /* --- Input ---------------------------------------------------------------
  *
  * The source's repeat, transcribed: a held direction acts when its wait is 0

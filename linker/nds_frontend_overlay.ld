@@ -167,6 +167,9 @@ SECTIONS {
             .rodata .rodata1 .rodata.* .gnu.linkonce.r.*)
         :battleship_mnmaps.o (.text .text.* .gnu.linkonce.t.* .glue_7t .glue_7 .vfp11_veneer .v4_bx
             .rodata .rodata1 .rodata.* .gnu.linkonce.r.*)
+        /* The stage select's previews: only the Maps scene runs them. */
+        :nds_stage_preview.o (.text .text.* .gnu.linkonce.t.* .glue_7t .glue_7 .vfp11_veneer .v4_bx
+            .rodata .rodata1 .rodata.* .gnu.linkonce.r.*)
         :battleship_mnoption.o (.text .text.* .gnu.linkonce.t.* .glue_7t .glue_7 .vfp11_veneer .v4_bx
             .rodata .rodata1 .rodata.* .gnu.linkonce.r.*)
         :battleship_mnbackupclear.o (.text .text.* .gnu.linkonce.t.* .glue_7t .glue_7 .vfp11_veneer .v4_bx
@@ -296,6 +299,7 @@ SECTIONS {
 
     .ovl.frontend.select . : {
         __nds_frontend_select_start = .;
+        :nds_card_read.o (.text .text.* .rodata .rodata.*)
         :nds_ui_kit.o (.text .text.* .gnu.linkonce.t.* .glue_7t .glue_7 .vfp11_veneer .v4_bx
             .rodata .rodata1 .rodata.* .gnu.linkonce.r.*)
         :nds_menu_shell.o (.text .text.* .gnu.linkonce.t.* .glue_7t .glue_7 .vfp11_veneer .v4_bx
@@ -370,6 +374,8 @@ SECTIONS {
         :battleship_mnplayersvs.o (.bss.sMNPlayersVSForceStatusBuffer)
         :battleship_mnmaps.o (.bss.sMNMapsForceStatusBuffer)
         :battleship_mnmaps.o (.bss.sMNMapsStatusBuffer)
+        /* The select's entry sets it up. */
+        :nds_stage_preview.o (.bss.sView)
         :battleship_mnscreenadjust.o (.bss.sMNScreenAdjustStatusBuffer)
         :battleship_mnscreenadjust.o (.bss.sMNScreenAdjustForceStatusBuffer)
         :battleship_sc1pstageclear.o (.bss.sSC1PStageClearForceStatusBuffer)

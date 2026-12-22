@@ -534,6 +534,7 @@ NDS_RENDERER_COLD s32 __attribute__((noinline, cold)) ndsStageGxYield(size_t siz
         return FALSE;
     }
     NDS_FIGHTER_PACKET_DMA_WAIT();
+    ndsPlatformQueueRelease();
     lent = gNdsBattleDeadSpanLentBytes;
     ndsBattleDeadSpanAdd(sNdsStageGxBody, sNdsStageGxBodyBytes);
     if (gNdsBattleDeadSpanLentBytes == lent)
@@ -565,13 +566,8 @@ void ndsStageGxKick(void)
 
     if (count == 0u) { return; }
     gNdsStageGxQueuedWords = 0u;
-    if ((DMA_CR(0) & DMA_BUSY) != 0u) { ndsGxDma0WaitSlow(1u); }
-    /* The program's words are never in the cache; the last ones written may
-     * still be in the write buffer. */
-    armDrainWriteBuffer();
-    DMA_SRC(0) = (u32)(uintptr_t)&gNdsStageGxProgram.words[sNdsStageGxQueuedFirst];
-    DMA_DEST(0) = (u32)(uintptr_t)&GFX_FIFO;
-    DMA_CR(0) = DMA_FIFO | count;
+    /* (The program's words are never in the cache.) */
+    ndsGxsCall(&gNdsStageGxProgram.words[sNdsStageGxQueuedFirst], count);
     sNdsFighterPacketDmaPending = 1u;
     NDS_DIAG(gNdsStageProgDmas++);
 }
@@ -631,9 +627,9 @@ void ndsStageGxCommit(u32 segment_index)
     sNdsFighterPacketDmaPending = 1u;
 
     /* Registers outside the FIFO; the frame samples them once, at its end. */
-    GFX_CONTROL = (GFX_CONTROL & ~(u32)(GL_ALPHA_TEST | GL_FOG)) | GL_TEXTURE_2D |
-        ((alpha != 0u) ? GL_ALPHA_TEST : 0u);
-    if (alpha != 0u) { GFX_ALPHA_TEST = alpha & 0xffu; }
+    ndsGxsSetControl((ndsGxsControl() & ~(u32)(GL_ALPHA_TEST | GL_FOG)) | GL_TEXTURE_2D |
+                     ((alpha != 0u) ? GL_ALPHA_TEST : 0u));
+    if (alpha != 0u) { ndsGxsSetAlphaRef(alpha & 0xffu); }
     NDS_DIAG(gNdsStageProgDraws++);
     NDS_DIAG(gNdsStageProgWords += s->word_count);
 }

@@ -1248,6 +1248,7 @@ ndsFtrLeanBuildRows(const NDSFtrLeanInstance *inst, u32 count, u32 roots)
 {
     u32 i;
 
+    sNdsRendererAdapterMaterialRowsUsed = 1u;
     for (i = 0u; i < count; i++)
     {
         if ((roots & (1u << i)) == 0u)
@@ -1399,6 +1400,20 @@ ndsFtrLeanEventLooks(u32 slot, const NDSFtrLeanInstance *inst, const u32 *key,
 }
 
 static u32 __attribute__((noinline, cold, optimize("Os")))
+ndsFtrLeanRowsBuild(NDSFtrLeanRows *rows, u32 roots)
+{
+    const u32 need = roots & ~rows->have;
+    const u32 reason = (need != 0u) ?
+        ndsFtrLeanBuildRows(rows->plan, rows->count, need) : 0u;
+
+    if (reason == 0u)
+    {
+        rows->have |= need;
+    }
+    return reason;
+}
+
+static u32 __attribute__((noinline, cold, optimize("Os")))
 ndsFtrLeanMaterializeFor(u32 slot, u32 *entry, const u32 *key, u32 count,
                          u32 owner_slot, u32 use_low_detail,
                          const NDSRelocLoadedFile *owner_file, u32 allow_wide)
@@ -1409,8 +1424,8 @@ ndsFtrLeanMaterializeFor(u32 slot, u32 *entry, const u32 *key, u32 count,
      * a 1,300 B static); the old path's DrawForSlot keeps the same block on
      * its stack at the same depth. */
     NDSFtrLeanInstance *inst = &sNdsFtrLeanInstances[slot];
+    NDSFtrLeanRows rows = { 0u, ndsFtrLeanRowsBuild, inst, count };
     NDSRendererStats stats;
-    u32 rows = 0u;              /* roots whose material rows are built */
     u32 reason;
     u32 wide;
     u32 mode;
@@ -1449,7 +1464,6 @@ ndsFtrLeanMaterializeFor(u32 slot, u32 *entry, const u32 *key, u32 count,
     for (;;)
     {
         u32 code;
-        u32 need;
 
         ndsFtrLeanSeedStats(&stats);
         if (wide != FALSE)
@@ -1461,28 +1475,17 @@ ndsFtrLeanMaterializeFor(u32 slot, u32 *entry, const u32 *key, u32 count,
              ((mode == 2u) ? NDS_FTR_LEAN_ENTRY_VTX10H : 0u)) |
             /* The lab verify arm's fresh list walks every root. */
             ((allow_wide == FALSE) ? NDS_FTR_LEAN_ENTRY_NOCOPY : 0u);
-        need = ndsFtrLeanPlan(slot, code, ws->production_roots, count,
-                              owner_slot, use_low_detail, owner_file->data,
-                              &stats) & ~rows;
-        reason = (need != 0u) ? ndsFtrLeanBuildRows(inst, count, need) : 0u;
+        reason = ndsFtrLeanRowsBuild(
+            &rows, ndsFtrLeanPlan(slot, code, ws->production_roots, count,
+                                  owner_slot, use_low_detail, owner_file->data,
+                                  &stats));
         if (reason != 0u)
         {
             break;
         }
-        rows |= need;
         reason = ndsFtrLeanMaterialize(
             slot, code, key, ws->production_roots, count, owner_slot,
-            owner_file->data, rows, &stats);
-        if (reason == NDS_FTR_LEAN_NEEDS_ROWS)
-        {
-            reason = ndsFtrLeanBuildRows(inst, count, ~rows);
-            if (reason != 0u)
-            {
-                break;
-            }
-            rows = 0xffffffffu;
-            continue;
-        }
+            owner_file->data, &rows, &stats);
         if ((reason == nNDSFtrLeanDeclineVtx10) && (mode != 0u))
         {
             /* A corner past VTX_10: at half scale when range alone failed
@@ -1516,10 +1519,6 @@ ndsFtrLeanMaterializeFor(u32 slot, u32 *entry, const u32 *key, u32 count,
         }
         inst->walk_memo[at] = tag | ((wide != FALSE) ? NDS_FTR_LEAN_WALK_WIDE :
                                      0u) | (mode + 1u);
-    }
-    if (reason == NDS_FTR_LEAN_NEEDS_ROWS)
-    {
-        reason = nNDSFtrLeanDeclineMaterial;    /* (never with all of them) */
     }
     NDS_FTR_LEAN_CTR(gNdsFtrLean.materialize_list_ticks +=
                          cpuGetTiming() - t1);

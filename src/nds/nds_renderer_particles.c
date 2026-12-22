@@ -590,7 +590,8 @@ static u32 ndsRendererParticleEnvVariantVictim(void)
 {
     const u32 epoch = sNdsParticleEnvVariantEpoch;
     u32 best = NDS_PARTICLE_ENV_VARIANT_COUNT;
-    u32 best_age = 0u;
+    /* (Nor one a waiting frame queued: its colours are still to land.) */
+    u32 best_age = (sNdsRendererFramesBehind != 0u) ? 1u : 0u;
     u32 slot;
 
     for (slot = 0u; slot < NDS_PARTICLE_ENV_VARIANT_COUNT; slot++)
@@ -827,30 +828,31 @@ static u32 ndsRendererParticleEnvVariant(u32 atlas_name, u32 prim_bgr555,
     return (u32)variant->name;
 }
 
-/* The VBlank that swaps the built frame in (ndsRendererCommitDeferredPalettes,
- * from the platform's scheduled wait after its first retrace, the one after
- * the flush): the frame that referenced the old contents has stopped
- * rendering and the new one starts at line 214, so the queued palettes land
- * now, with banks E-G mapped to the CPU only while the 3D engine reads none
- * of them. Every epoch ends here, which also drops the lookup memos -- a memo
- * hit does not restamp its entry. */
-static void ndsRendererParticleEnvVariantCommit(void)
+/* The frame is built: what its draws queued is its own. Every epoch ends here,
+ * which also drops the lookup memos -- a memo hit does not restamp its entry. */
+static void ndsRendererParticleEnvVariantSeal(NDSDeferredPalettes *sealed)
 {
-    u32 pending = sNdsParticleEnvVariantPending;
-    u32 banks;
-    u32 saved;
-
     sNdsParticleEnvVariantEpoch++;
     sNdsParticleMaterialGen++;
-    if (pending == 0u)
-    {
-        return;
-    }
-    banks = sNdsParticleEnvVariantPendingBanks;
+    sealed->env = sNdsParticleEnvVariantPending;
+    sealed->env_banks = sNdsParticleEnvVariantPendingBanks;
+    sealed->env_reset = sNdsParticleEnvVariantPendingReset;
     sNdsParticleEnvVariantPending = 0u;
     sNdsParticleEnvVariantPendingBanks = 0u;
-    if (sNdsParticleEnvVariantPendingReset !=
-        gNdsRendererSceneTextureVramResetCount)
+}
+
+/* The VBlank that swaps the built frame in (ndsRendererCommitSealedPalettes):
+ * the frame that referenced the old contents has stopped rendering and the new
+ * one starts at line 214, so the queued palettes land now, with banks E-G
+ * mapped to the CPU only while the 3D engine reads none of them. */
+static void ndsRendererParticleEnvVariantCommit(const NDSDeferredPalettes *sealed)
+{
+    u32 pending = sealed->env;
+    const u32 banks = sealed->env_banks;
+    u32 saved;
+
+    if ((pending == 0u) ||
+        (sealed->env_reset != gNdsRendererSceneTextureVramResetCount))
     {
         return;
     }
@@ -2176,12 +2178,9 @@ ndsRendererFlushWhispyNativePacket(void)
     {
         return;
     }
-    DC_FlushRange(packet->words, word_count * sizeof(u32));
+    /* The packet is filled again within the frame: its words are copied. */
     NDS_GX_DMA0_WAIT(7u);
-    DMA_SRC(0) = (u32)packet->words;
-    DMA_DEST(0) = (u32)&GFX_FIFO;
-    DMA_CR(0) = DMA_FIFO | word_count;
-    NDS_GX_DMA0_WAIT(8u);
+    ndsGxsCopy(packet->words, word_count);
 
     if (packet->final_texture_name != 0u)
     {

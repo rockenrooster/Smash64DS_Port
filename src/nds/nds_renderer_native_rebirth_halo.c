@@ -102,8 +102,7 @@ ndsRendererRebirthHaloDraw(u32 list, const NDSRendererHardwareLightDirection *li
                 }
             }
             GFX_TEX_COORD = corner->uv;
-            GFX_VERTEX16 = corner->xy;
-            GFX_VERTEX16 = corner->z_normal;
+            NDS_GX_VERTEX16(corner->xy, corner->z_normal);
         }
     }
 }

@@ -1269,7 +1269,8 @@ static u32 ndsRendererEntryRampVictim(u32 generation)
 {
     const u32 epoch = sNdsEntryRampEpoch;
     u32 best = NDS_ENTRY_RAMP_PALETTES;
-    u32 best_age = 0u;
+    /* (Nor one a waiting frame queued: its colours are still to land.) */
+    u32 best_age = (sNdsRendererFramesBehind != 0u) ? 1u : 0u;
     u32 i;
 
     for (i = 0u; i < NDS_ENTRY_RAMP_PALETTES; i++)
@@ -1419,22 +1420,28 @@ static u32 ndsRendererEntryRampPalette(const NDSEntryEffectTexture *texture,
     return entry->name;
 }
 
-/* The swap VBlank (ndsRendererCommitDeferredPalettes): the queued ramp
- * palettes land, unless a scene reset retired the palettes they target. */
-static void ndsRendererEntryRampPaletteCommit(void)
+/* The frame is built (ndsRendererParticleEnvVariantSeal). */
+static void ndsRendererEntryRampPaletteSeal(NDSDeferredPalettes *sealed)
 {
-    u32 pending = sNdsEntryRampPending;
-    u32 banks;
+    sNdsEntryRampEpoch++;
+    sealed->ramp = sNdsEntryRampPending;
+    sealed->ramp_banks = sNdsEntryRampPendingBanks;
+    sNdsEntryRampPending = 0u;
+    sNdsEntryRampPendingBanks = 0u;
+}
+
+/* The swap VBlank (ndsRendererCommitSealedPalettes): the queued ramp palettes
+ * land, unless a scene reset retired the palettes they target. */
+static void ndsRendererEntryRampPaletteCommit(const NDSDeferredPalettes *sealed)
+{
+    u32 pending = sealed->ramp;
+    const u32 banks = sealed->ramp_banks;
     u32 saved;
 
-    sNdsEntryRampEpoch++;
     if (pending == 0u)
     {
         return;
     }
-    banks = sNdsEntryRampPendingBanks;
-    sNdsEntryRampPending = 0u;
-    sNdsEntryRampPendingBanks = 0u;
     saved = ndsRendererPaletteBanksToLcd(banks);
     do
     {

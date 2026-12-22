@@ -540,12 +540,13 @@ static inline void ndsRendererHardwareFighterLoadMatrix4x4(
 {
     u32 row;
 
+    ndsGxsPut(NDS_GX_CMD_MTX_LOAD4X4);
     for (row = 0u; row < 4u; row++)
     {
-        MATRIX_LOAD4x4 = matrix->m[row][0];
-        MATRIX_LOAD4x4 = matrix->m[row][1];
-        MATRIX_LOAD4x4 = matrix->m[row][2];
-        MATRIX_LOAD4x4 = matrix->m[row][3];
+        ndsGxsPut((u32)(matrix->m[row][0]));
+        ndsGxsPut((u32)(matrix->m[row][1]));
+        ndsGxsPut((u32)(matrix->m[row][2]));
+        ndsGxsPut((u32)(matrix->m[row][3]));
     }
 }
 
@@ -555,19 +556,20 @@ static inline void ndsRendererHardwareFighterLoadModelviewWorldScaled(
     u32 row;
     u32 col;
 
+    ndsGxsPut(NDS_GX_CMD_MTX_LOAD4X4);
     for (row = 0u; row < 3u; row++)
     {
-        MATRIX_LOAD4x4 = matrix->m[row][0];
-        MATRIX_LOAD4x4 = matrix->m[row][1];
-        MATRIX_LOAD4x4 = matrix->m[row][2];
-        MATRIX_LOAD4x4 = matrix->m[row][3];
+        ndsGxsPut((u32)(matrix->m[row][0]));
+        ndsGxsPut((u32)(matrix->m[row][1]));
+        ndsGxsPut((u32)(matrix->m[row][2]));
+        ndsGxsPut((u32)(matrix->m[row][3]));
     }
     for (col = 0u; col < 4u; col++)
     {
         s32 value = ndsRendererRoundShiftS32Signed(
             matrix->m[3][col], NDS_RENDERER_HW_WORLD_UNIT_SHIFT);
 
-        MATRIX_LOAD4x4 = value;
+        ndsGxsPut((u32)(value));
     }
 }
 
@@ -638,11 +640,12 @@ static inline void ndsRendererHardwareFighterMultMatrix4x3(
 {
     u32 row;
 
+    ndsGxsPut(NDS_GX_CMD_MTX_MULT4X3);
     for (row = 0u; row < 4u; row++)
     {
-        MATRIX_MULT4x3 = matrix->m[row][0];
-        MATRIX_MULT4x3 = matrix->m[row][1];
-        MATRIX_MULT4x3 = matrix->m[row][2];
+        ndsGxsPut((u32)(matrix->m[row][0]));
+        ndsGxsPut((u32)(matrix->m[row][1]));
+        ndsGxsPut((u32)(matrix->m[row][2]));
     }
 }
 
@@ -659,17 +662,18 @@ static inline void ndsRendererHardwareFighterMultMatrixWorldScaled(
     u32 row;
     u32 col;
 
+    ndsGxsPut(NDS_GX_CMD_MTX_MULT4X4);
     for (row = 0u; row < 3u; row++)
     {
-        MATRIX_MULT4x4 = matrix->m[row][0];
-        MATRIX_MULT4x4 = matrix->m[row][1];
-        MATRIX_MULT4x4 = matrix->m[row][2];
-        MATRIX_MULT4x4 = matrix->m[row][3];
+        ndsGxsPut((u32)(matrix->m[row][0]));
+        ndsGxsPut((u32)(matrix->m[row][1]));
+        ndsGxsPut((u32)(matrix->m[row][2]));
+        ndsGxsPut((u32)(matrix->m[row][3]));
     }
     for (col = 0u; col < 4u; col++)
     {
-        MATRIX_MULT4x4 = ndsRendererRoundShiftS32Signed(
-            matrix->m[3][col], NDS_RENDERER_HW_WORLD_UNIT_SHIFT);
+        ndsGxsPut((u32)(ndsRendererRoundShiftS32Signed(
+            matrix->m[3][col], NDS_RENDERER_HW_WORLD_UNIT_SHIFT)));
     }
 }
 
@@ -909,25 +913,33 @@ static void ndsRendererHardwarePainterSlotFoldFrame(void)
 }
 #endif
 
+/* EVERY CORNER IS SENT. GBATEK says that a polygon with a corner missing locks
+ * the real engine up at SWAP_BUFFERS, and melonDS's notes say the same of BEGIN;
+ * no emulator shows it, and it is not yet confirmed on our own hardware. These two
+ * used to leave out a corner on the eye's plane (w 0), where the division has no
+ * answer: its triangle went out with two. Such a corner lies infinitely far off,
+ * and the division by the smallest w puts it at the edge of the range. */
+static inline s32 ndsRendererHardwareCornerW(
+    const NDSRendererClipVertex20p12 *vtx)
+{
+    return (vtx->w != 0) ? vtx->w : 1;
+}
+
 static void ndsRendererHardwareClipVertex(
     const NDSRendererClipVertex20p12 *vtx, s32 z
     )
 {
+    const s32 w = ndsRendererHardwareCornerW(vtx);
     v16 x;
     v16 y;
     v16 out_z;
 
-    if ((vtx == NULL) || (vtx->w == 0))
-    {
-        return;
-    }
-
     x = ndsRendererHardwareProjectToV16(
-        (s64)vtx->x * NDS_RENDERER_HW_PROJECTED_VERTEX, vtx->w);
+        (s64)vtx->x * NDS_RENDERER_HW_PROJECTED_VERTEX, w);
     y = ndsRendererHardwareProjectToV16(
-        (s64)vtx->y * NDS_RENDERER_HW_PROJECTED_VERTEX, vtx->w);
+        (s64)vtx->y * NDS_RENDERER_HW_PROJECTED_VERTEX, w);
     out_z = ndsRendererHardwareSourceDepthToV16(
-        (s64)z * NDS_RENDERER_HW_PROJECTED_VERTEX, vtx->w);
+        (s64)z * NDS_RENDERER_HW_PROJECTED_VERTEX, w);
     ndsRendererProfileHWVertexRange(x, y, out_z);
     glVertex3v16(x, y, out_z);
 }
@@ -936,18 +948,15 @@ static void ndsRendererHardwareClipVertexNdcDepth(
     const NDSRendererClipVertex20p12 *vtx, s32 z
     )
 {
+    const s32 w = ndsRendererHardwareCornerW(vtx);
     v16 x;
     v16 y;
     v16 out_z;
 
-    if ((vtx == NULL) || (vtx->w == 0))
-    {
-        return;
-    }
     x = ndsRendererHardwareProjectToV16(
-        (s64)vtx->x * NDS_RENDERER_HW_PROJECTED_VERTEX, vtx->w);
+        (s64)vtx->x * NDS_RENDERER_HW_PROJECTED_VERTEX, w);
     y = ndsRendererHardwareProjectToV16(
-        (s64)vtx->y * NDS_RENDERER_HW_PROJECTED_VERTEX, vtx->w);
+        (s64)vtx->y * NDS_RENDERER_HW_PROJECTED_VERTEX, w);
     out_z = ndsRendererHardwareClampS64ToV16(z);
     ndsRendererProfileHWVertexRange(x, y, out_z);
     glVertex3v16(x, y, out_z);

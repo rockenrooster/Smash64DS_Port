@@ -1,7 +1,5 @@
 /* The kept lists (include/nds/nds_list_record.h). TEXTUAL INCLUDE ONLY, before
- * the emitters that fill them. A list once written stays as it is until the
- * table is emptied, and that happens before a frame's first record is asked
- * for: a list may still be read when the next frame begins. */
+ * the emitters that fill them. */
 #if NDS_RENDERER_HW_TRIANGLES
 
 #include <nds/nds_list_record.h>
@@ -20,6 +18,10 @@
 #define NDS_LIST_PIECE_WORDS 2u
 #define NDS_LIST_PIECE_FADES 0x80000000u
 #define NDS_LIST_PIECE_FORMAT 0x00ffffffu
+/* A corner that keeps one coordinate of the last. */
+#define NDS_LIST_CMD_VTX_XY 0x25u
+#define NDS_LIST_CMD_VTX_XZ 0x26u
+#define NDS_LIST_CMD_VTX_YZ 0x27u
 
 /* A picture as it was, by where it is kept: a cache entry, whose generation is
  * a count of every key and release, the upload the PRIM x TEXEL0-alpha
@@ -35,7 +37,7 @@ typedef struct NDSListTexture
 
 static NDSListRecord sNdsListRecords[NDS_LIST_RECORDS];
 static NDSListTexture sNdsListTextures[NDS_LIST_RECORD_TEXTURES];
-static u32 sNdsListWords[NDS_LIST_RECORD_POOL] __attribute__((aligned(32)));
+static u32 sNdsListWords[NDS_LIST_RECORD_POOL];
 static u8 sNdsListRecordOf[NDS_LIST_RECORD_WAYS];
 static u32 sNdsListRecordAsked[NDS_LIST_RECORD_ASKED];
 static u32 sNdsListRecordsUsed, sNdsListTexturesUsed, sNdsListWordsUsed;
@@ -240,11 +242,9 @@ NDSListRecord *ndsRendererListRecordClose(u32 drew, u32 combines, u32 *never)
     record->alpha_test = (u8)sNdsListRecording.alpha_test;
     record->guard = (u16)sNdsListRecording.guard;
     record->combines = (u8)(combines - sNdsListRecording.combines);
-    /* For a DMA; a list begins on a cache line of its own. */
-    DC_FlushRange(&sNdsListWords[sNdsListWordsUsed], sNdsListRecording.words * 4u);
     sNdsListRecordOf[way] = (u8)sNdsListRecordsUsed++;
     sNdsListTexturesUsed += sNdsListRecording.textures;
-    sNdsListWordsUsed = (sNdsListWordsUsed + sNdsListRecording.words + 7u) & ~7u;
+    sNdsListWordsUsed += sNdsListRecording.words;
 #if NDS_TICK_HUD
     gNdsListRecordMakes++;
     if (sNdsListWordsUsed > gNdsListRecordWordsHighWater)
@@ -374,11 +374,11 @@ static void ndsRendererListRecordEmit(
     ndsListParameter(0u);
     first = sNdsListRecording.words;
     sNdsListRecording.lane = 4u;
-    ndsListCommand(REG2ID(GFX_TEX_FORMAT));
+    ndsListCommand(NDS_GX_CMD_TEXIMAGE);
     ndsListParameter(format);
-    ndsListCommand(REG2ID(GFX_PAL_FORMAT));
+    ndsListCommand(NDS_GX_CMD_PLTT);
     ndsListParameter(palette);
-    ndsListCommand(REG2ID(GFX_BEGIN));
+    ndsListCommand(NDS_GX_CMD_BEGIN);
     ndsListParameter(GL_TRIANGLES);
     for (corner = 0u; corner < corner_count; corner++)
     {
@@ -389,32 +389,32 @@ static void ndsRendererListRecordEmit(
         if ((corner == 0u) || (colors[k] != color))
         {
             color = colors[k];
-            ndsListCommand(REG2ID(GFX_COLOR));
+            ndsListCommand(NDS_GX_CMD_COLOR);
             ndsListParameter(color);
         }
         if (textured != 0u)
         {
-            ndsListCommand(REG2ID(GFX_TEX_COORD));
+            ndsListCommand(NDS_GX_CMD_TEXCOORD);
             ndsListParameter(tex[k]);
         }
         if ((corner != 0u) && (zz == last_z))
         {
-            ndsListCommand(REG2ID(GFX_VERTEX_XY));
+            ndsListCommand(NDS_LIST_CMD_VTX_XY);
             ndsListParameter(xy[k]);
         }
         else if ((corner != 0u) && ((differ & 0xffff0000u) == 0u))
         {
-            ndsListCommand(REG2ID(GFX_VERTEX_XZ));
+            ndsListCommand(NDS_LIST_CMD_VTX_XZ);
             ndsListParameter((xy[k] & 0xffffu) | (zz << 16));
         }
         else if ((corner != 0u) && ((differ & 0xffffu) == 0u))
         {
-            ndsListCommand(REG2ID(GFX_VERTEX_YZ));
+            ndsListCommand(NDS_LIST_CMD_VTX_YZ);
             ndsListParameter((xy[k] >> 16) | (zz << 16));
         }
         else
         {
-            ndsListCommand(REG2ID(GFX_VERTEX16));
+            ndsListCommand(NDS_GX_CMD_VTX16);
             ndsListParameter(xy[k]);
             ndsListParameter(zz);
         }
@@ -488,10 +488,10 @@ ndsRendererListRecordDraw(const NDSListRecord *record,
         GFX_POLY_FORMAT = (poly_fmt & NDS_LIST_PIECE_FORMAT) |
             ((poly_fmt + (draw->combines << 24)) &
              POLY_ID(NDS_RENDERER_POLY_ID_MASK));
-        do
-        {
-            GFX_FIFO = *word++;
-        } while (--count != 0u);
+        /* Copied, not named: a piece is short, and every name is a transfer
+         * of the frame's chain. */
+        ndsGxsCopy(word, count);
+        word += count;
     } while (left != 0u);
     sNdsEntryPartsAlphaTest = record->alpha_test;
 #if NDS_TICK_HUD

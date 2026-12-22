@@ -1,8 +1,8 @@
 """src/nds/nds_list_record.exec.inc on the host: what an owner's draw is kept
 as, when, and when it no longer stands.
 
-The include is compiled as it is over a model of the geometry engine's packed
-port. Random pieces go into a record and come back out of its words, vertex by
+The include is compiled as it is over a model of the command stream's packed
+words. Random pieces go into a record and come back out of its words, vertex by
 vertex, through every way a vertex may be packed."""
 import subprocess
 import tempfile
@@ -27,10 +27,8 @@ typedef uint32_t u32; typedef int32_t s32;
 #define NDS_RENDERER_HW_TRIANGLES 1
 #define NDS_TICK_HUD 1
 #define NDS_RENDERER_COLD
-#define REG2ID(r) ID_##r
-enum { ID_GFX_COLOR = 0x20, ID_GFX_TEX_COORD = 0x22, ID_GFX_VERTEX16 = 0x23, ID_GFX_VERTEX_XY = 0x25,
-       ID_GFX_VERTEX_XZ = 0x26, ID_GFX_VERTEX_YZ = 0x27, ID_GFX_POLY_FORMAT = 0x29,
-       ID_GFX_TEX_FORMAT = 0x2a, ID_GFX_PAL_FORMAT = 0x2b, ID_GFX_BEGIN = 0x40 };
+enum { NDS_GX_CMD_COLOR = 0x20, NDS_GX_CMD_TEXCOORD = 0x22, NDS_GX_CMD_VTX16 = 0x23,
+       NDS_GX_CMD_TEXIMAGE = 0x2a, NDS_GX_CMD_PLTT = 0x2b, NDS_GX_CMD_BEGIN = 0x40 };
 #define GL_TRIANGLES 0
 #define GL_MODELVIEW 2
 #define NDS_RENDERER_ALPHA_COMPARE_MASK 3u
@@ -38,7 +36,6 @@ enum { ID_GFX_COLOR = 0x20, ID_GFX_TEX_COORD = 0x22, ID_GFX_VERTEX16 = 0x23, ID_
 #define NDS_ENTRY_PARTS_NO_ALPHA_TEST 0xffu
 #define NDS_FTR_CARVE_IS_NAME(n) ((n) == 63u)
 #define NDS_RENDERER_HW_TEXTURE_CACHE_COUNT 8u
-#define DC_FlushRange(a, n) ((void)0)
 #define POLY_ALPHA(n) ((u32)(n) << 16)
 #define POLY_ID(n) ((u32)(n) << 24)
 #define NDS_RENDERER_POLY_ID_MASK 63u
@@ -67,7 +64,7 @@ static const NDSRendererMatrix20p12 *loaded;
 static NDSRendererMatrix20p12 loaded_copy;
 #define ndsRendererHardwareFighterLoadModelviewWorldScaled(m) (loaded = (m), loaded_copy = *(m))
 static u32 port[8192], port_words;
-#define GFX_FIFO port[port_words++]
+static void ndsGxsCopy(const u32 *words, u32 count) { while (count-- != 0u) port[port_words++] = *words++; }
 static u32 polygon[32], polygons;
 #define GFX_POLY_FORMAT polygon[polygons++]
 '''
@@ -80,7 +77,7 @@ static void ndsRendererNativeQuadGuardDepth(NDSRendererMatrix20p12 *view, s32 ra
 
 typedef struct { u32 color, tex; s16 x, y, z; } Corner;
 static Corner out[1024]; static u32 outs, attr[4];
-/* The packed port: four commands a word, then their parameters. */
+/* The stream: four commands a word, then their parameters. */
 static void decode(void)
 {
     static const u8 params[0x72] = { [0x20] = 1, [0x22] = 1, [0x23] = 2, [0x25] = 1, [0x26] = 1, [0x27] = 1,

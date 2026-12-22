@@ -79,16 +79,6 @@ ndsNativeItemWave1TexMemoFor(u32 id, const NDSRendererStats *stats)
     return &ways[way];
 }
 
-/* A vertex as one word pair: the GX takes its two halves in a row. */
-#ifndef NDS_GX_VERTEX16
-#define NDS_GX_VERTEX16(xy, z)                                             \
-    do                                                                     \
-    {                                                                      \
-        GFX_VERTEX16 = (xy);                                               \
-        GFX_VERTEX16 = (z);                                                \
-    } while (0)
-#endif
-
 /* A native owner's triangles from its vertices' words, under `config`'s
  * matrices and the state in `stats`, and into the record that is open. `tex`
  * NULL: untextured, else with the bound picture. `generation` names the
@@ -124,12 +114,14 @@ static void __attribute__((noinline)) ndsRendererNativeTriangles(
     {
         const u32 k = indices[i];
 
-        GFX_COLOR = colors[k];
         if (textured != FALSE)
         {
-            GFX_TEX_COORD = tex[k];
+            ndsGxsCorner(colors[k], tex[k], xy[k], (u32)z[k]);
         }
-        NDS_GX_VERTEX16(xy[k], (u32)z[k]);
+        else
+        {
+            ndsGxsCornerOne(NDS_GX_CMD_COLOR, colors[k], xy[k], (u32)z[k]);
+        }
     }
     for (i = 0u; i < triangle_count; i++)
     {

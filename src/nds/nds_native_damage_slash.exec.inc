@@ -174,8 +174,7 @@ ndsRendererDamageSlashDraw(u32 arc, u32 frame)
     do
     {
         GFX_TEX_COORD = (*corner)[0];
-        GFX_VERTEX16 = (*corner)[1];
-        GFX_VERTEX16 = 0u;
+        NDS_GX_VERTEX16((*corner)[1], 0u);
         corner++;
     } while (--left != 0u);
 }

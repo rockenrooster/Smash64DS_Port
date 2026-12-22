@@ -62,6 +62,16 @@ the last few draws (`ndsHostBattleFitFrame` in `src/port/taskman_seam_battle_hos
 frame stays at two until a run of frames shows room again, so it does not flip back and forth. In a wireless match every
 console chooses for itself. `NDS_BATTLE_PACE` in `mk/config.mk` forces either for testing.
 
+**Finished frames wait in a queue.** Most four-player frames take about three quarters of a refresh, and now and then
+one takes much more: a fighter changes shape, a hit starts three effects at once. Drawn straight into the 3D engine,
+such a frame is late, and the picture drops to 30 for a moment. So a battle frame is recorded instead: its 3D commands go
+into memory (`src/nds/nds_gx_stream.c`), and lists that already lie there are only named. When the frame before it
+appears, a chain of DMA transfers sends the recording to the engine by itself, while the CPU works on the next one
+(`src/nds/nds_platform.c`, "THE FRAME QUEUE"). One frame is on the screen, one waits, a third is being made, and a slow
+frame uses up the lead its neighbours built. The price is a longer way from a button to the picture. To keep it small,
+the game does not run as far ahead as it could: it reads the buttons only a set reserve before the frame has to be
+ready.
+
 Costs are counted in ticks of the DS's 33.5 MHz timer, two ARM9 cycles each. A 60 FPS frame has 0.56 million, a 30 FPS
 frame 1.12 million. On the accurate emulator, frames after GO, one-on-one matches measured 59.2 to 59.7 FPS on the four
 stages tried, and four CPU players on Dream Land 36 (2026-12-21). Neither has been measured on a real DS yet.

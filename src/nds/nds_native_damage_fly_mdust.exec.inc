@@ -142,8 +142,7 @@ ndsRendererDamageFlyMDustDraw(u32 frame)
         for (corner = 0u; corner < NDS_NATIVE_DAMAGE_FLY_MDUST_CORNER_COUNT; corner++)
         {
             GFX_TEX_COORD = sNdsDamageFlyMDustCorners[corner][0];
-            GFX_VERTEX16 = sNdsDamageFlyMDustCorners[corner][1];
-            GFX_VERTEX16 = 0u;
+            NDS_GX_VERTEX16(sNdsDamageFlyMDustCorners[corner][1], 0u);
         }
     }
 }

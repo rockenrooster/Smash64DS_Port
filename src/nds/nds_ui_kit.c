@@ -25,7 +25,6 @@
 /* P2-1h. A SECOND file, deliberately: ndsUiKitEnter reads and hashes the whole
  * OBJ pack on every screen entry, so backdrop art living in it would cost the
  * character select the bytes of a title screen it never shows. */
-#define NDS_UI_KIT_SURFACE_PATH "nitro:/menus/mn_surfaces.bin"
 
 /* Bank E on main, bank I on sub. */
 #define NDS_UI_KIT_OBJ_BYTES_MAIN (64u * 1024u)
@@ -1461,7 +1460,18 @@ s32 ndsUiKitLoadSurfaceCopy(u32 surface, u8 *buffer, u32 capacity)
     return TRUE;
 }
 
-s32 ndsUiKitBlitSurfaceCopy(u32 surface, const u8 *buffer)
+u32 ndsUiKitSurfaceSpan(u32 surface, u32 *offset)
+{
+    if (surface >= NDS_MN_UI_KIT_SURFACE_COUNT)
+    {
+        *offset = 0u;
+        return 0u;
+    }
+    *offset = kNdsUiKitSurfaceMetrics[surface].offset;
+    return kNdsUiKitSurfaceMetrics[surface].bytes;
+}
+
+s32 ndsUiKitBlitSurfaceCopy(u32 surface, const u8 *buffer, s32 is_foreground)
 {
     const NdsUiKitSurfaceMetric *metric;
     u32 pitch = 0u;
@@ -1475,8 +1485,8 @@ s32 ndsUiKitBlitSurfaceCopy(u32 surface, const u8 *buffer)
     {
         return FALSE;
     }
-    layer = ndsPlatformGetOriginalSpriteOverlayLayer(FALSE, &pitch, &layer_w,
-                                                     &layer_h, NULL);
+    layer = ndsPlatformGetOriginalSpriteOverlayLayer(is_foreground, &pitch,
+                                                     &layer_w, &layer_h, NULL);
     if ((layer == NULL) || (pitch == 0u))
     {
         gNdsUiKitSurfaceNoLayerCount++;

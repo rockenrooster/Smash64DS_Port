@@ -136,20 +136,25 @@ static void __attribute__((noinline)) ndsRendererEntryEffectEmitShadedCorners(
         const NDSEntryEffectColor *color =
             &sNdsEntryEffectColors[*color_index++];
 
-        glColor(ndsRendererHardwarePackedResolvedColor(
+        const u32 word = ndsRendererHardwarePackedResolvedColor(
             ((u32)color->r << 24) | ((u32)color->g << 16) |
             ((u32)color->b << 8) | (u32)color->a,
-            material_color, use_material_color, 0u));
+            material_color, use_material_color, 0u);
+        const u32 xy = (((u32)position->x << shift) & 0xffffu) |
+            ((u32)position->y << (16u + shift));
+        const u32 z = ((u32)position->z << shift) & 0xffffu;
+
         if (textured != 0u)
         {
-            glTexCoord2t16((t16)sNdsEntryEffectS[*s_index],
-                           (t16)sNdsEntryEffectT[*t_index]);
+            ndsGxsCorner(word, TEXTURE_PACK(sNdsEntryEffectS[*s_index],
+                                            sNdsEntryEffectT[*t_index]), xy, z);
+        }
+        else
+        {
+            ndsGxsCornerOne(NDS_GX_CMD_COLOR, word, xy, z);
         }
         s_index++;
         t_index++;
-        glVertex3v16((v16)((s32)position->x << shift),
-                     (v16)((s32)position->y << shift),
-                     (v16)((s32)position->z << shift));
     }
 }
 
@@ -342,6 +347,10 @@ static void ndsRendererEntryEffectPacketBegin(
     NDSEntryEffectPacketRecorder *rec, NDSEntryEffectPacket *packet,
     const NDSRendererStats *stats)
 {
+    if (packet->valid != 0u)
+    {
+        ndsGxsKeep(packet->words, packet->count);
+    }
     rec->packet = packet;
     rec->cmd_word = 0u;
     rec->cmd_slot = 4u;
@@ -464,9 +473,7 @@ static void ndsRendererEntryEffectPacketEnd(
 
 static void ndsEntryPacketDmaStart(const u32 *words, u32 count)
 {
-    DMA_SRC(0) = (u32)(uintptr_t)words;
-    DMA_DEST(0) = (u32)(uintptr_t)&GFX_FIFO;
-    DMA_CR(0) = DMA_FIFO | count;
+    ndsGxsCall(words, count);
 }
 
 static void ndsRendererForgetLibndsTexture(void);

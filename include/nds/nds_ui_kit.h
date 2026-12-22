@@ -265,7 +265,12 @@ s32 ndsUiKitCacheSurface(u32 surface);
  * static card under two moving halves for twenty tics; streaming it each tic
  * was an open + 7.8 KB read + hash + flush per sliding slot per tic. */
 s32 ndsUiKitLoadSurfaceCopy(u32 surface, u8 *buffer, u32 capacity);
-s32 ndsUiKitBlitSurfaceCopy(u32 surface, const u8 *buffer);
+/* Into BG2, or BG3 when `is_foreground`. */
+s32 ndsUiKitBlitSurfaceCopy(u32 surface, const u8 *buffer, s32 is_foreground);
+/* The surfaces' file, and a surface's place in it: its bytes, 0 for no
+ * surface (nds_stage_preview.c reads them ahead). */
+#define NDS_UI_KIT_SURFACE_PATH "nitro:/menus/mn_surfaces.bin"
+u32 ndsUiKitSurfaceSpan(u32 surface, u32 *offset);
 /* P7 U9: a KEYED sub-rectangle of such a copy drawn into BG2 at (dest_x,
  * dest_y), clipped to the layer -- the VS Record screen copies its icons,
  * digits and labels out of one resident atlas this way, so a cursor move

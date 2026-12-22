@@ -5,7 +5,7 @@
 
 #include <stdint.h>
 
-#define NDS_NET_PROTO_VERSION     2u
+#define NDS_NET_PROTO_VERSION     3u
 #define NDS_NET_HDR_BYTES         8u
 
 /* Message kinds (the header's fourth byte). */

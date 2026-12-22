@@ -214,6 +214,9 @@ void ndsMNPlayersVSPreviewSync(u32 slot, s32 pkind, s32 fkind,
 /* P4: the Remix content the slot's next sync shows on its kind (0 = the
  * original); a content change rebuilds the preview like a kind change. */
 void ndsMNPlayersVSPreviewSetContent(u32 slot, u32 content);
+/* Whether the slot's token is being carried over the grid at its next sync:
+ * no load starts until it rests. */
+void ndsMNPlayersVSPreviewSetTravelling(u32 slot, sb32 is_travelling);
 /* P7 C1: nonzero while the screen is the 1P select, whose one fighter stands
  * on its own card (mnPlayers1PGameMakeFighter) rather than on slot 0's. */
 void ndsMNPlayersVSPreviewSetOnePlayerLayout(u32 enabled);
@@ -230,6 +233,11 @@ void ndsMNPlayersVSPreviewSetEntryCostume(u32 slot, u32 kind, s32 costume);
 sb32 ndsMNPlayersVSPreviewSettled(u32 slot);
 void ndsMNPlayersVSPreviewFrame(void);
 void ndsMNPlayersVSPreviewExit(void);
+#if NDS_PLAYTEST_LINES
+/* Playtest ROMs: a 3D preview of either select reached the screen this many
+ * VBlanks after its cursor came to rest on it. */
+void ndsMenuShellPreviewWait(u32 vblanks);
+#endif
 
 /* --- Published state. Read by scripts/menus/probe-p2-1d-menus.ps1; none of it
  * is read by gameplay. --- */

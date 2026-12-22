@@ -8,7 +8,7 @@ def test_native_quad_submission_and_bind_failure(tmp_path):
     kernel = Path(__file__).resolve().parents[2] / "src/nds/nds_native_textured_quad.exec.inc"
     # The words it makes go out through the native owners' shared sender.
     emitter = (kernel.parent / "nds_native_item_wave1_emit.exec.inc").read_text(encoding="utf-8")
-    sender = emitter[emitter.index("#ifndef NDS_GX_VERTEX16"):
+    sender = emitter[emitter.index("/* A native owner's triangles from its vertices' words"):
                      emitter.index("static sb32 ndsNativeItemWave1Emit(")]
     source = r'''
 #include <assert.h>
@@ -91,11 +91,12 @@ u32 sNdsRendererHardwareFrameSerial;
 #define ndsRendererHardwareClipVertex(c,z) (xs[projected]=(c)->x,zs[projected++]=(z))
 #define ndsRendererHardwareVertexCoord(v,b) (v)
 typedef short v16;
-/* The engine's ports: the last colour, the coordinates' word pairs. */
+/* The command stream: the last colour, the coordinates' word pairs. */
 u32 gx_color, gx_tex, gx_vertex[12], gx_words;
-#define GFX_COLOR gx_color
-#define GFX_TEX_COORD gx_tex
-#define GFX_VERTEX16 gx_vertex[gx_words++]
+#define NDS_GX_CMD_COLOR 0x20u
+static void ndsGxsCornerOne(u32 command, u32 word, u32 xy, u32 z) {
+    assert(command == NDS_GX_CMD_COLOR); gx_color = word; gx_vertex[gx_words++] = xy; gx_vertex[gx_words++] = z; }
+static void ndsGxsCorner(u32 color, u32 texcoord, u32 xy, u32 z) { gx_tex = texcoord; ndsGxsCornerOne(NDS_GX_CMD_COLOR, color, xy, z); }
 #define NDS_LAB_BAKED_ADD(i,v) ((void)0)
 #define NDS_LAB_BAKED_MARK(v) ((void)0)
 struct { u32 open, calls, guard, faded; } sNdsListRecording;

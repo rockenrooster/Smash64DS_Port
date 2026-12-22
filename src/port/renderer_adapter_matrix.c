@@ -534,6 +534,8 @@ static u32 sNdsRendererAdapterMaterialRowGeneration;
  * this one owner preparation.  A full table may evict an OLD fighter's row; it
  * may not evict a row the current fighter still needs for this submission. */
 static u32 sNdsRendererAdapterMaterialRowClaimMask;
+/* A row was claimed or filled since the table was last cleared. */
+static u32 sNdsRendererAdapterMaterialRowsUsed;
 static u8 sNdsRendererAdapterNativeOwnerMaterialRows[
     NDS_FIGHTER_DL_ALL_DRAW_MAX_SELECTED];
 
@@ -553,11 +555,21 @@ static u8 sNdsRendererAdapterNativeOwnerMaterialRows[
  * These events are menu/setup-time rare. Clear the tiny stable-row table and
  * the key identities at that authoritative lifetime seam instead of adding a
  * generation compare to every material on every gameplay frame. This also
- * reclaims rows owned by DObjs from a fighter that the CSS just destroyed. */
+ * reclaims rows owned by DObjs from a fighter that the CSS just destroyed.
+ *
+ * (A match changes hands and faces all the time, and its fighters' lists seldom
+ * take a row: a table nobody has used since is clear as it is.) */
 static void ndsFighterRendererInvalidateMaterialRows(void)
 {
     u32 row;
 
+    if ((sNdsRendererAdapterMaterialRowsUsed == 0u) &&
+        (sNdsRendererAdapterMaterialRowGeneration == gNdsTaskmanHeapGeneration))
+    {
+        sNdsRendererAdapterMaterialRowClaimMask = 0u;
+        return;
+    }
+    sNdsRendererAdapterMaterialRowsUsed = 0u;
     for (row = 0u; row < NDS_FIGHTER_DL_ALL_DRAW_MAX_SELECTED; row++)
     {
         u32 material;

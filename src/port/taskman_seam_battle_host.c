@@ -6,6 +6,7 @@
  * taskman_seam.c. */
 
 #include <nds/nds_battle.h>
+#include <nds/nds_gx_stream.h>
 #include <nds/nds_native_wallpaper.h>
 #include <nds/nds_net_session.h>
 #include <nds/nds_hwmath_unit.h>
@@ -603,7 +604,9 @@ static void ndsBattlePlayablePresentFrame(void)
  * last draws would not fit there, the frame takes its second tick and a
  * second VBlank, as every frame did before. A long tick is absorbed first:
  * after a one-tick frame's flush the next logic starts at once
- * (ndsPlatformPresentLeadWhole), on all the time its draw left.
+ * (ndsPlatformPresentLeadWhole), on all the time its draw left. With the frame
+ * queue (nds_platform.c) the draw does not wait for that swap either: it is
+ * recorded, and the frame is sent at the swap before its own.
  *
  * A tick that is going to be drawn evaluates the fighters' body joints and
  * steps the material animations; the first of a planned pair skips both. A
@@ -675,6 +678,25 @@ static void ndsBattlePaceReset(void)
     sNdsBattlePace.margin = NDS_BATTLE_PACE_MARGIN;
     sNdsBattlePace.enter_run = NDS_BATTLE_PACE_ENTER_RUN;
     gNdsBattleFrameTicks = 2u;
+}
+
+/* THE FRAME QUEUE's frames, by number, from their sealing to their swap. */
+static struct
+{
+    u32 phase;
+    u32 vblanks;                /* how many it was to be shown after the last */
+    u32 target;
+} sNdsBattleQueued[4];
+static u32 sNdsBattleQueueAccounted;    /* the first one not yet accounted */
+static u32 sNdsBattleQueueLive;         /* the last frame went through it */
+/* What the engine takes for a frame it is sent: a chain of transfers like the
+ * last one, and the last polygons after it. */
+static u32 ndsBattleQueueSend(void)
+{
+    const u32 last = ndsGxsSendTicks();
+
+    return ((last < 40000u) ? 40000u : ((last > 240000u) ? 240000u : last)) +
+        8000u;
 }
 
 static void ndsBattlePaceSlip(void)
@@ -754,6 +776,51 @@ static void ndsBattlePaceNote(u32 draw, u32 late)
     }
 }
 
+/* When this frame's draw began, 0 outside a draw. */
+static u32 sNdsBattleDrawStart;
+
+/* Ticks this frame could still give to work that may as well wait: what is left
+ * until its retrace, less the draw (what remains of it, once it runs) and the
+ * margin. A frame that will miss its retrace anyway has the next one's. */
+u32 ndsHostBattleSpareTicks(void)
+{
+    u32 rest = sNdsBattlePace.draw + sNdsBattlePace.margin;
+    u32 target = sNdsBattlePlayableLastPresentVBlank;
+    u32 left;
+
+    if (sNdsBattleQueueLive != 0u)
+    {
+        const u32 spent = (sNdsBattleDrawStart != 0u) ?
+            (cpuGetTiming() - sNdsBattleDrawStart) : 0u;
+        const u32 send = ndsBattleQueueSend();
+
+        rest = send + sNdsBattlePace.margin +
+            ((sNdsBattlePace.draw > spent) ?
+                 (sNdsBattlePace.draw - spent) : 0u) +
+            ndsPlatformQueueTicksToFree(send);
+        left = ndsPlatformTicksUntilVBlank(ndsPlatformQueueLastSwap() +
+                                           gNdsBattleFrameTicks);
+        return (left > rest) ? (left - rest) : 0u;
+    }
+    if (sNdsBattleDrawStart != 0u)
+    {
+        const u32 spent = cpuGetTiming() - sNdsBattleDrawStart;
+
+        rest = (rest > (spent + sNdsBattlePace.margin)) ? (rest - spent) :
+            sNdsBattlePace.margin;
+    }
+    else
+    {
+        target = ndsPlatformPresentLeadSwap(target);
+    }
+    left = ndsPlatformTicksUntilVBlank(target + gNdsBattleFrameTicks);
+    if ((left + sNdsBattlePace.margin) < rest)
+    {
+        left += NDS_BATTLE_VBLANK_TICKS;
+    }
+    return (left > rest) ? (left - rest) : 0u;
+}
+
 /* A led frame's phase and VBlanks, accounted when it is retired (bounded
  * pipelining, nds_platform.c ndsPlatformPresentLeadEnable). */
 static u32 sNdsBattlePlayableLeadPhase;
@@ -786,6 +853,90 @@ static void ndsBattlePlayableRetireLed(void)
     }
 }
 
+/* The queue's frames that have been swapped in since. */
+static void ndsBattlePlayableAccountQueued(void)
+{
+    u32 at;
+
+    while ((sNdsBattleQueueAccounted != ndsPlatformQueueCount()) &&
+           (ndsPlatformQueueShownAt(sNdsBattleQueueAccounted, &at) != FALSE))
+    {
+        const u32 i = sNdsBattleQueueAccounted++ & 3u;
+
+        if (((s32)(at - sNdsBattleQueued[i].target) > 0) &&
+            (sNdsBattleQueued[i].vblanks == 1u))
+        {
+            gNdsBattlePaceLate++;
+            sNdsBattlePace.margin += NDS_BATTLE_PACE_MARGIN_STEP;
+            if (sNdsBattlePace.margin > NDS_BATTLE_PACE_MARGIN_MAX)
+            {
+                sNdsBattlePace.margin = NDS_BATTLE_PACE_MARGIN_MAX;
+            }
+            ndsBattlePaceSlip();
+        }
+        ndsBattlePlayableAccountPresent(sNdsBattleQueued[i].phase,
+                                        sNdsBattleQueued[i].vblanks, at);
+    }
+}
+
+/* Record the frame and leave it to the queue. FALSE when it must be drawn into
+ * the engine; every frame before it has then been shown and accounted. */
+static u32 ndsBattlePlayableQueueFrame(u32 phase, u32 vblanks)
+{
+    const u32 number = ndsPlatformQueueCount();
+    const u32 wait_start = cpuGetTiming();
+    const u32 target = ((sNdsBattleQueueLive != 0u) ?
+                            ndsPlatformQueueLastSwap() :
+                            sNdsBattlePlayableLastPresentVBlank) + vblanks;
+    u32 start;
+
+    ndsPlatformSchedulePresentAtVBlank(target);
+    if (ndsPlatformQueueBegin() == FALSE)
+    {
+        ndsBattlePlayableAccountQueued();
+        sNdsBattleQueueLive = 0u;
+        return FALSE;
+    }
+    start = cpuGetTiming();
+#if NDS_TICK_HUD
+    gNdsTickHudVBlankWaitTicks += start - wait_start;
+#endif
+    if (gNdsBattleIterationStartTick != 0u)
+    {
+        gNdsBattleIterationStartTick =
+            (gNdsBattleIterationStartTick + (start - wait_start)) | 1u;
+    }
+    if (sNdsBattleQueueLive == 0u)
+    {
+        sNdsBattleQueueLive = 1u;
+        sNdsBattleQueueAccounted = number;
+    }
+    sNdsBattleQueued[number & 3u].phase = phase;
+    sNdsBattleQueued[number & 3u].vblanks = vblanks;
+    sNdsBattleQueued[number & 3u].target = target;
+    sNdsBattleDrawStart = start | 1u;
+    ndsBattlePlayablePresentFrame();
+    sNdsBattleDrawStart = 0u;
+    ndsBattlePaceNote(gNdsPlatformFlushTick - start, 0u);
+    ndsBattlePlayableAccountQueued();
+    if (ndsPlatformQueueCount() == number)
+    {
+        /* A transition took it out of the queue: it has been presented. */
+        sNdsBattleQueueLive = 0u;
+        if (ndsPlatformPresentLeadPending() != 0u)
+        {
+            sNdsBattlePlayableLeadPhase = phase;
+            sNdsBattlePlayableLeadVBlanks = vblanks;
+        }
+        else
+        {
+            ndsBattlePlayableAccountPresent(phase, vblanks,
+                                            ndsPlatformVBlankCount());
+        }
+    }
+    return TRUE;
+}
+
 /* renderer_fighter_steady.c */
 void ndsFighterPrepareDraw(void);
 
@@ -797,13 +948,26 @@ static void ndsBattlePlayablePresentRealtimeFrame(void)
     u32 start;
     u32 shown;
 
+    ndsBattlePlayableAccountQueued();
+    if (sNdsBattleQueueLive == 0u)
+    {
+        /* (The last frame drawn into the engine may still lead.) */
+        ndsFighterPrepareDraw();
+        ndsBattlePlayableRetireLed();
+    }
+    if (ndsBattlePlayableQueueFrame(phase, vblanks) != FALSE)
+    {
+        return;
+    }
     ndsFighterPrepareDraw();
     ndsBattlePlayableRetireLed();
     start = cpuGetTiming();
+    sNdsBattleDrawStart = start | 1u;
     target = sNdsBattlePlayableLastPresentVBlank + vblanks;
     ndsPlatformSchedulePresentAtVBlank(target);
     ndsPlatformPresentLeadWhole((vblanks == 1u) ? 1u : 0u);
     ndsBattlePlayablePresentFrame();
+    sNdsBattleDrawStart = 0u;
     shown = ndsPlatformPresentLeadSwap(ndsPlatformVBlankCount());
     ndsBattlePaceNote(gNdsPlatformFlushTick - start,
                       ((s32)(shown - target) > 0) ? 1u : 0u);
@@ -1062,10 +1226,26 @@ static void ndsBattlePlayableFinalizePresentedIteration(void)
             s_misc_capture_prev = misc_capture;
             s_misc_proc_prev = misc_proc;
         }
-        gNdsTickHudBuckets[nNDSTickHudBucketGxPolygons] =
-            gNdsHardwareRendererPolyRamCount;
-        gNdsTickHudBuckets[nNDSTickHudBucketGxVertices] =
-            gNdsHardwareRendererVertexRamCount;
+        if (sNdsBattleQueueLive != 0u)
+        {
+            /* A queued frame's own: its words (and transfers << 16), and the
+             * VBlank the last accounted frame was swapped in at (its number
+             * << 24). The engine's counts belong to another frame. */
+            extern u32 gNdsGxsFrameWords;
+
+            gNdsTickHudBuckets[nNDSTickHudBucketGxPolygons] =
+                gNdsGxsFrameWords;
+            gNdsTickHudBuckets[nNDSTickHudBucketGxVertices] =
+                (sNdsBattleQueueAccounted << 24) |
+                (sNdsBattlePlayableLastPresentVBlank & 0xffffffu);
+        }
+        else
+        {
+            gNdsTickHudBuckets[nNDSTickHudBucketGxPolygons] =
+                gNdsHardwareRendererPolyRamCount;
+            gNdsTickHudBuckets[nNDSTickHudBucketGxVertices] =
+                gNdsHardwareRendererVertexRamCount;
+        }
 #if NDS_PATH
         gNdsTickHudBuckets[nNDSTickHudBucketDigestA] = sNdsReplayDigest[0];
         gNdsTickHudBuckets[nNDSTickHudBucketDigestB] = sNdsReplayDigest[1];
@@ -1122,6 +1302,26 @@ static void ndsBattlePlayableFinalizePresentedIteration(void)
  * become file statics here because the loop that owns them now lives in
  * another translation unit; the arithmetic is unchanged. */
 
+/* The queue's buffer: the words a frame writes itself, beside the lists it only
+ * names. A frame that needs more sends what it has ahead (ndsGxsSpill). A battle
+ * whose heap has no room for it draws into the engine, as before the queue. */
+#define NDS_BATTLE_QUEUE_BYTES (32u * 1024u)
+#define NDS_BATTLE_QUEUE_KEEP_FREE (112u * 1024u)
+static NDS_COLD void ndsBattleQueuePrepare(void)
+{
+    const uintptr_t free_bytes = (uintptr_t)gSYTaskmanGeneralHeap.end -
+        (uintptr_t)gSYTaskmanGeneralHeap.ptr;
+
+    sNdsBattleQueueLive = 0u;
+    if (((uintptr_t)gSYTaskmanGeneralHeap.end >
+         (uintptr_t)gSYTaskmanGeneralHeap.ptr) &&
+        (free_bytes >= NDS_BATTLE_QUEUE_BYTES + NDS_BATTLE_QUEUE_KEEP_FREE))
+    {
+        ndsGxsSetBuffer(syTaskmanMalloc(NDS_BATTLE_QUEUE_BYTES, 32u),
+                        NDS_BATTLE_QUEUE_BYTES / sizeof(u32));
+    }
+}
+
 NDS_COLD void ndsHostBattlePrepare(void)
 {
     ndsStageCollisionLoopPrepareRuntime();
@@ -1131,6 +1331,7 @@ NDS_COLD void ndsHostBattlePrepare(void)
     ndsBattlePaceReset();
     /* Bounded pipelining for this battle's frames (owner 2026-10-19). */
     ndsPlatformPresentLeadEnable(TRUE);
+    ndsBattleQueuePrepare();
 }
 
 void ndsHostBattleIterationBegin(void)
@@ -1654,6 +1855,35 @@ static inline u32 ndsHostBattleExactTicks(void)
             (gNdsBattleExactTicks != 0u)) ? 1u : 0u;
 }
 
+/* A queued frame's tick begins, and reads the buttons, no sooner than it needs
+ * to: what the last frames took before the retrace the frame is for, and this
+ * much sooner for a heavy one. Eight four-player matches in one ROM, frames longer
+ * than a VBlank of 15,350: 257 without the queue, 164 with a reserve of 600K ticks
+ * and 125 with none kept back. From a button to its picture, by simulation on
+ * those frames: 26 ms without the queue, 32 with 600K, 36 with 750K, 40 with no
+ * limit; one on one, where a frame takes half a VBlank, 28, 28, 33 and 42. */
+#ifndef NDS_BATTLE_QUEUE_RESERVE
+#define NDS_BATTLE_QUEUE_RESERVE 750000u
+#endif
+volatile u32 gNdsBattleQueueReserve __attribute__((used, section(".data"))) =
+    NDS_BATTLE_QUEUE_RESERVE;
+
+static void ndsBattleQueueAwaitStart(void)
+{
+    const u32 start = cpuGetTiming();
+    u32 waited;
+
+    ndsPlatformIdleUntil(ndsPlatformQueueLastSwap() + 1u,
+                         sNdsBattlePace.tick + sNdsBattlePace.draw +
+                             ndsBattleQueueSend() + sNdsBattlePace.margin +
+                             gNdsBattleQueueReserve);
+    waited = cpuGetTiming() - start;
+#if NDS_TICK_HUD
+    gNdsTickHudVBlankWaitTicks += waited;
+#endif
+    gNdsBattleIterationStartTick = (gNdsBattleIterationStartTick + waited) | 1u;
+}
+
 /* The frame's logic ticks ("Frame pacing" above). */
 u32 ndsHostBattlePlanFrame(void)
 {
@@ -1669,6 +1899,10 @@ u32 ndsHostBattlePlanFrame(void)
     }
     sNdsBattlePace.planned = one;
     gNdsBattleFrameTicks = (one != 0u) ? 1u : 2u;
+    if ((one != 0u) && (sNdsBattleQueueLive != 0u))
+    {
+        ndsBattleQueueAwaitStart();
+    }
     return gNdsBattleFrameTicks;
 }
 
@@ -1678,10 +1912,25 @@ u32 ndsHostBattleFitFrame(void)
 {
     if ((gNdsBattleFrameTicks == 1u) && (gNdsBattlePace != NDS_BATTLE_PACE_60))
     {
-        const u32 shown =
+        const u32 shown = (sNdsBattleQueueLive != 0u) ?
+            ndsPlatformQueueLastSwap() :
             ndsPlatformPresentLeadSwap(sNdsBattlePlayableLastPresentVBlank);
         u32 left = ndsPlatformTicksUntilVBlank(shown + 1u);
 
+        if (sNdsBattleQueueLive != 0u)
+        {
+            /* The draw waits until the last frame has been sent, and the engine
+             * needs its time before the retrace. */
+            const u32 send = ndsBattleQueueSend();
+
+            if (left < (ndsPlatformQueueTicksToFree(send) +
+                        sNdsBattlePace.draw + send + sNdsBattlePace.margin))
+            {
+                gNdsBattleFrameTicks = 2u;
+                ndsBattleCameraMatrixAtUndrawnTick();
+            }
+            return gNdsBattleFrameTicks;
+        }
         /* The draw waits for the frame before it to swap in. */
         if (left > NDS_BATTLE_VBLANK_TICKS)
         {
@@ -1694,6 +1943,25 @@ u32 ndsHostBattleFitFrame(void)
         }
     }
     return gNdsBattleFrameTicks;
+}
+
+u32 ndsHostBattleTickOverdue(void)
+{
+    const u32 live = sNdsBattleQueueLive;
+    const u32 send = (live != 0u) ? ndsBattleQueueSend() : 0u;
+    const u32 shown = (live != 0u) ? ndsPlatformQueueLastSwap() :
+        ndsPlatformPresentLeadSwap(sNdsBattlePlayableLastPresentVBlank);
+    u32 begin = sNdsBattlePace.tick;
+
+    if (live != 0u)
+    {
+        /* The draw waits for the last frame's transfer, if the tick does not. */
+        const u32 busy = ndsPlatformQueueTicksToFree(send);
+
+        begin = (busy > begin) ? busy : begin;
+    }
+    return (ndsPlatformTicksUntilVBlank(shown + gNdsBattleFrameTicks) <
+            (begin + sNdsBattlePace.draw + send)) ? 1u : 0u;
 }
 
 u32 ndsHostBattleUpdateOnce(u32 update_index)
@@ -1829,7 +2097,34 @@ const NdsAudioStorageHealth *ndsAudioStorageHealth(void);
  *                              whether clips are read in parts
  *   NET DELAY 2 WAITS 14 MAX 3 a wireless match: this console's input delay in
  *                              ticks, the ticks that found a record missing, and
- *                              the longest wait in VBlanks */
+ *                              the longest wait in VBlanks
+ *   QUEUE ON                   whether frames wait in the queue (nds_platform.c);
+ *                              SELECT switches it while the game is paused, and
+ *                              LOW and AVG start again */
+static void ndsBattlePlaytestQueueLine(void)
+{
+    extern volatile u32 gNdsQueueOff;
+
+    ndsNetUiLine(7u, (gNdsQueueOff != 0u) ? "QUEUE OFF" : "QUEUE ON");
+}
+
+static u32 ndsBattlePlaytestQueueSwitch(u32 paused)
+{
+    extern volatile u32 gNdsQueueOff;
+    static u32 s_down;
+    /* KEYINPUT, bit 2, down when 0. */
+    const u32 down = ((*(volatile u16 *)0x04000130u >> 2) & 1u) ^ 1u;
+    const u32 pressed = down & (s_down ^ 1u) & paused;
+
+    s_down = down;
+    if (pressed != 0u)
+    {
+        gNdsQueueOff ^= 1u;
+        ndsBattlePlaytestQueueLine();
+    }
+    return pressed;
+}
+
 static void ndsBattlePlaytestLines(void)
 {
     extern volatile u32 gNdsNetSessionState;
@@ -1854,6 +2149,11 @@ static void ndsBattlePlaytestLines(void)
     u32 fps;
     u32 average;
 
+    if (ndsBattlePlaytestQueueSwitch(
+            (status == (u32)nSCBattleGameStatusPause) ? 1u : 0u) != 0u)
+    {
+        s.on = 0u;
+    }
     if ((status == (u32)nSCBattleGameStatusWait) || (frames < s.frames))
     {
         s.on = 0u;
@@ -1892,6 +2192,7 @@ static void ndsBattlePlaytestLines(void)
     average = ((s.frames_all * 600u) + (s.vblanks_all >> 1)) / s.vblanks_all;
     ndsNetUiLine(1u, "LOW %lu  AVG %lu.%lu", (unsigned long)s.low,
                  (unsigned long)(average / 10u), (unsigned long)(average % 10u));
+    ndsBattlePlaytestQueueLine();
     /* (Eighths of a tick of 1.91 us.) */
     card = ndsAudioStorageHealth();
     ndsNetUiLine(5u, "SD %lu+%luus %s",
@@ -1924,13 +2225,16 @@ void ndsHostBattlePresent(void)
 NDS_COLD void ndsHostBattleFinish(void)
 {
     gNdsBattleBetweenTicks = 0u;
-    /* The last led frame swaps in before the scene moves on. */
+    /* The last frames swap in before the scene moves on. */
     ndsBattlePlayableRetireLed();
     ndsPlatformPresentLeadEnable(FALSE);
+    ndsBattlePlayableAccountQueued();
+    sNdsBattleQueueLive = 0u;
 #if NDS_PLAYTEST_LINES
     ndsNetUiLine(1u, "");
     ndsNetUiLine(5u, "");
     ndsNetUiLine(6u, "");
+    ndsNetUiLine(7u, "");
 #endif
     ndsBattlePlayableRecordLifecycleTaskmanExit();
     ndsBattlePlayablePacingFinish();

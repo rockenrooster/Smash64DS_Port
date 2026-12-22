@@ -1791,7 +1791,26 @@ void ndsRendererHardwareSetNoOracle(u32 enabled);
 u32 ndsRendererHardwareNoOracleEnabled(void);
 void ndsRendererHardwareSetTexelAlphaGraded(u32 enabled);
 u32 ndsRendererHardwareConsumeSubmittedFrame(void);
+void ndsRendererHardwareForeignFrame(void);
 void ndsRendererCommitDeferredPalettes(void);
+/* The same in two halves, for a frame that waits (nds_platform.c, THE FRAME
+ * QUEUE): the palettes its draws queued leave with it when it is finished, and
+ * land at its own swap. */
+typedef struct NDSDeferredPalettes
+{
+    u32 env;                    /* the KO pillar variants, a bit a slot */
+    u32 env_banks;
+    u32 env_reset;
+    u32 ramp;                   /* the entry ramps */
+    u32 ramp_banks;
+} NDSDeferredPalettes;
+void ndsRendererSealDeferredPalettes(NDSDeferredPalettes *sealed);
+void ndsRendererCommitSealedPalettes(const NDSDeferredPalettes *sealed);
+/* How many frames drawn before the one being drawn are still to be shown or on
+ * the screen: their textures and queued palettes are not replaced while there is
+ * another choice. 0 where a frame is drawn after the last one's swap. */
+void ndsRendererSetFramesBehind(u32 frames);
+void ndsRendererHardwareForgetEngine(void);
 void ndsRendererProfileSetOwner(NDSRendererProfileOwner owner);
 void ndsRendererProfileSetSourceProvenance(u32 owner_occurrence,
                                            u32 list_ordinal,

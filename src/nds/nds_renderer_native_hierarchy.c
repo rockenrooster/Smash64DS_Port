@@ -681,10 +681,24 @@ static s32 ndsRendererExecuteNativeFighterRootHardware(
 /* The swap VBlank's deferred palette rewrites, called from the platform's
  * scheduled wait (nds_platform.c): the KO pillar variants and the entry
  * ramps. */
+void ndsRendererSealDeferredPalettes(NDSDeferredPalettes *sealed)
+{
+    ndsRendererParticleEnvVariantSeal(sealed);
+    ndsRendererEntryRampPaletteSeal(sealed);
+}
+
+void ndsRendererCommitSealedPalettes(const NDSDeferredPalettes *sealed)
+{
+    ndsRendererParticleEnvVariantCommit(sealed);
+    ndsRendererEntryRampPaletteCommit(sealed);
+}
+
 void ndsRendererCommitDeferredPalettes(void)
 {
-    ndsRendererParticleEnvVariantCommit();
-    ndsRendererEntryRampPaletteCommit();
+    NDSDeferredPalettes palettes;
+
+    ndsRendererSealDeferredPalettes(&palettes);
+    ndsRendererCommitSealedPalettes(&palettes);
 }
 
 
