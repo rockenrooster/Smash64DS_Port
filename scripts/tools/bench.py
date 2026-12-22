@@ -72,6 +72,7 @@ ROSTERS = {
     'mixB': ([1, 0, 10, 1], [13, 10, 16, 3], 0),
     'mixC': ([7, 1, 7, 8], [2, 8, 18, 0], 0),
     'mixD': ([7, 7, 7, 0], [5, 6, 11, 17], 0),
+    'mixE': ([7, 1, 1, 0], [19, 20, 0, 0], 0),          # Ike, Palutena, Fox, Mario: the heap's tightest
     'duo': ([0, 1, 255, 255], NONE, 1),                 # Mario, Fox
     'duoSC': ([3, 7, 255, 255], NONE, 1),               # Samus, Captain Falcon
     'duoDL': ([2, 5, 255, 255], NONE, 1),               # DK, Link
