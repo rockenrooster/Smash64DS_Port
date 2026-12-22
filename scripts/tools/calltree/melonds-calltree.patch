@@ -1,3 +1,72 @@
+diff --git a/src/ARM.cpp b/src/ARM.cpp
+index 32283698..cee4c2ee 100644
+--- a/src/ARM.cpp
++++ b/src/ARM.cpp
+@@ -1517,10 +1517,42 @@ int ARM::RemoteCmd(const u8* cmd, size_t len)
+         Reset();
+         return 0;
+     }
++    if (!strncmp((const char*)cmd, "screens ", 8))
++    {
++        // The last finished frame, both screens, top first: 256x384 pixels of
++        // B, G, R, 0. The window shows this once it is painted, which a
++        // stopped emulator's may not be.
++        const auto& front = NDS.GPU.Framebuffer[NDS.GPU.FrontBuffer];
++        if (!front[0] || !front[1] || NDS.GPU.GPU3D.IsRendererAccelerated())
++            return 2;
++        FILE* f = fopen((const char*)cmd + 8, "wb");
++        if (!f)
++            return 3;
++        const size_t n = 256 * 192;
++        bool ok = (fwrite(front[0].get(), 4, n, f) == n) && (fwrite(front[1].get(), 4, n, f) == n);
++        ok = (fclose(f) == 0) && ok;
++        return ok ? 0 : 4;
++    }
+ 
+     return 1; // not implemented (yet)
+ }
+ 
++// The debugger's own access to main memory is behind the data cache: a value the
++// program has written and the cache still holds is not in RAM yet. These find the
++// line, if there is one, without touching the cache's state or the clock.
++static u8* DebugDCacheLine(ARMv5& cpu, u32 addr)
++{
++    const u32 tag = (addr & ~(DCACHE_LINELENGTH - 1)) | CACHE_FLAG_VALID;
++    const u32 id = ((addr >> DCACHE_LINELENGTH_LOG2) & (DCACHE_LINESPERSET-1)) << DCACHE_SETS_LOG2;
++
++    for (u32 set = 0; set < DCACHE_SETS; set++)
++    {
++        if ((cpu.DCacheTags[id+set] & ~(CACHE_FLAG_DIRTY_MASK | CACHE_FLAG_SET_MASK)) == tag)
++            return &cpu.DCache[((id+set) << DCACHE_LINELENGTH_LOG2) + (addr & (DCACHE_LINELENGTH - 1))];
++    }
++    return nullptr;
++}
++
+ void ARMv5::WriteMem(u32 addr, int size, u32 v)
+ {
+     if (addr < ITCMSize)
+@@ -1540,6 +1572,8 @@ void ARMv5::WriteMem(u32 addr, int size, u32 v)
+         return;
+     }
+ 
++    if (u8* line = DebugDCacheLine(*this, addr))
++        memcpy(line, &v, size / 8);
+     ARM::WriteMem(addr, size, v);
+ }
+ u32 ARMv5::ReadMem(u32 addr, int size)
+@@ -1559,6 +1593,12 @@ u32 ARMv5::ReadMem(u32 addr, int size)
+         else return 0xfeedface;
+     }
+ 
++    if (const u8* line = DebugDCacheLine(*this, addr))
++    {
++        u32 v = 0;
++        memcpy(&v, line, size / 8);
++        return v;
++    }
+     return ARM::ReadMem(addr, size);
+ }
+ #endif
 diff --git a/src/ARM9PerformanceProfiler.cpp b/src/ARM9PerformanceProfiler.cpp
 index 60cd09cd..22e78d57 100644
 --- a/src/ARM9PerformanceProfiler.cpp

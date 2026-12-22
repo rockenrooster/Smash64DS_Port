@@ -11,8 +11,8 @@ N64 C code (the [ssb-decomp-re](https://github.com/VetriTheRetri/ssb-decomp-re) 
 [BattleShip](https://github.com/JRickey/BattleShip) PC port). Around it sits a DS backend written for this project:
 rendering, menus, audio, storage, saving and wireless. The DS cannot run the game the way the N64 does, so much of the
 work is done ahead of time on the PC: the build converts and precomputes graphics, animations and music, and the DS
-mostly plays back prepared data. The game runs at 30 frames per second, with the logic at the original 60 updates per
-second. On top of the original game, it has fighters and stages from the Smash Remix mods and, in Version B, Ike and
+mostly plays back prepared data. The logic runs at the original 60 updates per second; the picture runs at 60 frames per
+second when a match is light enough and at 30 when it is not. On top of the original game, it has fighters and stages from the Smash Remix mods and, in Version B, Ike and
 Palutena.
 
 It is not an emulator (nothing on the DS interprets N64 machine code or N64 graphics commands), and it is not a remake
@@ -51,17 +51,27 @@ characteristics, it already carries the system, audio and storage duties, and sy
 new class of timing bugs. The project aims instead to make work disappear, by precomputing it or by using the DS's
 hardware (the 3D engine and DMA).
 
-## Timing: 60 Hz logic, 30 FPS picture
+## Timing: 60 Hz logic, a 60 or 30 FPS picture
 
-The N64 game updates its logic 60 times a second. The port keeps that: each drawn frame runs two logic updates
-(`NDS_UPDATES_PER_PRESENT` in `mk/config.mk`), so gameplay timing is the original, and the screen is redrawn 30 times
-a second.
+The N64 game updates its logic 60 times a second. The port keeps that, so gameplay timing is the original. What changes
+is how many of those updates are drawn: a frame carries one update and is shown for one screen refresh (60 FPS), or
+carries two and is shown for two (30 FPS).
 
-The budget for one drawn frame is about 1.12 million ARM9 cycles. The goal in [PROJECT_GOAL.md](../PROJECT_GOAL.md) is
-that, in representative play, 95% of frames fit in it, and that a stress match (four CPU players with the most
-demanding fighters on the heaviest stage, every item on) still feels like a stable 30 FPS. The stress matches do not
-always meet the number: on the heaviest stages their 95th-percentile frame has measured up to about 1.5 million
-cycles ([P8/P8_STATUS.md](P8/P8_STATUS.md)), so the busiest moments slow down a little.
+The choice is made for every frame, after its first update, from the time left before the next refresh and the cost of
+the last few draws (`ndsHostBattleFitFrame` in `src/port/taskman_seam_battle_host.c`). A match too heavy for one update a
+frame stays at two until a run of frames shows room again, so it does not flip back and forth. Wireless matches always
+run two, because the consoles trade input in pairs of updates. `NDS_BATTLE_PACE` in `mk/config.mk` forces either for
+testing.
+
+Costs are counted in ticks of the DS's 33.5 MHz timer, two ARM9 cycles each. A 60 FPS frame has 0.56 million, a 30 FPS
+frame 1.12 million. On the accurate emulator, frames after GO, one-on-one matches measured 59.2 to 59.7 FPS on the four
+stages tried, and four CPU players on Dream Land 36 (2026-12-21). Neither has been measured on a real DS yet.
+
+The goal in [PROJECT_GOAL.md](../PROJECT_GOAL.md) is that, in representative play, 95% of frames fit in 1.12 million, and
+that a stress match (four CPU players with the most demanding fighters on the heaviest stage, every item on) still feels
+like a stable 30 FPS. The stress matches do not always meet the number: on the heaviest stages their 95th-percentile
+frame has measured up to about 1.5 million ([P8/P8_STATUS.md](P8/P8_STATUS.md)), so the busiest moments slow down a
+little.
 
 ## Drawing the game
 
@@ -120,9 +130,9 @@ flashcart's file system, and the ARM7 reads animation data ahead so that the ARM
 the final 96-match test set, late animation reads made 6 frames late ([STABILITY_AUDIT.md](STABILITY_AUDIT.md)).
 
 **This is the main design limit of the port.** It keeps the N64 game's structure and makes up the difference by
-precomputing, which trades CPU time for memory and card reads. It reaches 30 FPS. In the owner's view, 60 FPS would
-need a different design built around the DS from the start (for example, an animation and asset system made for it),
-not more optimization of this one. [PROJECT_GOAL.md](../PROJECT_GOAL.md) lists 60 FPS as aspirational.
+precomputing, which trades CPU time for memory and card reads. That is enough for 60 FPS one-on-one, but not yet with
+four players. A steady 60 there may need parts of a different design, built around the DS from the start (for example,
+an animation and asset system made for it). [PROJECT_GOAL.md](../PROJECT_GOAL.md) lists 60 FPS as aspirational.
 
 ## Math: floating point and fixed point
 

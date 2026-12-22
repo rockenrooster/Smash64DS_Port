@@ -4,7 +4,8 @@ melonDS (scripts/tools/calltree/README.md), its cost read inclusively.
   python scripts/tools/calltree.py run BUILD TAG ROSTER:STAGE [--start 400] [--frames 200]
          [--set NAME=VALUE]...
   python scripts/tools/calltree.py tree TAG [--root FUNCTION] [--min 1500] [--depth 40]
-  python scripts/tools/calltree.py flat TAG [--top 60] [--main]
+  python scripts/tools/calltree.py flat TAG [--top 60] [--incl] [--under FUNCTION]
+         [--without FUNCTION,...]     (one subtree's functions, some of its parts left out)
   python scripts/tools/calltree.py who TAG FUNCTION        (its callers, and what it calls)
 
 BUILD is a gate ROM built with -Extra NDS_CPU_PROFILE=1. Rosters are bench.py's.
@@ -29,7 +30,6 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bench                                                    # noqa: E402
 
-EXE = 'D:/Stuff/DevFolder/Recomps_DS/melonDS-calltree/build/melonDS.exe'
 NM = 'C:/devkitPro/devkitARM/bin/arm-none-eabi-nm.exe'
 OUT = f'{bench.LAB}/builds/bench/prof'
 
@@ -68,7 +68,7 @@ def run(args):
     with bench.emulator_slot() as place:
         t0 = time.time()
         port = 4960 + 4 * place
-        folder = bench.emulator(place, port, EXE, '-calltree')
+        folder = bench.emulator(place, port, bench.PATCHED, '-calltree')
         env = dict(os.environ, MELONDS_ARM9_PROFILE_CSV=out + '.csv', MELONDS_ARM9_PROFILE_SYMS=out + '.syms')
         e = subprocess.Popen([folder + 'melonDS.exe', rom], cwd=folder, startupinfo=bench.HIDE, env=env,
                              creationflags=subprocess.BELOW_NORMAL_PRIORITY_CLASS,
@@ -192,7 +192,17 @@ def merge(group):
 def flat(args):
     nodes, total, idle, _ = load(args.tag)
     f = collections.defaultdict(lambda: [0.0, 0.0, 0.0, 0.0, 0.0])
-    for n in nodes.values():
+    without = set(args.without.split(',')) if args.without else set()
+    # A parent comes before its children in the file, so one pass settles each node.
+    kept = {}
+    for i, n in nodes.items():
+        up = kept.get(n.parent, not args.under) if i != 0 else not args.under
+        kept[i] = n.name not in without and (up or n.name == args.under)
+    shown = 0.0
+    for i, n in nodes.items():
+        if not kept[i]:
+            continue
+        shown += n.self if n.name not in IDLE else 0.0
         r = f[n.name]
         r[0] += n.self
         r[1] += n.calls
@@ -200,6 +210,9 @@ def flat(args):
         r[3] += n.dcache
         if not inside(nodes, n, n.name):
             r[4] += n.incl
+    if args.under or without:
+        print(f'{shown:.0f} ticks a frame' + (f' under {args.under}' if args.under else '')
+              + (f' without {args.without}' if without else ''))
     print(f'{args.tag}: {total - idle:.0f} ticks of work a frame, {idle:.0f} idle\n'
           '     self     incl    calls   icache   dcache  function')
     rows = sorted(((k, v) for k, v in f.items() if k not in IDLE), key=lambda x: -x[1][4 if args.incl else 0])
@@ -245,6 +258,8 @@ def main():
     a.add_argument('tag')
     a.add_argument('--top', type=int, default=60)
     a.add_argument('--incl', action='store_true', help='by inclusive cost')
+    a.add_argument('--under', default='')
+    a.add_argument('--without', default='')
     a.set_defaults(f=flat)
     a = s.add_parser('who')
     a.add_argument('tag')

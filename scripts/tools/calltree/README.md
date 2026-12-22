@@ -8,9 +8,18 @@ barrel: 26K ticks a frame; preparing the stage before a triangle is sent: 46K).
 
 ## The emulator
 
-`melonds-calltree.patch` is a change to the ARM9 profiler of the owner's
-melonDS-Accurate (`D:\Stuff\DevFolder\melonDS-Accurate`, on commit `4a1abf61`):
-two files, no change to the emulated timing. It wakes when
+`melonds-calltree.patch` is a change to the owner's melonDS-Accurate
+(`D:\Stuff\DevFolder\melonDS-Accurate`, on commit `4a1abf61`): its ARM9 profiler,
+and two things in its debugger stub. A match on it repeats to the tick, whatever
+the debugger does; its timing is not the runner's (another build of melonDS, ~450
+ticks a frame away on average), so do not compare a run on one with a run on the other.
+
+The stub reads and writes main memory through the ARM9's data cache, as the program
+does; the original goes behind it, so a word the program had just written could
+read as its old value. And `monitor screens FILE` writes the last finished frame,
+both screens, top first, 256x384 pixels of B, G, R, 0 (`bench.py --shots`).
+
+The profiler wakes when
 `MELONDS_ARM9_PROFILE_SYMS` names a symbol file beside
 `MELONDS_ARM9_PROFILE_CSV`, and writes `<csv>.tree.csv`. Calls are BL/BLX; a
 jump into another function is a tail call; an interrupt is a frame of its own;
@@ -27,7 +36,12 @@ git apply D:\...\scripts\tools\calltree\melonds-calltree.patch
 $env:PATH = "C:\msys64\ucrt64\bin;C:\msys64\usr\bin;$env:PATH"
 cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_STATIC=ON -DUSE_QT6=OFF -DCMAKE_PREFIX_PATH=C:/msys64/ucrt64/qt5-static
 cmake --build build -j 10        # ~15 minutes the first time
+mkdir release -Force; copy build\melonDS.exe release\melonDS.new
+move release\melonDS.new release\melonDS.exe -Force
 ```
+
+The tools run `release\melonDS.exe`. The link takes minutes and `build\melonDS.exe`
+is an incomplete file all that time: copy it only when the build has ended.
 
 ## The ROM
 

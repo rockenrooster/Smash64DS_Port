@@ -12,9 +12,16 @@ RUNS    comma list of ROSTER:STAGE, e.g. "cast:7,duo:6,mixA:5". A roster is a na
 --extra words printed at the end of each run.
 --shots pictures of both screens as they show presented frame F, native size (256x384),
         <out>/shots/<TAG>-<roster>-g<stage>/fNNNN.png; --compare then counts the pixels
-        that differ from BASETAG's and writes a side-by-side for each that does.
+        that differ from BASETAG's and writes a side-by-side for each that does. They
+        are the emulator's own finished frame, read through the debugger; taking them
+        moves no timing.
 --jobs  runs side by side. Whatever is asked, at most EMULATORS emulators run on this
         PC at once, every tree counted (the owner's limit; ask before raising it).
+
+Runs use the patched emulator (scripts/tools/calltree/README.md), on which a match
+repeats to the tick. Another build of melonDS is ~0.1% off it, and one whose debugger
+reads behind the data cache numbers the rows one frame high; the EMU column names the
+build, and --compare refuses two that differ.
 
 One CSV a run, <out>/<TAG>-<roster>-g<stage>.csv: the same columns as
 sample-tick-hud-buckets.ps1, frames 2 up to N+1. DGSA/DGSB are the replay digest of
@@ -27,8 +34,6 @@ A/B for a change that keeps the digest: about a minute a match instead of ten.
 import argparse
 import contextlib
 import csv
-import ctypes
-import ctypes.wintypes as wt
 import msvcrt
 import os
 import re
@@ -47,6 +52,10 @@ GDB = 'C:/devkitPro/devkitARM/bin/arm-none-eabi-gdb.exe'
 # made from: the main checkout owns the emulators.
 MAIN = 'D:/Stuff/DevFolder/Recomps_DS/Smash64DS_Port'
 SLOT = MAIN + '/emulators/melonds-runners/slot1/'
+# The emulator that keeps the guest's call stack (calltree.py) and answers
+# `monitor screens FILE`: scripts/tools/calltree/README.md. A finished build is put
+# here by a rename; the build's own output is half a file for the minutes it links.
+PATCHED = 'D:/Stuff/DevFolder/Recomps_DS/melonDS-calltree/release/melonDS.exe'
 
 BUCKETS = ['ALL', 'FTR', 'STG', 'BG', 'AUD', 'HUD', 'SRC', 'MISC', 'OTHR', 'WAIT', 'WORK',
            'SHDT', 'SWRM', 'GCRA', 'SCPU', 'SCAT', 'SPRM', 'SINT', 'SPHD', 'SPHC', 'MWPN',
@@ -104,7 +113,7 @@ def emulator(place, port, exe=SLOT + 'melonDS.exe', kind=''):
     d = f'{MAIN}/builds/emulator-slots/{place}{kind}/'
     os.makedirs(d + 'storage/saves', exist_ok=True)
     os.makedirs(d + 'storage/states', exist_ok=True)
-    if not os.path.exists(d + 'melonDS.exe') or os.path.getmtime(d + 'melonDS.exe') < os.path.getmtime(exe):
+    if not os.path.exists(d + 'melonDS.exe') or os.path.getmtime(d + 'melonDS.exe') != os.path.getmtime(exe):
         shutil.copy2(exe, d + 'melonDS.exe')
     for f in ('dldi.bin', 'dldi.bin.idx'):
         if not os.path.exists(d + 'storage/' + f):
@@ -149,82 +158,6 @@ def emulator_slot():
         time.sleep(1.0)
 
 
-def window_of(pid):
-    """The process's melonDS window."""
-    found = []
-    user32 = ctypes.windll.user32
-    proc = ctypes.WINFUNCTYPE(ctypes.c_bool, wt.HWND, wt.LPARAM)
-
-    def each(hwnd, _):
-        owner = wt.DWORD()
-        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
-        title = ctypes.create_unicode_buffer(200)
-        user32.GetWindowTextW(hwnd, title, 200)
-        if owner.value == pid and 'melonDS' in title.value:
-            found.append(hwnd)
-        return True
-    user32.EnumWindows(proc(each), 0)
-    return found[0] if found else None
-
-
-def picture(pid):
-    """Both screens, 256x384, of a stopped emulator. Its window sits past the
-    desktop's edge and never takes focus; each screen is stretched to 512x384 there,
-    so every second pixel is the DS's own."""
-    from PIL import Image
-    user32, gdi32 = ctypes.windll.user32, ctypes.windll.gdi32
-    user32.PrintWindow.argtypes = [wt.HWND, wt.HDC, wt.UINT]
-    user32.GetWindowDC.restype = gdi32.CreateCompatibleDC.restype = wt.HDC
-    user32.GetWindowDC.argtypes = [wt.HWND]
-    gdi32.CreateCompatibleDC.argtypes = [wt.HDC]
-    gdi32.CreateCompatibleBitmap.argtypes = [wt.HDC, ctypes.c_int, ctypes.c_int]
-    gdi32.CreateCompatibleBitmap.restype = wt.HBITMAP
-    gdi32.SelectObject.argtypes = [wt.HDC, wt.HGDIOBJ]
-    gdi32.GetDIBits.argtypes = [wt.HDC, wt.HBITMAP, wt.UINT, wt.UINT, ctypes.c_void_p, ctypes.c_void_p, wt.UINT]
-    gdi32.DeleteObject.argtypes = [wt.HGDIOBJ]
-    gdi32.DeleteDC.argtypes = [wt.HDC]
-    user32.ReleaseDC.argtypes = [wt.HWND, wt.HDC]
-    hwnd = window_of(pid)
-    if not hwnd:
-        return None
-    x = user32.GetSystemMetrics(76) + user32.GetSystemMetrics(78) + 200   # past the virtual screen
-    user32.ShowWindow(hwnd, 4)                                             # SW_SHOWNOACTIVATE
-    w, h = 0, 0
-    for _ in range(6):
-        outer, client = wt.RECT(), wt.RECT()
-        user32.GetWindowRect(hwnd, ctypes.byref(outer))
-        user32.GetClientRect(hwnd, ctypes.byref(client))
-        frame_w, frame_h = outer.right - outer.left - client.right, outer.bottom - outer.top - client.bottom
-        want = (512 + frame_w, 768 + MENU_BAR + frame_h)
-        user32.SetWindowPos(hwnd, None, x, 0, want[0], want[1], 0x14)      # NOACTIVATE | NOZORDER
-        time.sleep(0.15)
-        user32.GetWindowRect(hwnd, ctypes.byref(outer))
-        w, h = outer.right - outer.left, outer.bottom - outer.top
-        if (w, h) == want:
-            break
-    dc = user32.GetWindowDC(hwnd)
-    mem = gdi32.CreateCompatibleDC(dc)
-    bmp = gdi32.CreateCompatibleBitmap(dc, w, h)
-    old = gdi32.SelectObject(mem, bmp)
-    user32.PrintWindow(hwnd, mem, 2)                                       # PW_RENDERFULLCONTENT
-    header = struct.pack('<IiiHHIIiiII', 40, w, -h, 1, 32, 0, 0, 0, 0, 0, 0)
-    pixels = ctypes.create_string_buffer(w * h * 4)
-    gdi32.GetDIBits(mem, bmp, 0, h, pixels, ctypes.create_string_buffer(header, 44), 0)
-    gdi32.SelectObject(mem, old)
-    gdi32.DeleteObject(bmp)
-    gdi32.DeleteDC(mem)
-    user32.ReleaseDC(hwnd, dc)
-    image = Image.frombuffer('RGB', (w, h), pixels, 'raw', 'BGRX', 0, 1)
-    origin = wt.POINT(0, 0)
-    user32.ClientToScreen(hwnd, ctypes.byref(origin))
-    left, top = origin.x - outer.left, origin.y - outer.top + MENU_BAR
-    return image.crop((left, top, left + 512, top + 768)).resize((256, 384), Image.NEAREST)
-
-
-# melonDS's menu bar: at 21 both screens land on whole 2x2 blocks.
-MENU_BAR = 21
-
-
 def listening(port):
     n = subprocess.run(['netstat', '-an', '-p', 'tcp'], capture_output=True, text=True, startupinfo=HIDE).stdout
     return re.search(rf':{port}\s+\S+\s+LISTENING', n) is not None
@@ -238,7 +171,7 @@ def shot_dir(args, run):
     return f'{args.out}/shots/{run_name(args, run)}'
 
 
-def script(d, port, pid, run, args):
+def script(d, port, run, args):
     kinds, contents, two = roster(run[0])
     sets = [f'gNdsLabFourCpuGkind={run[1]}', f'gNdsLabFourCpuKinds={word(kinds)}',
             f'gNdsLabP4Content={word(contents)}', f'gNdsLabFourCpuTwo={two}'] + args.set
@@ -262,7 +195,7 @@ def script(d, port, pid, run, args):
                   'set $shown = (sNdsPresentLeadPending ? sNdsPresentLeadSwap : sVBlankCount) + 1',
                   'tbreak ndsPlatformVBlankInterrupt if sVBlankCount >= $shown', 'continue',
                   f'printf "SHOT {f} vblank=%u\\n",sVBlankCount',
-                  f'shell {sys.executable} {__file__} --picture {pid} {shot_dir(args, run)}/f{f:04d}.png']
+                  f'monitor screens {shot_dir(args, run)}/f{f:04d}.raw']
         s += ['continue',
               f'printf "RING {i} %u %u %u\\n",sBattleTickHudRingHead,sBattleTickHudRingCount,'
               'gNdsBattlePlayablePacingPresentedFrames',
@@ -278,13 +211,10 @@ def play(d, port, rom, elf, run, args):
     for f in os.listdir(d):
         if f.startswith('ring'):
             os.remove(d + f)
-    show = HIDE
     if args.shots:
-        os.makedirs(shot_dir(args, run), exist_ok=True)
-        show = subprocess.STARTUPINFO()
-        show.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-        show.wShowWindow = 7        # minimized, never activated; picture() parks it off the desktop
-    e = subprocess.Popen([d + 'melonDS.exe', rom], cwd=d, startupinfo=show,
+        shutil.rmtree(shot_dir(args, run), ignore_errors=True)
+        os.makedirs(shot_dir(args, run))
+    e = subprocess.Popen([d + 'melonDS.exe', rom], cwd=d, startupinfo=HIDE,
                          creationflags=subprocess.BELOW_NORMAL_PRIORITY_CLASS,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
@@ -293,7 +223,7 @@ def play(d, port, rom, elf, run, args):
                 break
             time.sleep(0.5)
         with open(d + 'run.gdb', 'w') as f:
-            f.write(script(d, port, e.pid, run, args))
+            f.write(script(d, port, run, args))
         p = subprocess.run([GDB, '-q', '-batch', '-x', d + 'run.gdb', elf], capture_output=True, text=True,
                            startupinfo=HIDE, timeout=args.timeout)
         with open(d + 'run.out', 'w') as f:
@@ -303,6 +233,23 @@ def play(d, port, rom, elf, run, args):
         if e.poll() is None:
             e.kill()
         e.wait()
+
+
+def develop(args, run):
+    """The run's raw screens as PNGs. A frame the emulator did not write is said, not
+    skipped: a comparison must not pass for want of a picture."""
+    from PIL import Image
+    missing = []
+    for f in args.shots:
+        raw = f'{shot_dir(args, run)}/f{f:04d}.raw'
+        if not os.path.exists(raw) or os.path.getsize(raw) != 256 * 384 * 4:
+            missing.append(f)
+            continue
+        with open(raw, 'rb') as pixels:
+            Image.frombytes('RGB', (256, 384), pixels.read(), 'raw', 'BGRX').save(raw[:-3] + 'png')
+        os.remove(raw)
+    if missing:
+        print(f'{run_name(args, run)} NO PICTURE of frames {missing}', flush=True)
 
 
 def rows_of(d, text):
@@ -320,8 +267,9 @@ def rows_of(d, text):
 
 def write_csv(path, rows):
     work, hud = BUCKETS.index('WORK'), BUCKETS.index('HUD')
+    emu = int(os.path.getmtime(PATCHED))
     with open(path, 'w', newline='\n') as f:
-        f.write('frame,' + ','.join(BUCKETS) + ',WORK-H,WRAPFIX\n')
+        f.write('frame,' + ','.join(BUCKETS) + ',WORK-H,WRAPFIX,EMU\n')
         for x in sorted(rows):
             if x < 2:
                 continue
@@ -333,7 +281,7 @@ def write_csv(path, rows):
                     abs(over / 560190 - round(over / 560190)) * 560190 < 4096:
                 r = [v - (1 << 22) if (b < len(BUCKETS) - 7 and v >= 1 << 22) else v for b, v in enumerate(r)]
                 fix = 1
-            f.write(f'{x},' + ','.join(map(str, r)) + f',{r[work] - r[hud]},{fix}\n')
+            f.write(f'{x},' + ','.join(map(str, r)) + f',{r[work] - r[hud]},{fix},{emu}\n')
 
 
 def quantile(v, p):
@@ -368,6 +316,10 @@ def compare(out, base, tag):
         if not os.path.exists(f'{out}/{base}-{run}'):
             continue
         a, b = load(f'{out}/{base}-{run}'), load(f'{out}/{f}')
+        emus = {next(iter(rows.values())).get('EMU') for rows in (a, b) if rows}
+        if len(emus) != 1:
+            print(f'{run[:-4]}: {base} and {tag} ran on different emulator builds; run {base} again')
+            continue
         both = [x for x in sorted(a) if x in b]
         same = [x for x in both if (a[x]['DGSA'], a[x]['DGSB']) == (b[x]['DGSA'], b[x]['DGSB'])]
         first = next((x for x in both if x not in set(same)), None)
@@ -415,11 +367,6 @@ def compare_shots(out, base, tag):
 
 
 def main():
-    if len(sys.argv) == 4 and sys.argv[1] == '--picture':
-        image = picture(int(sys.argv[2]))
-        if image is not None:
-            image.save(sys.argv[3])
-        return
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('build')
     p.add_argument('tag')
@@ -450,13 +397,14 @@ def main():
                 with emulator_slot() as place:
                     t0 = time.time()
                     port = 4960 + 4 * place
-                    folder = emulator(place, port)
+                    folder = emulator(place, port, PATCHED, '-calltree')
                     try:
                         text = play(folder, port, rom, elf, run, args)
                     except subprocess.TimeoutExpired:
                         print(f'{name} TIMEOUT', flush=True)
                         continue
                     rows = rows_of(folder, text)
+                    develop(args, run)
                 write_csv(f'{args.out}/{name}.csv', rows)
                 print(summary(name, rows, text, time.time() - t0), flush=True)
 
