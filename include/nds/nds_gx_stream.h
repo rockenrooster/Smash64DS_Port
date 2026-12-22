@@ -125,19 +125,49 @@ static inline __attribute__((always_inline)) void NDS_GX_VERTEX16(uint32_t xy,
     }
 }
 
-/* A textured corner in one packed word and its parameters. */
+/* A textured corner in one packed word and its parameters: `command` is its
+ * colour's or its normal's. */
 static inline __attribute__((always_inline)) void
-ndsGxsCorner(uint32_t color, uint32_t texcoord, uint32_t xy, uint32_t z)
+ndsGxsCornerTwo(uint32_t command, uint32_t word, uint32_t texcoord,
+                uint32_t xy, uint32_t z)
 {
     const uint32_t step = gNdsGxs.step;
     volatile uint32_t *p = gNdsGxs.at;
 
-    *p = NDS_GX_CMD_COLOR | (NDS_GX_CMD_TEXCOORD << 8) |
-         (NDS_GX_CMD_VTX16 << 16);
+    *p = command | (NDS_GX_CMD_TEXCOORD << 8) | (NDS_GX_CMD_VTX16 << 16);
     p = ndsGxsNext(p, step);
-    *p = color;
+    *p = word;
     p = ndsGxsNext(p, step);
     *p = texcoord;
+    p = ndsGxsNext(p, step);
+    *p = xy;
+    p = ndsGxsNext(p, step);
+    *p = z;
+    p = ndsGxsNext(p, step);
+    gNdsGxs.at = p;
+    if (__builtin_expect(p > gNdsGxs.limit, 0))
+    {
+        ndsGxsSpill();
+    }
+}
+
+static inline __attribute__((always_inline)) void
+ndsGxsCorner(uint32_t color, uint32_t texcoord, uint32_t xy, uint32_t z)
+{
+    ndsGxsCornerTwo(NDS_GX_CMD_COLOR, color, texcoord, xy, z);
+}
+
+/* A corner with one word before its position, a colour, normal or texture
+ * coordinate (`command`), in one packed word and its parameters. */
+static inline __attribute__((always_inline)) void
+ndsGxsCornerOne(uint32_t command, uint32_t word, uint32_t xy, uint32_t z)
+{
+    const uint32_t step = gNdsGxs.step;
+    volatile uint32_t *p = gNdsGxs.at;
+
+    *p = command | (NDS_GX_CMD_VTX16 << 8);
+    p = ndsGxsNext(p, step);
+    *p = word;
     p = ndsGxsNext(p, step);
     *p = xy;
     p = ndsGxsNext(p, step);
