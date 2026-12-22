@@ -409,6 +409,8 @@ static void ndsStagePreviewDraw(u32 row)
     DMA_SRC(0) = (u32)(uintptr_t)sView.words[row];
     DMA_DEST(0) = (u32)(uintptr_t)&GFX_FIFO;
     DMA_CR(0) = DMA_FIFO | r->words;
+    /* A stage's textures lie in one bank (Memory.place, the generator). */
+    ndsPlatformSetForeignTextureBanks(1u << (r->texture_place >> 17));
     gNdsStagePreviewShownGkind = r->gkind;
     gNdsStagePreviewDraws++;
 }
@@ -552,6 +554,7 @@ void ndsStagePreviewFrame(void)
         /* RANDOM, or a model still on its way: an empty frame takes the last
          * one off, and BG0 stays on for the next. */
         ndsRendererHardwareForeignFrame();
+        ndsPlatformSetForeignTextureBanks(0u);
         sView.drawn = FALSE;
         gNdsStagePreviewShownGkind = -1;
     }
@@ -589,5 +592,7 @@ void ndsStagePreviewExit(void)
     ndsRelocAssetStreamClose(&sView.file);
     ndsRelocAssetStreamClose(&sView.surfaces);
     sView.active = FALSE;
+    /* The hold has its picture of the last frame. */
+    ndsPlatformSetForeignTextureBanks(0u);
     ndsPlatformSet3DLayerEnabled(FALSE);
 }

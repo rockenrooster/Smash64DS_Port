@@ -127,6 +127,7 @@ static u32 *hostGfxVertex16(void)
 #define GFX_COLOR (*hostGfxSink())
 #define GFX_TEX_COORD (*hostGfxSink())
 #define GFX_VERTEX16 (*hostGfxVertex16())
+#define NDS_GX_VERTEX16(xy,z_) do { GFX_VERTEX16 = (u32)(xy); GFX_VERTEX16 = (u32)(z_); } while (0)
 
 /* NATIVE_ACTOR_IMPLEMENTATION */
 

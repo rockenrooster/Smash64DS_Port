@@ -245,11 +245,18 @@ uint32_t ndsGxsSending(void)
 
 void ndsGxsWaitSent(void)
 {
+    uint32_t vblank = ndsPlatformVBlankCount();
+
     while (sGxs.sending != 0u)
     {
         /* (A transfer waits while the engine waits for the swap: up to a
          * frame. The interrupts run meanwhile.) */
         threadIrqWait(false, IRQ_DMA0 | IRQ_VBLANK);
+        if (vblank != ndsPlatformVBlankCount())
+        {
+            vblank = ndsPlatformVBlankCount();
+            ndsGxsOverdue();
+        }
     }
 }
 

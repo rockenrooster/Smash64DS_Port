@@ -388,8 +388,7 @@ static void ndsRendererBuildRawHardwareMatrix(
     }
 }
 
-/* ITCM (2026-09-27 census: ~1.9K ticks/frame non-memory stall at 284 B). */
-static s32 NDS_ITCM_PACK2_CODE ndsRendererBuildShiftedRawHardwareMatrix(
+static s32 ndsRendererBuildShiftedRawHardwareMatrix(
     const NDSRendererMatrix20p12 *composed,
     NDSRendererMatrix20p12 *hardware,
     u32 coordinate_shift)

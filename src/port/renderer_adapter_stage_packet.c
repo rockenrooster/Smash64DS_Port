@@ -1700,7 +1700,7 @@ static u32 ndsRendererAdapterMaterialRow(DObj *dobj, u32 fallback_row)
  * that shares their run -- and texture_id_curr through palette_id is the twelve
  * bytes immediately after `sub`. Two cache lines instead of five, nine
  * multiply-accumulates instead of thirty-four. */
-static u32 __attribute__((section(".itcm")))
+static u32
 ndsRendererAdapterMaterialAnimHash(const MObj *mobj)
 {
     const u32 *colors = (const u32 *)(const void *)&mobj->sub.primcolor;

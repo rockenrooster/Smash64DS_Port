@@ -287,7 +287,7 @@ ndsRendererMtxMul20p12(const NDSRendererMatrix20p12 *lhs,
  * out's row 3 (rows 0-2 untouched; out may be lhs). For a product whose
  * orientation rows the caller replaces anyway (the stage's MVP-recalc
  * billboards keep only the translation row). */
-void NDS_ITCM_PACK2_CODE
+void
 ndsRendererMtxMulRow3_20p12(const NDSRendererMatrix20p12 *lhs,
                                  const NDSRendererMatrix20p12 *rhs,
                                  NDSRendererMatrix20p12 *out)

@@ -413,6 +413,10 @@ ndsHbBoxMake:
 @ Q12, within the caller's guards) is separated from: on a world axis, by twice
 @ the distance of its middle against twice the reaches; or beyond one face, both
 @ points.
+	/* Main RAM: at most 13 calls a frame in the recorded windows
+	 * (linker/nds_hot_text.ld, the thirteenth pack). */
+	.section .text.ndsHbBoxesMissed,"ax",%progbits
+	.align	2
 	.global	ndsHbBoxesMissed
 	.type	ndsHbBoxesMissed, %function
 ndsHbBoxesMissed:

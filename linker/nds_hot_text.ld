@@ -100,19 +100,14 @@ SECTIONS {
 		/* P2-2p8 2026-09-27: the census section D pack for the calico bytes freed
 		 * below -- main-RAM functions at 2,400+ non-mem stall cycles a byte. */
 		*(.text.mpCollisionCheckExistLineID)
-		*(.text.ndsAObjLiveCount)
 		/* ndsFtrLookAtOutputs (64 B, ~5.0K cycles/byte of rent) left 2026-09-29 for
 		 * the integer lbCommonSin/Cos A/B arm. */
 		*(.text.ndsCamMulQ)
 		*(.text.gcRunGObj)
-		*(.text.syVectorMag3D)
 		*(.text.syVectorDiff3D)
 		*(.text.ndsFighterGetNativeOwnerSlot)
-		*(.text.ftDisplayLightsDrawReflect)
 		*(.text.ndsGcGetGObjLifetimeSerial)
-		*(.text.ndsCamSqrt64)
 		*(.text.ndsFtrLookAtInputs)
-		*(.text.ndsFtrLookAtMixWords)
 		*(.text.ndsCamDivQ)
 		/* Second pack, same census, for the bytes ndsRendererCommitNativeStageSegment
 		 * and __aeabi_l2f vacated: ranked by non-mem stall less the ITCM tier's own
@@ -123,16 +118,11 @@ SECTIONS {
 		*(.text.mpCommonUpdateFighterSlopeContour)
 		*(.text.__sinf)
 		*(.text.mpProcessCheckTestFloorCollisionNew)
-		*(.text.mpCollisionGetEdgeUnderLLineID)
 		*(.text.ftMainProcPhysicsMapDefault)
-		*(.text.ftParamKirbyTryMakeMapStarEffect)
-		*(.text.grPupupuProcUpdate)
 		*(.text.ftMainProcParams)
 		*(.text.mpProcessCheckTestRWallCollision)
 		*(.text.mpProcessSetCollProjectFloorID)
 		*(.text.mpProcessCheckTestFloorCollision)
-		*(.text.grWallpaperCommonProcUpdate)
-		*(.text.gcDefaultFuncRun)
 		*(.text.ndsCameraDefaultFuncCameraWitness)
 		*(.text.__cosf)
 		*(.text.lbCommonPrepSObjAttr)
@@ -143,7 +133,6 @@ SECTIONS {
 		*(.text.ftMainProcSearchHitAll)
 		*(.text.ndsFighterMarioFoxLivePreviewUpdateEnabled)
 		*(.text.ndsMPProcessUpdateMainOnHotStack)
-		*(.text.ftCommonAttack1CheckInterruptCommon)
 		*(.text.ftAnimEndSetWait)
 		*(.text.func_8001663C)
 		*(.text.mpProcessCheckTestFloorCollisionAdjNew)
@@ -151,35 +140,19 @@ SECTIONS {
 		*(.text.mpProcessCheckTestCeilCollisionAdjNew)
 		*(.text.portCoroutineIsFinished)
 		*(.text.sinf)
-		*(.text.ftCommonAttackS4CheckInterruptCommon)
 		*(.text.ftCommonAppealCheckInterruptCommon)
-		*(.text.ndsBattlePlayableFrameCompleteMarker)
 		*(.text.mpProcessCheckTestLWallCollision)
 		*(.text.ftMainProcSearchCatch)
 		*(.text.mpProcessCheckTestRWallCollisionAdjNew)
-		*(.text.ftCommonAttackS3CheckInterruptCommon)
-		*(.text.ftCommonDamageAirCommonProcMap)
 		*(.text.cosf)
 		*(.text.ndsFtPoseBodyChangedThisTick)
-		*(.text.syVectorNorm3D)
-		*(.text.ftCommonSquatCheckInterruptCommon)
 		/* ndsBaseMPProcessRunFloorEdgeAdjust: out 2026-09-29 (48 B, ~76 ticks a
 		 * frame) for the stage GX run memo (nds_stage_gx.exec.inc). */
-		*(.text.glGetTexParameter)
-		*(.text.ftCommonDamageCommonProcPhysics)
 		*(.text.gcSetCameraMatrixMode)
-		*(.text.ftCommonDashCheckInterruptCommon)
-		*(.text.ftCommonDamageAirCommonProcInterrupt)
-		*(.text.ftCommonKneeBendCheckInterruptCommon)
 		*(.text.ftParamsUpdateFighterPartsTransformAll)
-		*(.text.ftCommonSpecialHiCheckInterruptCommon)
 		*(.text.ftMainUpdateMotionEventsAll)
 		*(.text.lbCommonPrepSObjDraw)
-		*(.text.ftCommonAttackLw4CheckInterruptCommon)
-		*(.text.ndsRendererNativeStageMaterialMask)
 		*(.text.ftCommonCliffCommonProcMap)
-		*(.text.ftPhysicsApplyGroundVelFriction)
-		*(.text.ftDisplayMainDrawDefault)
 		*(.text.gcDrawAll)
 		*(.text.ftCommonAttackLw3CheckInterruptCommon)
 		*(.text.gmCameraRunFuncCamera)
@@ -189,21 +162,16 @@ SECTIONS {
 		*(.text.lbCommonTan)
 		/* 2026-09-29: ndsRendererProfileSetOwner left ITCM too (116 B; the lab
 		 * sweep build already ran without it) for the same wall sweep. */
-		*(.text.ndsCoroutineSwap)
 		*(.text.ndsBaseMPProcessRunFloorCollisionAdjNewNULL)
 		*(.text.ndsRendererAdapterBeginParticleViewPass)
 		/* ndsFighterDisplayContractProjectTarget (368 B) left 2026-09-29 for the
 		 * integer lbCommonSin/Cos core: the whole-match gate census puts it near the
 		 * bottom of ITCM rent (~5.2K cycles/byte), and lab builds already evicted it. */
-		*(.text.osSendMesg)
 		/* Third pack (2026-09-27 dmiss6 census): these seven for ftComputerProcDefault,
 		 * ndsBaseMPProcessCheckTestFloorCollision, osContStartReadData and fabsf. */
 		*(.text.ftDisplayMainProcDisplay)
 		*(.text.ndsMPFindLineYakumonoID)
-		*(.text.syVectorScale3D)
-		*(.text.ndsFighterDisplayContractSetRenderMode)
 		*(.text.ftMainPlayAnim)
-		*(.text.ndsFighterDisplayContractSetCycleType)
 		*(.text.DynamicArrayGet)
 		/* Fourth pack (2026-10-04 late-window census, sz-lateprof03 section D) for
 		 * the 2,016 B ndsStageMPAdjustFloorLoopWallSweep vacated (its fast path,
@@ -217,20 +185,14 @@ SECTIONS {
 		*(.text.ndsAObjEvent32CollectActiveMObjs)
 		*(.text.ndsRendererAdapterSubmitStageDLFastOnHotStack)
 		*(.text.ndsRendererAdapterCommitSegmentOnHotStack)
-		*(.text.ndsBattleUpdateOnHotStack)
 		*(.text.ndsAudioFgmUpdate)
-		*(.text.ndsFighterDisplayContractCheckTargetInBounds)
 		*(.text.ndsRendererAdapterFoldDisplayProcOtherModeL)
-		*(.text.ndsFtrLookAtOutputs)
 		*(.text.gcDrawDObjTreeDLLinksForGObj)
 		*(.text.gcRunFuncCamera)
 		*(.text.func_80017CC8)
-		*(.text.ndsRendererSetParticleNoDepth)
 		*(.text.syDebugPrintf)
 		*(.text.mpCollisionGetEdgeUnderRLineID)
 		*(.text.ndsHurtboxRejectPoints)
-		*(.text.ndsRendererParticleFloatToFixed)
-		*(.text.gmCameraCheckTargetInBounds)
 		*(.text.ndsRendererProfileSetOwner)
 		/* Fifth pack (2026-10-04): the 3,576 B ndsStageGxDraw left (every stage
 		 * program is head-ordered and takes the one-pass commit) go to the
@@ -247,17 +209,10 @@ SECTIONS {
 		*(.text.battleship_ftMainProcPhysicsMapDefault)
 		*(.text.battleship_ftMainProcSearchHitAll)
 		*(.text.ndsRendererHardwareSetNoOracle)
-		*(.text.ndsRendererHardwareParticleAtlasNameForSheet)
 		*(.text.gcPrepCameraMatrix)
 		*(.text.ndsFighterMarioFoxNaturalMotionUpdateEnabled)
-		*(.text.gcParseGObjScript)
-		*(.text.mpProcessCheckTestRCliffCollision)
-		*(.text.mpProcessCheckTestLCliffCollision)
 		*(.text.ftMainProcPhysicsMapCapture)
 		*(.text.ftCommonAttackHi4CheckInterruptCommon)
-		*(.text.ftCommonCatchCheckInterruptCommon)
-		*(.text.ftCommonDamageAirCommonProcUpdate)
-		*(.text.ftCommonKneeBendGetInputTypeCommon)
 		*(.text.fabsf)
 		/* Seventh pack (2026-10-06 Castle / Saffron / Sector Z over-gate
 		 * censuses, section D), for the ITCM the A/B-word deletions freed
@@ -266,8 +221,6 @@ SECTIONS {
 		 * shipping and lab ELFs. Not here: ndsRendererAdapterNdlDispatchEffect
 		 * (1,300 B inlined in the shipping ROM) and libgcc's __aeabi_lmul /
 		 * __clzdi2 (archive members, not named sections). */
-		*(.text.ndsMatrixFloatToFix)
-		*(.text.ndsProjectRatioQ22)
 		*(.text.ndsBaseGcAddDObjAnimJoint)
 		*(.text.lbCommonGetTreeDObjNextFromRoot)
 		/* Ninth pack (2026-10-07 Saffron / Sector Z over-gate censuses,
@@ -284,7 +237,6 @@ SECTIONS {
 		 * cycles in each 800-frame heavy census, every stage) and the default
 		 * camera's 12 B forwarder. */
 		*libgcc.a:_udivsi3.o(.text)
-		*(.text.gmCameraDefaultFuncCamera)
 		/* Eleventh pack (2026-12-21): the bytes the material players left when
 		 * ftParamUpdateAnimKeys stopped calling them for idle materials. Ranked by
 		 * the instruction-cache refill the stall attributor charges each function
@@ -292,7 +244,6 @@ SECTIONS {
 		 * them: 31 residents that looked cheap by the same measure cost ~24K ticks
 		 * a frame once in main RAM (each runs once a fighter tick and misses every
 		 * time), and the stage commit that took their 5 KB returned less. */
-		*(.text.ndsFixedToF32)
 		/* Twelfth pack (2026-12-21), for one tick a frame: call trees of four CPUs
 		 * and a one-on-one, a function's worth its instruction-cache refill in main
 		 * RAM, or, for a resident, its calls times the lines each touches. Left:
@@ -304,27 +255,114 @@ SECTIONS {
 		 * frame from far apart (4 to 29 ticks a byte). */
 		*(.text.ndsF32Truncs)
 		*(.text.ndsMPNearGroup)
-		*(.text.ndsRendererMtxLoadN64ToDS20p12)
-		*(.text.ndsFixed64ToF32)
 		*(.text.ndsStageGxFlush*)
 		*(.text.ndsStageGCDrawAllLoopIsEffectDisplay)
-		*(.text.ndsCamDivQ64)
-		*(.text.ndsCamF32ToQ)
-		*(.text.ndsParticleXfAxisScale)
 		*(.text.ndsParticleQuadFrameFor)
-		*(.text.ndsParticleXfMemoFill)
-		*(.text.efManagerDefaultProcUpdate)
-		*(.text.ndsRendererHardwareBlendPrimEnvTexel0)
-		*(.text.ndsRendererMtxMulRow3_20p12)
-		*(.text.ndsRendererMtxMulAffine20p12)
 		/* The joint walk of a world position (effects, a charged shot, a held
 		 * item), the pose engine's new tracks and the box test's one segment. */
 		*(.text.ndsHbLocalFromDObj)
-		*(.text.ndsHbCompose)
 		*(.text.ndsHbToFixed)
-		*(.text.ndsFtPoseNewTrack)
-		*(.text.ndsFtPoseLinearRate)
 		*(.text.ndsMPNearSweep*)
+		/* Thirteenth pack (2026-12-22), chosen by simulation
+		 * (scripts/tools/itcm_select.py): the code that eight recorded windows of
+		 * twelve frames ran, four fighters on seven stages, replayed line by line
+		 * through the instruction cache's own rules, with candidates and residents
+		 * tried in and out. A frame made some 5,260 refills, now 4,650; chosen by
+		 * five of the windows, the other three gained 11 % too. Measured: 19,300
+		 * ticks a frame (3.3 %) in five locked replays, state and pictures equal.
+		 * What left -- some 70: forwarders to common checks, float helpers and
+		 * leaves the integer paths no longer call -- ran rarely or beside code that
+		 * is in the cache anyway. In: only functions of one size in the shipping
+		 * and the lab ROM. */
+		*(.text.ndsPlatformVBlankInterrupt)
+		*(.text.ndsPlatformPresentLeadThisFrame)
+		*(.text.ndsPlatformVCountInterrupt)
+		*(.text.ndsPlatformTransitionThaw)
+		*(.text.ndsPlatformQueueShownAt)
+		*(.text.ndsPlatformQueueLastSwap)
+		*(.text.ndsPlatformHeldKeys)
+		*(.text.ndsGxsInterrupt)
+		*(.text.ndsGxsHasBuffer)
+		*(.text.ndsGxsSending)
+		*(.text.ndsGxsWords)
+		*(.text.ndsGxsCall)
+		*(.text.ndsGxsControl)
+		*(.text.ndsGxsSetControl)
+		*(.text.ndsGxsSetAlphaRef)
+		*(.text.ndsGxsRecordedControl)
+		*(.text.ndsFxEffectsEngage)
+		*(.text.ndsSource2DIsActive)
+		*(.text.ndsAudioBgmIsPlaying)
+		*(.text.ndsFtrLeanSteadyClean)
+		*(.text.ndsRendererParticleTransformCenter)
+		*(.text.ndsRendererGxGlBindTexture.constprop.*)
+		*(.text.ndsRendererHardwareBindTextureName)
+		*(.text.ndsFtrLeanActive)
+		*(.text.ndsRendererSetFramesBehind)
+		*(.text.ndsRendererBeginParticleViewPass)
+		*(.text.ndsStageGxKick)
+		*(.text.ndsRendererHardwareSetTexelAlphaGraded)
+		*(.text.ndsRendererHardwareNoOracleEnabled)
+		*(.text.ndsControllerMapPad)
+		*(.text.sySchedulerSetTicCount)
+		*(.text.ndsVideoSetSourceFade)
+		*(.text.ndsRendererAdapterCloseDisplayProcSpan)
+		*(.text.ndsFtrHeadInputs)
+		*(.text.ndsFtrCameraRefresh)
+		*(.text.ndsRendererAdapterSetShuffleOffset)
+		*(.text.ndsRendererAdapterDirectParts)
+		*(.text.ndsMPNearSegment)
+		*(.text.ndsProjectToFixed)
+		*(.text.ndsProjectToClipQ40)
+		*(.text.ndsFtrHeadOnScreen)
+		*(.text.ndsRendererAdapterFrameCameraEntry)
+		*(.text.ndsRendererAdapterGetFrameCameraMatrices.part.*)
+		*(.text.ndsFtrLeanCameraReady)
+		*(.text.ftParamUpdate1PGameAttackStats)
+		*(.text.ftParamMakeRumble)
+		*(.text.gmRumbleStopRumbleID)
+		*(.text.ftCommonDamageCommonProcUpdate)
+		*(.text.mpCollisionGetSpeedLineID)
+		*(.text.mpCollisionAdvanceUpdateTic)
+		*(.text.syRdpResetSettings)
+		*(.text.ndsFighterDisplayContractSetLight)
+		*(.text.ndsFtDisplayMainProcDisplayOnHotStack)
+		*(.text.ndsMPNearStep)
+		*(.text.ndsMPNear)
+		*(.text.mpCollisionGetLWallEdgeU)
+		*(.text.lbCommonDrawSprite)
+		*(.text.func_80017DBC)
+		*(.text.ndsAtanUnitQ30.part.*)
+		*(.text.syUtilsRandSeed)
+		*(.text.syUtilsRandFloat)
+		*(.text.gcGetMaxNumGObj)
+		*(.text.gmCollisionGetFighterPartsWorldPosition)
+		*(.text.scVSBattleFuncLights)
+		*(.text.ndsBaseFTCommonSquatWaitProcUpdate)
+		*(.text.ndsFtPoseFind.part.*)
+		*(.text.battleship_ftAnimEndSetWait)
+		*(.text.ndsBaseMPProcessResetMultiWallCount)
+		*(.text.mpProcessUpdateMain)
+		*(.text.ndsCamFrac8)
+		*(.text.gmCameraEffectProcDisplay)
+		*(.text.ftCommonDeadCheckInterruptCommon)
+		*(.text.ifScreenFlashProcUpdate)
+		*(.text.ndsLBFadeDiscardFrame)
+		*(.text.ifCommonPlayerStockSingleProcDisplay)
+		*(.text.lbCommonDObjScaleXProcDisplay)
+		*(.text.efDisplayCLDProcDisplay)
+		*(.text.efDisplayXLUProcDisplay)
+		*(.text.efDisplayZPerspCLDProcDisplay)
+		*(.text.ndsParticleDrawLink)
+		*(.text.lbParticleDrawTextures)
+		*(.text.ndsFireGrindPool)
+		*(.text.ndsP4MatchContent)
+		*coroutine_arm.o(.text)
+		*(.text.threadSwitchTo)
+		*(.text.threadBlock)
+		*(.text.threadUnblockAllByMask)
+		*libgcc.a:_divsi3.o(.text)
+		*libgcc.a:_muldi3.o(.text .text.*)
 		*.itcm.* (.text .stub .text.* .gnu.linkonce.t.*)
 		/* P2-2p8 2026-09-27: calico's thread scheduler and word copy/fill run from
 		 * main RAM. The census rents them under 800 cycles a byte, and

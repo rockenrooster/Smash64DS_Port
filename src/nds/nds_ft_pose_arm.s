@@ -691,6 +691,10 @@ ndsFtPoseKeys:
  *
  * r4 the pose, r5 the entry, r6 the wait, r7 the joint, r8 the cursor, r9 the
  * commands it may still take, r10 the command, r11 its payload. */
+	/* Main RAM: 9 to 49 calls a frame with four fighters, but cheap there by
+	 * the cache simulation (linker/nds_hot_text.ld, the thirteenth pack). */
+	.section .text.ndsFtPoseParseWhole,"ax",%progbits
+	.align 2
 	.global ndsFtPoseParseWhole
 	.type ndsFtPoseParseWhole,%function
 ndsFtPoseParseWhole:
