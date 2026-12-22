@@ -866,6 +866,101 @@ static void ndsStageGCDrawAllLoopSubmitItemDObj(GObj *item_gobj,
         sNdsStageGCDrawAllLoopHardwareSubmitCount);
 }
 
+#if NDS_ITEM_CORE
+extern void itDisplayOPAProcDisplay(GObj *item_gobj);
+extern void itDisplayXLUProcDisplay(GObj *item_gobj);
+extern void itDisplayColAnimOPAProcDisplay(GObj *item_gobj);
+extern void itDisplayColAnimXLUProcDisplay(GObj *item_gobj);
+#endif
+
+/* An item that is drawn without its display proc: one of the four that
+ * battleship_item_link_core.c gives by the item's attributes. */
+s32 ndsStageGCDrawAllLoopIsNdlItem(void *display_gobj_ptr)
+{
+#if NDS_ITEM_CORE
+    const GObj *const gobj = display_gobj_ptr;
+
+    return ((gobj->proc_display == itDisplayOPAProcDisplay) ||
+            (gobj->proc_display == itDisplayXLUProcDisplay) ||
+            (gobj->proc_display == itDisplayColAnimOPAProcDisplay) ||
+            (gobj->proc_display == itDisplayColAnimXLUProcDisplay)) ? TRUE : FALSE;
+#else
+    (void)display_gobj_ptr;
+    return FALSE;
+#endif
+}
+
+/* The four procs' own steps: the item's visibility, the state in front of its
+ * model, the tree, the state behind it. */
+s32 ndsStageGCDrawAllLoopSubmitNdlItem(void *camera_gobj_ptr,
+                                       void *display_gobj_ptr)
+{
+#if NDS_ITEM_CORE
+    GObj *const gobj = display_gobj_ptr;
+    DObj *const root = DObjGetStruct(gobj);
+    ITStruct *const ip = itGetStruct(gobj);
+    const sb32 colanim =
+        ((gobj->proc_display == itDisplayColAnimOPAProcDisplay) ||
+         (gobj->proc_display == itDisplayColAnimXLUProcDisplay)) ? TRUE : FALSE;
+    const sb32 xlu = ((gobj->proc_display == itDisplayXLUProcDisplay) ||
+                      (gobj->proc_display == itDisplayColAnimXLUProcDisplay)) ?
+        TRUE : FALSE;
+    const u32 triangles = gNdsStageGCDrawAllLoopHardwareTriangleCount;
+    u32 env_color = 0u;
+#if NDS_TICK_HUD
+    const u32 start = NDS_TICK_HUD_SPAN_CLOCK();
+#endif
+
+    if ((sNdsStageGCDrawAllLoopHardwareSubmitActive == FALSE) ||
+        (ndsStageGCDrawAllLoopIsNdlItem(gobj) == FALSE) ||
+        (ndsStageGCDrawAllLoopIsItemDisplay(gobj, gobj->dl_link_id) == FALSE) ||
+        (ip == NULL) || (root == NULL) ||
+        ((root->dv == NULL) && (root->child == NULL)))
+    {
+        return FALSE;
+    }
+    if (itDisplayCheckItemVisible(ip) == FALSE)
+    {
+        return TRUE;
+    }
+    if (ip->colanim.is_use_color1 != FALSE)
+    {
+        const GMColKeys *const color = &ip->colanim.color1;
+
+        env_color = ((u32)color->r << 24) | ((u32)color->g << 16) |
+                    ((u32)color->b << 8) | (u32)color->a;
+    }
+    sNdsStageGCDrawAllLoopCurrentCameraGObj = camera_gobj_ptr;
+    sNdsStageGCDrawAllLoopCurrentDisplayGObj = gobj;
+    sNdsStageGCDrawAllLoopCurrentDisplayLinkID = gobj->dl_link_id;
+    ndsRendererAdapterSkipItemDisplayProc(colanim, xlu, env_color);
+    ndsRendererAdapterSubmitItemDObjTree(
+        root, (xlu != FALSE) ? NDS_OPENING_ROOM_DRAW_CALLBACK_DOBJ_TREE_DLLINKS :
+                               NDS_OPENING_ROOM_DRAW_CALLBACK_DOBJ_TREE,
+        camera_gobj_ptr,
+        NDS_RENDERER_GEOM_RESET_MODE | NDS_RENDERER_GEOM_LIGHTING |
+            NDS_RENDERER_GEOM_ZBUFFER);
+    ndsRendererAdapterSkippedItemDisplayProcEnd(colanim, xlu);
+    if (gNdsStageGCDrawAllLoopHardwareTriangleCount != triangles)
+    {
+        gNdsItemRendererVisibleDrawCount++;
+        sNdsStageGCDrawAllLoopHardwareSubmitCount++;
+    }
+    else
+    {
+        gNdsItemRendererRejectedDrawCount++;
+    }
+#if NDS_TICK_HUD
+    gNdsMiscItemDrawTicks += NDS_TICK_HUD_SPAN_CLOCK() - start;
+#endif
+    return TRUE;
+#else
+    (void)camera_gobj_ptr;
+    (void)display_gobj_ptr;
+    return FALSE;
+#endif
+}
+
 /* bit0 TREE, bit1 TREE_DLLINKS, bit2 DLLINKS, bit3 DLHEAD0, bit4 DLHEAD1,
  * bit31 anything else. Only bit0 is accepted by the submit below, so a reject
  * mask of 0x02 names TREE_DLLINKS as the kind the source models arrive with. */

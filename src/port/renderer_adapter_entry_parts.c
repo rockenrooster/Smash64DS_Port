@@ -343,6 +343,7 @@ ndsRendererAdapterFxTreeOnHotStack(void *arg)
     u32 node_count = 0u;
     u32 item_count = 0u;
     u32 material_count = 0u;
+    u32 state = 0u;                     /* as the records so far leave it */
     u32 depth = 0u;
     u32 below = 0u;
     u32 i;
@@ -411,7 +412,7 @@ ndsRendererAdapterFxTreeOnHotStack(void *arg)
                     u32 key[2];
 
                     record = (ndsFxListKey(dobj, dl, head, tree->geometry_mode,
-                                           key) != FALSE) ?
+                                           state, key) != FALSE) ?
                         ndsRendererListRecordFind(key) : NULL;
                     if (record != NULL)
                     {
@@ -421,6 +422,7 @@ ndsRendererAdapterFxTreeOnHotStack(void *arg)
                         }
                         items[item_count].part = NULL;
                         items[item_count].record = record;
+                        state = record->state;
                         item_count++;
                         node->items++;
                         tree->triangles += record->triangle_count;

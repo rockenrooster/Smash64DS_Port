@@ -53,6 +53,9 @@ sb32 ndsRendererSubmitNativeLinkBomb(
     }
 
     ndsRendererInitTraversalState(&state, config, stats, NULL, NULL, 0u);
+    /* The item lane's word is the cycle type alone, as far as the display proc
+     * sets it; the scene's filter and perspective stay on. */
+    stats->othermode_h |= NDS_RENDERER_TP_PERSP | NDS_RENDERER_TF_BILERP;
     if (root_offset == NDS_NATIVE_LINK_BOMB_BODY_ROOT)
     {
         const void *tlut = base + NDS_NATIVE_LINK_BOMB_TLUT_OFFSET;

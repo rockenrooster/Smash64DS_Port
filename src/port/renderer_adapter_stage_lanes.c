@@ -1438,7 +1438,7 @@ static const NDSStageDLItemRoute sNdsStageDLItemRoutes[nNDSStageDLItemRouteCount
         &gNdsItemTomatoDrawCount, &gNdsItemTomatoSubmitFailCount,
         nITKindTomato },
 #if NDS_LINK
-    [nNDSStageDLItemLinkBomb] = { ndsRendererSubmitNativeLinkBomb, NULL,
+    [nNDSStageDLItemLinkBomb] = { NULL, ndsRendererSubmitNativeLinkBomb,
         &gNdsLinkBombDrawCount, &gNdsLinkBombSubmitFailCount,
         nITKindLinkBomb },
 #endif
@@ -1529,12 +1529,33 @@ static inline __attribute__((always_inline)) void ndsFxKeyMix(u32 key[2], u32 wo
     key[1] ^= key[1] >> 15;
 }
 
+/* An item's owner builds on what the lists before it in the tree left set: the
+ * Fire Flower's head takes its stem's texture state. That state's hash, 0
+ * before the first list. (A baked root sets all that it reads.) */
+static u32 __attribute__((noinline, target("arm"))) ndsFxListState(void)
+{
+    const NDSRendererStats *const stats = &sNdsRendererAdapterStagePersistentStats;
+    const NDSFxWord *word = (const NDSFxWord *)&stats->othermode_h;
+    const NDSFxWord *const end = (const NDSFxWord *)(stats + 1);
+    u32 k[2] = { 2166136261u, 0u };
+
+    if (sNdsRendererAdapterStagePersistentFresh != FALSE)
+    {
+        return 0u;
+    }
+    do
+    {
+        ndsFxKeyMix(k, *word);
+    } while (++word != end);
+    return k[0] ^ k[1];
+}
+
 /* The key of a recorded list (include/nds/nds_list_record.h): all that the fast
- * lane and the owner read for it besides the matrices. FALSE while the fast
- * lane does not know it. */
+ * lane and the owner read for it besides the matrices; `state` for an item's.
+ * FALSE while the fast lane does not know it. */
 static sb32 __attribute__((noinline, target("arm")))
 ndsFxListKey(const DObj *dobj, const Gfx *dl, u32 head, u32 initial_geometry_mode,
-             u32 key[2])
+             u32 state, u32 key[2])
 {
     const NDSStageDLRoute *const route = ndsStageDLRouteSlot(dl);
     const NDSRelocLoadedFile *const loaded = route->loaded;
@@ -1569,6 +1590,7 @@ ndsFxListKey(const DObj *dobj, const Gfx *dl, u32 head, u32 initial_geometry_mod
         ndsFxKeyMix(k, sNdsRendererAdapterItemEnvColor[head]);
         ndsFxKeyMix(k, sNdsRendererAdapterItemOtherModeL[head]);
         ndsFxKeyMix(k, sNdsRendererAdapterItemOtherModeH[head]);
+        ndsFxKeyMix(k, state);
     }
     for (mobj = dobj->mobj; mobj != NULL; mobj = mobj->next)
     {
@@ -1585,24 +1607,38 @@ ndsFxListKey(const DObj *dobj, const Gfx *dl, u32 head, u32 initial_geometry_mod
     return TRUE;
 }
 
-/* Before an owner's draw in the fast lane: TRUE when it is recorded, an item's
- * list or a ground display's baked one (a board's platforms). */
-static sb32 ndsFxListRecordOpen(const DObj *dobj, const Gfx *dl,
-                                u32 route_kind, u32 initial_geometry_mode)
+/* Before an owner's draw in the fast lane, for the lists whose owners are
+ * recorded: an item's, a ground display's or a weapon's baked one. The list's
+ * record, or NULL when its owner is to draw; `*recording`: this draw makes one.
+ * An item's owner draws in any case, for the state it leaves the next list. */
+static const NDSListRecord *ndsFxListRecordFor(const DObj *dobj, const Gfx *dl,
+                                               u32 route_kind,
+                                               u32 initial_geometry_mode,
+                                               sb32 *recording)
 {
+    const NDSListRecord *record = NULL;
+    const sb32 item = sNdsRendererAdapterItemSubmitActive;
     u32 key[2];
 
-    if (((sNdsRendererAdapterItemSubmitActive != FALSE) ||
-         (route_kind == NDS_SDL_ROUTE_BAKED)) &&
+    *recording = FALSE;
+    if (((item != FALSE) ||
+         (route_kind == NDS_SDL_ROUTE_BAKED) ||
+         (route_kind == NDS_SDL_ROUTE_BAKED_WEAPON)) &&
         (ndsFxListKey(dobj, dl,
                       (sNdsRendererAdapterItemSubmitHead < NDS_RENDERER_STAGE_DL_HEADS) ?
                           sNdsRendererAdapterItemSubmitHead : 0u,
-                      initial_geometry_mode, key) != FALSE))
+                      initial_geometry_mode,
+                      (item != FALSE) ? ndsFxListState() : 0u, key) != FALSE))
     {
-        return (sb32)ndsRendererListRecordOpen(key);
+        record = ndsRendererListRecordFind(key);
+        *recording = ((record == NULL) &&
+                      (ndsRendererListRecordOpen(key) != FALSE)) ? TRUE : FALSE;
     }
-    ndsRendererListRecordClose(FALSE);
-    return FALSE;
+    if (*recording == FALSE)
+    {
+        ndsRendererListRecordClose(FALSE, 0u);
+    }
+    return (item != FALSE) ? NULL : record;
 }
 
 /* The body's item-submit seeds over the reset persistent stats, with its
@@ -1669,8 +1705,9 @@ static sb32 __attribute__((noinline)) ndsRendererAdapterSubmitStageDLFast(
     NDSRendererMatrix20p12 identity;
     const NDSRendererMatrix20p12 *projection_ptr;
     const NDSRendererMatrix20p12 *modelview_ptr;
+    const NDSListRecord *record;
     void *saved_graphics_heap_ptr;
-    sb32 recorded;
+    sb32 recording;
     sb32 handled = FALSE;
 
     if ((route->dl != dl) || (route_kind == NDS_SDL_ROUTE_NONE) ||
@@ -2151,6 +2188,24 @@ static sb32 __attribute__((noinline)) ndsRendererAdapterSubmitStageDLFast(
         lab_item_mark = lab_now;
     }
 #endif
+    record = ndsFxListRecordFor(dobj, dl, route_kind, initial_geometry_mode,
+                                &recording);
+    if ((record != NULL) && (modelview_ptr != NULL))
+    {
+        /* Its tree has a list without one, or no walk of its own. */
+        const NDSEntryPartDraw draw = {
+            .projection = projection_ptr, .modelview = modelview_ptr
+        };
+
+        ndsRendererEntryPartsBegin();
+        ndsRendererListRecordDraw(record, &draw);
+        ndsRendererEntryPartsEnd();
+        gSYTaskmanGraphicsHeap.ptr = saved_graphics_heap_ptr;
+        gNdsStageGCDrawAllLoopHardwareTriangleCount += record->triangle_count;
+        gNdsStageGCDrawAllLoopHardwareZBufferTriangleCount += record->triangle_count;
+        NDS_DIAG(gNdsStageDLFastLaneHits++);
+        return TRUE;
+    }
     memset(&config, 0, sizeof(config));
     config.max_depth = 8u;
     config.max_commands = 8192u;
@@ -2178,14 +2233,13 @@ static sb32 __attribute__((noinline)) ndsRendererAdapterSubmitStageDLFast(
         ndsRendererAdapterMtxIdentity20p12(&identity);
         config.initial_modelview = &identity;
     }
-    recorded = ndsFxListRecordOpen(dobj, dl, route_kind, initial_geometry_mode);
     /* P2-6 (2026-10-01): a ground display's baked root wholly outside the
      * view draws nothing; skip it before the stats reset, its MObj snapshots
      * and the submit (Board the Platforms submits ~26 a frame, most of them
      * off screen; see ndsNativeBakedRootOffscreen). */
 #if defined(NDS_LAB_FOURCPU_SWEEP) && NDS_LAB_FOURCPU_SWEEP
     u32 lab_offscreen = cpuGetTiming();
-    sb32 lab_culled = (recorded == FALSE) &&
+    sb32 lab_culled = (recording == FALSE) &&
         ((route_kind == NDS_SDL_ROUTE_BAKED) ||
          (route_kind == NDS_SDL_ROUTE_BAKED_ITEM) ||
          (route_kind == NDS_SDL_ROUTE_BAKED_ROOM) ||
@@ -2196,7 +2250,7 @@ static sb32 __attribute__((noinline)) ndsRendererAdapterSubmitStageDLFast(
     NDS_DIAG(gNdsLabBakedAcc[15] += (lab_culled != FALSE) ? 1u : 0u);
     if (lab_culled != FALSE)
 #else
-    if ((recorded == FALSE) &&
+    if ((recording == FALSE) &&
         ((route_kind == NDS_SDL_ROUTE_BAKED) ||
          (route_kind == NDS_SDL_ROUTE_BAKED_ITEM) ||
          (route_kind == NDS_SDL_ROUTE_BAKED_ROOM) ||
@@ -2224,6 +2278,7 @@ static sb32 __attribute__((noinline)) ndsRendererAdapterSubmitStageDLFast(
     u32 lab_prep = cpuGetTiming();
 #endif
     render_stats = &sNdsRendererAdapterStagePersistentStats;
+    sNdsRendererAdapterStagePersistentFresh = FALSE;
     ndsFighterDLDrawResetRuntimeRendererStats(render_stats);
     NDS_DIAG(gNdsStageGCDrawAllLoopHardwareCarrySeedCount++);
 
@@ -2650,7 +2705,10 @@ static sb32 __attribute__((noinline)) ndsRendererAdapterSubmitStageDLFast(
             (*item->fails)++;
         }
     }
-    ndsRendererListRecordClose((handled != FALSE) ? TRUE : FALSE);
+    if (recording != FALSE)
+    {
+        ndsRendererListRecordClose((handled != FALSE) ? TRUE : FALSE, ndsFxListState());
+    }
     if (handled == FALSE)
     {
         /* The body's verdict for a drawn-nothing owner. */

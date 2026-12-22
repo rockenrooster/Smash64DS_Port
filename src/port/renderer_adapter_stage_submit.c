@@ -323,6 +323,7 @@ static void __attribute__((noinline)) ndsRendererAdapterSubmitStageDLBody(
     if (sNdsRendererAdapterStagePersistentActive != FALSE)
     {
         render_stats = &sNdsRendererAdapterStagePersistentStats;
+        sNdsRendererAdapterStagePersistentFresh = FALSE;
         if (detailed_output != FALSE)
         {
             ndsFighterDLDrawResetTransientRendererStats(render_stats);

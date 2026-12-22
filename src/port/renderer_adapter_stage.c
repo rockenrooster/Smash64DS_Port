@@ -343,6 +343,7 @@ sb32 ndsRendererSubmitNativeItemIwark(
 static NDSFighterDLDrawState sNdsRendererAdapterStagePersistentState;
 static NDSRendererStats sNdsRendererAdapterStagePersistentStats;
 static sb32 sNdsRendererAdapterStagePersistentActive;
+static sb32 sNdsRendererAdapterStagePersistentFresh;    /* no list drew in them yet */
 /* Set only while an EFFECT tree submit is on the stack. The stage, the weapons
  * and the effects all reach the hardware through the same SubmitStageDL, and
  * the stage submits hundreds of lists per frame, so publishing the executor's
@@ -699,6 +700,47 @@ void ndsRendererAdapterCaptureItemDisplayProcState(void)
     }
 }
 
+/* An item drawn without its display proc: the state the four procs of
+ * battleship_item_link_core.c write in front of the model, as the function
+ * above would read it back. `xlu`: they set the second head as well. */
+static void ndsRendererAdapterSkipItemDisplayProc(sb32 colanim, sb32 xlu,
+                                                  u32 env_color)
+{
+    u32 head;
+
+    ndsRendererAdapterMarkDisplayProcHeads();
+    for (head = 0u; head < NDS_RENDERER_STAGE_DL_HEADS; head++)
+    {
+        const u32 set = ((colanim != FALSE) &&
+                         ((head == 0u) || ((head == 1u) && (xlu != FALSE)))) ? 1u : 0u;
+
+        sNdsRendererAdapterItemColorMask[head] = set * 2u;
+        sNdsRendererAdapterItemPrimColor[head] = 0u;
+        sNdsRendererAdapterItemEnvColor[head] = (set != 0u) ? env_color : 0u;
+        sNdsRendererAdapterItemOtherModeL[head] = (set == 0u) ? 0u :
+            (head == 0u) ? (G_RM_PASS | G_RM_AA_ZB_OPA_SURF2) :
+                           (G_RM_PASS | G_RM_AA_ZB_XLU_SURF2);
+        sNdsRendererAdapterItemOtherModeLValid[head] = set;
+        sNdsRendererAdapterItemOtherModeH[head] = (set != 0u) ? G_CYC_2CYCLE : 0u;
+        sNdsRendererAdapterItemOtherModeHValid[head] = set;
+    }
+}
+
+/* And what they write behind it: the mode an effect without one of its own
+ * inherits (ndsRendererAdapterCloseDisplayProcSpan). */
+static void ndsRendererAdapterSkippedItemDisplayProcEnd(sb32 colanim, sb32 xlu)
+{
+    if (colanim != FALSE)
+    {
+        sNdsRendererAdapterEffectOtherModeL =
+            (sNdsRendererAdapterEffectOtherModeL & 7u) |
+            ((xlu != FALSE) ? (G_RM_AA_ZB_XLU_SURF | G_RM_AA_ZB_XLU_SURF2) :
+                              (G_RM_AA_ZB_OPA_SURF | G_RM_AA_ZB_OPA_SURF2));
+        sNdsRendererAdapterEffectOtherModeValid = 1u;
+        sNdsRendererAdapterEffectOtherModeThisProc = 1u;
+    }
+}
+
 void ndsRendererAdapterBeginStageTraversal(void)
 {
     bzero(&sNdsRendererAdapterStagePersistentState,
@@ -716,6 +758,7 @@ void ndsRendererAdapterBeginStageTraversal(void)
         sNdsRendererAdapterStagePersistentStats.light_dir_mask = 1u;
     }
     sNdsRendererAdapterStagePersistentActive = TRUE;
+    sNdsRendererAdapterStagePersistentFresh = TRUE;
     ndsRendererProfileSetOwner(NDS_RENDERER_PROFILE_OWNER_STAGE);
 }
 
@@ -1656,14 +1699,15 @@ static sb32 ndsRendererAdapterBuildNativeMaterial(
  *
  * The camera capture loop calls this before RecordCapturedDisplay.  A source
  * GObj is bound once for its current allocation lifetime, then the hot path
- * jumps straight to its owner.  Effects whose display proc only hands their
- * tree over are drawn without calling it
- * (ndsStageGCDrawAllLoopSubmitNdlEffect).
+ * jumps straight to its owner.  Effects and items whose display proc only sets
+ * a state and hands their tree over are drawn without calling it
+ * (ndsStageGCDrawAllLoopSubmitNdlEffect, ...NdlItem).
  */
 #define NDS_NDL_RECORD_COUNT 64u
 #define NDS_NDL_OWNER_EFFECT 1u
 #define NDS_NDL_OWNER_GROUND 4u
 #define NDS_NDL_OWNER_WEAPON 5u
+#define NDS_NDL_OWNER_ITEM 6u
 #define NDS_NDL_OWNER_NEGATIVE 0xffffu
 #define NDS_NDL_FLAG_BOUND 1u
 
@@ -1707,6 +1751,14 @@ static void ndsNdlBindRecord(GObj *gobj, u32 serial, NDSNdlRecord *record)
     {
         record->owner = NDS_NDL_OWNER_EFFECT;
         record->kind = NDS_NDL_KIND_EFFECT;
+        NDS_DIAG(gNdsNdlBindCount++);
+        return;
+    }
+    if ((gobj->id == nGCCommonKindItem) &&
+        (ndsStageGCDrawAllLoopIsNdlItem(gobj) != FALSE))
+    {
+        record->owner = NDS_NDL_OWNER_ITEM;
+        record->kind = NDS_NDL_KIND_ITEM;
         NDS_DIAG(gNdsNdlBindCount++);
         return;
     }
@@ -1771,11 +1823,13 @@ ndsRendererAdapterNdlDispatchOwner(GObj *camera_gobj, GObj *gobj, u32 serial)
     {
         return FALSE;
     }
-    /* An effect's walk takes the hot stack by itself, and leaves it to resolve
-     * a list it sees for the first time. */
+    /* The tree walk takes the hot stack by itself, and leaves it to resolve a
+     * list it sees for the first time. */
     handled = (record->owner == NDS_NDL_OWNER_EFFECT) ?
-        ndsStageGCDrawAllLoopSubmitNdlEffect(camera_gobj, gobj) :
-        (sb32)ndsDtcmHotStackRun(ndsRendererAdapterNdlSubmitOnHotStack, &call);
+            ndsStageGCDrawAllLoopSubmitNdlEffect(camera_gobj, gobj) :
+        (record->owner == NDS_NDL_OWNER_ITEM) ?
+            ndsStageGCDrawAllLoopSubmitNdlItem(camera_gobj, gobj) :
+            (sb32)ndsDtcmHotStackRun(ndsRendererAdapterNdlSubmitOnHotStack, &call);
     if (handled != FALSE)
     {
         NDS_DIAG(gNdsNdlDispatch[record->kind]++);
@@ -1810,7 +1864,8 @@ ndsRendererAdapterNdlDispatchEffect(void *camera_gobj_ptr,
         (camera_gobj == NULL) || (gobj == NULL) ||
         ((gobj->id != nGCCommonKindEffect) &&
          (gobj->id != nGCCommonKindGround) &&
-         (gobj->id != nGCCommonKindWeapon)) ||
+         (gobj->id != nGCCommonKindWeapon) &&
+         (gobj->id != nGCCommonKindItem)) ||
         (gobj->dl_link_id != (u8)link_id))
     {
         return FALSE;

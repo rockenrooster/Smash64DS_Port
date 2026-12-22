@@ -235,7 +235,7 @@ u32 ndsRendererListRecordOpen(const u32 key[2])
 }
 
 /* `drew` FALSE: the owner declined, another draws the list. */
-void ndsRendererListRecordClose(u32 drew)
+void ndsRendererListRecordClose(u32 drew, u32 state)
 {
     NDSListRecord *record;
     u32 way;
@@ -261,6 +261,7 @@ void ndsRendererListRecordClose(u32 drew)
     record = &sNdsListRecords[sNdsListRecordsUsed];
     record->key[0] = sNdsListRecording.key[0];
     record->key[1] = sNdsListRecording.key[1];
+    record->state = state;
     record->first_word = (u16)sNdsListWordsUsed;
     record->word_count = (u16)sNdsListRecording.words;
     record->first_texture = (u8)sNdsListTexturesUsed;
