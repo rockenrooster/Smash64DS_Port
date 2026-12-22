@@ -65,11 +65,10 @@ intptr_t lGRYosterParticleTextureBankHi;
 
 void ndsBaseGRCommonSetupInitAll(void);
 
-/* P2-2p8 (2026-09-28): gryoster.c names gcPlayAnimAll only for the three cloud
- * GObjs (their process and their setup call), whose animated DObjs use a
- * translate-only matrix. ndsGRYosterCloudPlayAnimAll is gcPlayAnimAll without
- * the rotation/scale values nothing reads (battleship_sys_objanim.c,
- * ndsGcDObjAnimValuesUnread). */
+/* gryoster.c names gcPlayAnimAll only for the three cloud GObjs (their process
+ * and their setup call), whose joints only swell, under a translate-only
+ * matrix. ndsGRYosterCloudPlayAnimAll plays what is seen of them, the puffs'
+ * material (battleship_sys_objanim.c). */
 void ndsGRYosterCloudPlayAnimAll(GObj *gobj);
 #define gcPlayAnimAll ndsGRYosterCloudPlayAnimAll
 

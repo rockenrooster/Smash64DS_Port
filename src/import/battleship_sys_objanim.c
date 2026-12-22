@@ -3329,104 +3329,20 @@ static inline sb32 ndsMObjMatAnimWasStableZero(const MObj *mobj)
         TRUE : FALSE;
 }
 
-#if NDS_STAGE_YOSTER
-/* P2-2p8 (2026-09-28). Yoshi's Island's three cloud GObjs run gcPlayAnimAll
- * every tick over AnimJoint 0x1E0, whose tracks drive the root's and the three
- * mids' rotation and scale. gryoster.c builds those DObjs with
- * nGCMatrixKindTra alone ("Make this nGCMatrixKindTraRotRpyRSca to see cloud
- * scale animation"), so no matrix -- source or port -- reads the values, and
- * no gameplay code does: gryoster.c reads only the root's translate and the
- * drawables' MObj anim_wait, collision uses the yakumono DObjs, and the replay
- * digest folds no stage DObj. The cubic evaluation was ~30K ticks a frame
- * (about 60 evaluations of 13 fmul + 9 fadd, soft float).
- *
- * For such a DObj the player below keeps everything the source player does to
- * state -- each live AObj's `length` advance and the END -> NULL step -- and
- * drops only the value writes nobody reads. Any live translation track or any
- * other matrix kind takes the source player. Only the clouds reach it:
- * battleship_gryoster_ground.c renames gryoster.c's gcPlayAnimAll to
- * ndsGRYosterCloudPlayAnimAll, so no other GObj pays a test and the ITCM
- * gcPlayAnimAll is unchanged. */
-volatile u32 gNdsGcDObjTraOnlySkips;
-
-static sb32 ndsGcDObjAnimValuesUnread(const DObj *dobj)
-{
-    const AObj *aobj;
-
-    if (NDS_FCMP_EQ_C(dobj->anim_wait, AOBJ_ANIM_NULL) ||
-        (dobj->xobjs_num != 1) || (dobj->xobjs[0] == NULL) ||
-        (dobj->xobjs[0]->kind != nGCMatrixKindTra))
-    {
-        return FALSE;
-    }
-    for (aobj = dobj->aobj; aobj != NULL; aobj = aobj->next)
-    {
-        if ((aobj->kind != nGCAnimKindNone) &&
-            ((aobj->track < nGCAnimTrackRotX) ||
-             ((aobj->track > nGCAnimTrackRotZ) &&
-              (aobj->track < nGCAnimTrackScaX)) ||
-             (aobj->track > nGCAnimTrackScaZ)))
-        {
-            return FALSE;
-        }
-    }
-    return TRUE;
-}
-
-/* decomp objanim.c gcPlayDObjAnimJoint without the value computation. */
-static void ndsGcAdvanceDObjAnimJoint(DObj *dobj)
-{
-    AObj *aobj;
-
-    if (dobj->anim_wait != AOBJ_ANIM_END)
-    {
-        for (aobj = dobj->aobj; aobj != NULL; aobj = aobj->next)
-        {
-            if (aobj->kind == nGCAnimKindNone)
-            {
-                continue;
-            }
-            /* A Q node (the stage parser's since 2026-10-05) advances in Q. */
-            if (aobj->kind >= NDS_AQ_KIND_BASE)
-            {
-                aobj->length = ndsAQStore(ndsAQLoad(aobj->length) +
-                    ndsAnimF32ToFixed(dobj->anim_speed, NDS_AQ_LF));
-                continue;
-            }
-            aobj->length += dobj->anim_speed;
-        }
-    }
-    else
-    {
-        dobj->anim_wait = AOBJ_ANIM_NULL;
-    }
-    NDS_DIAG(gNdsGcDObjTraOnlySkips++);
-}
-#endif
-
 /* `fixed_cubic` is a compile-time constant at every caller, so the ITCM
  * gcPlayAnimAll (FALSE) folds the arm away; only ndsGcPlayAnimAllFixedCubic
  * below, in main RAM, carries it. */
 static inline __attribute__((always_inline)) void
-ndsGcPlayAnimAllStableSkip(GObj *gobj, sb32 tra_only, sb32 fixed_cubic,
-                           u32 mul)
+ndsGcPlayAnimAllStableSkip(GObj *gobj, sb32 fixed_cubic, u32 mul)
 {
     DObj *dobj = (gobj != NULL) ? DObjGetStruct(gobj) : NULL;
 
-    (void)tra_only;
     (void)fixed_cubic;
     while (dobj != NULL)
     {
         MObj *mobj;
 
         gcParseDObjAnimJoint(dobj);
-#if NDS_STAGE_YOSTER
-        if ((tra_only != FALSE) && (ndsGcDObjAnimValuesUnread(dobj) != FALSE))
-        {
-            ndsGcAdvanceDObjAnimJoint(dobj);
-        }
-        else
-#endif
         if (fixed_cubic != FALSE)
         {
             gcPlayDObjAnimJoint(dobj);
@@ -3478,18 +3394,18 @@ ndsGcPlayAnimAllFinish(GObj *gobj, MObj **active_mobjs, u32 active_count);
 /* More live MObjs than the stack slots hold: collect them again into a buffer
  * of the exact size (the walk the old count-then-collect pair always made). */
 static void __attribute__((noinline, cold))
-ndsGcPlayAnimAllLarge(GObj *gobj, sb32 tra_only, sb32 fixed_cubic,
-                      u32 active_count, u32 mul)
+ndsGcPlayAnimAllLarge(GObj *gobj, sb32 fixed_cubic, u32 active_count,
+                      u32 mul)
 {
     MObj *active_mobjs[active_count];
 
     (void)ndsAObjEvent32CollectActiveMObjs(gobj, active_mobjs, active_count);
-    ndsGcPlayAnimAllStableSkip(gobj, tra_only, fixed_cubic, mul);
+    ndsGcPlayAnimAllStableSkip(gobj, fixed_cubic, mul);
     ndsGcPlayAnimAllFinish(gobj, active_mobjs, active_count);
 }
 
 static inline __attribute__((always_inline)) void
-ndsGcPlayAnimAllBody(GObj *gobj, sb32 tra_only, sb32 fixed_cubic, u32 mul)
+ndsGcPlayAnimAllBody(GObj *gobj, sb32 fixed_cubic, u32 mul)
 {
     MObj *active_mobjs[NDS_AOBJ_ACTIVE_LOCAL];
     u32 active_count;
@@ -3497,17 +3413,17 @@ ndsGcPlayAnimAllBody(GObj *gobj, sb32 tra_only, sb32 fixed_cubic, u32 mul)
     if (mul == 0u)
     {
         /* The DObjs only: no MObj collect, play or colour pass. */
-        ndsGcPlayAnimAllStableSkip(gobj, tra_only, fixed_cubic, 0u);
+        ndsGcPlayAnimAllStableSkip(gobj, fixed_cubic, 0u);
         return;
     }
     active_count = ndsAObjEvent32CollectActiveMObjs(
         gobj, active_mobjs, NDS_AOBJ_ACTIVE_LOCAL);
     if (active_count > NDS_AOBJ_ACTIVE_LOCAL)
     {
-        ndsGcPlayAnimAllLarge(gobj, tra_only, fixed_cubic, active_count, mul);
+        ndsGcPlayAnimAllLarge(gobj, fixed_cubic, active_count, mul);
         return;
     }
-    ndsGcPlayAnimAllStableSkip(gobj, tra_only, fixed_cubic, mul);
+    ndsGcPlayAnimAllStableSkip(gobj, fixed_cubic, mul);
     ndsGcPlayAnimAllFinish(gobj, active_mobjs, active_count);
 }
 
@@ -3553,15 +3469,49 @@ ndsGcPlayAnimAllFinish(GObj *gobj, MObj **active_mobjs, u32 active_count)
 void gcPlayAnimAll(GObj *gobj) __attribute__((section(".itcm")));
 void gcPlayAnimAll(GObj *gobj)
 {
-    ndsGcPlayAnimAllBody(gobj, FALSE, TRUE, gNdsMObjTickMul);
+    ndsGcPlayAnimAllBody(gobj, TRUE, gNdsMObjTickMul);
 }
 
 #if NDS_STAGE_YOSTER
-/* Yoshi's Island's cloud GObjs (see ndsGcDObjAnimValuesUnread). */
+/* Yoshi's Island's three cloud GObjs: gryoster.c's gcPlayAnimAll
+ * (battleship_gryoster_ground.c names it this, so no other GObj pays for it).
+ *
+ * The joints stand still. Their scripts (StageYosterFile3 0x1F0, 0x21C, 0x264)
+ * swell each puff, ScaX and ScaY and no other track, for ever, and gryoster.c
+ * gives the joints a translate-only matrix ("Make this
+ * nGCMatrixKindTraRotRpyRSca to see cloud scale animation"): no matrix reads
+ * the scale, no code asks how far a script is, and the replay digest folds no
+ * stage DObj. What the source shows and reads is the puffs' material fading as
+ * a cloud goes and comes back, each tick, since gryoster.c waits on its
+ * anim_wait. A material at rest is left alone, as its parser and player would. */
 void ndsGRYosterCloudPlayAnimAll(GObj *gobj)
 {
-    /* Source rate: gryoster.c reads these MObjs' anim_wait. */
-    ndsGcPlayAnimAllBody(gobj, TRUE, FALSE, 1u);
+    DObj *dobj;
+
+    for (dobj = (gobj != NULL) ? DObjGetStruct(gobj) : NULL; dobj != NULL;
+         dobj = gcGetTreeDObjNext(dobj))
+    {
+        MObj *mobj;
+
+        for (mobj = dobj->mobj; mobj != NULL; mobj = mobj->next)
+        {
+            sb32 was_stable_zero;
+
+            if (mobj->anim_wait == AOBJ_ANIM_NULL)
+            {
+                continue;
+            }
+            was_stable_zero = ndsMObjMatAnimWasStableZero(mobj);
+            ndsBaseGcParseMObjMatAnimJoint(mobj);
+            if (was_stable_zero == FALSE)
+            {
+                ndsBaseGcPlayMObjMatAnim(mobj);
+            }
+            /* ndsGcPlayAnimAllFinish: forced on the call that crosses END. */
+            ndsAObjEvent32CorrectMObjColors(
+                mobj, (mobj->anim_wait == AOBJ_ANIM_NULL) ? TRUE : FALSE);
+        }
+    }
 }
 #endif
 
@@ -3577,7 +3527,7 @@ void ndsGRYosterCloudPlayAnimAll(GObj *gobj)
  * either way; only the drawn values round differently. */
 void ndsGcPlayAnimAllFixedCubic(GObj *gobj)
 {
-    ndsGcPlayAnimAllBody(gobj, FALSE, TRUE, gNdsMObjTickMul);
+    ndsGcPlayAnimAllBody(gobj, TRUE, gNdsMObjTickMul);
 }
 
 static sb32 ndsAObjEvent32NormalizeDObjTable(GObj *gobj,
