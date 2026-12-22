@@ -68,7 +68,6 @@ static unsigned int ndsBattleUpdateOnHotStack(void *arg)
 
 void ndsBattleRun(void)
 {
-    const u32 updates_per_present = ndsHostBattleUpdatesPerPresent();
     const u32 update_max = ndsHostBattleUpdateMax();
     u32 i = 0u;
 
@@ -79,25 +78,26 @@ void ndsBattleRun(void)
 
     while (i < update_max)
     {
-        u32 update_in_iteration;
+        u32 tick = 0u;
+        u32 ticks;
         u32 terminal_update = 0u;
         u32 stop_after_iteration = 0u;
 
         ndsHostBattleIterationBegin();
         ndsNetBattleGate();
 
-        /* Smash 64 slows uniformly under load and never repays a missed retrace
-         * with a later logic burst. Run exactly `updates_per_present` unchanged
-         * 60 Hz source ticks per presented frame; a three-VBlank draw is
-         * measured as slowdown and the next frame starts cleanly. */
-        for (update_in_iteration = 0u;
-             update_in_iteration < updates_per_present;
-             update_in_iteration++)
+        /* One or two unchanged 60 Hz source ticks a presented frame, each
+         * shown for a VBlank ("Frame pacing", taskman_seam_battle_host.c).
+         * Smash 64 slows uniformly under load and never repays a missed
+         * retrace with a later logic burst, and neither does this: a frame
+         * past its VBlanks is measured as slowdown and the next one starts
+         * cleanly. */
+        ticks = ndsHostBattlePlanFrame();
+        while (tick < ticks)
         {
-            ndsNetBattleInstallTick(update_in_iteration);
+            ndsNetBattleInstallTick(tick);
             if (ndsDtcmHotStackRun(ndsBattleUpdateOnHotStack,
-                                   (void *)(uintptr_t)update_in_iteration) !=
-                0u)
+                                   (void *)(uintptr_t)tick) != 0u)
             {
                 /* BattleShip syTaskmanRunTask checks LoadScene immediately
                  * after task_update and never draws the terminal update. */
@@ -105,18 +105,16 @@ void ndsBattleRun(void)
                 break;
             }
             i++;
-            if (ndsHostBattleNaturalMotionPassed() != 0u)
+            tick++;
+            if ((ndsHostBattleNaturalMotionPassed() != 0u) &&
+                (NDS_DEV_LIVE_INPUT_PREVIEW == 0) && (i >= update_max))
             {
-                if (NDS_DEV_LIVE_INPUT_PREVIEW != 0)
-                {
-                    continue;
-                }
-                if (i < update_max)
-                {
-                    continue;
-                }
                 stop_after_iteration = 1u;
                 break;
+            }
+            if (tick >= ticks)
+            {
+                ticks = ndsHostBattleFitFrame();
             }
         }
 

@@ -3261,10 +3261,34 @@ u32 ndsPlatformVBlankCount(void)
     return sVBlankCount;
 }
 
+u32 ndsPlatformTicksUntilVBlank(u32 vblank)
+{
+    u32 count;
+    u32 line;
+    s32 lines;
+
+    do
+    {
+        count = sVBlankCount;
+        line = REG_VCOUNT;
+    } while (count != sVBlankCount);
+    lines = (s32)((line < 192u) ? (192u - line) : ((263u - line) + 192u)) +
+        (263 * ((s32)(vblank - count) - 1));
+    return (lines > 0) ? ((u32)lines * 2130u) : 0u;
+}
+
 void ndsPlatformSchedulePresentAtVBlank(u32 vblank)
 {
     sEarliestPresentVBlank = vblank;
 }
+
+u32 ndsPlatformTicksToScheduledPresent(void)
+{
+    return (sEarliestPresentVBlank != 0u) ?
+        ndsPlatformTicksUntilVBlank(sEarliestPresentVBlank) : 0xffffffffu;
+}
+
+u32 gNdsPlatformFlushTick;
 
 /* THE FRAME'S IDLE TIME (P2-2p8, 2026-09-30). Between a frame's last work and
  * the VBlank it is presented at, the ARM9 sleeps. The fighter motion prefetch
@@ -3373,6 +3397,12 @@ static void ndsPlatformPostSwapCommit(void)
  * is held until the retrace before the scheduled one, so a frame whose draw
  * ended early still swaps at its scheduled retrace.
  *
+ * A ONE-TICK FRAME (2026-12-21, "Frame pacing" in taskman_seam_battle_host.c)
+ * is shown for a single VBlank and leads whole: EndFrame returns right after
+ * its flush, so a long logic tick has all the time the draw left. Its input is
+ * read at most a VBlank before the retrace that ends the tick's frame, sooner
+ * than a two-tick frame's.
+ *
  * A frame that needs the old path's extras -- a scene's first 3D frame
  * (BG0's reveal waits a second retrace), bank D's return, a held snapshot --
  * presents the old way. gNdsPresentLeadLines 0 is the old loop throughout
@@ -3396,6 +3426,7 @@ static u32 sNdsPresentThreadStarted;
 static u32 sNdsPresentLeadOn;
 /* Main thread: a led frame waits for Retire. */
 static u32 sNdsPresentLeadPending;
+static u32 sNdsPresentLeadWhole;
 /* Present thread: the retrace to commit at, and the frame waiting for it. */
 static volatile u32 sNdsPresentLeadSwap;
 static volatile u32 sNdsPresentLeadArmed;
@@ -3457,6 +3488,10 @@ static void ndsPlatformPresentLeadWait(u32 swap)
             ndsPlatformPostSwapCommit();
             (void)mailboxTrySend(&sNdsPresentMail, sVBlankCount);
         }
+        return;
+    }
+    if (sNdsPresentLeadWhole != 0u)
+    {
         return;
     }
     sIdlePresentVBlank = swap;
@@ -3550,6 +3585,26 @@ u32 ndsPlatformPresentLeadPending(void)
 #endif
 }
 
+u32 ndsPlatformPresentLeadSwap(u32 shown)
+{
+#if NDS_PRESENT_LEAD_LIVE
+    if (sNdsPresentLeadPending != 0u)
+    {
+        return sNdsPresentLeadSwap;
+    }
+#endif
+    return shown;
+}
+
+void ndsPlatformPresentLeadWhole(u32 whole)
+{
+#if NDS_PRESENT_LEAD_LIVE
+    sNdsPresentLeadWhole = whole;
+#else
+    (void)whole;
+#endif
+}
+
 /* Before the next draw: the led frame's retrace has committed (waiting for
  * it if the logic finished early). -> the VBlank it was swapped in at. */
 u32 ndsPlatformPresentLeadRetire(void)
@@ -3594,6 +3649,7 @@ void ndsPlatformEndFrame(void)
     /* Every present, a load's held ones too, beats the freeze report's
      * heartbeat: a game thread that stops getting here trips it. */
     NDS_FREEZE_DIAGNOSTICS_BEAT();
+    gNdsPlatformFlushTick = cpuGetTiming();
     /* A present while a frame is held is a loading service present -- every
      * scene's own frame Thaws before its EndFrame. It keeps the pacing and
      * commits nothing: no frame consume (its cloud emit and tint-tile
@@ -3695,6 +3751,7 @@ void ndsPlatformEndFrame(void)
          * the flush is a FIFO command. Above the Task 29 record on purpose --
          * check-gbi-decode-fixtures pins the record adjacent to the flush. */
         ndsRendererFighterPacketDmaWait();
+        gNdsPlatformFlushTick = cpuGetTiming();
 #if NDS_PRESENT_LEAD_LIVE
         if (lead != FALSE)
         {

@@ -123,7 +123,7 @@ $(NDS_BUILD_CONFIG): FORCE
 		echo '#define NDS_NESS_VFX_PROOF $(NDS_NESS_VFX_PROOF)'; \
 		echo '#define NDS_YOSHI_BUG_PROOF $(NDS_YOSHI_BUG_PROOF)'; \
 		echo '#define NDS_SOAK_MATCH_MINUTES $(NDS_SOAK_MATCH_MINUTES)'; \
-		echo '#define NDS_UPDATES_PER_PRESENT $(NDS_UPDATES_PER_PRESENT)u'; \
+		echo '#define NDS_BATTLE_PACE $(NDS_BATTLE_PACE)u'; \
 		echo '#define NDS_FTR_DRAW_MEMO $(NDS_FTR_DRAW_MEMO)u'; \
 		echo '#define NDS_UI_KIT $(NDS_UI_KIT)'; \
 		echo '#define NDS_MENU_SHELL $(NDS_MENU_SHELL)'; \

@@ -18,7 +18,7 @@
  * no LBGenerator, no LBTransform, and no texture; it draws through the open
  * particle GX batch in lbParticleDrawTextures.
  *
- * PHYSICS, two source ticks combined into one presentation step.
+ * PHYSICS, a presented frame's one or two source ticks in one step.
  * Source per-tick (lbparticle.c interpreter integrate):
  *   vy -= gravity(3)
  *   vx *= friction(0.8); vy *= friction(0.8); vz *= friction(0.8)
@@ -31,13 +31,13 @@
  * And pos.y gets vy-3 then (vy-3)*0.8-3 contributions on top of the 1.44 vel
  * base, netting the constant -6.72 used below.
  *
- * COLOUR by presentation index (source age = 2*index), BGR555. Folded with
+ * COLOUR by every second source tick (source age = 2*index), BGR555. Folded with
  * `channel >> 3` to be bit-identical to the generic draw path's conversion.
  */
 
 /* sNdsFireGrindColors[variant][frame_index], BGR555.
- * Source lerps primcolour start->target over prim_length ticks; presentation
- * advances age by 2 source ticks/frame, so index i == source age 2*i. */
+ * Source lerps primcolour start->target over prim_length ticks; index i is
+ * source age 2*i. */
 static const u16 sNdsFireGrindColors[3][NDS_FIREGRIND_COLOR_FRAMES] = {
     /* variant 0 -- source gen 8, size 120, ramp len 17 */
     { 0x67FF, 0x5FFF, 0x5BDF, 0x53BF, 0x4FBF, 0x479F, 0x437F, 0x3B7F,
@@ -78,10 +78,10 @@ static const Vec3f sNdsFireGrindInitialVel[3][8] = {
 /* One source-derived size per variant (generators 8/9/10). */
 static const f32 sNdsFireGrindSize[3] = { 120.0F, 130.0F, 140.0F };
 
-/* Deterministic lifetime table. Source SETLIFERAND gives 10..26 source ticks
- * (base 10, rand 16); presentation halves that to 5..13 frames. A short repeat
- * gives varied short/medium/long sparks across successive bursts without RNG. */
-static const u8 sNdsFireGrindLifetimeFrames[8] = { 6u, 9u, 7u, 11u, 8u, 5u, 10u, 12u };
+/* Deterministic lifetime table, in source ticks. Source SETLIFERAND gives
+ * 10..26 (base 10, rand 16). A short repeat gives varied short/medium/long
+ * sparks across successive bursts without RNG. */
+static const u8 sNdsFireGrindLifetimes[8] = { 12u, 18u, 14u, 22u, 16u, 10u, 20u, 24u };
 
 static NDSFireGrindParticle sNdsFireGrindPool[NDS_FIREGRIND_MAX_PARTICLES];
 static u32 sNdsFireGrindLiveCount;
@@ -130,13 +130,13 @@ void ndsFireGrindSpawn(const Vec3f *pos)
         p->vel = *vel;
         p->age = 0u;
         p->variant = (u8)variant;
-        p->lifetime = sNdsFireGrindLifetimeFrames[dir_base & 7u];
+        p->lifetime = sNdsFireGrindLifetimes[dir_base & 7u];
         sNdsFireGrindLiveCount++;
     }
     sNdsFireGrindBurstSerial = (u8)(((u32)dir_base + 1u) & 7u);
 }
 
-void ndsFireGrindUpdate(void)
+void ndsFireGrindUpdate(u32 ticks)
 {
     u32 i = 0u;
 
@@ -144,17 +144,29 @@ void ndsFireGrindUpdate(void)
     {
         NDSFireGrindParticle *p = &sNdsFireGrindPool[i];
 
-        /* Two source iterations folded into one presentation step. See the
-         * block comment at the top of this file for the derivation. The draw
-         * pass runs before this update, so a spark spawned this frame is drawn
-         * at age 0 before its first integrate -- no newborn latch needed. */
-        p->pos.x += p->vel.x * 1.44F;
-        p->pos.z += p->vel.z * 1.44F;
-        p->pos.y += p->vel.y * 1.44F - 6.72F;
-        p->vel.x *= 0.64F;
-        p->vel.z *= 0.64F;
-        p->vel.y = p->vel.y * 0.64F - 4.32F;
-        p->age++;
+        /* See the block comment at the top of this file for the two-tick
+         * fold. The draw pass runs before this update, so a spark spawned
+         * this frame is drawn at age 0 before its first integrate -- no
+         * newborn latch needed. */
+        if (ticks == 1u)
+        {
+            p->vel.x *= 0.8F;
+            p->vel.z *= 0.8F;
+            p->vel.y = p->vel.y * 0.8F - 2.4F;
+            p->pos.x += p->vel.x;
+            p->pos.z += p->vel.z;
+            p->pos.y += p->vel.y;
+        }
+        else
+        {
+            p->pos.x += p->vel.x * 1.44F;
+            p->pos.z += p->vel.z * 1.44F;
+            p->pos.y += p->vel.y * 1.44F - 6.72F;
+            p->vel.x *= 0.64F;
+            p->vel.z *= 0.64F;
+            p->vel.y = p->vel.y * 0.64F - 4.32F;
+        }
+        p->age = (u8)(p->age + ticks);
         if (p->age >= p->lifetime)
         {
             u32 last = sNdsFireGrindLiveCount - 1u;
@@ -184,7 +196,7 @@ const NDSFireGrindParticle *ndsFireGrindPool(u32 *count_out)
 
 u16 ndsFireGrindColor(u8 variant, u8 age)
 {
-    u32 idx = (u32)age;
+    u32 idx = (u32)age >> 1;
 
     if (idx >= NDS_FIREGRIND_COLOR_FRAMES)
     {

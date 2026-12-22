@@ -12,6 +12,7 @@
 #include <mn/menu.h>
 #include <nds/nds_audio_assets.h>
 #include <nds/nds_audio_bgm.h>
+#include <nds/nds_battle.h>
 #include <nds/nds_effects.h>
 #include <nds/nds_ifcommon_oam.h>
 #include <nds/nds_platform.h>
@@ -427,12 +428,12 @@ void scVSBattleFuncUpdate(void)
      * later in the same scene and therefore has a different lifetime. */
     /* An entry effect already playing at GO keeps drawing for a few frames
      * (Samus's three on Jungle/Zebes/Hyrule/Dream Land found its textures
-     * gone, 2026-09-30), so the retirement waits for one presented frame in
-     * which no startup-texture root drew. */
+     * gone, 2026-09-30), so the retirement waits for four ticks' presented
+     * frames in which no startup-texture root drew. */
     if ((sNdsSCVSBattleEntryStartupTexturesRetired == FALSE) &&
         (gSCManagerBattleState != NULL) &&
         (gSCManagerBattleState->game_status == nSCBattleGameStatusGo) &&
-        (ndsRendererEntryEffectStartupIdleFrames() >= 2u))
+        ((ndsRendererEntryEffectStartupIdleFrames() * gNdsBattleFrameTicks) >= 4u))
     {
         {
             /* Sector Z's fly-by draws Fox's entry Arwing list all match long
@@ -461,14 +462,14 @@ void scVSBattleFuncUpdate(void)
     }
     /* The contents' entry roots retire the same way, by their own draws: an
      * entry effect still flying at GO keeps its corners until it has not
-     * drawn for two presented frames; then they are the battle's allocation
+     * drawn for four ticks' frames; then they are the battle's allocation
      * space (ndsRendererEntryP4RetireEntries). */
     if ((sNdsSCVSBattleEntryRootsRetired == FALSE) &&
         (ndsRendererEntryP4RetireEntries != NULL) &&
         (ndsRendererEntryP4EntryIdleFrames != NULL) &&
         (gSCManagerBattleState != NULL) &&
         (gSCManagerBattleState->game_status == nSCBattleGameStatusGo) &&
-        (ndsRendererEntryP4EntryIdleFrames() >= 2u))
+        ((ndsRendererEntryP4EntryIdleFrames() * gNdsBattleFrameTicks) >= 4u))
     {
         ndsRendererEntryP4RetireEntries(NULL);
         sNdsSCVSBattleEntryRootsRetired = TRUE;

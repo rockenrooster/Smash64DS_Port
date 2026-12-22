@@ -4204,26 +4204,27 @@ extern void efDisplayZPerspCLDProcDisplay(GObj *effect_gobj);
 extern void efDisplayZPerspXLUProcDisplay(GObj *effect_gobj);
 
 /* P2-2p8 (2026-10-05, owner ruling D12b: particle/effect LOD in heavy frames,
- * render only). A presented frame whose work has already reached
- * gNdsParticleHeavyLodTicks when its first particle pass starts draws half
+ * render only). A battle frame with less than gNdsParticleHeavyLodRoom ticks
+ * left before its retrace when its first particle pass starts draws half
  * of its generic particles: those in odd slots of the particle pool, so a
  * particle keeps its visibility across consecutive heavy frames instead of
  * flickering. Score digits (the HUD), Whispy's native quads, the Fox glow and
  * FireGrind draw as before; the particles' simulation is untouched, so the
- * replay digest cannot move. The elapsed time is measured from the battle
- * iteration's start (gNdsBattleIterationStartTick); outside a battle, or past
- * four VBlanks of a stale stamp, nothing is decimated. 0 = never. The default
- * (1,000,000 ticks) is calibrated on the clean lab ROM: the first particle
- * pass comes ~80-100K ticks before a frame's end, so it marks nearly every
- * frame that ends above 1.12M and none that ends under 1.0M. Same-ROM A/B
+ * replay digest cannot move. Outside a battle nothing is decimated. 0 = never.
+ * The first particle pass comes ~80-100K ticks before a frame's end, so the
+ * default marks the frames that would come late and few others. Same-ROM A/B
  * (artifacts/performance/2026-10-05_particle-lod): P95 Sector Z -8.1K,
- * Jungle -7.2K, Yoshi's Island -7.0K, Dream Land -1.7K. */
-#ifndef NDS_PARTICLE_HEAVY_LOD_TICKS
-#define NDS_PARTICLE_HEAVY_LOD_TICKS 1000000u
+ * Jungle -7.2K, Yoshi's Island -7.0K, Dream Land -1.7K. Until 2026-12-21 the
+ * rule was 1,000,000 ticks since the frame's logic began, which a frame that
+ * began early on the one before's spare time reached with time to spare. */
+#ifndef NDS_PARTICLE_HEAVY_LOD_ROOM
+#define NDS_PARTICLE_HEAVY_LOD_ROOM 120000u
 #endif
-volatile u32 gNdsParticleHeavyLodTicks __attribute__((used, section(".data"))) =
-    NDS_PARTICLE_HEAVY_LOD_TICKS;
+volatile u32 gNdsParticleHeavyLodRoom __attribute__((used, section(".data"))) =
+    NDS_PARTICLE_HEAVY_LOD_ROOM;
 extern volatile u32 gNdsBattleIterationStartTick;
+extern volatile u32 gNdsBattleFrameTicks;
+extern u32 ndsPlatformTicksToScheduledPresent(void);
 static u32 sNdsParticleLodIteration;
 static u32 sNdsParticleLodHalve;
 
@@ -4237,19 +4238,10 @@ static void ndsParticleHeavyLodDecide(void)
     }
     sNdsParticleLodIteration = start;
     sNdsParticleLodHalve = 0u;
-    if ((start != 0u) && (gNdsParticleHeavyLodTicks != 0u))
+    if ((start != 0u) &&
+        (ndsPlatformTicksToScheduledPresent() < gNdsParticleHeavyLodRoom))
     {
-        const u32 elapsed = cpuGetTiming() - start;
-
-#if NDS_TICK_HUD && defined(NDS_LAB_FOURCPU_WORDS) && NDS_LAB_FOURCPU_WORDS
-        /* Lab calibration: the clean ROM leaves the SHDT span unclocked, so
-         * the column carries this frame's elapsed work at its first pass. */
-        gNdsTickHudSrcHitDetectTicks = elapsed;
-#endif
-        if ((elapsed >= gNdsParticleHeavyLodTicks) && (elapsed < 2240000u))
-        {
-            sNdsParticleLodHalve = 1u;
-        }
+        sNdsParticleLodHalve = 1u;
     }
 }
 
@@ -4302,7 +4294,7 @@ static void ndsLbParticleDrawTexturesBody(GObj *gobj)
         if (gNdsFrameCounter != sNdsFireGrindLastUpdateFrame)
         {
             sNdsFireGrindLastUpdateFrame = gNdsFrameCounter;
-            ndsFireGrindUpdate();
+            ndsFireGrindUpdate(gNdsBattleFrameTicks);
         }
     }
     /* P2-2p8 (2026-10-04): efDisplayInitAll makes four particle passes a
@@ -4837,7 +4829,8 @@ static void ndsLbParticleDrawTexturesBody(GObj *gobj)
                 {
                     const NDSParticleQuadFrame *fg_row =
                         sNdsFireGrindFrameRows[
-                            ((u32)fg[fg_i].age + (u32)fg[fg_i].variant +
+                            (((u32)fg[fg_i].age >> 1) +
+                             (u32)fg[fg_i].variant +
                              fg_i) % NDS_FIREGRIND_ATLAS_FRAMES];
 
                     if (ndsRendererSubmitParticleQuad(

@@ -22,6 +22,18 @@
 
 #include <nds/nds_startup.h>
 
+/* FRAME PACING (src/port/taskman_seam_battle_host.c, "Frame pacing"): a
+ * presented frame carries one logic tick or two and is shown for as many
+ * VBlanks, so the game keeps the source's 60 ticks a second at 60 or 30
+ * frames a second. The pace word is a boot-pokable choice; the lab's gate ROM
+ * locks two (its replay digests must not depend on timing). */
+#define NDS_BATTLE_PACE_AUTO 0u     /* one tick where the frame fits, else two */
+#define NDS_BATTLE_PACE_60   1u     /* always one (lab: slow motion when late) */
+#define NDS_BATTLE_PACE_30   2u     /* always two */
+extern volatile u32 gNdsBattlePace;
+/* The frame being built: its logic ticks, which are also its VBlanks. */
+extern volatile u32 gNdsBattleFrameTicks;
+
 #if NDS_PATH
 
 /* Scene entry. Replaces the battle_playable arm of the NDS_DEV_SCENE_HARNESS
@@ -35,7 +47,8 @@ u32 ndsHostBattleUpdateOnce(u32 update_index);
 void ndsHostBattlePresent(void);
 void ndsHostBattleFinish(void);
 u32 ndsHostBattleNaturalMotionPassed(void);
-u32 ndsHostBattleUpdatesPerPresent(void);
+u32 ndsHostBattlePlanFrame(void);   /* -> the frame's logic ticks */
+u32 ndsHostBattleFitFrame(void);    /* after them: the same, or one more */
 u32 ndsHostBattleUpdateMax(void);
 
 #endif /* NDS_PATH */

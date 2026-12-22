@@ -983,8 +983,8 @@ void syTaskmanRunTask(struct SYTaskFunction *tfunc)
                      * unchanged 60 Hz source ticks for each presented frame;
                      * a three-VBlank draw is measured as slowdown, and the
                      * next frame starts cleanly with two more ticks. */
-                    updates_this_iteration =
-                        NDS_BATTLE_PLAYABLE_REALTIME_UPDATES_PER_PRESENT;
+                    updates_this_iteration = 2u;
+                    gNdsBattleFrameTicks = 2u;
                 }
                 for (update_in_iteration = 0u;
                      update_in_iteration < updates_this_iteration;
@@ -1102,8 +1102,7 @@ void syTaskmanRunTask(struct SYTaskFunction *tfunc)
                     /* Count only updates committed to a presented frame. The
                      * source-faithful LoadScene terminal update remains
                      * undrawn and is proven by the lifecycle counters. */
-                    gNdsBattlePlayablePacingLogicFrames +=
-                        NDS_BATTLE_PLAYABLE_REALTIME_UPDATES_PER_PRESENT;
+                    gNdsBattlePlayablePacingLogicFrames += 2u;
                     ndsBattlePlayableFinalizePresentedIteration();
                 }
                 if (stop_after_iteration != 0u)

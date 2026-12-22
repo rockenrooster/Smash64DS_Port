@@ -733,11 +733,12 @@ endif
 # of hardcoding one, so the match can never again be shorter than the run that
 # watches it, and it verifies the value in-guest rather than trusting this flag.
 NDS_SOAK_MATCH_MINUTES ?= 0
-# Task 106 E0: logical updates per presented frame. Ships at 2 (the source 60 Hz
-# simulation against a 30 Hz present). Building with 1 prices what a 30 Hz
-# simulation would save; it is a sizing arm only, uncompensated, and plays at
-# half speed. Do not publish a ROM built with 1.
-NDS_UPDATES_PER_PRESENT ?= 2
+# Frame pacing ("Frame pacing" in src/port/taskman_seam_battle_host.c): the
+# initial value of gNdsBattlePace. 0 = 60 frames a second where a frame's one
+# logic tick and draw fit a VBlank, else two ticks a frame at 30; 1 = always
+# one tick; 2 = always two. The four-CPU gate ROM locks two: its replay digests
+# compare builds, and the plan follows the clock. Pokable at boot.
+NDS_BATTLE_PACE ?= $(if $(filter smash64ds-p2-fourcpu-tickhud-hwtri,$(TARGET)),2,0)
 # 2026-08-16: the INITIAL VALUE of gNdsFtrDrawMemoRoute -- the fighter draw
 # contract memo. The census above measured the answer: the contract is unchanged
 # on 4,025 of 4,076 captures (98.75%), and every one of the 51 changes is decided

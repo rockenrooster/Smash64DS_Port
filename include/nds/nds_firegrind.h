@@ -44,10 +44,9 @@ typedef struct NDSFireGrindParticle
     Vec3f pos;
     Vec3f vel;
 
-    /* Presentation-frame index into sNdsFireGrindColors, NOT source age.
-     * Increments by 1 per presented frame (== 2 source ticks). */
+    /* Source ticks since the spawn. */
     u8 age;
-    /* Source-tick lifetime ceiling for this spark (10..26, baked at spawn). */
+    /* Source-tick lifetime ceiling for this spark (10..24, baked at spawn). */
     u8 lifetime;
     /* Variant 0/1/2 == source generators 8/9/10. */
     u8 variant;
@@ -59,12 +58,11 @@ typedef struct NDSFireGrindParticle
  * the Mario fireball caller ignores the original LBParticle* anyway. */
 void ndsFireGrindSpawn(const Vec3f *pos);
 
-/* Advance the whole pool one presentation frame. Two source physics iterations
- * are combined into one update, so pos/vel move by the squared-friction step and
- * age advances by one presentation index. Call once per drawn frame from the
- * particle link the source used (GENLINK(0)); a paused/skipped particle link
- * must NOT advance, so this is separate from the draw. */
-void ndsFireGrindUpdate(void);
+/* Advance the whole pool one presented frame of `ticks` source ticks, 1 or 2
+ * (two are combined into one squared-friction step). Call once per drawn frame
+ * from the particle link the source used (GENLINK(0)); a paused/skipped
+ * particle link must NOT advance, so this is separate from the draw. */
+void ndsFireGrindUpdate(u32 ticks);
 
 /* Reset the pool to empty. Called from efParticleInitAll beside the other
  * particle-pool resets so a scene/match restart drops every live spark. */
@@ -75,7 +73,7 @@ void ndsFireGrindReset(void);
  * spawn/update/reset. Draw iterates it and submits into the open GX batch. */
 const NDSFireGrindParticle *ndsFireGrindPool(u32 *count_out);
 
-/* BGR555 colour for a spark, looked up by variant and presentation age. Caps at
+/* BGR555 colour for a spark, looked up by variant and source age. Caps at
  * the last ramp entry so a long-lived spark holds its final colour. */
 u16 ndsFireGrindColor(u8 variant, u8 age);
 

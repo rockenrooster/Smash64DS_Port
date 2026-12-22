@@ -1,11 +1,13 @@
 /* The battle host loop's operations (ndsHostBattle*, called by
- * src/nds/nds_battle.c and the menu router): prepare, one logic
- * iteration, present, and finish, with the logic clock and present pacing,
+ * src/nds/nds_battle.c and the menu router): prepare, plan a frame, one logic
+ * tick, present, and finish, with the logic clock and the frame pacing,
  * the audio update, the campaign and continue playback drivers the walk
  * audits use, and the per-frame low-water samples. A slice of
  * taskman_seam.c. */
 
+#include <nds/nds_battle.h>
 #include <nds/nds_native_wallpaper.h>
+#include <nds/nds_net_session.h>
 #include <nds/nds_hwmath_unit.h>
 #include <sys/video.h>
 #include <nds/nds_p5.h>
@@ -24,21 +26,12 @@ extern volatile u32 gNdsEffectPoolFreeMin;
 #define NDS_FIGHTER_BATTLE_PLAYABLE_UPDATE_MAX 9000u
 #define NDS_FIGHTER_BATTLE_PLAYABLE_REALTIME_SMOKE_UPDATE_MAX 600u
 #define NDS_FIGHTER_BATTLE_PLAYABLE_LIVE_UPDATE_MAX 216000u
-/* Task 106 E0 sizing lever. `SRC` is exactly this many logical updates per
- * presented frame -- `ndsRunMarioFoxProofUpdate` is the only writer of
- * `gNdsTickHudSourceTicks`, and it brackets `scVSBattleFuncUpdate`. Building
- * with 1 prices what a 30 Hz simulation would save, which `PROJECT_GOAL.md`
- * ranks third in the sacrifice order, above gameplay fidelity and frame rate.
- *
- * A build with 1 is NOT a candidate: it is uncompensated, so the match advances
- * one logical tick per present and plays at half speed. It measures the ceiling
- * and nothing else. Compensating it -- advancing timers, physics integration
- * and animation by two frames per tick -- is the real work, and is the part
- * that needs the owner's "substantially the same gameplay experience" call. */
-#define NDS_BATTLE_PLAYABLE_REALTIME_UPDATES_PER_PRESENT \
-    NDS_UPDATES_PER_PRESENT
-#define NDS_BATTLE_PLAYABLE_PRESENT_VBLANKS 2u
 #define NDS_BATTLE_PLAYABLE_EARLY_COMBAT_TICKS 1800u
+
+/* The logic ticks of the frame being built, and its VBlanks ("Frame pacing"
+ * below). Every reader of a presented frame's length reads this: the pose
+ * engine's and the materials' drawn tick, the entry retirements, FireGrind. */
+volatile u32 gNdsBattleFrameTicks = 2u;
 
 /* P2-2p8 (2026-10-05): the cpuGetTiming of this presented frame's start (set
  * by ndsHostBattleIterationBegin, never 0 once set), for render-side
@@ -590,11 +583,166 @@ static void ndsBattlePlayablePresentFrame(void)
     ndsBattlePlayablePacingUpdate();
 }
 
-/* A led frame's phase, accounted when it is retired (bounded pipelining,
- * nds_platform.c ndsPlatformPresentLeadEnable). */
-static u32 sNdsBattlePlayableLeadPhase;
+/* FRAME PACING (2026-12-21). A presented frame carries one logic tick and is
+ * shown for one VBlank, or carries two and is shown for two. The game runs the
+ * source's 60 ticks a second either way; only how many of its states are drawn
+ * changes, 60 or 30 a second.
+ *
+ * The choice is made after the frame's first tick, from the time that is
+ * really left (ndsHostBattleFitFrame): the draw may start once the frame
+ * before it has swapped in, and must flush before the next retrace. When the
+ * last draws would not fit there, the frame takes its second tick and a
+ * second VBlank, as every frame did before. A long tick is absorbed first:
+ * after a one-tick frame's flush the next logic starts at once
+ * (ndsPlatformPresentLeadWhole), on all the time its draw left.
+ *
+ * A tick that is going to be drawn evaluates the fighters' body joints and
+ * steps the material animations; the first of a planned pair skips both. A
+ * match too heavy for one tick a frame must therefore plan two, not find out
+ * every time: `one` holds the plan. It is dropped when frames planned for one
+ * tick keep needing the second or come late (`slips`), and taken up after a
+ * run of two-tick frames that one tick would have fitted, a longer run each
+ * time it had to be dropped soon. A draw is estimated at the median of the
+ * last three: a single frame that builds a fighter's list or uploads a
+ * texture comes late once and says nothing about the next.
+ *
+ * A lockstep match always plans two: the consoles trade input in pairs of
+ * ticks, and a tick's hit tests read the pose it evaluated, so the plan must
+ * not come from one console's clock. */
+#define NDS_BATTLE_VBLANK_TICKS 560190u     /* 263 lines of 2,130 */
+/* Free time a one-tick frame keeps before its retrace: the flush and the
+ * geometry engine's last commands, more after each late frame. */
+#define NDS_BATTLE_PACE_MARGIN 12000u
+#define NDS_BATTLE_PACE_MARGIN_STEP 8000u
+#define NDS_BATTLE_PACE_MARGIN_MAX 60000u
+/* ... and what a run of two-tick frames must show to be spare: the frame's
+ * work outside its tick and draw (~25K) and room for the next ones to vary. */
+#define NDS_BATTLE_PACE_ENTER_ROOM 45000u
+#define NDS_BATTLE_PACE_ENTER_RUN 6u
+#define NDS_BATTLE_PACE_ENTER_RUN_MAX 24u
+/* A frame that slipped adds 6, one that kept its VBlank takes 1 back: about
+ * one slip in seven frames is kept up with, five in a row are not. */
+#define NDS_BATTLE_PACE_SLIP 6u
+#define NDS_BATTLE_PACE_SLIP_LEAVE 30u
+#define NDS_BATTLE_PACE_SETTLED 60u
 
-static void ndsBattlePlayableAccountPresent(u32 phase, u32 actual);
+#ifndef NDS_BATTLE_PACE
+#define NDS_BATTLE_PACE NDS_BATTLE_PACE_AUTO
+#endif
+volatile u32 gNdsBattlePace __attribute__((used, section(".data"))) =
+    NDS_BATTLE_PACE;
+/* Frames planned for one tick that took the second, and that came late. */
+volatile u32 gNdsBattlePaceExtended;
+volatile u32 gNdsBattlePaceLate;
+static struct
+{
+    u32 one;            /* frames are planned for one tick */
+    u32 planned;        /* this frame was */
+    u32 draw;           /* the next draw's estimate, start to flush, ticks */
+    u32 draws[2];       /* the last two draws */
+    u32 tick;           /* a drawn tick's average */
+    u32 margin;
+    u32 slips;
+    u32 fit_run;        /* two-tick frames in a row that one would have fitted */
+    u32 enter_run;      /* how long that run must be */
+    u32 kept;           /* one-tick frames since the plan was taken up */
+} sNdsBattlePace;
+
+static void ndsBattlePaceReset(void)
+{
+    memset(&sNdsBattlePace, 0, sizeof(sNdsBattlePace));
+    sNdsBattlePace.draw = NDS_BATTLE_VBLANK_TICKS;
+    sNdsBattlePace.draws[0] = NDS_BATTLE_VBLANK_TICKS;
+    sNdsBattlePace.draws[1] = NDS_BATTLE_VBLANK_TICKS;
+    sNdsBattlePace.tick = NDS_BATTLE_VBLANK_TICKS / 4u;
+    sNdsBattlePace.margin = NDS_BATTLE_PACE_MARGIN;
+    sNdsBattlePace.enter_run = NDS_BATTLE_PACE_ENTER_RUN;
+    gNdsBattleFrameTicks = 2u;
+}
+
+static void ndsBattlePaceSlip(void)
+{
+    sNdsBattlePace.slips += NDS_BATTLE_PACE_SLIP;
+    if (sNdsBattlePace.slips < NDS_BATTLE_PACE_SLIP_LEAVE)
+    {
+        return;
+    }
+    if (sNdsBattlePace.kept >= NDS_BATTLE_PACE_SETTLED)
+    {
+        sNdsBattlePace.enter_run = NDS_BATTLE_PACE_ENTER_RUN;
+    }
+    else if (sNdsBattlePace.enter_run < NDS_BATTLE_PACE_ENTER_RUN_MAX)
+    {
+        sNdsBattlePace.enter_run *= 2u;
+    }
+    sNdsBattlePace.one = 0u;
+    sNdsBattlePace.fit_run = 0u;
+}
+
+/* The frame just flushed: what its draw cost, and whether it made its
+ * retrace. */
+static void ndsBattlePaceNote(u32 draw, u32 late)
+{
+    const u32 a = sNdsBattlePace.draws[0];
+    const u32 b = sNdsBattlePace.draws[1];
+    const u32 low = (a < b) ? a : b;
+    const u32 high = (a < b) ? b : a;
+
+    sNdsBattlePace.draw = (draw < low) ? low : ((draw > high) ? high : draw);
+    sNdsBattlePace.draws[1] = a;
+    sNdsBattlePace.draws[0] = draw;
+    if (sNdsBattlePace.planned != 0u)
+    {
+        if (gNdsBattleFrameTicks != 1u)
+        {
+            gNdsBattlePaceExtended++;
+            ndsBattlePaceSlip();
+        }
+        else if (late != 0u)
+        {
+            gNdsBattlePaceLate++;
+            sNdsBattlePace.margin += NDS_BATTLE_PACE_MARGIN_STEP;
+            if (sNdsBattlePace.margin > NDS_BATTLE_PACE_MARGIN_MAX)
+            {
+                sNdsBattlePace.margin = NDS_BATTLE_PACE_MARGIN_MAX;
+            }
+            ndsBattlePaceSlip();
+        }
+        else
+        {
+            sNdsBattlePace.kept++;
+            if (sNdsBattlePace.slips != 0u)
+            {
+                sNdsBattlePace.slips--;
+            }
+            if (sNdsBattlePace.margin > NDS_BATTLE_PACE_MARGIN)
+            {
+                sNdsBattlePace.margin -=
+                    (sNdsBattlePace.margin - NDS_BATTLE_PACE_MARGIN + 63u) >> 6;
+            }
+        }
+        return;
+    }
+    if ((sNdsBattlePace.tick + sNdsBattlePace.draw +
+         NDS_BATTLE_PACE_ENTER_ROOM) > NDS_BATTLE_VBLANK_TICKS)
+    {
+        sNdsBattlePace.fit_run = 0u;
+        return;
+    }
+    if (++sNdsBattlePace.fit_run >= sNdsBattlePace.enter_run)
+    {
+        sNdsBattlePace.one = 1u;
+        sNdsBattlePace.slips = 0u;
+        sNdsBattlePace.kept = 0u;
+    }
+}
+
+/* A led frame's phase and VBlanks, accounted when it is retired (bounded
+ * pipelining, nds_platform.c ndsPlatformPresentLeadEnable). */
+static u32 sNdsBattlePlayableLeadPhase;
+static u32 sNdsBattlePlayableLeadVBlanks;
+
+static void ndsBattlePlayableAccountPresent(u32 phase, u32 vblanks, u32 actual);
 
 /* The led frame before this one has its swap retrace committed before this
  * frame draws, and is accounted at the VBlank it was swapped in at. */
@@ -616,34 +764,44 @@ static void ndsBattlePlayableRetireLed(void)
     }
     if (led != 0u)
     {
-        ndsBattlePlayableAccountPresent(sNdsBattlePlayableLeadPhase, led);
+        ndsBattlePlayableAccountPresent(sNdsBattlePlayableLeadPhase,
+                                        sNdsBattlePlayableLeadVBlanks, led);
     }
 }
 
 static void ndsBattlePlayablePresentRealtimeFrame(void)
 {
-    u32 phase = ndsBattlePlayablePacingPhase();
+    const u32 phase = ndsBattlePlayablePacingPhase();
+    const u32 vblanks = gNdsBattleFrameTicks;
     u32 target;
+    u32 start;
+    u32 shown;
 
     ndsBattlePlayableRetireLed();
-    target = sNdsBattlePlayableLastPresentVBlank +
-             NDS_BATTLE_PLAYABLE_PRESENT_VBLANKS;
+    start = cpuGetTiming();
+    target = sNdsBattlePlayableLastPresentVBlank + vblanks;
     ndsPlatformSchedulePresentAtVBlank(target);
+    ndsPlatformPresentLeadWhole((vblanks == 1u) ? 1u : 0u);
     ndsBattlePlayablePresentFrame();
+    shown = ndsPlatformPresentLeadSwap(ndsPlatformVBlankCount());
+    ndsBattlePaceNote(gNdsPlatformFlushTick - start,
+                      ((s32)(shown - target) > 0) ? 1u : 0u);
     if (ndsPlatformPresentLeadPending() != 0u)
     {
         sNdsBattlePlayableLeadPhase = phase;
+        sNdsBattlePlayableLeadVBlanks = vblanks;
         return;
     }
-    ndsBattlePlayableAccountPresent(phase, ndsPlatformVBlankCount());
+    ndsBattlePlayableAccountPresent(phase, vblanks, shown);
 }
 
-static void ndsBattlePlayableAccountPresent(u32 phase, u32 actual)
+/* `vblanks`: how many the frame was to be shown after the one before it. */
+static void ndsBattlePlayableAccountPresent(u32 phase, u32 vblanks, u32 actual)
 {
     u32 interval;
 
     interval = actual - sNdsBattlePlayableLastPresentVBlank;
-    if (interval < NDS_BATTLE_PLAYABLE_PRESENT_VBLANKS)
+    if (interval < vblanks)
     {
         gNdsBattlePlayablePacingCadenceViolationCount++;
     }
@@ -655,24 +813,18 @@ static void ndsBattlePlayableAccountPresent(u32 phase, u32 actual)
     {
         gNdsBattlePlayablePacingPresentIntervalMax = interval;
     }
-    /* Bucket the interval into 2/3/4/(5+) for the device A/B histogram. The
-     * locked-2-present scheduler makes 2 the floor, so anything below is
-     * defensive; anything 5 or above collapses into the 5+ bucket. */
+    /* Bucket the interval into 1/2/3/4/(5+) for the device A/B histogram. */
     {
         u32 bucket = (interval < NDS_BATTLE_PLAYABLE_PACING_INTERVAL_BUCKET_5PLUS)
             ? interval
             : NDS_BATTLE_PLAYABLE_PACING_INTERVAL_BUCKET_5PLUS;
 
-        if (bucket >= NDS_BATTLE_PLAYABLE_PRESENT_VBLANKS)
-        {
-            gNdsBattlePlayablePacingPresentIntervalBucket[bucket]++;
-        }
+        gNdsBattlePlayablePacingPresentIntervalBucket[bucket]++;
     }
     gNdsBattlePlayablePacingPhasePresentCount[phase]++;
-    if (interval > NDS_BATTLE_PLAYABLE_PRESENT_VBLANKS)
+    if (interval > vblanks)
     {
-        gNdsBattlePlayablePacingPhaseSlipCount[phase] +=
-            interval - NDS_BATTLE_PLAYABLE_PRESENT_VBLANKS;
+        gNdsBattlePlayablePacingPhaseSlipCount[phase] += interval - vblanks;
     }
     sNdsBattlePlayableLastPresentVBlank = actual;
     sNdsBattlePlayableLastDeadFrames =
@@ -955,6 +1107,7 @@ NDS_COLD void ndsHostBattlePrepare(void)
     ndsAudioAssetLoadFenced();
     ndsFighterMarioFoxNaturalMotionPrepare();
     ndsBattlePlayablePacingStart(0u);
+    ndsBattlePaceReset();
     /* Bounded pipelining for this battle's frames (owner 2026-10-19). */
     ndsPlatformPresentLeadEnable(TRUE);
 }
@@ -1446,8 +1599,8 @@ static void ndsCampaignDrivePlayback(void)
  * the off-screen return (wp/wplink/wplinkboomerang.c:104-107). The source
  * rebuilds the matrix in every frame's draw (gmCameraLookAtFuncMatrix, called
  * from the camera's display process), so the boomerang's update on tick t reads
- * the camera of tick t-1. This port draws once per presented frame, so on the
- * second tick of a pair it read the camera of tick t-2. Rebuild the matrix
+ * the camera of tick t-1. A two-tick frame is drawn once, so on its second
+ * tick the boomerang read the camera of tick t-2. Rebuild the matrix
  * after each undrawn tick, exactly where the source's draw would have, while a
  * boomerang lives; the draw path is unchanged and recomputes it before any
  * draw-side reader. The call is the same NULL-out-pointer form the fighter
@@ -1472,8 +1625,55 @@ static void ndsBattleCameraMatrixAtUndrawnTick(void)
     NDS_DIAG(gNdsCameraUndrawnTickRebuildCount++);
 }
 
+/* The frame's logic ticks ("Frame pacing" above). */
+u32 ndsHostBattlePlanFrame(void)
+{
+    extern volatile u32 gNdsNetSessionState;
+    u32 one = sNdsBattlePace.one;
+
+    if ((gNdsBattlePace == NDS_BATTLE_PACE_30) ||
+        (gNdsNetSessionState == NDS_NET_SESSION_RUNNING))
+    {
+        one = 0u;
+    }
+    else if (gNdsBattlePace == NDS_BATTLE_PACE_60)
+    {
+        one = 1u;
+    }
+    sNdsBattlePace.planned = one;
+    gNdsBattleFrameTicks = (one != 0u) ? 1u : 2u;
+    return gNdsBattleFrameTicks;
+}
+
+/* The frame's ticks have run: does a one-tick frame's draw still fit before
+ * its retrace? If not it is not drawn yet: one more tick. */
+u32 ndsHostBattleFitFrame(void)
+{
+    if ((gNdsBattleFrameTicks == 1u) && (gNdsBattlePace != NDS_BATTLE_PACE_60))
+    {
+        const u32 shown =
+            ndsPlatformPresentLeadSwap(sNdsBattlePlayableLastPresentVBlank);
+        u32 left = ndsPlatformTicksUntilVBlank(shown + 1u);
+
+        /* The draw waits for the frame before it to swap in. */
+        if (left > NDS_BATTLE_VBLANK_TICKS)
+        {
+            left = NDS_BATTLE_VBLANK_TICKS;
+        }
+        if (left < (sNdsBattlePace.draw + sNdsBattlePace.margin))
+        {
+            gNdsBattleFrameTicks = 2u;
+            ndsBattleCameraMatrixAtUndrawnTick();
+        }
+    }
+    return gNdsBattleFrameTicks;
+}
+
 u32 ndsHostBattleUpdateOnce(u32 update_index)
 {
+    /* The last tick of the frame as planned: the one its draw will show. */
+    const u32 drawn = ((update_index + 1u) >= gNdsBattleFrameTicks) ? 1u : 0u;
+    const u32 tick_start = cpuGetTiming();
     u32 battle_status_before = (gSCManagerBattleState != NULL) ?
         (u32)gSCManagerBattleState->game_status : 0xffffffffu;
 
@@ -1496,18 +1696,29 @@ u32 ndsHostBattleUpdateOnce(u32 update_index)
     /* P2-2p6: the fighter pose engine evaluates body joints on the LAST source
      * tick of a presented frame -- the pose the present will draw -- and holds
      * them on the others. The Runtime 1 loop publishes the same word. */
-    gNdsFtPoseEvalTick =
-        ((update_index + 1u) >= ndsHostBattleUpdatesPerPresent()) ? 1u : 0u;
+    gNdsFtPoseEvalTick = drawn;
     /* Material animations step once a presented frame, on the drawn tick, by
-     * the ticks it stands for (src/import/battleship_sys_objanim.c). */
+     * the ticks it stands for (src/import/battleship_sys_objanim.c): the ones
+     * since the last step, which a one-tick frame that took its second tick
+     * had already made. */
     {
         extern volatile u32 gNdsMObjTickMul;
+        static u32 s_pending;
 
-        gNdsMObjTickMul =
-            (gNdsFtPoseEvalTick != 0u) ? (update_index + 1u) : 0u;
+        s_pending = (update_index == 0u) ? 1u : (s_pending + 1u);
+        gNdsMObjTickMul = (drawn != 0u) ? s_pending : 0u;
+        if (drawn != 0u)
+        {
+            s_pending = 0u;
+        }
     }
     ndsRunMarioFoxProofUpdate(&gNdsFighterGCRunAllLoopTaskmanUpdateCount);
-    (void)update_index;
+    if (drawn != 0u)
+    {
+        /* A drawn tick's average cost, an eighth of the way a tick. */
+        sNdsBattlePace.tick +=
+            (u32)((s32)((cpuGetTiming() - tick_start) - sNdsBattlePace.tick) >> 3);
+    }
     if ((battle_status_before == nSCBattleGameStatusWait) &&
         (gSCManagerBattleState != NULL) &&
         (gSCManagerBattleState->game_status == nSCBattleGameStatusGo))
@@ -1552,12 +1763,16 @@ u32 ndsHostBattleUpdateOnce(u32 update_index)
         u32 digest_start = cpuGetTiming();
 
         sNdsReplayDigest[update_index] = ndsReplayDigestTick();
+        if (update_index == 0u)
+        {
+            sNdsReplayDigest[1] = 0u;
+        }
         sNdsReplayDigestTicks += cpuGetTiming() - digest_start;
     }
 #endif
     /* P2-2p8 A6: a logic tick that is not followed by a draw still ends at
      * the point where the source's per-frame draw rebuilt gGMCameraMatrix. */
-    if ((update_index + 1u) < NDS_BATTLE_PLAYABLE_REALTIME_UPDATES_PER_PRESENT)
+    if (drawn == 0u)
     {
         ndsBattleCameraMatrixAtUndrawnTick();
     }
@@ -1571,8 +1786,7 @@ void ndsHostBattlePresent(void)
     ndsBattlePlayablePresentRealtimeFrame();
     /* Count only updates committed to a presented frame; the source-faithful
      * LoadScene terminal update remains undrawn. */
-    gNdsBattlePlayablePacingLogicFrames +=
-        NDS_BATTLE_PLAYABLE_REALTIME_UPDATES_PER_PRESENT;
+    gNdsBattlePlayablePacingLogicFrames += gNdsBattleFrameTicks;
     ndsBattlePlayableFinalizePresentedIteration();
 }
 
@@ -1589,11 +1803,6 @@ u32 ndsHostBattleNaturalMotionPassed(void)
 {
     return (gNdsFighterNaturalMotionResult ==
             NDS_FIGHTER_NATURAL_MOTION_PASS) ? 1u : 0u;
-}
-
-u32 ndsHostBattleUpdatesPerPresent(void)
-{
-    return NDS_BATTLE_PLAYABLE_REALTIME_UPDATES_PER_PRESENT;
 }
 
 u32 ndsHostBattleUpdateMax(void)

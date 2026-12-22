@@ -222,7 +222,15 @@ void ndsConsolePrintf(const char *format, ...)
 void ndsPlatformTickHudReset(void);
 void ndsPlatformTickHudSample(void);
 u32 ndsPlatformVBlankCount(void);
+/* cpuGetTiming ticks until VBlank `vblank` starts; 0 once it has. */
+u32 ndsPlatformTicksUntilVBlank(u32 vblank);
 void ndsPlatformSchedulePresentAtVBlank(u32 vblank);
+/* ... until the retrace the frame being drawn is scheduled for (all ones when
+ * none is): what is left of its time, for work that can wait or shrink. */
+u32 ndsPlatformTicksToScheduledPresent(void);
+/* cpuGetTiming when the last EndFrame had the frame's work done, before its
+ * flush. */
+extern u32 gNdsPlatformFlushTick;
 void ndsPlatformEndFrame(void);
 /* BOUNDED PIPELINING (owner 2026-10-19; nds_platform.c, the block above
  * ndsPlatformPresentLeadEnable). While enabled, a battle frame's EndFrame
@@ -235,6 +243,12 @@ extern volatile u32 gNdsPresentLeadLines;
 void ndsPlatformPresentLeadEnable(u32 enable);
 u32 ndsPlatformPresentLeadRetire(void);
 u32 ndsPlatformPresentLeadPending(void);
+/* The VBlank a led frame swaps in at; `shown` when none is pending. */
+u32 ndsPlatformPresentLeadSwap(u32 shown);
+/* While set, a led frame's EndFrame returns right after the flush instead of
+ * gNdsPresentLeadLines before the retrace (a one-tick frame: its next logic
+ * tick has all the time the draw left). */
+void ndsPlatformPresentLeadWhole(u32 whole);
 u32 ndsPlatformTicks(void);
 u32 ndsPlatformHeldKeys(void);
 
