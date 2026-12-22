@@ -1619,41 +1619,6 @@
             NDS_DIAG(gNdsItemTomatoSubmitFailCount++);
         }
     }
-    if (visual_effect_native_candidate != FALSE)
-    {
-        /* Same split-camera contract the other fixed owners document: the
-         * battle camera can supply the whole transform on one side of the DS
-         * pair, and a fixed owner has no matrix stream to fill the other
-         * implicitly. Fill the identity on a COPY. */
-        NDSRendererConfig visual_config = config;
-        NDSRendererMatrix20p12 visual_identity;
-
-        if ((visual_config.initial_projection == NULL) &&
-            (visual_config.initial_modelview != NULL))
-        {
-            ndsRendererAdapterMtxIdentity20p12(&visual_identity);
-            visual_config.initial_projection = &visual_identity;
-        }
-        else if ((visual_config.initial_modelview == NULL) &&
-                 (visual_config.initial_projection != NULL))
-        {
-            ndsRendererAdapterMtxIdentity20p12(&visual_identity);
-            visual_config.initial_modelview = &visual_identity;
-        }
-        visual_effect_native_handled = ndsRendererSubmitNativeVisualEffect(
-            visual_effect_template, &visual_config, render_stats);
-        if (visual_effect_native_handled == FALSE)
-        {
-            /* LOUD, AND WITH THE RIGHT REASON. An owner exists and refused, so
-             * this is REJECTED_PROGRAM, not the generic NO_PROGRAM the guards
-             * below publish for "nothing claimed this root". Recording it here
-             * is what lets `settled` suppress those guards without turning a
-             * refusal into a successful empty draw. */
-            ndsStageRejectNativeRender(dobj, dl,
-                NDS_NATIVE_FAILURE_REJECTED_PROGRAM, render_stats);
-        }
-        visual_effect_native_settled = TRUE;
-    }
     if (
 #if NDS_STAGE_INISHIE
         (inishie_pakkun_native_handled == FALSE) &&
@@ -1717,7 +1682,6 @@
         (item_tomato_native_handled == FALSE) &&
         (item_kirbystar_native_handled == FALSE) &&
         (item_baked_native_handled == FALSE) &&
-        (visual_effect_native_settled == FALSE) &&
         (impact_wave_native_candidate != FALSE))
     {
         impact_wave_native_handled = ndsRendererSubmitNativeImpactWave(
@@ -1807,9 +1771,6 @@
         (item_tomato_native_handled == FALSE) &&
         (item_kirbystar_native_handled == FALSE) &&
         (item_baked_native_handled == FALSE) &&
-        /* Unconditional: this owner has no build flag, so it must be excluded
-         * from BOTH the impact-wave ON arm here and the OFF arm below. */
-        (visual_effect_native_settled == FALSE) &&
         (impact_wave_native_handled == FALSE))
     {
         if (impact_wave_native_candidate != FALSE)

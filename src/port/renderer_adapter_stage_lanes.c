@@ -158,55 +158,19 @@ ndsRendererAdapterEntryEffectAccumulate(const NDSRendererStats *stats)
 sb32 ndsRendererEntryEffectP4Admit(const void *dl, u32 *owner_asset_id,
                                    u32 *root_offset, u32 *variant_count);
 
-static sb32 ndsRendererAdapterTryNativeEntryEffect(
-    DObj *dobj, const Gfx *dl, GObj *camera_gobj, u32 initial_geometry_mode)
+/* Which root of the entry packet a display list is, by the file it lies in
+ * and, for the weapons, by who draws it. `variant_count` has the
+ * NDS_P4_VARIANT_* bits of a content's root. */
+static sb32 __attribute__((noinline)) ndsRendererAdapterEntryEffectAdmit(
+    DObj *dobj, const Gfx *dl, u32 *owner, u32 *offset, u32 *variant_count)
 {
     extern void *gFTManagerCommonFile;
-#if defined(NDS_LAB_FOURCPU_SWEEP) && NDS_LAB_FOURCPU_SWEEP
-    u32 lab_t[5] = { 0u, 0u, 0u, 0u, 0u };
-#endif
     const u8 *base = NULL;
     u32 owner_asset_id = 0u;
     u32 root_offset = 0u;
     sb32 candidate = FALSE;
-    /* Zeroed where it is filled: every stage list asks here first and almost
-     * none is an entry prop, so an initialiser was a memset per list (the
-     * ending room's DObjs paid it on every draw). */
-    NDSRendererConfig config;
-    NDSRendererStats stats;
-    NDSRendererMatrix20p12 projection;
-    NDSRendererMatrix20p12 modelview;
-    const NDSRendererMatrix20p12 *projection_ptr;
-    const NDSRendererMatrix20p12 *modelview_ptr;
-    /* One owner's material snapshot a call: the arms below are exclusive by
-     * owner, so their snapshots share storage. As separate locals they made
-     * this the DTCM hot stack's deepest frame (2,888 B; the stack 21.9% free
-     * at its deepest, P8 S3). */
-    union
-    {
-        NDSRendererNativeMaterial common;
-#if NDS_LINK
-        NDSRendererNativeMaterial link_special2;
-        NDSRendererNativeMaterial link_spin[9];
-#endif
-        /* EFCommonEffects3 needs at most two live MObj snapshots per root:
-         * MBallRays takes two per ray fan, ItemGetSwirl one per drawable
-         * child. */
-        NDSRendererNativeMaterial efcommon3[2];
-    } snapshot;
-    /* Every owner passes these to the native prepare; only Link's two
-     * material-snapshot arms fill them, so the pair lives outside his flag. */
-    const NDSRendererNativeMaterial *native_materials = NULL;
-    u32 native_material_count = 0u;
-    u32 native_texture_variant = 0xffffffffu;
-    u32 p4_variant_count = 0u;
 
-    if ((dobj == NULL) || (dl == NULL))
-    {
-        return FALSE;
-    }
-    NDS_LAB_ARW_MARK(lab_t[0]);
-
+    *variant_count = 0u;
     /* A content's root first: its rows answer from a memo by list
      * (ndsRendererEntryEffectP4Admit), and no arm below can claim a list in
      * a content's file. Four Sonics' entry planes drew 60 roots a frame
@@ -216,12 +180,8 @@ static sb32 ndsRendererAdapterTryNativeEntryEffect(
          (dobj->parent_gobj->id == nGCCommonKindWeapon) ||
          (dobj->parent_gobj->id == nGCCommonKindItem)) &&
         (ndsRendererEntryEffectP4Admit(dl, &owner_asset_id, &root_offset,
-                                       &p4_variant_count) != FALSE))
+                                       variant_count) != FALSE))
     {
-        if ((p4_variant_count & NDS_P4_VARIANT_RETIRED) != 0u)
-        {
-            return TRUE;
-        }
         base = (const u8 *)dl - root_offset;
         candidate = TRUE;
     }
@@ -378,33 +338,6 @@ static sb32 ndsRendererAdapterTryNativeEntryEffect(
         }
     }
 
-    if ((owner_asset_id == 349u) && (root_offset == 0x02e0u))
-    {
-        MObj *mobj = dobj->mobj;
-        s32 texture_id_curr = -1;
-        s32 texture_id_next = -1;
-
-        /* Catch's grapple glow owns exactly one ALPHA material. Segment-E
-         * supplies only the current source image; MatAnim loops TEXID 0/1.
-         * Preserve that live selector while the generated owner supplies the
-         * immutable tile/load/combine/geometry and preconverted texture pair. */
-        bzero(&snapshot.common, sizeof(snapshot.common));
-        if ((mobj == NULL) || (mobj->next != NULL) ||
-            (ndsRendererAdapterBuildNativeMaterialSnapshot(
-                 mobj, &snapshot.common, FALSE,
-                 &texture_id_curr, &texture_id_next) == FALSE) ||
-            (snapshot.common.effects !=
-                 NDS_RENDERER_NATIVE_MATERIAL_CURRENT_IMAGE) ||
-            (texture_id_curr < 0) || (texture_id_curr > 1) ||
-            (texture_id_next < 0) || (texture_id_next > 1))
-        {
-            NDS_DIAG(gNdsEntryEffectNativeFallbackCount++);
-            return FALSE;
-        }
-        native_materials = &snapshot.common;
-        native_material_count = 1u;
-        native_texture_variant = (u32)texture_id_curr;
-    }
     /* Final Cutter's Draw/Trail/Up/Down effects are source-owned DObj trees
      * from KirbySpecial2. None has an MObj or MatAnimJoint; Draw attaches to
      * fighter joint 17, while Trail/Up/Down keep their source AnimJoints. Keep
@@ -651,11 +584,95 @@ static sb32 ndsRendererAdapterTryNativeEntryEffect(
             }
         }
     }
-    if (candidate == FALSE)
+    *owner = owner_asset_id;
+    *offset = root_offset;
+    return candidate;
+}
+
+static sb32 ndsRendererAdapterTryNativeEntryEffect(
+    DObj *dobj, const Gfx *dl, GObj *camera_gobj, u32 initial_geometry_mode)
+{
+#if defined(NDS_LAB_FOURCPU_SWEEP) && NDS_LAB_FOURCPU_SWEEP
+    u32 lab_t[5] = { 0u, 0u, 0u, 0u, 0u };
+#endif
+    u32 owner_asset_id = 0u;
+    u32 root_offset = 0u;
+    /* Zeroed where it is filled: every stage list asks here first and almost
+     * none is an entry prop, so an initialiser was a memset per list (the
+     * ending room's DObjs paid it on every draw). */
+    NDSRendererConfig config;
+    NDSRendererStats stats;
+    NDSRendererMatrix20p12 projection;
+    NDSRendererMatrix20p12 modelview;
+    const NDSRendererMatrix20p12 *projection_ptr;
+    const NDSRendererMatrix20p12 *modelview_ptr;
+    /* One owner's material snapshot a call: the arms below are exclusive by
+     * owner, so their snapshots share storage. As separate locals they made
+     * this the DTCM hot stack's deepest frame (2,888 B; the stack 21.9% free
+     * at its deepest, P8 S3). */
+    union
+    {
+        NDSRendererNativeMaterial common;
+#if NDS_LINK
+        NDSRendererNativeMaterial link_special2;
+        NDSRendererNativeMaterial link_spin[9];
+#endif
+        /* EFCommonEffects3 needs at most two live MObj snapshots per root:
+         * MBallRays takes two per ray fan, ItemGetSwirl one per drawable
+         * child. */
+        NDSRendererNativeMaterial efcommon3[2];
+    } snapshot;
+    /* Every owner passes these to the native prepare; only Link's two
+     * material-snapshot arms fill them, so the pair lives outside his flag. */
+    const NDSRendererNativeMaterial *native_materials = NULL;
+    u32 native_material_count = 0u;
+    u32 native_texture_variant = 0xffffffffu;
+    u32 p4_variant_count = 0u;
+
+    if ((dobj == NULL) || (dl == NULL))
     {
         return FALSE;
     }
+    NDS_LAB_ARW_MARK(lab_t[0]);
 
+    if (ndsRendererAdapterEntryEffectAdmit(dobj, dl, &owner_asset_id,
+                                           &root_offset, &p4_variant_count) ==
+        FALSE)
+    {
+        return FALSE;
+    }
+    if ((p4_variant_count & NDS_P4_VARIANT_RETIRED) != 0u)
+    {
+        return TRUE;
+    }
+
+    if ((owner_asset_id == 349u) && (root_offset == 0x02e0u))
+    {
+        MObj *mobj = dobj->mobj;
+        s32 texture_id_curr = -1;
+        s32 texture_id_next = -1;
+
+        /* Catch's grapple glow owns exactly one ALPHA material. Segment-E
+         * supplies only the current source image; MatAnim loops TEXID 0/1.
+         * Preserve that live selector while the generated owner supplies the
+         * immutable tile/load/combine/geometry and preconverted texture pair. */
+        bzero(&snapshot.common, sizeof(snapshot.common));
+        if ((mobj == NULL) || (mobj->next != NULL) ||
+            (ndsRendererAdapterBuildNativeMaterialSnapshot(
+                 mobj, &snapshot.common, FALSE,
+                 &texture_id_curr, &texture_id_next) == FALSE) ||
+            (snapshot.common.effects !=
+                 NDS_RENDERER_NATIVE_MATERIAL_CURRENT_IMAGE) ||
+            (texture_id_curr < 0) || (texture_id_curr > 1) ||
+            (texture_id_next < 0) || (texture_id_next > 1))
+        {
+            NDS_DIAG(gNdsEntryEffectNativeFallbackCount++);
+            return FALSE;
+        }
+        native_materials = &snapshot.common;
+        native_material_count = 1u;
+        native_texture_variant = (u32)texture_id_curr;
+    }
 #if NDS_CAPTAIN
     if (((owner_asset_id == 350u) && (root_offset == 0x0a30u)) ||
         ((owner_asset_id == 333u) && (root_offset == 0x0760u)))
@@ -1241,8 +1258,6 @@ volatile u32 gNdsStageDLFastLaneFills;
 
 #define NDS_SDL_ROUTE_NONE 0u
 #define NDS_SDL_ROUTE_CHARGE_SHOT 1u
-/* Not stored: decided per draw from the effect-tree owner's latch. */
-#define NDS_SDL_ROUTE_VISUAL 0xffu
 /* 2 + an index into sNdsStageDLItemRoutes: the MObj-less item owners, whose
  * admission is the same everywhere -- the item submit, an Item GObj of the
  * owner's kind, no MObj -- and whose call is one of two shapes. */
@@ -1774,7 +1789,7 @@ static sb32 __attribute__((noinline)) ndsRendererAdapterSubmitStageDLFast(
     NDSStageDLRoute *route = ndsStageDLRouteSlot(dl);
     NDSRelocLoadedFile *loaded = route->loaded;
     GObj *owner = dobj->parent_gobj;
-    u32 route_kind = NDS_SDL_ROUTE_NONE;
+    const u32 route_kind = route->route;
 #if NDS_STAGE_CASTLE
     NDSRendererNativeMaterial bumper_material;
 #endif
@@ -1802,65 +1817,39 @@ static sb32 __attribute__((noinline)) ndsRendererAdapterSubmitStageDLFast(
     void *saved_graphics_heap_ptr;
     sb32 handled = FALSE;
 
-    /* The procedural visual templates need no route: the effect-tree owner
-     * latched the template for this GObj, and the body claims such a list
-     * before any loaded-file owner could -- its list lives in the arena, in
-     * no loaded file, so no earlier candidate can match it. The same tests,
-     * and the arena check whose failure the body reports instead. */
-    if ((sNdsRendererAdapterVisualEffectNativeActive != FALSE) &&
-        (sNdsRendererAdapterEffectSubmitActive != FALSE) &&
-        (sNdsRendererAdapterImpactWaveNativeActive == FALSE) &&
-        (sNdsRendererAdapterRebirthHaloNativeActive == FALSE) &&
-        (sNdsRendererAdapterItemSubmitActive == FALSE) &&
-        (sNdsRendererAdapterStagePersistentActive != FALSE) &&
-        (dobj->dl == dl) && (dobj->child == NULL) &&
-        (ndsRendererHardwareNoOracleEnabled() != FALSE) &&
-        (ndsRelocFindLoadedFileContaining(dl, sizeof(*dl)) == NULL) &&
-        (ndsFighterDLScanRangeInTaskmanArena(dl, sizeof(*dl)) != FALSE))
-    {
-        route_kind = NDS_SDL_ROUTE_VISUAL;
-        loaded = NULL;
-    }
-    if ((route_kind == NDS_SDL_ROUTE_NONE) &&
-        ((route->dl != dl) || (route->route == NDS_SDL_ROUTE_NONE) ||
-         (loaded == NULL) || (loaded->data != route->data) ||
-         (loaded->data_size != route->data_size) ||
-         (loaded->asset_id != (u32)route->asset_id) ||
-         ((dobj->mobj != NULL) && (route->route != NDS_SDL_ROUTE_BAKED) &&
-          (route->route != NDS_SDL_ROUTE_BAKED_ITEM) &&
-          (route->route != NDS_SDL_ROUTE_BAKED_ROOM) &&
-          (route->route != NDS_SDL_ROUTE_BAKED_WEAPON) &&
-          (route->route != NDS_SDL_ROUTE_MBALL) &&
-          (route->route != NDS_SDL_ROUTE_SHELL) &&
-          (route->route != NDS_SDL_ROUTE_STAR) &&
-          (route->route != NDS_SDL_ROUTE_BOMBHEI) &&
-          (route->route != NDS_SDL_ROUTE_CASTLE_BUMPER) &&
-          (route->route != NDS_SDL_ROUTE_FFLOWER_LIVE) &&
-          (route->route != NDS_SDL_ROUTE_NBUMPER) &&
-          (route->route != NDS_SDL_ROUTE_HITOKAGE) &&
-          (route->route != NDS_SDL_ROUTE_FUSHIGIBANA) &&
-          (route->route != NDS_SDL_ROUTE_DAMAGE_FLY_MDUST) &&
-          (route->route != NDS_SDL_ROUTE_INISHIE_PAKKUN) &&
-          (route->route != NDS_SDL_ROUTE_PIKACHU_THUNDER) &&
-          (route->route != NDS_SDL_ROUTE_NESS_PKTHUNDER)) ||
-         (owner == NULL) ||
-         (sNdsRendererAdapterStagePersistentActive == FALSE) ||
-         ((sNdsRendererAdapterEffectSubmitActive != FALSE) &&
-          (route->route != NDS_SDL_ROUTE_DAMAGE_FLY_MDUST) &&
-          (route->route != NDS_SDL_ROUTE_KIRBYSTAR) &&
-          (route->route != NDS_SDL_ROUTE_PIKACHU_THUNDER)) ||
-         (ndsRendererHardwareNoOracleEnabled() == FALSE)))
+    if ((route->dl != dl) || (route_kind == NDS_SDL_ROUTE_NONE) ||
+        (loaded == NULL) || (loaded->data != route->data) ||
+        (loaded->data_size != route->data_size) ||
+        (loaded->asset_id != (u32)route->asset_id) ||
+        ((dobj->mobj != NULL) && (route_kind != NDS_SDL_ROUTE_BAKED) &&
+         (route_kind != NDS_SDL_ROUTE_BAKED_ITEM) &&
+         (route_kind != NDS_SDL_ROUTE_BAKED_ROOM) &&
+         (route_kind != NDS_SDL_ROUTE_BAKED_WEAPON) &&
+         (route_kind != NDS_SDL_ROUTE_MBALL) &&
+         (route_kind != NDS_SDL_ROUTE_SHELL) &&
+         (route_kind != NDS_SDL_ROUTE_STAR) &&
+         (route_kind != NDS_SDL_ROUTE_BOMBHEI) &&
+         (route_kind != NDS_SDL_ROUTE_CASTLE_BUMPER) &&
+         (route_kind != NDS_SDL_ROUTE_FFLOWER_LIVE) &&
+         (route_kind != NDS_SDL_ROUTE_NBUMPER) &&
+         (route_kind != NDS_SDL_ROUTE_HITOKAGE) &&
+         (route_kind != NDS_SDL_ROUTE_FUSHIGIBANA) &&
+         (route_kind != NDS_SDL_ROUTE_DAMAGE_FLY_MDUST) &&
+         (route_kind != NDS_SDL_ROUTE_INISHIE_PAKKUN) &&
+         (route_kind != NDS_SDL_ROUTE_PIKACHU_THUNDER) &&
+         (route_kind != NDS_SDL_ROUTE_NESS_PKTHUNDER)) ||
+        (owner == NULL) ||
+        (sNdsRendererAdapterStagePersistentActive == FALSE) ||
+        ((sNdsRendererAdapterEffectSubmitActive != FALSE) &&
+         (route_kind != NDS_SDL_ROUTE_DAMAGE_FLY_MDUST) &&
+         (route_kind != NDS_SDL_ROUTE_KIRBYSTAR) &&
+         (route_kind != NDS_SDL_ROUTE_PIKACHU_THUNDER)) ||
+        (ndsRendererHardwareNoOracleEnabled() == FALSE))
     {
         return FALSE;
     }
-    if (route_kind == NDS_SDL_ROUTE_NONE)
-    {
-        route_kind = route->route;
-    }
     switch (route_kind)
     {
-    case NDS_SDL_ROUTE_VISUAL:
-        break;
     case NDS_SDL_ROUTE_CHARGE_SHOT:
         if ((owner->id != nGCCommonKindWeapon) ||
             (sNdsRendererAdapterItemSubmitActive != FALSE))
@@ -2389,36 +2378,6 @@ static sb32 __attribute__((noinline)) ndsRendererAdapterSubmitStageDLFast(
     ndsFighterDLDrawResetRuntimeRendererStats(render_stats);
     NDS_DIAG(gNdsStageGCDrawAllLoopHardwareCarrySeedCount++);
 
-    if (route_kind == NDS_SDL_ROUTE_VISUAL)
-    {
-        /* The body's effect-submit seeds, then its visual owner. */
-        if ((sNdsRendererAdapterEffectColorMask & 1u) != 0u)
-        {
-            render_stats->prim_color = sNdsRendererAdapterEffectPrimColor;
-        }
-        if ((sNdsRendererAdapterEffectColorMask & 2u) != 0u)
-        {
-            render_stats->env_color = sNdsRendererAdapterEffectEnvColor;
-        }
-        if (sNdsRendererAdapterEffectOtherModeValid != 0u)
-        {
-            render_stats->othermode_l = sNdsRendererAdapterEffectOtherModeL;
-        }
-        gNdsEffectDLSubmitOtherModeIn = render_stats->othermode_l;
-        handled = ndsRendererSubmitNativeVisualEffect(
-            sNdsRendererAdapterVisualEffectTemplate, &config, render_stats);
-        if (handled == FALSE)
-        {
-            ndsStageRejectNativeRender(dobj, dl,
-                NDS_NATIVE_FAILURE_REJECTED_PROGRAM, render_stats);
-            /* Recorded with its own reason, as the body settles it. */
-            handled = TRUE;
-        }
-        gNdsEffectDLSubmitOtherModeOut = render_stats->othermode_l;
-        NDS_DIAG(gNdsEffectDLSubmitCount++);
-        NDS_DIAG(gNdsEffectDLPublishCount++);
-    }
-    else
     if (route_kind == NDS_SDL_ROUTE_CHARGE_SHOT)
     {
         handled = ndsRendererSubmitNativeSamusChargeShot(
@@ -3113,11 +3072,18 @@ static sb32 __attribute__((noinline)) ndsRendererAdapterTryRebirthHalo(
 
 volatile u32 gNdsStageDLBodyCalls;
 
+/* renderer_adapter_entry_parts.c */
+static sb32 ndsRendererAdapterTryEntryPart(DObj *dobj, const Gfx *dl,
+                                           GObj *camera_gobj,
+                                           u32 initial_geometry_mode);
+
 static void ndsRendererAdapterSubmitStageDLImpl(DObj *dobj, const Gfx *dl,
                                                  GObj *camera_gobj,
                                                  u32 initial_geometry_mode)
 {
-    if ((dobj == NULL) || (dl == NULL))
+    if ((dobj == NULL) || (dl == NULL) ||
+        (ndsRendererAdapterTryEntryPart(dobj, dl, camera_gobj,
+                                        initial_geometry_mode) != FALSE))
     {
         return;
     }

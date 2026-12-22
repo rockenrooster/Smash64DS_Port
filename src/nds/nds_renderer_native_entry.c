@@ -459,12 +459,6 @@ static const NDSEntryEffectRoot *ndsRendererEntryEffectRoot(
 }
 
 
-/* Rehydrate one exact decoded source corner from the compact immutable packet.
- * No numeric conversion happens here: every dictionary entry is the same s16
- * or u8 value the old flat NDSRendererInputVertex table stored.  Keeping this
- * reconstruction at the native owner preserves all downstream lighting,
- * projection and GX submission code while avoiding ~10 KiB of repeated entry
- * data in ARM9 RAM. */
 /* The corner rows the root being drawn reads (ndsRendererEntryEffectCornersSelect):
  * the packet's own for an original root, and for a P4 root its content's
  * block, loaded per match (ndsRendererEntryP4CornersLoad) and based so the
@@ -669,45 +663,6 @@ NDS_RENDERER_COLD void ndsRendererEntryP4RetireEntries(void **storage)
 }
 #endif
 
-static s32 ndsRendererEntryEffectVertex(u32 corner,
-                                        NDSRendererInputVertex *out)
-{
-    u32 position_index;
-    u32 s_index;
-    u32 t_index;
-    u32 color_index;
-    const NDSEntryEffectPosition *position;
-    const NDSEntryEffectColor *color;
-
-    if ((out == NULL) || (corner >= NDS_ENTRY_EFFECT_VERTEX_COUNT))
-    {
-        return FALSE;
-    }
-    position_index = sNdsEntryCornerPosition[corner];
-    s_index = sNdsEntryCornerS[corner];
-    t_index = sNdsEntryCornerT[corner];
-    color_index = sNdsEntryCornerColor[corner];
-    if ((position_index >= NDS_ENTRY_EFFECT_POSITION_COUNT) ||
-        (s_index >= NDS_ENTRY_EFFECT_S_COUNT) ||
-        (t_index >= NDS_ENTRY_EFFECT_T_COUNT) ||
-        (color_index >= NDS_ENTRY_EFFECT_COLOR_COUNT))
-    {
-        return FALSE;
-    }
-    position = &sNdsEntryEffectPositions[position_index];
-    color = &sNdsEntryEffectColors[color_index];
-    out->x = position->x;
-    out->y = position->y;
-    out->z = position->z;
-    out->s = sNdsEntryEffectS[s_index];
-    out->t = sNdsEntryEffectT[t_index];
-    out->r = color->r;
-    out->g = color->g;
-    out->b = color->b;
-    out->a = color->a;
-    return TRUE;
-}
-
 /* P2-2p8 (2026-09-29): the generated tables are const, so the per-corner
  * index checks the submit below runs before its first GX write prove the same
  * thing on every draw. Sector Z's own Arwing draws eight FoxSpecial3 roots
@@ -732,7 +687,8 @@ ndsRendererEntryEffectPositionFits(const NDSEntryEffectPosition *position)
             (position->z <= limit) && (position->z >= -limit - 1)) ? 1u : 0u;
 }
 
-/* ndsRendererEntryEffectVertex for a corner of a proven root. */
+/* One source corner from the packet's dictionaries: the s16 and u8 values a
+ * flat table would hold. */
 static inline __attribute__((always_inline)) void
 ndsRendererEntryEffectVertexProven(u32 corner, NDSRendererInputVertex *out)
 {
@@ -946,76 +902,6 @@ static u32 ndsRendererEntryEffectMatrixSlot(u32 root_index)
 }
 static NDSEntryEffectGroupState
     sNdsEntryEffectStateGroups[NDS_ENTRY_STATE_GROUPS];
-
-#ifdef NDS_ENTRY_EFFECT_P4_ROOT_COUNT
-/* P4 (2026-10-13): the contents' roots take the state cache too. Four
- * Sonics' entry planes (fifteen roots, 23 groups a plane) re-resolved every
- * group's state on every draw -- the ~2,500-cycle resolution above, ~90 groups
- * a frame for two seconds of entry. A content's root takes a slot and its
- * groups' range on its first cacheable draw, per heap generation and again
- * after an entry retires (the entry roots had kept the slots all match); the
- * packet replay stays the Arwing's (its arena is Sector Z's). */
-#define NDS_ENTRY_P4_STATE_ROOTS 40u
-#define NDS_ENTRY_P4_STATE_GROUPS 96u
-#define NDS_ENTRY_P4_STATE_NONE 0xffu
-static NDSEntryEffectStateRoot sNdsEntryP4StateRoots[NDS_ENTRY_P4_STATE_ROOTS];
-static NDSEntryEffectGroupState
-    sNdsEntryP4StateGroups[NDS_ENTRY_P4_STATE_GROUPS];
-static u8 sNdsEntryP4StateSlot[NDS_ENTRY_EFFECT_P4_ROOT_COUNT];
-static u8 sNdsEntryP4StateFirst[NDS_ENTRY_P4_STATE_ROOTS];
-static u32 sNdsEntryP4StateSlots;
-static u32 sNdsEntryP4StateGroupsUsed;
-static u32 sNdsEntryP4StateGen;
-static u32 sNdsEntryP4StateRetires;
-
-static sb32 ndsRendererEntryEffectP4State(
-    u32 root_index, const NDSEntryEffectRoot *root,
-    NDSEntryEffectStateRoot **state_root,
-    NDSEntryEffectGroupState **state_groups)
-{
-    const u32 p = root_index - NDS_ENTRY_EFFECT_P4_ROOT_FIRST;
-#if NDS_ENTRY_P4_RETIRE
-    const u32 retires = sNdsEntryP4RetireCount;
-#else
-    const u32 retires = 0u;
-#endif
-    u32 slot;
-
-    if ((sNdsEntryP4StateGen != gNdsTaskmanHeapGeneration + 1u) ||
-        (sNdsEntryP4StateRetires != retires))
-    {
-        memset(sNdsEntryP4StateSlot, NDS_ENTRY_P4_STATE_NONE,
-               sizeof(sNdsEntryP4StateSlot));
-        sNdsEntryP4StateSlots = 0u;
-        sNdsEntryP4StateGroupsUsed = 0u;
-        sNdsEntryP4StateGen = gNdsTaskmanHeapGeneration + 1u;
-        sNdsEntryP4StateRetires = retires;
-    }
-    if ((p >= NDS_ENTRY_EFFECT_P4_ROOT_COUNT) ||
-        ((u32)root->group_count > NDS_ENTRY_STATE_GROUPS))
-    {
-        return FALSE;
-    }
-    slot = sNdsEntryP4StateSlot[p];
-    if (slot == NDS_ENTRY_P4_STATE_NONE)
-    {
-        if ((sNdsEntryP4StateSlots >= NDS_ENTRY_P4_STATE_ROOTS) ||
-            (sNdsEntryP4StateGroupsUsed + (u32)root->group_count >
-             NDS_ENTRY_P4_STATE_GROUPS))
-        {
-            return FALSE;
-        }
-        slot = sNdsEntryP4StateSlots++;
-        sNdsEntryP4StateFirst[slot] = (u8)sNdsEntryP4StateGroupsUsed;
-        sNdsEntryP4StateGroupsUsed += (u32)root->group_count;
-        sNdsEntryP4StateRoots[slot].valid = 0u;
-        sNdsEntryP4StateSlot[p] = (u8)slot;
-    }
-    *state_root = &sNdsEntryP4StateRoots[slot];
-    *state_groups = &sNdsEntryP4StateGroups[sNdsEntryP4StateFirst[slot]];
-    return TRUE;
-}
-#endif
 
 static inline __attribute__((always_inline)) u32
 ndsRendererEntryEffectStateWords(void)
@@ -1683,6 +1569,91 @@ static void ndsRendererEntryEffectLoadPainter(
     sNdsRendererHardwareMatrixLoaded = FALSE;
 }
 
+/* Every index a root's tables hold, checked once a root: they are const
+ * (sNdsEntryEffectRootStaticOk). */
+NDS_RENDERER_COLD static s32 __attribute__((noinline))
+ndsRendererEntryEffectProve(const NDSEntryEffectRoot *root, u32 root_index)
+{
+    u32 coords_fit = TRUE;
+    u32 group_offset;
+
+    if ((sNdsEntryEffectRootStaticOk[root_index >> 5] &
+         (1u << (root_index & 31u))) != 0u)
+    {
+        return TRUE;
+    }
+    for (group_offset = 0u; group_offset < root->group_count; group_offset++)
+    {
+        const NDSEntryEffectGroup *group =
+            &sNdsEntryEffectGroups[(u32)root->first_group + group_offset];
+        const u32 corner_count = (u32)group->triangle_count * 3u;
+        u32 previous_override = 0xffffffffu;
+        u32 override_index;
+        u32 corner;
+
+        if ((group->root_index != root_index) || (corner_count == 0u) ||
+            ((u32)group->first_vertex + corner_count >
+             NDS_ENTRY_EFFECT_VERTEX_COUNT) ||
+            (group->geometry_state >= NDS_ENTRY_EFFECT_GEOMETRY_STATE_COUNT) ||
+            (group->combine_state >= NDS_ENTRY_EFFECT_COMBINE_STATE_COUNT) ||
+            (group->othermode_state >= NDS_ENTRY_EFFECT_OTHERMODE_STATE_COUNT) ||
+            (group->prim_color_index >= NDS_ENTRY_EFFECT_PRIM_COLOR_COUNT) ||
+            (group->env_color_index >= NDS_ENTRY_EFFECT_ENV_COLOR_COUNT) ||
+            (group->light_state >= NDS_ENTRY_EFFECT_LIGHT_STATE_COUNT) ||
+            ((group->texture_slot != NDS_ENTRY_EFFECT_TEXTURE_NONE) &&
+             (group->texture_slot >= NDS_ENTRY_EFFECT_TEXTURE_COUNT)) ||
+            ((u32)group->matrix_override_first + group->matrix_override_count >
+             NDS_ENTRY_EFFECT_CROSS_MATRIX_CORNER_COUNT))
+        {
+            return FALSE;
+        }
+        for (corner = 0u; corner < corner_count; corner++)
+        {
+            const u32 vertex_index = (u32)group->first_vertex + corner;
+
+            if ((sNdsEntryCornerPosition[vertex_index] >=
+                 NDS_ENTRY_EFFECT_POSITION_COUNT) ||
+                (sNdsEntryCornerS[vertex_index] >= NDS_ENTRY_EFFECT_S_COUNT) ||
+                (sNdsEntryCornerT[vertex_index] >= NDS_ENTRY_EFFECT_T_COUNT) ||
+                (sNdsEntryCornerColor[vertex_index] >=
+                 NDS_ENTRY_EFFECT_COLOR_COUNT))
+            {
+                return FALSE;
+            }
+            if (ndsRendererEntryEffectPositionFits(&sNdsEntryEffectPositions[
+                    sNdsEntryCornerPosition[vertex_index]]) == 0u)
+            {
+                coords_fit = FALSE;
+            }
+        }
+        for (override_index = 0u;
+             override_index < group->matrix_override_count;
+             override_index++)
+        {
+            const u32 table_index =
+                (u32)group->matrix_override_first + override_index;
+            const u32 override_corner =
+                sNdsEntryEffectMatrixOverrideCorner[table_index];
+
+            if ((override_corner >= corner_count) ||
+                ((previous_override != 0xffffffffu) &&
+                 (override_corner <= previous_override)) ||
+                (sNdsEntryEffectMatrixOverrideRoot[table_index] >= root_index))
+            {
+                return FALSE;
+            }
+            previous_override = override_corner;
+        }
+    }
+    sNdsEntryEffectRootStaticOk[root_index >> 5] |= 1u << (root_index & 31u);
+    if (coords_fit != FALSE)
+    {
+        sNdsEntryEffectRootCoordsFit[root_index >> 5] |=
+            1u << (root_index & 31u);
+    }
+    return TRUE;
+}
+
 s32 ndsRendererSubmitNativeEntryEffect(
     u32 owner_asset_id, u32 root_offset,
     const NDSRendererNativeMaterial *materials, u32 material_count,
@@ -1704,8 +1675,6 @@ s32 ndsRendererSubmitNativeEntryEffect(
     u32 initial_othermode_l;
     u32 shield_variant = 0u;
     u32 ko_part = 0xffffffffu;
-    sb32 static_proven;
-    u32 coords_fit = TRUE;
     u32 hw_light_loaded = FALSE;
     u32 last_dif_amb = 0xffffffffu;
     NDSEntryEffectStateRoot *state_root = NULL;
@@ -1808,139 +1777,44 @@ s32 ndsRendererSubmitNativeEntryEffect(
                sizeof(sNdsRendererEntryEffectModelviewValidMask));
     }
 
-    /* Fail closed before the first GX write. Besides resident texture names,
-     * validate every generated compact-table index and sparse matrix override.
-     * The old flat packet could only fail its contiguous corner bound; the
-     * dictionary packet has more indices, so all of them are fenced here once
-     * and the hot submit loop can remain branch-light. */
-    static_proven =
-        ((sNdsEntryEffectRootStaticOk[root_index >> 5] &
-          (1u << (root_index & 31u))) != 0u) ? TRUE : FALSE;
+    /* Fail closed before the first GX write: the tables once a root, what
+     * reads live state on every draw. */
+    if (ndsRendererEntryEffectProve(root, root_index) == FALSE)
+    {
+        NDS_ENTRY_EFFECT_REJECT();
+    }
     for (group_offset = 0u; group_offset < root->group_count; group_offset++)
     {
         const NDSEntryEffectGroup *group =
             &sNdsEntryEffectGroups[(u32)root->first_group + group_offset];
-        u32 corner_count = (u32)group->triangle_count * 3u;
-        u32 corner;
         u32 override_index;
-        u32 previous_override = 0xffffffffu;
 
-        if (static_proven != FALSE)
-        {
-            /* Only the checks that read live state. */
-            if ((group->material_slot != 0xffu) &&
-                ((materials == NULL) ||
-                 ((u32)group->material_slot >= material_count)))
-            {
-                NDS_ENTRY_EFFECT_REJECT();
-            }
-            for (override_index = 0u;
-                 override_index < group->matrix_override_count;
-                 override_index++)
-            {
-                u32 source_root = sNdsEntryEffectMatrixOverrideRoot[
-                    (u32)group->matrix_override_first + override_index];
-
-                if (((sNdsRendererEntryEffectModelviewValidMask[source_root >> 5] &
-                      (1u << (source_root & 31u))) == 0u) ||
-                    (ndsRendererEntryEffectMatrixSlot(source_root) >=
-                     NDS_ENTRY_EFFECT_MATRIX_SLOTS))
-                {
-                    NDS_ENTRY_EFFECT_REJECT();
-                }
-            }
-            if ((group->texture_slot != NDS_ENTRY_EFFECT_TEXTURE_NONE) &&
-                (owner_asset_id != 163u) &&
-                (sNdsRendererEntryEffectTextureName[group->texture_slot] == 0u))
-            {
-                NDS_ENTRY_EFFECT_REJECT();
-            }
-            continue;
-        }
-        if ((group->root_index != root_index) ||
-            ((u32)group->first_vertex + corner_count >
-             NDS_ENTRY_EFFECT_VERTEX_COUNT) ||
-            (group->geometry_state >= NDS_ENTRY_EFFECT_GEOMETRY_STATE_COUNT) ||
-            (group->combine_state >= NDS_ENTRY_EFFECT_COMBINE_STATE_COUNT) ||
-            (group->othermode_state >= NDS_ENTRY_EFFECT_OTHERMODE_STATE_COUNT) ||
-            (group->prim_color_index >= NDS_ENTRY_EFFECT_PRIM_COLOR_COUNT) ||
-            (group->env_color_index >= NDS_ENTRY_EFFECT_ENV_COLOR_COUNT) ||
-            (group->light_state >= NDS_ENTRY_EFFECT_LIGHT_STATE_COUNT) ||
-            ((group->material_slot != 0xffu) &&
-             ((materials == NULL) ||
-              ((u32)group->material_slot >= material_count))) ||
-            ((u32)group->matrix_override_first + group->matrix_override_count >
-             NDS_ENTRY_EFFECT_CROSS_MATRIX_CORNER_COUNT))
+        if ((group->material_slot != 0xffu) &&
+            ((materials == NULL) ||
+             ((u32)group->material_slot >= material_count)))
         {
             NDS_ENTRY_EFFECT_REJECT();
-        }
-        for (corner = 0u; corner < corner_count; corner++)
-        {
-            u32 vertex_index = (u32)group->first_vertex + corner;
-
-            if ((sNdsEntryCornerPosition[vertex_index] >=
-                 NDS_ENTRY_EFFECT_POSITION_COUNT) ||
-                (sNdsEntryCornerS[vertex_index] >=
-                 NDS_ENTRY_EFFECT_S_COUNT) ||
-                (sNdsEntryCornerT[vertex_index] >=
-                 NDS_ENTRY_EFFECT_T_COUNT) ||
-                (sNdsEntryCornerColor[vertex_index] >=
-                 NDS_ENTRY_EFFECT_COLOR_COUNT))
-            {
-                NDS_ENTRY_EFFECT_REJECT();
-            }
-            if (ndsRendererEntryEffectPositionFits(&sNdsEntryEffectPositions[
-                    sNdsEntryCornerPosition[vertex_index]]) == 0u)
-            {
-                coords_fit = FALSE;
-            }
         }
         for (override_index = 0u;
              override_index < group->matrix_override_count;
              override_index++)
         {
-            u32 table_index =
-                (u32)group->matrix_override_first + override_index;
-            u32 override_corner =
-                sNdsEntryEffectMatrixOverrideCorner[table_index];
-            u32 source_root =
-                sNdsEntryEffectMatrixOverrideRoot[table_index];
+            u32 source_root = sNdsEntryEffectMatrixOverrideRoot[
+                (u32)group->matrix_override_first + override_index];
 
-            if ((override_corner >= corner_count) ||
-                ((previous_override != 0xffffffffu) &&
-                 (override_corner <= previous_override)) ||
-                (source_root >= NDS_ENTRY_EFFECT_ROOT_COUNT) ||
-                (source_root >= root_index) ||
-                ((sNdsRendererEntryEffectModelviewValidMask[source_root >> 5] &
+            if (((sNdsRendererEntryEffectModelviewValidMask[source_root >> 5] &
                   (1u << (source_root & 31u))) == 0u) ||
                 (ndsRendererEntryEffectMatrixSlot(source_root) >=
                  NDS_ENTRY_EFFECT_MATRIX_SLOTS))
             {
                 NDS_ENTRY_EFFECT_REJECT();
             }
-            previous_override = override_corner;
         }
-
-        if (group->texture_slot == NDS_ENTRY_EFFECT_TEXTURE_NONE)
-        {
-            continue;
-        }
-        if ((group->texture_slot >= NDS_ENTRY_EFFECT_TEXTURE_COUNT) ||
-            ((owner_asset_id != 163u) &&
-             (sNdsRendererEntryEffectTextureName[group->texture_slot] == 0u)))
+        if ((group->texture_slot != NDS_ENTRY_EFFECT_TEXTURE_NONE) &&
+            (owner_asset_id != 163u) &&
+            (sNdsRendererEntryEffectTextureName[group->texture_slot] == 0u))
         {
             NDS_ENTRY_EFFECT_REJECT();
-        }
-    }
-    if (static_proven == FALSE)
-    {
-        /* Every group's static half passed (a failure returned above). */
-        sNdsEntryEffectRootStaticOk[root_index >> 5] |=
-            1u << (root_index & 31u);
-        if (coords_fit != FALSE)
-        {
-            sNdsEntryEffectRootCoordsFit[root_index >> 5] |=
-                1u << (root_index & 31u);
         }
     }
 
@@ -2226,7 +2100,7 @@ s32 ndsRendererSubmitNativeEntryEffect(
         config->initial_projection, config->initial_modelview,
         matrix_generation);
 
-    if ((static_proven != FALSE) && (material_count == 0u) &&
+    if ((material_count == 0u) &&
         (root_offset != gNdsEntryEffectWitnessRoot))
     {
         if ((owner_asset_id == 161u) &&
@@ -2246,13 +2120,6 @@ s32 ndsRendererSubmitNativeEntryEffect(
                 state_fox = TRUE;
             }
         }
-#ifdef NDS_ENTRY_EFFECT_P4_ROOT_COUNT
-        else if (root_index >= NDS_ENTRY_EFFECT_P4_ROOT_FIRST)
-        {
-            (void)ndsRendererEntryEffectP4State(root_index, root, &state_root,
-                                                &state_groups);
-        }
-#endif
         if (state_root != NULL)
         {
             if (ndsRendererEntryEffectStateMatches(
@@ -2836,8 +2703,7 @@ s32 ndsRendererSubmitNativeEntryEffect(
         {
             ndsRendererHardwareFighterSetMatrixMode(GL_MODELVIEW);
         }
-        if ((static_proven != FALSE) &&
-            (cpu_projected_group == FALSE) && (gx_painter_group == FALSE) &&
+        if ((cpu_projected_group == FALSE) && (gx_painter_group == FALSE) &&
             (projected_group == FALSE) &&
             ((hw_lit_group != FALSE) || (ramp_palette != 0u) ||
              (shade_group != FALSE)) &&
@@ -2903,18 +2769,7 @@ s32 ndsRendererSubmitNativeEntryEffect(
                 }
             }
             (void)source_root;
-            if (static_proven != FALSE)
-            {
-                ndsRendererEntryEffectVertexProven(vertex_index, &vertex);
-            }
-            else if (ndsRendererEntryEffectVertex(vertex_index, &vertex) == FALSE)
-            {
-                /* Prevalidation above makes this unreachable unless generated
-                 * data is corrupted after the fence. End the open batch before
-                 * refusing so the adapter can fall back safely. */
-                ndsRendererHardwareEndBatch();
-                NDS_ENTRY_EFFECT_REJECT();
-            }
+            ndsRendererEntryEffectVertexProven(vertex_index, &vertex);
 
             if (hw_lit_group != FALSE)
             {

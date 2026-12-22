@@ -1010,7 +1010,6 @@ static void ndsStageGCDrawAllLoopSubmitEffectDObj(GObj *effect_gobj,
     /* Consume the colour this effect's own proc_display just emitted, before
      * the tree submit inherits the previous list's persistent RDP state. */
     ndsRendererAdapterCaptureDisplayProcColors();
-    ndsRendererAdapterBeginStageTraversal();
     /* The effect path, and the only caller that walks the tree. An effect
      * EFDesc is a model -- shield, rebirth halo, Fox reflector, impact wave are
      * all multi-node.
@@ -1037,7 +1036,6 @@ static void ndsStageGCDrawAllLoopSubmitEffectDObj(GObj *effect_gobj,
         sNdsStageGCDrawAllLoopCurrentCameraGObj,
         ndsStageGCDrawAllLoopInitialGeometryMode() |
             NDS_RENDERER_GEOM_ZBUFFER);
-    ndsRendererAdapterEndStageTraversal();
     triangle_delta =
         gNdsStageGCDrawAllLoopHardwareTriangleCount - triangle_before;
     texture_ready_delta =
