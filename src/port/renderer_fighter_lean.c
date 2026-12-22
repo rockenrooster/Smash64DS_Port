@@ -1248,6 +1248,7 @@ ndsFtrLeanBuildRows(const NDSFtrLeanInstance *inst, u32 count, u32 roots)
 {
     u32 i;
 
+    sNdsRendererAdapterMaterialRowsUsed = 1u;
     for (i = 0u; i < count; i++)
     {
         if ((roots & (1u << i)) == 0u)

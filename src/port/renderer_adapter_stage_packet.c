@@ -1632,6 +1632,7 @@ static u32 ndsRendererAdapterMaterialRow(DObj *dobj, u32 fallback_row)
     u32 base;
     u32 probe;
 
+    sNdsRendererAdapterMaterialRowsUsed = 1u;
     if (dobj == NULL)
     {
         sNdsRendererAdapterMaterialRowClaimMask |= 1u << fallback_row;
