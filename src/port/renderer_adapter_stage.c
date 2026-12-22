@@ -2150,6 +2150,7 @@ static sb32 ndsNdlEmitImpactWave(GObj *gobj, GObj *camera_gobj,
     u32 variant;
     u32 prim;
     u32 env;
+    s32 replayed;
 
     if ((record->body_count != 1u) ||
         (ndsNdlDObjVisible(record->dobj[0]) == FALSE) ||
@@ -2168,6 +2169,32 @@ static sb32 ndsNdlEmitImpactWave(GObj *gobj, GObj *camera_gobj,
      * Keep the persistent renderer state transactional until the native owner
      * has crossed all rejectable checks; the submit's first GX mutation is now
      * its resident texture bind. */
+    {
+        /* A wave the memo holds sends nothing but itself: the header goes in
+         * and out of the live block, not through a copy of all of it. */
+        const u32 othermode_l = stats->othermode_l;
+        const u32 prim_color = stats->prim_color;
+        const u32 env_color = stats->env_color;
+
+        stats->othermode_l = G_RM_AA_ZB_XLU_SURF | G_RM_AA_ZB_XLU_SURF2;
+        stats->prim_color = prim;
+        stats->env_color = env;
+        replayed = ndsRendererReplayNativeImpactWave(
+            sNdsImpactWaveVertices,
+            (u32)(sizeof(sNdsImpactWaveVertices) /
+                  sizeof(sNdsImpactWaveVertices[0])),
+            sNdsImpactWaveTriangles,
+            (u32)(sizeof(sNdsImpactWaveTriangles) / 3u),
+            &material, variant, &config, stats);
+        if (replayed != FALSE)
+        {
+            NDS_DIAG(gNdsImpactWaveNativeDrawCount++);
+            return TRUE;
+        }
+        stats->othermode_l = othermode_l;
+        stats->prim_color = prim_color;
+        stats->env_color = env_color;
+    }
     trial_stats = *stats;
     trial_stats.othermode_l = G_RM_AA_ZB_XLU_SURF | G_RM_AA_ZB_XLU_SURF2;
     trial_stats.prim_color = prim;

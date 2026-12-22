@@ -348,6 +348,10 @@ sb32 ndsRendererSubmitNativeDamageSlash(
     s32 texture_offset;
     u32 corner;
     u32 i;
+    NDSFxQuadMemo *memo;
+    u32 key[2];
+    u32 colors[NDS_NATIVE_DAMAGE_SLASH_VERTEX_COUNT];
+    u32 tex[NDS_NATIVE_DAMAGE_SLASH_VERTEX_COUNT];
 
     if ((asset_base == NULL) || (material == NULL) || (config == NULL) ||
         (stats == NULL) || (config->initial_projection == NULL) ||
@@ -384,6 +388,41 @@ sb32 ndsRendererSubmitNativeDamageSlash(
         gNdsDamageSlashEffectsRejected |= material->effects;
         gNdsDamageSlashSubmitStep = 4u;
         return FALSE;
+    }
+
+    /* The same picture in the same colour as an earlier hit's: only its place
+     * is new (nds_renderer_fx_memo.c). */
+    ndsRendererFxMemoKey(key, (u32)(uintptr_t)asset_base + root_offset,
+                         material, config, stats);
+    memo = &sNdsFxQuadMemos[key[0] % NDS_FX_MEMO_QUADS];
+    if (ndsRendererFxMemoFind(&memo->head, key, stats) != FALSE)
+    {
+        if (memo->head.texture_name == 0u)
+        {
+            gNdsDamageSlashAlphaZeroCount++;
+        }
+        else
+        {
+            ndsRendererFxMemoOpen(&memo->head, config, stats);
+            for (corner = 0u; corner < NDS_NATIVE_DAMAGE_SLASH_CORNER_COUNT;
+                 corner++)
+            {
+                const u32 index = sNdsDamageSlashTriIndices[corner];
+                const s16 *v = &flat_vertices[index * 5u];
+
+                ndsRendererFxMemoCorner(
+                    memo->head.color, memo->tex[index],
+                    ndsRendererHardwareVertexCoord(v[0], TRUE),
+                    ndsRendererHardwareVertexCoord(v[1], TRUE),
+                    ndsRendererHardwareVertexCoord(v[2], TRUE));
+            }
+            ndsRendererFxMemoClose(stats,
+                                   NDS_NATIVE_DAMAGE_SLASH_TRIANGLE_COUNT);
+            gNdsDamageSlashTextureBindCount++;
+            gNdsDamageSlashTriangleDrawCount++;
+        }
+        gNdsDamageSlashSubmitStep = 9u;
+        return TRUE;
     }
 
     for (i = 0u; i < NDS_NATIVE_DAMAGE_SLASH_VERTEX_COUNT; i++)
@@ -428,6 +467,8 @@ sb32 ndsRendererSubmitNativeDamageSlash(
     if (poly_alpha == 0u)
     {
         gNdsDamageSlashAlphaZeroCount++;
+        ndsRendererFxMemoLearn(&memo->head, memo->tex, 0u, key, 0u, 0u, 0u,
+                               NULL, stats);
         if (child == 0u)
         {
             ndsDamageSlashFinish0(stats);
@@ -474,23 +515,38 @@ sb32 ndsRendererSubmitNativeDamageSlash(
         ndsRendererHardwarePolyFmt(stats, poly_alpha),
         sNdsRendererHardwareMatrixMode, generation);
 
-    for (corner = 0u; corner < NDS_NATIVE_DAMAGE_SLASH_CORNER_COUNT; corner++)
+    for (i = 0u; i < NDS_NATIVE_DAMAGE_SLASH_VERTEX_COUNT; i++)
     {
-        const NDSRendererInputVertex *v =
-            &vertices[sNdsDamageSlashTriIndices[corner]];
+        const NDSRendererInputVertex *v = &vertices[i];
 
-        glColor(ndsRendererHardwarePackedVertexColor(
+        colors[i] = (u32)ndsRendererHardwarePackedVertexColor(
             stats, v, material_color, use_material, use_vertex,
-            0u, FALSE, 0u));
-        glTexCoord2t16(
+            0u, FALSE, 0u);
+        tex[i] = TEXTURE_PACK(
             ndsRendererHardwareTexCoord(v->s, stats->texture_scale_s,
                 tile->uls, texture_offset),
             ndsRendererHardwareTexCoord(v->t, stats->texture_scale_t,
                 tile->ult, texture_offset));
-        glVertex3v16(
+    }
+    for (corner = 0u; corner < NDS_NATIVE_DAMAGE_SLASH_CORNER_COUNT; corner++)
+    {
+        const u32 index = sNdsDamageSlashTriIndices[corner];
+        const NDSRendererInputVertex *v = &vertices[index];
+
+        ndsRendererFxMemoCorner(
+            colors[index], tex[index],
             ndsRendererHardwareVertexCoord(v->x, TRUE),
             ndsRendererHardwareVertexCoord(v->y, TRUE),
             ndsRendererHardwareVertexCoord(v->z, TRUE));
+    }
+    if ((colors[0] == colors[1]) && (colors[0] == colors[2]) &&
+        (colors[0] == colors[3]))
+    {
+        ndsRendererFxMemoLearn(
+            &memo->head, memo->tex, NDS_NATIVE_DAMAGE_SLASH_VERTEX_COUNT, key,
+            sNdsRendererHardwareBoundTextureName,
+            ndsRendererHardwarePolyFmt(stats, poly_alpha), colors[0], tex,
+            stats);
     }
     for (i = 0u; i < NDS_NATIVE_DAMAGE_SLASH_TRIANGLE_COUNT; i++)
     {

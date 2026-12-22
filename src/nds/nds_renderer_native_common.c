@@ -798,6 +798,62 @@ static s32 ndsRendererHardwareBindImpactWaveTexture(
     return TRUE;
 }
 
+/* The wave's memo: its slot and key, for a draw whose stats are as they come
+ * in. */
+static NDSFxWaveMemo *ndsImpactWaveMemo(
+    u32 key[2], const NDSRendererNativeMaterial *material, u32 variant,
+    const NDSRendererConfig *config, const NDSRendererStats *stats)
+{
+    ndsRendererFxMemoKey(
+        key, 0x57415645u + variant + (sNdsRendererImpactWaveTextureName[variant] << 8),
+        material, config, stats);
+    return &sNdsFxWaveMemos[key[0] % NDS_FX_MEMO_WAVES];
+}
+
+s32 ndsRendererReplayNativeImpactWave(
+    const NDSRendererInputVertex *vertices, u32 vertex_count,
+    const u8 *triangle_indices, u32 triangle_count,
+    const NDSRendererNativeMaterial *material, u32 variant,
+    const NDSRendererConfig *config, NDSRendererStats *stats)
+{
+    const NDSFxWaveMemo *memo;
+    u32 key[2];
+    u32 i;
+
+    if ((variant >= NDS_RENDERER_IMPACT_WAVE_VARIANT_COUNT) ||
+        (vertex_count != 18u) || (triangle_count != 16u) ||
+        (config->initial_projection == NULL) ||
+        (config->initial_modelview == NULL))
+    {
+        return FALSE;
+    }
+    memo = ndsImpactWaveMemo(key, material, variant, config, stats);
+    if (ndsRendererFxMemoFind(&memo->head, key, stats) == FALSE)
+    {
+        return FALSE;
+    }
+    if (memo->head.texture_name == 0u)
+    {
+        return TRUE;
+    }
+    ndsRendererFxMemoOpen(&memo->head, config, stats);
+    for (i = 0u; i < (triangle_count * 3u); i++)
+    {
+        const u32 index = triangle_indices[i];
+        const NDSRendererInputVertex *v = &vertices[index];
+
+        ndsRendererFxMemoCorner(
+            memo->head.color, memo->tex[index],
+            ndsRendererHardwareVertexCoord(v->x, TRUE),
+            ndsRendererHardwareVertexCoord(v->y, TRUE),
+            ndsRendererHardwareVertexCoord(v->z, TRUE));
+    }
+    stats->triangle_count += triangle_count;
+    ndsRendererFxMemoClose(stats, triangle_count);
+    NDS_DIAG(gNdsImpactWaveNativeTextureBindCount++);
+    return TRUE;
+}
+
 s32 ndsRendererSubmitNativeImpactWave(
     const NDSRendererInputVertex *vertices, u32 vertex_count,
     const u8 *triangle_indices, u32 triangle_count,
@@ -808,6 +864,8 @@ s32 ndsRendererSubmitNativeImpactWave(
     NDSRendererStats *stats)
 {
     NDS_FIGHTER_PACKET_DMA_WAIT();
+    NDSFxWaveMemo *memo;
+    u32 memo_key[2];
     NDSRendererTraversalVertexStorage vertex_storage;
     NDSRendererTraversalState state;
     const NDSRendererTileState *render_tile;
@@ -836,6 +894,7 @@ s32 ndsRendererSubmitNativeImpactWave(
     {
         return FALSE;
     }
+    memo = ndsImpactWaveMemo(memo_key, material, variant, config, stats);
     required_mask = (1u << vertex_count) - 1u;
     for (i = 0u; i < (triangle_count * 3u); i++)
     {
@@ -1058,6 +1117,32 @@ s32 ndsRendererSubmitNativeImpactWave(
             stats->hardware_zbuffer_triangle_count++;
             ndsRendererProfileRecordHardwareTriangle();
         }
+        if (use_texture != FALSE)
+        {
+            u32 tex[18];
+            u32 same = TRUE;
+
+            for (i = 0u; i < vertex_count; i++)
+            {
+                same &= (state.prepared_vertex_colors[i] ==
+                         state.prepared_vertex_colors[0]) ? TRUE : FALSE;
+                tex[i] = TEXTURE_PACK(state.prepared_texcoord_s[i],
+                                      state.prepared_texcoord_t[i]);
+            }
+            if (same != FALSE)
+            {
+                ndsRendererFxMemoLearn(
+                    &memo->head, memo->tex, vertex_count, memo_key,
+                    state.texture_prepare_name,
+                    state.texture_prepare_poly_fmt,
+                    (u32)state.prepared_vertex_colors[0], tex, stats);
+            }
+        }
+    }
+    else
+    {
+        ndsRendererFxMemoLearn(&memo->head, memo->tex, 0u, memo_key, 0u, 0u,
+                               0u, NULL, stats);
     }
     ndsRendererHardwareEndBatch();
 
