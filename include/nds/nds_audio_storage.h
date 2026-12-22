@@ -13,6 +13,10 @@
  * Byte offsets remain relative to the immutable, currently running ROM. */
 #define NDS_AUDIO_STORAGE_ABI 0x41535431u
 #define NDS_AUDIO_STORAGE_CHANNEL 23u /* Calico PxiChannel_User0 */
+/* The reads the game stands waiting for. The ARM7's one storage thread looks
+ * here between two parts of whatever it is reading, so a sound fill or a
+ * read-ahead holds one of these up for a part at most. */
+#define NDS_AUDIO_STORAGE_GAME_CHANNEL 26u /* Calico PxiChannel_User3 */
 #define NDS_AUDIO_STORAGE_MAX_READ 32768u
 #define NDS_AUDIO_STORAGE_MAIN_START 0x02000000u
 /* The final 64 KiB belong to ARM7/SDK shared state, never to a read output. */
@@ -32,9 +36,9 @@ enum {
      * the ARM7 adds its size to reserved[0] of the request line. */
     NDS_AUDIO_STORAGE_READ_CARD_LANDING = 6
 };
-/* A landing's parts, where they cost no more than the bytes do: on the card
- * bus, and on an SD card that starts a read quickly (nds_audio_main.c). */
-#define NDS_AUDIO_STORAGE_LANDING_PART 1024u
+/* The parts of a read on an SD card that starts one quickly
+ * (nds_audio_main.c). */
+#define NDS_AUDIO_STORAGE_PART 1024u
 #define NDS_AUDIO_STORAGE_ASYNC_DONE 0x80000000u
 
 enum {
@@ -75,7 +79,11 @@ typedef struct NdsAudioStorageHealth {
     uint32_t current;
     uint32_t pending_max;
     uint32_t vblanks;
-    uint32_t reserved[3];
+    /* What the card's driver was last held to take (ndsAudioStorageNoteCall):
+     * reads are in small parts while the second is no more than the first. */
+    uint32_t sector_ticks8;
+    uint32_t start_ticks8;
+    uint32_t reserved;
 } __attribute__((aligned(32))) NdsAudioStorageHealth;
 
 _Static_assert(sizeof(NdsAudioStorageHealth) == 32u,

@@ -1,8 +1,8 @@
 /* The ARM7 program: Calico's services, the DLDI wrapper (nds_audio_dldi.c),
  * the music service (nds_audio_bgm_service.c), and the storage thread that
  * serves the ARM9's card reads through the FAT extent map: synchronous
- * reads, the FGM cache fills and the motion prefetch, up to 22 in flight,
- * each answered in the request line it came on. */
+ * reads, clips landing, the FGM cache fills and the motion prefetch, up to 24
+ * in flight, each answered in the request line it came on. */
 
 #include <calico.h>
 #include <nds/nds_audio_storage.h>
@@ -10,25 +10,34 @@
 
 _Static_assert(PxiChannel_User0 == NDS_AUDIO_STORAGE_CHANNEL,
                "A8 storage PXI channel changed");
+_Static_assert(PxiChannel_User3 == NDS_AUDIO_STORAGE_GAME_CHANNEL,
+               "game storage PXI channel changed");
 
 static Thread sStorageThread;
 static Mailbox sStorageMailbox;
 /* The most the ARM9 has in flight: a synchronous read and its three resends
- * (nds_audio_storage.c), the asynchronous FGM fills (two parts for each of
- * eight cache slots) and the motion prefetch's two reads -- 22. Calico's PXI
- * mailbox handler drops a message that finds the mailbox full, so there is
- * room to spare. */
+ * (nds_audio_storage.c), two landings, the asynchronous FGM fills (two parts
+ * for each of eight cache slots) and the motion prefetch's two reads -- 24.
+ * Calico's PXI mailbox handler drops a message that finds the mailbox full, so
+ * there is room to spare. */
 #define NDS_ARM7_STORAGE_MESSAGES 32u
 static uint32_t sStorageMessages[NDS_ARM7_STORAGE_MESSAGES];
-static uint8_t sStorageStack[2048] __attribute__((aligned(8)));
+/* The game's own: a synchronous read, its three resends and two landings. */
+#define NDS_ARM7_STORAGE_GAME_MESSAGES 8u
+static Mailbox sGameMailbox;
+static uint32_t sGameMessages[NDS_ARM7_STORAGE_GAME_MESSAGES];
+/* The game's reads go first (ndsAudioStorageGameHandler). */
+static volatile int sGameFirst;
+/* 2 KB, as the card's driver always had, and a game read inside another. */
+static uint8_t sStorageStack[2048 + 208] __attribute__((aligned(8)));
 static int sCardOpen;
 static uint32_t sRomBytes;
 static uint32_t sMediaGeneration;
 static Mutex sMediaMutex;
 static NdsAudioStorageMap sFileMap;
 static volatile NdsAudioStorageHealth *sHealth;
-/* A sector read for a part of it, or a landing's part on its way. */
-static uint8_t sSectorBuffer[NDS_AUDIO_STORAGE_LANDING_PART] __attribute__((aligned(4)));
+/* A sector read for a part of it, or a small part on its way. */
+static uint8_t sSectorBuffer[NDS_AUDIO_STORAGE_PART] __attribute__((aligned(4)));
 extern bool ndsAudioDldiInstall(void);
 extern volatile uint32_t gNdsArm7DldiSerialized;
 
@@ -64,8 +73,8 @@ static bool ndsAudioStorageOpenMap(const NdsAudioStorageMap *map)
  * (running means, x8, in tickGetCount units): a sector in the long ones, and
  * what a call for one or two takes beyond its sectors. Until starting one has
  * been seen to cost no more than a sector, and again if it turns out dearer,
- * every read is made as it was before there were landings: whole, and straight
- * to where it goes. */
+ * every read is made as it was before there were landings: whole, in the order
+ * it was asked for, and straight to where it goes. */
 static uint32_t sSectorTicks8;
 static uint32_t sStartTicks8;   /* and 1, so that 0 is not known */
 
@@ -81,20 +90,29 @@ static void ndsAudioStorageNoteCall(uint32_t sectors, uint32_t ticks)
         if ((sectors > 2u) || (sSectorTicks8 == 0u)) return;
         mean = &sStartTicks8;
         ticks = (ticks > bytes ? ticks - bytes : 0u) + 1u;
+        /* A call another thread interrupted says nothing of the card: none
+         * counts for more than two sectors. */
+        if (ticks > sSectorTicks8 / 4u) ticks = sSectorTicks8 / 4u;
     }
     *mean = (*mean == 0u) ? ticks * 8u : *mean - *mean / 8u + ticks;
+    if (sHealth != NULL)
+    {
+        sHealth->sector_ticks8 = sSectorTicks8;
+        sHealth->start_ticks8 = sStartTicks8;
+    }
 }
 
-static int ndsAudioStorageStartsQuickly(void)
+/* Whether reads are made in small parts: for the ARM9 to use a landing's bytes
+ * as they come, for the game's reads to go first, and to keep out of the ARM9's
+ * way. */
+static int ndsAudioStorageInParts(void)
 {
-    return sStartTicks8 && sStartTicks8 <= sSectorTicks8 + 8u;
+    return sFileMap.extent_count && sStartTicks8 && sStartTicks8 <= sSectorTicks8 + 8u;
 }
 
-/* The parts a landing comes in. On the card bus a sector is a command anyway. */
-static uint32_t ndsAudioStorageLandingPart(void)
+static uint32_t ndsAudioStoragePart(void)
 {
-    return (!sFileMap.extent_count || ndsAudioStorageStartsQuickly()) ?
-        NDS_AUDIO_STORAGE_LANDING_PART : 8192u;
+    return ndsAudioStorageInParts() ? NDS_AUDIO_STORAGE_PART : 8192u;
 }
 
 static bool ndsAudioStorageReadMap(uint32_t offset, uint8_t *out, uint32_t bytes)
@@ -107,13 +125,28 @@ static bool ndsAudioStorageReadMap(uint32_t offset, uint8_t *out, uint32_t bytes
         uint32_t sectors = !skip && !((uintptr_t)out & 3u) ? bytes / 512u : 0u;
         if (!ndsAudioExtentResolve(map, sFileMap.extent_count, offset / 512u,
                                     sectors ? sectors : 1u, &lba, &available)) return false;
+        const uint32_t start = (uint32_t)tickGetCount();
+#if defined(NDS_ARM7_LAB_SLOW_CARD_US) && NDS_ARM7_LAB_SLOW_CARD_US
+        /* P8 S2 slow storage (lab: NDS_ARM7_LAB_FLAGS=-DNDS_ARM7_LAB_SLOW_CARD_US=N,
+         * and delete the lab build's nds-audio-arm7.o): every call of the
+         * card's driver takes N microseconds longer, the medium held as a slow
+         * card holds it, so the BGM refills wait too. */
+        threadSleep(NDS_ARM7_LAB_SLOW_CARD_US);
+#endif
         if (sectors)
         {
-            uint32_t start = (uint32_t)tickGetCount();
+            /* A small part for main memory comes by way of this CPU's own. A
+             * card's driver stores word after word as they come, each a
+             * main-memory access of its own, and the ARM9's cache misses took
+             * twice as long under it; the copy goes in bursts of eight words. */
+            uint8_t *to = (available <= sizeof(sSectorBuffer) / 512u &&
+                           ndsAudioStorageMainRange((uint32_t)(uintptr_t)out, 512u) &&
+                           ndsAudioStorageInParts()) ? sSectorBuffer : out;
 
-            if (!blkDevReadSectors((BlkDevice)sFileMap.device, out, lba, available)) return false;
+            if (!blkDevReadSectors((BlkDevice)sFileMap.device, to, lba, available)) return false;
             ndsAudioStorageNoteCall(available, (uint32_t)tickGetCount() - start);
             part = available * 512u;
+            if (to != out) armCopyMem32(out, to, part);
         }
         else
         {
@@ -128,26 +161,27 @@ static bool ndsAudioStorageReadMap(uint32_t offset, uint8_t *out, uint32_t bytes
 
 uint32_t ndsAudioStorageRomSize(void) { return sRomBytes; }
 
+static void ndsAudioStorageServeGame(void);
+
 /* ndsAudioStorageReadRom in parts of at most `most` bytes; `landed`, if not
  * NULL, counts those that are in main memory.
  *
  * They are when it says so. The ARM7 has no cache and no write buffer: a store
  * is done when the next instruction runs, and main memory is one chip that
  * takes them in that order. The part is copied there by this CPU
- * (armCopyMem32), or, of a read made whole, by a call that returns when its
- * transfer is over (blkDevReadSectors); either way it is there before the count
- * is stored, and the barrier keeps the compiler from storing it sooner. What the
- * ARM9 must do to see them is told at ndsAudioStorageLandingWait
- * (nds_audio_storage.c).
+ * (armCopyMem32, ntrcardRomRead without a DMA channel), or, of a read made
+ * whole, by a call that returns when its transfer is over (blkDevReadSectors);
+ * either way it is there before the count is stored, and the barrier keeps the
+ * compiler from storing it sooner. What the ARM9 must do to see them is told at
+ * ndsAudioStorageLandingWait (nds_audio_storage.c).
  *
- * A landing's small part comes by way of this CPU's own memory because the ARM9
- * is at work meanwhile: a card's driver stores word after word as they come, each a
- * main-memory access of its own, and the ARM9's cache misses took twice as long
- * under it. The copy goes in bursts of eight words. A landing is whole sectors,
- * so its part never meets sSectorBuffer's other use. */
+ * `between`, if not NULL, is called between two parts, with no lock held. The
+ * storage thread serves the game's reads there (ndsAudioStorageServeGame), a
+ * whole read at a time: no transfer is cut short, and none ever runs beside
+ * another. */
 static int ndsAudioStorageReadRomParts(uint32_t offset, void *destination,
                                        uint32_t bytes, uint32_t most,
-                                       volatile uint32_t *landed)
+                                       volatile uint32_t *landed, void (*between)(void))
 {
     uint8_t *out = destination;
     uint32_t generation;
@@ -162,19 +196,12 @@ static int ndsAudioStorageReadRomParts(uint32_t offset, void *destination,
         /* Bound ownership so a high-priority refill can run between large
          * foreground transfers; the generation fences a close/reopen. */
         uint32_t part = bytes < most ? bytes : most;
+        /* A small one ends on a sector, so that none is read for two. */
+        if (part == NDS_AUDIO_STORAGE_PART && part == most) part -= offset & 511u;
         mutexLock(&sMediaMutex);
-#if defined(NDS_ARM7_LAB_SLOW_CARD_US) && NDS_ARM7_LAB_SLOW_CARD_US
-        /* P8 S2 slow storage (lab: NDS_ARM7_LAB_FLAGS=-DNDS_ARM7_LAB_SLOW_CARD_US=N,
-         * and delete the lab build's nds-audio-arm7.o): every part of a card
-         * read takes N microseconds longer, the medium held as a slow card
-         * holds it, so the BGM refills wait too. */
-        threadSleep(NDS_ARM7_LAB_SLOW_CARD_US);
-#endif
-        uint8_t *to = (landed != NULL && most <= sizeof(sSectorBuffer)) ? sSectorBuffer : out;
         int ok = generation == sMediaGeneration &&
-            (sFileMap.extent_count ? ndsAudioStorageReadMap(offset, to, part) :
-             sCardOpen && ntrcardRomRead(-1, offset, to, part));
-        if (ok && to != out) armCopyMem32(out, to, part);
+            (sFileMap.extent_count ? ndsAudioStorageReadMap(offset, out, part) :
+             sCardOpen && ntrcardRomRead(-1, offset, out, part));
         mutexUnlock(&sMediaMutex);
         if (!ok) return 0;
         offset += part; out += part; bytes -= part;
@@ -183,25 +210,38 @@ static int ndsAudioStorageReadRomParts(uint32_t offset, void *destination,
             __asm__ volatile("" ::: "memory");
             *landed += part;
         }
+        if (between != NULL && bytes) between();
     }
     return 1;
 }
 
+/* 4K cycles: the storage thread comes from its mailbox to the medium's lock in
+ * less, and there it is next. */
+static void ndsAudioStorageLetOthers(void) { threadSleepTicks(64u); }
+
+/* The music's, by its own thread, into ARM7 memory: a packet every 0.7 s. That
+ * thread is above the storage thread, and the card's driver spins: a whole
+ * packet kept a clip waiting for 70K ticks, be it read already and only its
+ * reply missing. In small parts it stands back between two, and the two threads
+ * take turns. */
 int ndsAudioStorageReadRom(uint32_t offset, void *destination, uint32_t bytes)
 {
-    return ndsAudioStorageReadRomParts(offset, destination, bytes, 8192u, NULL);
+    const int parts = ndsAudioStorageInParts();
+
+    return ndsAudioStorageReadRomParts(offset, destination, bytes,
+                                       parts ? NDS_AUDIO_STORAGE_PART : 8192u, NULL,
+                                       parts ? ndsAudioStorageLetOthers : NULL);
 }
 
-static int ndsAudioStorageThread(void *unused)
+static void ndsAudioStorageServe(uint32_t message, int is_game)
 {
-    (void)unused;
-    for (;;)
     {
-        uint32_t message = mailboxRecv(&sStorageMailbox);
         uint32_t address = message << 5;
         uint32_t status = NDS_AUDIO_STORAGE_BAD_REQUEST;
         uint32_t sequence = 0u;
         volatile NdsAudioStorageHealth *health = sHealth;
+        /* What a read of the game's came in the middle of, 0 if nothing. */
+        uint32_t held = (health != NULL) ? health->current : 0u;
 
         gNdsArm7StorageRequests++;
         if (health != NULL)
@@ -248,8 +288,11 @@ static int ndsAudioStorageThread(void *unused)
                 case NDS_AUDIO_STORAGE_READ_CARD_ASYNC:
                     if (!sCardOpen && !sFileMap.extent_count)
                         status = NDS_AUDIO_STORAGE_NOT_OPEN;
-                    else if (!ndsAudioStorageReadRom(request->offset,
-                                   (void *)(uintptr_t)request->destination, request->bytes))
+                    else if (!ndsAudioStorageReadRomParts(request->offset,
+                                   (void *)(uintptr_t)request->destination, request->bytes,
+                                   /* The ARM9 stands still for a file: whole. */
+                                   is_game ? 8192u : ndsAudioStoragePart(), NULL,
+                                   is_game ? NULL : ndsAudioStorageServeGame))
                         status = NDS_AUDIO_STORAGE_IO_ERROR;
                     else
                     {
@@ -263,8 +306,9 @@ static int ndsAudioStorageThread(void *unused)
                         status = NDS_AUDIO_STORAGE_NOT_OPEN;
                     else if (!ndsAudioStorageReadRomParts(request->offset,
                                    (void *)(uintptr_t)request->destination, request->bytes,
-                                   ndsAudioStorageLandingPart(),
-                                   (volatile uint32_t *)(uintptr_t)&request->reserved[0]))
+                                   ndsAudioStoragePart(),
+                                   (volatile uint32_t *)(uintptr_t)&request->reserved[0],
+                                   is_game ? NULL : ndsAudioStorageServeGame))
                         status = NDS_AUDIO_STORAGE_IO_ERROR;
                     else
                     {
@@ -296,12 +340,58 @@ static int ndsAudioStorageThread(void *unused)
              * the poller never spins on a line nobody will write. */
             ((volatile NdsAudioStorageRequest *)(uintptr_t)address)->reserved[1] =
                 NDS_AUDIO_STORAGE_ASYNC_DONE | ndsAudioStorageReply(sequence, status);
-            if (health != NULL) { health->completed++; health->current = 0u; }
-            continue;
         }
-        pxiReply((PxiChannel)NDS_AUDIO_STORAGE_CHANNEL,
-                 ndsAudioStorageReply(sequence, status));
-        if (health != NULL) { health->completed++; health->current = 0u; }
+        else
+        {
+            pxiReply((PxiChannel)NDS_AUDIO_STORAGE_CHANNEL,
+                     ndsAudioStorageReply(sequence, status));
+        }
+        if (health != NULL) { health->completed++; health->current = held; }
+    }
+}
+
+static void ndsAudioStorageServeGame(void)
+{
+    uint32_t message;
+
+    while (mailboxTryRecv(&sGameMailbox, &message)) ndsAudioStorageServe(message, 1);
+}
+
+/* Interrupt: a read of the game's. It goes to its own mailbox, and the thread,
+ * which sleeps on the other, is woken by a 0 there; with anything waiting there
+ * it is awake, and a word more would only take the room of a sound fill's. While
+ * reads are made whole it waits its turn with them, as it always did. */
+static void ndsAudioStorageGameHandler(void *unused, uint32_t message)
+{
+    (void)unused;
+    if (!sGameFirst)
+    {
+        (void)mailboxTrySend(&sStorageMailbox, message);
+        return;
+    }
+    (void)mailboxTrySend(&sGameMailbox, message);
+    if (sStorageMailbox.pending_slots == 0u) (void)mailboxTrySend(&sStorageMailbox, 0u);
+}
+
+static int ndsAudioStorageThread(void *unused)
+{
+    (void)unused;
+    for (;;)
+    {
+        uint32_t message;
+        /* With nothing asked for: the game's reads are answered in the order
+         * they were sent (ndsAudioStorageReadSync), so none may overtake
+         * another when this changes. */
+        IrqState lock = irqLock();
+
+        if (!sStorageMailbox.pending_slots && !sGameMailbox.pending_slots)
+            sGameFirst = ndsAudioStorageInParts();
+        irqUnlock(lock);
+        message = mailboxRecv(&sStorageMailbox);
+        ndsAudioStorageServeGame();
+        if (message != 0u) ndsAudioStorageServe(message, 0);
+        /* One that came during the last part. */
+        ndsAudioStorageServeGame();
     }
     return 0;
 }
@@ -330,6 +420,8 @@ int main(void)
 
     mailboxPrepare(&sStorageMailbox, sStorageMessages, NDS_ARM7_STORAGE_MESSAGES);
     pxiSetMailbox((PxiChannel)NDS_AUDIO_STORAGE_CHANNEL, &sStorageMailbox);
+    mailboxPrepare(&sGameMailbox, sGameMessages, NDS_ARM7_STORAGE_GAME_MESSAGES);
+    pxiSetHandler((PxiChannel)NDS_AUDIO_STORAGE_GAME_CHANNEL, ndsAudioStorageGameHandler, NULL);
     threadPrepare(&sStorageThread, ndsAudioStorageThread, NULL,
                   sStorageStack + sizeof(sStorageStack), 24);
     threadStart(&sStorageThread);
