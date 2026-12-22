@@ -41,6 +41,43 @@ volatile u32 gNdsFtrSteadyCount[8];
 #define NDS_FTR_STEADY_COUNT(index) ((void)0)
 #endif
 
+/* A HELD LOOK (2026-12-22). A fighter that takes another hand, face or form gets
+ * another list. Eight four-player matches made one 18 times in 25 seconds, for
+ * 190K ticks and up to 490K, and what changed the look -- a hit, a new move --
+ * had made the tick long as well: most of the frames that missed their retrace
+ * were these. So where the frame has no room for it, the draw poses the armed
+ * list once more, and the new one is made in the next frame that has. The old
+ * hand shows for a sixtieth of a second, three at most; a frame that has the
+ * time shows the new one at once, as before. */
+#define NDS_FTR_HOLD_ROOM 220000u       /* ticks a new list is reckoned at */
+#define NDS_FTR_HOLD_DRAWS 3u
+static u8 sNdsFtrHeld[GMCOMMON_PLAYERS_MAX];    /* held draws in a row */
+#if NDS_TICK_HUD
+volatile u32 gNdsFtrHoldMode;           /* lab: 1 never, 2 wherever it may */
+volatile u32 gNdsFtrHoldCount[3];       /* held draws, holds that ran out,
+                                           rehearsals put off */
+#define NDS_FTR_HOLD_COUNT(index) (gNdsFtrHoldCount[index]++)
+#else
+#define NDS_FTR_HOLD_COUNT(index) ((void)0)
+#endif
+
+/* TRUE when `slot`'s new list should wait. */
+static u32 ndsFtrHoldLook(u32 slot)
+{
+    if (sNdsFtrHeld[slot] >= NDS_FTR_HOLD_DRAWS)
+    {
+        NDS_FTR_HOLD_COUNT(1);
+        return FALSE;
+    }
+#if NDS_TICK_HUD
+    if (gNdsFtrHoldMode != 0u)
+    {
+        return (gNdsFtrHoldMode == 2u) ? TRUE : FALSE;
+    }
+#endif
+    return (ndsHostBattleSpareTicks() < NDS_FTR_HOLD_ROOM) ? TRUE : FALSE;
+}
+
 static void ndsFtrSteadyDisarm(u32 slot)
 {
     if (slot < GMCOMMON_PLAYERS_MAX)
@@ -83,10 +120,15 @@ ndsFtrSteadyArm(u32 slot, const FTStruct *fp, const NDSFtrLeanInstance *inst,
 /* TRUE when a submit would draw the armed list again with nothing moved but
  * the joints, the camera and the tint of a flash or a team: what ndsFighterDisplayContractCapture,
  * ndsFtrHeadReplay, ndsFtrLeanRun and ndsFtrLeanProve ask before they get
- * there. The camera is brought up to date on the way, as they do. */
+ * there. The camera is brought up to date on the way, as they do.
+ *
+ * With `may_hold`, also TRUE when only the look has moved and its list should
+ * wait (*held is then set). What a held draw reads is the armed list's own: the
+ * instance's joints and roots, and the memo's preambles, which nothing fills
+ * again before the submit. The materials may be gone: they are not looked at. */
 static sb32 __attribute__((noinline))
 ndsFtrSteadyReady(u32 slot, const NDSFtrSteady *steady, FTStruct *fp,
-                  const GObj *fighter_gobj)
+                  const GObj *fighter_gobj, u32 may_hold, u32 *held)
 {
     const NDSFtrLeanInstance *inst = &sNdsFtrLeanInstances[slot];
     const NDSFtrHeadMemo *head = &sNdsFtrHeadMemo[slot];
@@ -99,17 +141,26 @@ ndsFtrSteadyReady(u32 slot, const NDSFtrSteady *steady, FTStruct *fp,
 
     if ((steady->fp != fp) || (steady->gobj != fighter_gobj) ||
         (steady->serial != sNdsFtrLeanMemoFill[slot] + 1u) ||
-        (sNdsFtrDrawMemo[slot].valid == 0u) || (head->valid == 0u) ||
-        (inst->valid == 0u) || (inst->rebind != 0u) || (inst->reprove != 0u) ||
-        (inst->status_gen != sNdsFighterStatusGeneration[slot]) ||
+        (inst->valid == 0u) ||
         (inst->pre_serial != steady->serial) ||
         (inst->patch_serial != steady->serial) ||
-        (inst->texpart_serial != sNdsFtrLeanTexPartSerial[slot]) ||
         (inst->heap_gen != gNdsTaskmanHeapGeneration) ||
         (inst->root != fp->joints[nFTPartsJointTopN]))
     {
         NDS_FTR_STEADY_COUNT(1);
         return FALSE;
+    }
+    if ((sNdsFtrDrawMemo[slot].valid == 0u) || (head->valid == 0u) ||
+        (inst->rebind != 0u) || (inst->reprove != 0u) ||
+        (inst->status_gen != sNdsFighterStatusGeneration[slot]) ||
+        (inst->texpart_serial != sNdsFtrLeanTexPartSerial[slot]))
+    {
+        if ((may_hold == FALSE) || (ndsFtrHoldLook(slot) == FALSE))
+        {
+            NDS_FTR_STEADY_COUNT(1);
+            return FALSE;
+        }
+        *held = TRUE;
     }
     if ((sNdsFighterDisplayContractLastFrame[slot] ==
          gNdsRendererProfileFrameCount) ||
@@ -136,20 +187,27 @@ ndsFtrSteadyReady(u32 slot, const NDSFtrSteady *steady, FTStruct *fp,
         NDS_FTR_STEADY_COUNT(3);
         return FALSE;
     }
-    ndsFtrHeadInputs(inputs, fp, (const void *)fighter_gobj->obj);
-    for (i = 0u; i < NDS_FTR_HEAD_INPUT_WORDS; i++)
+    if (*held == FALSE)
     {
-        moved |= inputs[i] ^ head->in[i];
-    }
-    for (i = 0u; (moved == 0u) && (i < inst->watch_count); i++)
-    {
-        moved = ndsRendererAdapterMaterialAnimHash(inst->watch[i]) ^
-            inst->watch_hash[i];
-    }
-    if (moved != 0u)
-    {
-        NDS_FTR_STEADY_COUNT(4);
-        return FALSE;
+        ndsFtrHeadInputs(inputs, fp, (const void *)fighter_gobj->obj);
+        for (i = 0u; i < NDS_FTR_HEAD_INPUT_WORDS; i++)
+        {
+            moved |= inputs[i] ^ head->in[i];
+        }
+        for (i = 0u; (moved == 0u) && (i < inst->watch_count); i++)
+        {
+            moved = ndsRendererAdapterMaterialAnimHash(inst->watch[i]) ^
+                inst->watch_hash[i];
+        }
+        if (moved != 0u)
+        {
+            if ((may_hold == FALSE) || (ndsFtrHoldLook(slot) == FALSE))
+            {
+                NDS_FTR_STEADY_COUNT(4);
+                return FALSE;
+            }
+            *held = TRUE;
+        }
     }
     if (ndsFtrLeanPacketSteady(slot, &steady->list) == FALSE)
     {
@@ -214,7 +272,7 @@ static sb32 ndsFtrSteadyPose(u32 slot, const NDSFtrSteady *steady,
     return ndsFtrLeanPacketSteadyPatch(
         slot, &steady->list, steady->mv_sites, inst->root_count,
         &sNdsFtrLeanProjection, sNdsFtrLeanWorlds, inputs, steady->owner_slot,
-        (fp->detail_curr == nFTPartsDetailLow) ? TRUE : FALSE);
+        inst->detail);
 }
 
 /* TRUE when the fighter was drawn here. */
@@ -224,6 +282,7 @@ sb32 ndsFtrSteadyDraw(GObj *fighter_gobj)
     FTStruct *fp = ftGetStruct(fighter_gobj);
     const NDSFtrSteady *steady;
     const NDSFtrHeadMemo *head;
+    u32 held = FALSE;
     u32 slot;
     u32 triangles;
 #if NDS_TICK_HUD
@@ -236,10 +295,20 @@ sb32 ndsFtrSteadyDraw(GObj *fighter_gobj)
     }
     slot = (u32)fp->nds_slot;
     steady = &sNdsFtrSteady[slot];
-    if ((ndsFtrSteadyReady(slot, steady, fp, fighter_gobj) == FALSE) ||
-        (ndsFtrSteadyPose(slot, steady, fp) == FALSE))
+    if ((ndsFtrSteadyReady(slot, steady, fp, fighter_gobj, TRUE, &held) ==
+         FALSE) || (ndsFtrSteadyPose(slot, steady, fp) == FALSE))
     {
+        sNdsFtrHeld[slot] = 0u;
         return FALSE;
+    }
+    if (held != FALSE)
+    {
+        sNdsFtrHeld[slot]++;
+        NDS_FTR_HOLD_COUNT(0);
+    }
+    else
+    {
+        sNdsFtrHeld[slot] = 0u;
     }
     head = &sNdsFtrHeadMemo[slot];
     sNdsFighterDisplayContractLastFrame[slot] = gNdsRendererProfileFrameCount;
@@ -286,7 +355,7 @@ sb32 ndsFtrSteadyDraw(GObj *fighter_gobj)
  * the next may be drawn. So the submit is rehearsed there, up to the transfer,
  * for each fighter whose status or parts moved in the tick: the draw then finds
  * the list built and poses it. A rehearsal that outlasts the idle takes no more
- * than the draw would have.
+ * than the draw would have; one the frame has no room for waits (A HELD LOOK).
  *
  * Only what a draw will certainly do is rehearsed: a fighter on screen, in the
  * battle camera, not in an entry nor trailing a sword. */
@@ -326,7 +395,7 @@ void ndsFighterPrepareDraw(void)
             (inst->heap_gen != gNdsTaskmanHeapGeneration) ||
             ((inst->status_gen == sNdsFighterStatusGeneration[slot]) &&
              (inst->texpart_serial == sNdsFtrLeanTexPartSerial[slot]) &&
-             (inst->rebind == 0u)) ||
+             (inst->rebind == 0u) && (sNdsFtrHeld[slot] == 0u)) ||
             (fp->is_invisible != FALSE) ||
             (fp->camera_mode == nFTCameraModeEntry) ||
             (fp->afterimage.drawstatus >= 2) ||
@@ -338,6 +407,11 @@ void ndsFighterPrepareDraw(void)
             (ndsPlatformTicksUntilVBlank(swap) < NDS_FTR_PREPARE_IDLE))
         {
             break;
+        }
+        if ((sNdsFtrSteady[slot].fp == fp) && (ndsFtrHoldLook(slot) != FALSE))
+        {
+            NDS_FTR_HOLD_COUNT(2);
+            continue;
         }
 #if NDS_TICK_HUD
         {
@@ -372,9 +446,10 @@ void ndsFtrSteadyVerifyDraw(GObj *fighter_gobj)
     if ((fp != NULL) && ((u32)fp->nds_slot < GMCOMMON_PLAYERS_MAX))
     {
         const NDSFtrSteady *steady = &sNdsFtrSteady[(u32)fp->nds_slot];
+        u32 held = FALSE;
 
-        if ((ndsFtrSteadyReady((u32)fp->nds_slot, steady, fp, fighter_gobj) !=
-             FALSE) &&
+        if ((ndsFtrSteadyReady((u32)fp->nds_slot, steady, fp, fighter_gobj,
+                               FALSE, &held) != FALSE) &&
             (ndsFtrSteadyPose((u32)fp->nds_slot, steady, fp) != FALSE))
         {
             armed = ndsFtrLeanPacketKeep((u32)fp->nds_slot);

@@ -49,6 +49,7 @@ void ndsHostBattleFinish(void);
 u32 ndsHostBattleNaturalMotionPassed(void);
 u32 ndsHostBattlePlanFrame(void);   /* -> the frame's logic ticks */
 u32 ndsHostBattleFitFrame(void);    /* after them: the same, or one more */
+u32 ndsHostBattleSpareTicks(void);  /* what the frame could give to work that may wait */
 u32 ndsHostBattleUpdateMax(void);
 
 #endif /* NDS_PATH */

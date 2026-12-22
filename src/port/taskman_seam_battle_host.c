@@ -754,6 +754,37 @@ static void ndsBattlePaceNote(u32 draw, u32 late)
     }
 }
 
+/* When this frame's draw began, 0 outside a draw. */
+static u32 sNdsBattleDrawStart;
+
+/* Ticks this frame could still give to work that may as well wait: what is left
+ * until its retrace, less the draw (what remains of it, once it runs) and the
+ * margin. A frame that will miss its retrace anyway has the next one's. */
+u32 ndsHostBattleSpareTicks(void)
+{
+    u32 rest = sNdsBattlePace.draw + sNdsBattlePace.margin;
+    u32 target = sNdsBattlePlayableLastPresentVBlank;
+    u32 left;
+
+    if (sNdsBattleDrawStart != 0u)
+    {
+        const u32 spent = cpuGetTiming() - sNdsBattleDrawStart;
+
+        rest = (rest > (spent + sNdsBattlePace.margin)) ? (rest - spent) :
+            sNdsBattlePace.margin;
+    }
+    else
+    {
+        target = ndsPlatformPresentLeadSwap(target);
+    }
+    left = ndsPlatformTicksUntilVBlank(target + gNdsBattleFrameTicks);
+    if ((left + sNdsBattlePace.margin) < rest)
+    {
+        left += NDS_BATTLE_VBLANK_TICKS;
+    }
+    return (left > rest) ? (left - rest) : 0u;
+}
+
 /* A led frame's phase and VBlanks, accounted when it is retired (bounded
  * pipelining, nds_platform.c ndsPlatformPresentLeadEnable). */
 static u32 sNdsBattlePlayableLeadPhase;
@@ -800,10 +831,12 @@ static void ndsBattlePlayablePresentRealtimeFrame(void)
     ndsFighterPrepareDraw();
     ndsBattlePlayableRetireLed();
     start = cpuGetTiming();
+    sNdsBattleDrawStart = start | 1u;
     target = sNdsBattlePlayableLastPresentVBlank + vblanks;
     ndsPlatformSchedulePresentAtVBlank(target);
     ndsPlatformPresentLeadWhole((vblanks == 1u) ? 1u : 0u);
     ndsBattlePlayablePresentFrame();
+    sNdsBattleDrawStart = 0u;
     shown = ndsPlatformPresentLeadSwap(ndsPlatformVBlankCount());
     ndsBattlePaceNote(gNdsPlatformFlushTick - start,
                       ((s32)(shown - target) > 0) ? 1u : 0u);
