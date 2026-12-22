@@ -2226,6 +2226,20 @@ static NDSAnimCacheEntry *ndsAnimCacheAddStreamEntry(u32 asset_id,
     return entry;
 }
 
+/* A clip read as whole sectors to `slot` stays where its sector put it
+ * (2026-12-21): sliding it down to the slot's start gave back ~250 of its 2-6
+ * KB, and cost ~1.6 ticks a byte in the tick that changes the action. The
+ * packs keep clips at 16-byte offsets, which is all the parser asks. */
+static u8 *ndsAnimClipInSectors(u8 *slot, u32 head, u32 size)
+{
+    if ((head & 15u) != 0u)
+    {
+        memmove(slot, slot + head, size);
+        return slot;
+    }
+    return slot + head;
+}
+
 static const NDSAnimCacheEntry *ndsAnimDirectReadEntry(u32 asset_id)
 {
     u8 *slot;
@@ -2250,15 +2264,7 @@ static const NDSAnimCacheEntry *ndsAnimDirectReadEntry(u32 asset_id)
         NDS_DIAG(gNdsAnimDirectRefusals++);
         return NULL;
     }
-    /* The clip stays where its sector put it (2026-12-21): sliding it down to
-     * the slot's start gave back ~250 of its 2-6 KB, and cost ~1.6 ticks a
-     * byte in the tick that changes the action. */
-    if ((head & 15u) != 0u)
-    {
-        memmove(slot, slot + head, size);
-        head = 0u;
-    }
-    slot += head;
+    slot = ndsAnimClipInSectors(slot, head, size);
     sNdsAnimCacheArenaUsed = (u32)(slot - sNdsAnimCacheArena) + size;
     gNdsAnimCacheArenaUsedBytes = sNdsAnimCacheArenaUsed;
     return ndsAnimCacheAddStreamEntry(asset_id, slot, size);
@@ -2370,6 +2376,7 @@ static void ndsAnimPrefetchPoll(u32 wanted)
     for (i = 0u; i < NDS_ANIM_PREFETCH_SLOTS; i++)
     {
         NDSAnimPrefetch *p = &sNdsAnimPrefetchSlots[i];
+        u8 *clip;
         s32 r;
 
         if (p->busy == 0u)
@@ -2397,19 +2404,16 @@ static void ndsAnimPrefetchPoll(u32 wanted)
             NDS_DIAG(gNdsAnimPrefetchRetired++);
             continue;
         }
-        if (p->head != 0u)
-        {
-            memmove(p->slot, p->slot + p->head, p->size);
-        }
+        clip = ndsAnimClipInSectors(p->slot, p->head, p->size);
         if (sNdsAnimCacheArenaUsed ==
             (u32)(p->slot - sNdsAnimCacheArena) + p->span)
         {
             /* Nothing was placed after it: the spare sector bytes go back. */
             sNdsAnimCacheArenaUsed =
-                (u32)(p->slot - sNdsAnimCacheArena) + p->size;
+                (u32)(clip - sNdsAnimCacheArena) + p->size;
             gNdsAnimCacheArenaUsedBytes = sNdsAnimCacheArenaUsed;
         }
-        ndsAnimCacheAddStreamEntry(p->asset_id, p->slot, p->size)
+        ndsAnimCacheAddStreamEntry(p->asset_id, clip, p->size)
             ->prefetched = 1u;
         NDS_DIAG(gNdsAnimPrefetchLanded++);
     }

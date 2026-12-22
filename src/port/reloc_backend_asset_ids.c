@@ -1342,7 +1342,11 @@ static u32 ndsRelocAssetIDForTokenChain(u32 token)
      * lost walked the whole chain, 14.5K cycles). */
     if ((token >= 0x854u) && (token < 0x10000u))
     {
-        return (ndsP4RelocAssetPath(token) != NULL) ?
+        /* A clip is one of its content's files; the search for it is kept for
+         * the fetch, which asks it again, and the one for the path was 2-10K
+         * ticks of the tick that changes the action (2026-12-22). */
+        return ((ndsP4IsFighterAnim(token) != FALSE) ||
+                (ndsP4RelocAssetPath(token) != NULL)) ?
             token : NDS_RELOC_ASSET_INVALID;
     }
     u32 fighter_anim_asset_id = ndsRelocFighterAnimAssetIDForToken(token);
