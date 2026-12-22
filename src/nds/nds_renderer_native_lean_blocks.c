@@ -234,6 +234,7 @@ ndsFtrLeanRingTake(u32 key, u32 need, u32 kind)
         }
         ndsFtrLeanBlockForget(victim);
     }
+    sNdsFtrLeanRingSerial++;
     i = sNdsFtrLeanBlocks.count++;
     sNdsFtrLeanBlocks.key[i] = key;
     sNdsFtrLeanBlocks.at[i] = (u16)head;

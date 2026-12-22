@@ -48,10 +48,19 @@ volatile u32 gNdsFtrSteadyCount[8];
  * were these. So where the frame has no room for it, the draw poses the armed
  * list once more, and the new one is made in the next frame that has. The old
  * hand shows for a sixtieth of a second, three at most; a frame that has the
- * time shows the new one at once, as before. */
-#define NDS_FTR_HOLD_ROOM 220000u       /* ticks a new list is reckoned at */
+ * time shows the new one at once, as before.
+ *
+ * Five new looks in six are known: the slot still holds their list, or its
+ * parts, and they take 20K to 130K ticks. The others are walked, 190K to 330K.
+ * Which it will be is told by the display lists its joints name now: a slot
+ * remembers the last sets it drew. */
+#define NDS_FTR_HOLD_ROOM_KNOWN 120000u
+#define NDS_FTR_HOLD_ROOM_NEW 300000u
 #define NDS_FTR_HOLD_DRAWS 3u
+#define NDS_FTR_HOLD_SETS 8u
 static u8 sNdsFtrHeld[GMCOMMON_PLAYERS_MAX];    /* held draws in a row */
+static u8 sNdsFtrSetNext[GMCOMMON_PLAYERS_MAX];
+static u32 sNdsFtrSets[GMCOMMON_PLAYERS_MAX][NDS_FTR_HOLD_SETS];
 #if NDS_TICK_HUD
 volatile u32 gNdsFtrHoldMode;           /* lab: 1 never, 2 wherever it may */
 volatile u32 gNdsFtrHoldCount[3];       /* held draws, holds that ran out,
@@ -61,8 +70,44 @@ volatile u32 gNdsFtrHoldCount[3];       /* held draws, holds that ran out,
 #define NDS_FTR_HOLD_COUNT(index) ((void)0)
 #endif
 
+/* The set of display lists `fp` would be drawn with, as one word. */
+static u32 ndsFtrSetOf(const FTStruct *fp)
+{
+    u32 h = (2166136261u ^ gNdsTaskmanHeapGeneration) * 16777619u;
+    u32 i;
+
+    h = (h ^ (u32)fp->detail_curr) * 16777619u;
+    h = (h ^ (u32)(u8)fp->colanim.skeleton_id) * 16777619u;
+    for (i = 0u; i < ARRAY_COUNT(fp->joints); i++)
+    {
+        const DObj *joint = fp->joints[i];
+
+        if (joint != NULL)
+        {
+            h = (h ^ (u32)(uintptr_t)joint->dl ^
+                 ((u32)joint->flags << 28)) * 16777619u;
+        }
+    }
+    return h;
+}
+
+/* Whether `slot` remembers the set. */
+static u32 ndsFtrSetKnown(u32 slot, u32 set)
+{
+    u32 i;
+
+    for (i = 0u; i < NDS_FTR_HOLD_SETS; i++)
+    {
+        if (sNdsFtrSets[slot][i] == set)
+        {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
 /* TRUE when `slot`'s new list should wait. */
-static u32 ndsFtrHoldLook(u32 slot)
+static u32 ndsFtrHoldLook(u32 slot, const FTStruct *fp)
 {
     if (sNdsFtrHeld[slot] >= NDS_FTR_HOLD_DRAWS)
     {
@@ -75,7 +120,14 @@ static u32 ndsFtrHoldLook(u32 slot)
         return (gNdsFtrHoldMode == 2u) ? TRUE : FALSE;
     }
 #endif
-    return (ndsHostBattleSpareTicks() < NDS_FTR_HOLD_ROOM) ? TRUE : FALSE;
+    {
+        const u32 spare = ndsHostBattleSpareTicks();
+
+        return ((spare < NDS_FTR_HOLD_ROOM_KNOWN) ||
+                ((spare < NDS_FTR_HOLD_ROOM_NEW) &&
+                 (ndsFtrSetKnown(slot, ndsFtrSetOf(fp)) == FALSE))) ?
+            TRUE : FALSE;
+    }
 }
 
 static void ndsFtrSteadyDisarm(u32 slot)
@@ -115,6 +167,16 @@ ndsFtrSteadyArm(u32 slot, const FTStruct *fp, const NDSFtrLeanInstance *inst,
     steady->content = fp->nds_p4_content;
     steady->sites = sites;
     steady->fp = fp;
+    {
+        const u32 set = ndsFtrSetOf(fp);
+
+        if (ndsFtrSetKnown(slot, set) == FALSE)
+        {
+            sNdsFtrSets[slot][sNdsFtrSetNext[slot]] = set;
+            sNdsFtrSetNext[slot] = (u8)((sNdsFtrSetNext[slot] + 1u) %
+                                        NDS_FTR_HOLD_SETS);
+        }
+    }
 }
 
 /* TRUE when a submit would draw the armed list again with nothing moved but
@@ -155,7 +217,7 @@ ndsFtrSteadyReady(u32 slot, const NDSFtrSteady *steady, FTStruct *fp,
         (inst->status_gen != sNdsFighterStatusGeneration[slot]) ||
         (inst->texpart_serial != sNdsFtrLeanTexPartSerial[slot]))
     {
-        if ((may_hold == FALSE) || (ndsFtrHoldLook(slot) == FALSE))
+        if ((may_hold == FALSE) || (ndsFtrHoldLook(slot, fp) == FALSE))
         {
             NDS_FTR_STEADY_COUNT(1);
             return FALSE;
@@ -201,7 +263,7 @@ ndsFtrSteadyReady(u32 slot, const NDSFtrSteady *steady, FTStruct *fp,
         }
         if (moved != 0u)
         {
-            if ((may_hold == FALSE) || (ndsFtrHoldLook(slot) == FALSE))
+            if ((may_hold == FALSE) || (ndsFtrHoldLook(slot, fp) == FALSE))
             {
                 NDS_FTR_STEADY_COUNT(4);
                 return FALSE;
@@ -408,7 +470,7 @@ void ndsFighterPrepareDraw(void)
         {
             break;
         }
-        if ((sNdsFtrSteady[slot].fp == fp) && (ndsFtrHoldLook(slot) != FALSE))
+        if ((sNdsFtrSteady[slot].fp == fp) && (ndsFtrHoldLook(slot, fp) != FALSE))
         {
             NDS_FTR_HOLD_COUNT(2);
             continue;

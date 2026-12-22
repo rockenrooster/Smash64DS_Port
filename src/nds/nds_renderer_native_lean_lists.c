@@ -297,6 +297,23 @@ typedef struct NDSFtrLeanLook
 } NDSFtrLeanLook;
 #define NDS_FTR_LEAN_LOOK_RUNS 48u
 
+/* Where a root's block comes from (ndsFtrLeanPlanSource), and what it was found
+ * by: it is asked for by the plan, by the proof that the roots stand alone and by
+ * the copy. */
+typedef struct NDSFtrLeanSource
+{
+    NDSFtrLeanBlockSrc from;
+    const NDSFtrLeanRootRec *rec;
+    const NDSFtrLeanLook *look;
+    u32 held;
+    u32 key;
+    u32 ring;                   /* sNdsFtrLeanRingSerial + 1, 0 when empty */
+    u32 fence;                  /* the textures it names were resident at */
+} NDSFtrLeanSource;
+
+/* Blocks and looks the ring has taken (nds_renderer_native_lean_blocks.c). */
+static u32 sNdsFtrLeanRingSerial;
+
 /* The list under way (ndsFtrLeanPlanBlocks). */
 static struct
 {
@@ -311,6 +328,7 @@ static struct
     NDSFtrLeanDonor donors[3];
     u32 key[NDS_FTR_LEAN_ROOT_RECS];
     u32 geo[NDS_FTR_LEAN_ROOT_RECS];
+    NDSFtrLeanSource source[NDS_FTR_LEAN_ROOT_RECS];
 } sNdsFtrLeanPlan;
 
 static const NDSFtrLeanLook *ndsFtrLeanLookFind(u32 key);
@@ -1639,6 +1657,29 @@ ndsFtrLeanPlanSource(u32 key, u32 geo, NDSFtrLeanBlockSrc *src,
     return FALSE;
 }
 
+/* Root `i`'s held block under `key` (its own, or with the blend colour the roots
+ * before it leave), searched for once as long as nothing it may name has moved:
+ * neither the ring nor a texture. */
+static const NDSFtrLeanSource *NDS_FIGHTER_PACKET_COLD_CODE
+ndsFtrLeanPlanSourceOf(u32 i, u32 key)
+{
+    NDSFtrLeanSource *source = &sNdsFtrLeanPlan.source[i];
+    const u32 fence = sNdsRendererHardwareTextureKeyGeneration ^
+        (sNdsRendererRuntimeTextureCacheEvictCount << 16);
+
+    if ((source->ring != sNdsFtrLeanRingSerial + 1u) ||
+        (source->key != key) || (source->fence != fence))
+    {
+        source->held = ndsFtrLeanPlanSource(key, sNdsFtrLeanPlan.geo[i],
+                                            &source->from, &source->rec,
+                                            &source->look);
+        source->key = key;
+        source->fence = fence;
+        source->ring = sNdsFtrLeanRingSerial + 1u;
+    }
+    return source;
+}
+
 /* What a root's materials write. */
 static u32 ndsFtrLeanMaterialsAny(const NDSRendererNativeFighterRoot *input)
 {
@@ -1722,14 +1763,9 @@ ndsFtrLeanPlanBlocks(u32 battle_slot, u32 entry,
     }
     for (i = 0u; i < root_count; i++)
     {
-        NDSFtrLeanBlockSrc src;
-        const NDSFtrLeanRootRec *rec;
-        const NDSFtrLeanLook *look;
-
         ndsFtrLeanPlanKey(inputs, i, asset_base, vtx10);
-        if (ndsFtrLeanPlanSource(sNdsFtrLeanPlan.key[i],
-                                 sNdsFtrLeanPlan.geo[i], &src, &rec, &look) ==
-            FALSE)
+        sNdsFtrLeanPlan.source[i].ring = 0u;    /* of another plan's donors */
+        if (ndsFtrLeanPlanSourceOf(i, sNdsFtrLeanPlan.key[i])->held == FALSE)
         {
             missing |= 1u << i;
         }
@@ -1737,15 +1773,14 @@ ndsFtrLeanPlanBlocks(u32 battle_slot, u32 entry,
     return (sNdsFtrLeanPlan.any_blend != 0u) ? 0xffffffffu : missing;
 }
 
-/* The second half, with the material rows of the roots in `rows`: what the roots
- * write (`any`), and TRUE when each stands alone in such a list (ROOT BLOCKS),
- * so blocks may be recorded and copied. A held block says it of its own
- * materials, and that it stood alone in the list it was made in.
- * NDS_FTR_LEAN_NEEDS_ROWS when a root without rows must be looked at after
- * all. */
+/* The second half: what the roots write (`any`), and TRUE when each stands alone
+ * in such a list (ROOT BLOCKS), so blocks may be recorded and copied. A held
+ * block says it of its own materials, and that it stood alone in the list it was
+ * made in; another root is asked itself, by its material rows. A decline of
+ * theirs goes to `*reason`. */
 static u32 NDS_FIGHTER_PACKET_COLD_CODE
 ndsFtrLeanPlanStands(const NDSRendererNativeFighterRoot *inputs, u32 root_count,
-                     u32 rows)
+                     NDSFtrLeanRows *rows, u32 *reason)
 {
     u8 made_in[NDS_FTR_LEAN_ROOT_RECS];
     u32 i;
@@ -1759,9 +1794,7 @@ ndsFtrLeanPlanStands(const NDSRendererNativeFighterRoot *inputs, u32 root_count,
     for (i = 0u; i < root_count; i++)
     {
         const NDSRendererNativeFighterRoot *input = &inputs[i];
-        NDSFtrLeanBlockSrc src;
-        const NDSFtrLeanRootRec *rec;
-        const NDSFtrLeanLook *look;
+        const NDSFtrLeanSource *source;
 
         if (sNdsNativeProductionResolvedRoots[i]->light_preamble != 0u)
         {
@@ -1774,17 +1807,16 @@ ndsFtrLeanPlanStands(const NDSRendererNativeFighterRoot *inputs, u32 root_count,
             sNdsFtrLeanPlan.any |= NDS_FTR_LEAN_ANY_LIGHT_DIR;
         }
         made_in[i] = 0xffu;
-        (void)ndsFtrLeanPlanSource(sNdsFtrLeanPlan.key[i],
-                                   sNdsFtrLeanPlan.geo[i], &src, &rec, &look);
-        if (rec != NULL)
+        source = ndsFtrLeanPlanSourceOf(i, sNdsFtrLeanPlan.key[i]);
+        if (source->rec != NULL)
         {
-            made_in[i] = (u8)src.plan_any;
+            made_in[i] = (u8)source->from.plan_any;
             sNdsFtrLeanPlan.any |=
-                (u32)rec->flags >> NDS_FTR_LEAN_ROOT_ANY_SHIFT;
+                (u32)source->rec->flags >> NDS_FTR_LEAN_ROOT_ANY_SHIFT;
         }
-        else if ((rows & (1u << i)) == 0u)
+        else if ((*reason = rows->build(rows, 1u << i)) != 0u)
         {
-            return NDS_FTR_LEAN_NEEDS_ROWS;
+            return FALSE;
         }
         else
         {
@@ -1802,9 +1834,9 @@ ndsFtrLeanPlanStands(const NDSRendererNativeFighterRoot *inputs, u32 root_count,
         {
             continue;
         }
-        if ((rows & (1u << i)) == 0u)
+        if ((*reason = rows->build(rows, 1u << i)) != 0u)
         {
-            return NDS_FTR_LEAN_NEEDS_ROWS;
+            return FALSE;
         }
         self = ndsFtrLeanRootSelfContainedCached(
             sNdsNativeProductionResolvedTables[i], root,
@@ -3062,7 +3094,7 @@ u32 NDS_FIGHTER_PACKET_COLD_CODE
 ndsFtrLeanMaterialize(u32 battle_slot, u32 entry, const u32 *key,
                       const NDSRendererNativeFighterRoot *inputs,
                       u32 input_count, u32 owner_slot, const void *asset_base,
-                      u32 rows, NDSRendererStats *stats)
+                      NDSFtrLeanRows *rows, NDSRendererStats *stats)
 {
     NDSFtrLeanSlotState *slot_state;
     NDSFtrLeanEntryState *es;
@@ -3113,10 +3145,10 @@ ndsFtrLeanMaterialize(u32 battle_slot, u32 entry, const u32 *key,
     }
     /* ROOT BLOCKS: a plan whose roots are all self-contained records its
      * blocks, and copies those a held list or the block store has. */
-    record = ndsFtrLeanPlanStands(inputs, input_count, rows);
-    if (record == NDS_FTR_LEAN_NEEDS_ROWS)
+    record = ndsFtrLeanPlanStands(inputs, input_count, rows, &reason);
+    if (reason != 0u)
     {
-        return NDS_FTR_LEAN_NEEDS_ROWS;
+        return reason;
     }
     slot_state = &sNdsFtrLeanSlots[battle_slot];
     if (wide != FALSE)
@@ -3265,8 +3297,7 @@ ndsFtrLeanMaterialize(u32 battle_slot, u32 entry, const u32 *key,
         }
         if ((record != FALSE) && (no_copy == FALSE))
         {
-            NDSFtrLeanBlockSrc from;
-            const NDSFtrLeanRootRec *from_rec;
+            const NDSFtrLeanSource *source;
             const NDSFtrLeanLook *look;
             NDSFtrLeanRootRec copy_rec;
             u32 held;
@@ -3278,23 +3309,31 @@ ndsFtrLeanMaterialize(u32 battle_slot, u32 entry, const u32 *key,
                 ndsFtrLeanBlockCheckBegin(&m, packet, stats);
             }
 #endif
-            held = ndsFtrLeanPlanSource(root_key,
-                                        sNdsFtrLeanPlan.geo[root_index], &from,
-                                        &from_rec, &look);
-            if ((held == FALSE) && (from_rec != NULL) &&
+            source = ndsFtrLeanPlanSourceOf(root_index, root_key);
+            held = source->held;
+            look = source->look;
+            if ((held == FALSE) && (source->rec != NULL) &&
                 (sNdsFtrLeanPlan.any_blend == 0u))
             {
                 /* A held block shows this root with other textures: these take
-                 * a walk of the materials alone. */
-                look = ndsFtrLeanLookWalk(root_index, input, root_asset_base,
-                                          stats, state);
-                held = (look != NULL) ? TRUE : FALSE;
+                 * a walk of the materials alone. What it keeps goes to the ring,
+                 * where the block itself may have lain: ask for it again. */
+                reason = rows->build(rows, 1u << root_index);
+                if (reason != 0u)
+                {
+                    break;
+                }
+                (void)ndsFtrLeanLookWalk(root_index, input, root_asset_base,
+                                         stats, state);
                 ndsFtrLeanSelectRoot(root_index);
+                source = ndsFtrLeanPlanSourceOf(root_index, root_key);
+                held = source->held;
+                look = source->look;
             }
             if ((held != FALSE) &&
-                (ndsFtrLeanRootCopy(&m, root_index, &from, from_rec, inputs,
-                                    stats, look, root_key, &copy_rec) !=
-                 FALSE))
+                (ndsFtrLeanRootCopy(&m, root_index, &source->from, source->rec,
+                                    inputs, stats, look, root_key,
+                                    &copy_rec) != FALSE))
             {
                 if (packet->root_rec_count != 0u)
                 {
@@ -3318,10 +3357,11 @@ ndsFtrLeanMaterialize(u32 battle_slot, u32 entry, const u32 *key,
                 }
             }
         }
-        if ((rows & (1u << root_index)) == 0u)
+        /* (A held block that could not be taken after all -- a table is full, a
+         * look of another size -- is walked like the ones nobody holds.) */
+        reason = rows->build(rows, 1u << root_index);
+        if (reason != 0u)
         {
-            /* A held block could not be taken after all (a table is full). */
-            reason = NDS_FTR_LEAN_NEEDS_ROWS;
             break;
         }
         NDS_FTR_LEAN_CTR(gNdsFtrLean.root_walks++);

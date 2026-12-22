@@ -506,9 +506,16 @@ s32 ndsFtrLeanKernelCompose(const NDSFtrLeanJoint *joint, u32 joint_count,
 /* 2026-10-13: walk every root, copying none (ROOT BLOCKS in
  * nds_renderer_native_common.c): the lab verify arm's fresh list. */
 #define NDS_FTR_LEAN_ENTRY_NOCOPY 0x800u
-/* 2026-12-22: the materializer wants the material rows of a root it was not
- * given them for; its entry is as it was, or empty. */
-#define NDS_FTR_LEAN_NEEDS_ROWS 0xfffffffeu
+/* The plan's roots' material rows, built as the materializer asks for them (a
+ * root it copies needs none). */
+typedef struct NDSFtrLeanRows
+{
+    u32 have;                   /* bit i: root i's are built */
+    /* Builds those of `roots` it does not have; 0 or a decline reason. */
+    u32 (*build)(struct NDSFtrLeanRows *rows, u32 roots);
+    const void *plan;           /* the builder's */
+    u32 count;
+} NDSFtrLeanRows;
 /* The plan's roots' material words, folded per root by the event path (TU B)
  * for the materializer's block keys (TU A). */
 extern u32 gNdsFtrLeanRootMaterialKey[];
@@ -622,7 +629,7 @@ void ndsFtrLeanLookCheck(u32 battle_slot, u32 fresh);
 /* Materialize the list for `key` into `entry` from the generated tables of
  * the owner (selected by owner_slot / use_low_detail and the root program
  * the caller set) and the production inputs `inputs` (preambles, configs,
- * material rows for the roots in `rows`, root offsets, asset bases), as
+ * root offsets, asset bases; the material rows through `rows`), as
  * ndsFtrLeanPlan planned it. `stats` is the draw's initial
  * renderer state, seeded exactly as the old path seeds its own. Returns 0 or
  * a decline reason (nNDSFtrLeanDecline*). No old-path draw, no recording:
@@ -631,7 +638,7 @@ void ndsFtrLeanLookCheck(u32 battle_slot, u32 fresh);
 u32 ndsFtrLeanMaterialize(u32 battle_slot, u32 entry, const u32 *key,
                           const NDSRendererNativeFighterRoot *inputs,
                           u32 input_count, u32 owner_slot,
-                          const void *asset_base, u32 rows,
+                          const void *asset_base, NDSFtrLeanRows *rows,
                           NDSRendererStats *stats);
 void ndsFtrLeanPacketDrop(u32 battle_slot);
 /* The active list's per-root LOAD4x3 parameter sites, for the kernel to
