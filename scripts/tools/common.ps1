@@ -76,7 +76,10 @@ function Invoke-S64Serialized([scriptblock]$Body) {
 # Seed a new build directory from an earlier one (mtimes preserved, so the
 # first build is incremental; memory copied-build-dir-needs-preserved-mtimes).
 # Under the build lock (thousands of files each), and by way of another name: a
-# copy cut short is never taken for a build directory.
+# copy cut short is never taken for a build directory. The files that name their
+# build directory (the dependency lists, the stage select's sss.json) are pointed
+# at the copy: it would watch the seed's headers, and stop building once the
+# seed is deleted.
 function Copy-S64BuildSeed([string]$Build, [string]$Seed, [string[]]$DropRoms = @()) {
     if (($Seed -eq '') -or (Test-Path (Join-Path $S64Repo "builds\$Build"))) { return }
     if (-not (Test-Path (Join-Path $S64Repo "builds\$Seed"))) { return }
@@ -84,6 +87,15 @@ function Copy-S64BuildSeed([string]$Build, [string]$Seed, [string[]]$DropRoms = 
         Remove-Item -Recurse -Force (Join-Path $S64Repo "builds\$Build.seeding") -ErrorAction SilentlyContinue
         & $S64Cp -rp "builds/$Seed" "builds/$Build.seeding"
         if ($LASTEXITCODE -ne 0) { throw "seed copy failed ($Build)" }
+        Get-ChildItem (Join-Path $S64Repo "builds\$Build.seeding") -Recurse -File -Include '*.d', 'sss.json' | ForEach-Object {
+            $text = [IO.File]::ReadAllText($_.FullName)
+            $own = $text.Replace("builds/$Seed/", "builds/$Build/").Replace("builds\\$Seed\\", "builds\\$Build\\")
+            if ($own -cne $text) {
+                $time = $_.LastWriteTimeUtc
+                [IO.File]::WriteAllText($_.FullName, $own)
+                [IO.File]::SetLastWriteTimeUtc($_.FullName, $time)
+            }
+        }
         Rename-Item -LiteralPath (Join-Path $S64Repo "builds\$Build.seeding") $Build
     }
     foreach ($rom in $DropRoms) {

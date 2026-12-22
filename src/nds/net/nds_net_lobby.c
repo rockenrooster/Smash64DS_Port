@@ -1224,7 +1224,7 @@ int ndsNetLobbyHostStartMatch(void)
     memset(buf, 0, sizeof(buf));
     n = ndsNetHeaderWrite(buf, NDS_NET_KIND_START, sSession);
     ndsNetPut32(buf + n, seed);
-    buf[n + 4] = (u8)NDS_NET_DELAY_TICKS;
+    buf[n + 4] = (u8)NDS_NET_DELAY_LEAST;
     buf[n + 5] = 0u; /* host port */
     buf[n + 6] = (u8)sHumanMask;
     buf[n + 7] = 0u;

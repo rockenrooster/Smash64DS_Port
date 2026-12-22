@@ -151,7 +151,7 @@ build option (`NDS_FAST_MATH`) but is never used for releases.
 ## Wireless play
 
 Wireless matches use **lockstep**: every DS runs the whole simulation, and only the players' button presses travel over
-the air, a few updates before they are played (the input delay). The consoles agree on the updates, not on the picture:
+the air, two to four updates before they are played (the input delay: 33 ms, longer only while packets get lost). The consoles agree on the updates, not on the picture:
 one may draw 60 frames a second while another draws 30. This only works if every console runs exactly the same program
 and data, so the build checks that the ROM is byte-identical to the reference, and the lobby compares a build id before
 a console can join. The design is in [P3_Multiplayer/P3_STATUS.md](P3_Multiplayer/P3_STATUS.md).
