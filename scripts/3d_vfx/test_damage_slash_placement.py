@@ -258,7 +258,10 @@ def test_adapter_builds_kind_0x45_without_a_translation():
         r"case NDS_RENDERER_ADAPTER_ROT_SCA_MTX_KIND:(.*?)break;", text, re.S)
     assert case, "no kind-0x45 case in ndsRendererAdapterBuildDObjXObjMatrix"
     body = " ".join(case.group(1).split())
-    assert "syMatrixTraRotRpyRSca(&mtx, 0.0F, 0.0F, 0.0F," in body, body
+    # Rotation and scale without NDS_DOBJ_LOCAL_TRA: test_dobj_local.py holds it
+    # to syMatrixTraRotRpyRSca(&mtx, 0, 0, 0, ...) bit for bit.
+    assert ("ndsDObjLocalBuild(NULL, &dobj->rotate.vec.f.x, &dobj->scale.vec.f.x, "
+            "NDS_DOBJ_LOCAL_ROT | NDS_DOBJ_LOCAL_SCA, out->m);") in body, body
     assert "dobj->translate" not in body, body
     # A plain local affine: it must not be classed as an MVP-recalc kind.
     recalc = re.search(r"ndsRendererAdapterIsMvpRecalcKind\(u32 kind\)(.*?)\n\}",

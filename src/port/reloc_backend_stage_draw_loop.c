@@ -1090,6 +1090,85 @@ void ndsStageGCDrawAllLoopRecordNdlEffectSubmit(
         sNdsStageGCDrawAllLoopHardwareSubmitCount;
 }
 
+/* The callback kind an effect's display proc records its draw with, for the
+ * source's procs that write no command of their own; 0 for any other proc. */
+static u32 ndsStageGCDrawAllLoopPlainProcKind(const GObj *gobj)
+{
+    return (gobj->proc_display == gcDrawDObjTreeDLLinksForGObj) ?
+               NDS_OPENING_ROOM_DRAW_CALLBACK_DOBJ_TREE_DLLINKS :
+        (gobj->proc_display == gcDrawDObjTreeForGObj) ?
+               NDS_OPENING_ROOM_DRAW_CALLBACK_DOBJ_TREE :
+        (gobj->proc_display == gcDrawDObjDLHead1) ?
+               NDS_OPENING_ROOM_DRAW_CALLBACK_DOBJ_DLHEAD1 :
+        (gobj->proc_display == gcDrawDObjDLHead0) ?
+               NDS_OPENING_ROOM_DRAW_CALLBACK_DOBJ_DLHEAD0 :
+        (gobj->proc_display == gcDrawDObjDLLinksForGObj) ?
+               NDS_OPENING_ROOM_DRAW_CALLBACK_DOBJ_DLLINKS : 0u;
+}
+
+/* An effect that is drawn without its display proc: a plain one, or the impact
+ * wave's, whose colours ndsEFManagerImpactWaveNdlHeader knows. */
+s32 ndsStageGCDrawAllLoopIsNdlEffect(void *display_gobj_ptr)
+{
+    u32 variant;
+
+    return ((ndsStageGCDrawAllLoopPlainProcKind(display_gobj_ptr) != 0u) ||
+            (ndsEFManagerImpactWaveVariant(display_gobj_ptr, &variant) != FALSE)) ?
+        TRUE : FALSE;
+}
+
+/* The recording, the scan of what the proc wrote and the stage's state reset
+ * around it cost an effect more than its short way does. FALSE, with nothing
+ * drawn, for one without a short way: its proc is called. */
+s32 ndsStageGCDrawAllLoopSubmitNdlEffect(void *camera_gobj_ptr,
+                                         void *display_gobj_ptr)
+{
+    GObj *const gobj = display_gobj_ptr;
+    const u32 triangles = gNdsStageGCDrawAllLoopHardwareTriangleCount;
+    u32 kind = ndsStageGCDrawAllLoopPlainProcKind(gobj);
+    u32 color_mask = 0u;
+    u32 prim_color = 0u;
+    u32 env_color = 0u;
+    u32 variant;
+    sb32 drawn;
+#if NDS_TICK_HUD
+    const u32 start = NDS_TICK_HUD_SPAN_CLOCK();
+#endif
+
+    if ((sNdsStageGCDrawAllLoopHardwareSubmitActive == FALSE) ||
+        (ndsStageGCDrawAllLoopIsEffectDisplay(gobj, gobj->dl_link_id) == FALSE))
+    {
+        return FALSE;
+    }
+    if (kind == 0u)
+    {
+        if (ndsEFManagerImpactWaveNdlHeader(gobj, &variant, &prim_color,
+                                            &env_color) == FALSE)
+        {
+            return FALSE;
+        }
+        kind = NDS_OPENING_ROOM_DRAW_CALLBACK_DOBJ_DLHEAD0;
+        color_mask = 3u;
+    }
+    sNdsStageGCDrawAllLoopCurrentCameraGObj = camera_gobj_ptr;
+    sNdsStageGCDrawAllLoopCurrentDisplayGObj = gobj;
+    sNdsStageGCDrawAllLoopCurrentDisplayLinkID = gobj->dl_link_id;
+    ndsRendererAdapterSkipDisplayProc(color_mask, prim_color, env_color);
+    drawn = ndsRendererAdapterSubmitEffectShort(
+        DObjGetStruct(gobj), kind, camera_gobj_ptr,
+        NDS_RENDERER_GEOM_RESET_MODE | NDS_RENDERER_GEOM_LIGHTING |
+            NDS_RENDERER_GEOM_ZBUFFER);
+    if (gNdsStageGCDrawAllLoopHardwareTriangleCount != triangles)
+    {
+        ndsStageGCDrawAllLoopRecordNdlEffectSubmit(
+            gNdsStageGCDrawAllLoopHardwareTriangleCount - triangles, 0u, 0u);
+    }
+#if NDS_TICK_HUD
+    gNdsMiscEffectDrawTicks += NDS_TICK_HUD_SPAN_CLOCK() - start;
+#endif
+    return drawn;
+}
+
 void ndsStageGCDrawAllLoopRecordNdlItemSubmit(
     void *item_gobj_ptr, u32 triangles, u32 texture_ready, u32 texture_reject)
 {

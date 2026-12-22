@@ -42,6 +42,7 @@ typedef struct NDSFxTree
     CObj *cobj;
     u32 kind;                   /* the display callback's */
     u32 geometry_mode;
+    u32 variant;                /* the effect's own: a wave's colours */
     u32 triangles;
     DObj *unknown_dobj;
     const Gfx *unknown_dl;
@@ -105,8 +106,9 @@ static sb32 ndsFxTileStands(const MObj *mobj)
             NDS_FCMP_EQ_C(mobj->sub.trav, 0.0F)) ? TRUE : FALSE;
 }
 
-/* The part's MObjs, their live colours into `materials`: FALSE when they are
- * not the ones it was made for. */
+/* The part's MObjs, their live colours into `materials` and the image their
+ * TEXID chooses into `variant`: FALSE when they are not the ones it was made
+ * for. */
 static inline sb32 ndsFxMaterials(const DObj *dobj, const NDSEntryPart *part,
                                   NDSEntryPartMaterial *materials, u8 *variant)
 {
@@ -114,7 +116,6 @@ static inline sb32 ndsFxMaterials(const DObj *dobj, const NDSEntryPart *part,
     const u32 flags = part->mobj_flags;
     u32 i;
 
-    *variant = 0u;
     for (i = 0u; i < part->material_count; i++, mobj = mobj->next, materials++)
     {
         if ((mobj == NULL) || (mobj->sub.flags != flags))
@@ -158,33 +159,28 @@ static inline sb32 ndsFxMaterials(const DObj *dobj, const NDSEntryPart *part,
     return (mobj == NULL) ? TRUE : FALSE;
 }
 
-/* The lists that have tables of their own: the rebirth halo's three in
- * EFCommonEffects3, the smoke of a flying fighter in EFCommonEffects1. */
-static sb32 ndsFxFixedList(const DObj *dobj, const Gfx *dl, u32 *owner_asset_id,
-                           u32 *root_offset)
+/* Whether an effect's list is one with tables of its own: they are all in
+ * EFCommonEffects1 to 3, assets 83 to 85. */
+static sb32 ndsFxFixedList(const DObj *dobj, const Gfx *dl, u32 geometry_mode,
+                           u32 *owner_asset_id, u32 *root_offset)
 {
-    const uintptr_t at = (uintptr_t)dl;
+    u32 file;
 
     if (dobj->parent_gobj->id != nGCCommonKindEffect)
     {
         return FALSE;
     }
-    if (gEFManagerFiles[2] != NULL)
+    for (file = 0u; file < 3u; file++)
     {
-        *root_offset = (u32)(at - (uintptr_t)gEFManagerFiles[2]);
-        if ((*root_offset == 0x2378u) || (*root_offset == 0x2a88u) ||
-            (*root_offset == 0x27e8u))
+        if (gEFManagerFiles[file] != NULL)
         {
-            *owner_asset_id = 85u;
-            return TRUE;
+            *owner_asset_id = 83u + file;
+            *root_offset = (u32)((uintptr_t)dl - (uintptr_t)gEFManagerFiles[file]);
+            if (ndsRendererEntryPartFixed(*owner_asset_id, *root_offset, geometry_mode) != 0u)
+            {
+                return TRUE;
+            }
         }
-    }
-    if ((gEFManagerFiles[0] != NULL) &&
-        (at == (uintptr_t)gEFManagerFiles[0] + NDS_NATIVE_DAMAGE_FLY_MDUST_ROOT))
-    {
-        *root_offset = NDS_NATIVE_DAMAGE_FLY_MDUST_ROOT;
-        *owner_asset_id = NDS_NATIVE_DAMAGE_FLY_MDUST_ASSET;
-        return TRUE;
     }
     return FALSE;
 }
@@ -201,7 +197,7 @@ NDS_COLD static const NDSEntryPart *ndsRendererAdapterEntryPartLearn(
     u32 content;
     sb32 fixed;
 
-    fixed = ndsFxFixedList(dobj, dl, &owner_asset_id, &root_offset);
+    fixed = ndsFxFixedList(dobj, dl, geometry_mode, &owner_asset_id, &root_offset);
     if (fixed != FALSE)
     {
         content = 0u;
@@ -229,16 +225,8 @@ NDS_COLD static const NDSEntryPart *ndsRendererAdapterEntryPartLearn(
         source.mobj_flags = mobj->sub.flags;
         source.material_count++;
     }
-    if ((fixed != FALSE) && (owner_asset_id == NDS_NATIVE_DAMAGE_FLY_MDUST_ASSET))
+    if (fixed != FALSE)
     {
-        /* One MObj, whose TEXID is the smoke's image; without flags of its
-         * own it also sets the tile, which the draw has at rest. */
-        if (source.material_count != 1u)
-        {
-            return ndsRendererEntryPartMake(dl, 0u, 0u, NULL);
-        }
-        source.variants = NDS_NATIVE_DAMAGE_FLY_MDUST_FRAME_COUNT;
-        source.flags = NDS_ENTRY_PART_TILE;
         return ndsRendererEntryPartMake(dl, owner_asset_id, root_offset, &source);
     }
     source.variants = (u8)ndsRendererEntryPartVariants(owner_asset_id, root_offset);
@@ -401,9 +389,9 @@ ndsRendererAdapterFxTreeOnHotStack(void *arg)
                 {
                     return NDS_FX_DECLINED;
                 }
-                if ((part == NULL) || (part->othermode_l != othermode_l) ||
+                if ((part == NULL) || (part->owner_kind != dobj->parent_gobj->id) ||
                     (part->geometry_mode != tree->geometry_mode) ||
-                    (part->owner_kind != dobj->parent_gobj->id))
+                    ((part->othermode_l != othermode_l) && (part->fixed == 0u)))
                 {
                     tree->unknown_dobj = dobj;
                     tree->unknown_dl = dl;
@@ -415,8 +403,12 @@ ndsRendererAdapterFxTreeOnHotStack(void *arg)
                     continue;   /* it only loads state */
                 }
                 if ((item_count == NDS_FX_ITEMS) ||
-                    (material_count + part->material_count > NDS_FX_MATERIALS) ||
-                    (ndsFxMaterials(dobj, part, &materials[material_count],
+                    (material_count + part->material_count > NDS_FX_MATERIALS))
+                {
+                    return NDS_FX_DECLINED;
+                }
+                items[item_count].variant = (u8)tree->variant;
+                if ((ndsFxMaterials(dobj, part, &materials[material_count],
                                     &items[item_count].variant) == FALSE) ||
                     (((part->flags & NDS_ENTRY_PART_LIT) != 0u) &&
                      (ndsFxLightValid() == FALSE)))
@@ -584,6 +576,8 @@ static sb32 ndsRendererAdapterFxTree(DObj *root, u32 kind, GObj *camera_gobj,
     NDSFxTree tree;
     u32 learned;
 
+    tree.variant = 0u;
+    (void)ndsEFManagerImpactWaveVariant(root->parent_gobj, &tree.variant);
     tree.root = root;
     tree.cobj = (camera_gobj != NULL) ? CObjGetStruct(camera_gobj) :
         ((gGCCurrentCamera != NULL) ? CObjGetStruct(gGCCurrentCamera) : NULL);
@@ -689,7 +683,7 @@ static unsigned int ndsRendererAdapterEntryPartOnHotStack(void *arg)
     NDSRendererMatrix20p12 projection;
     NDSRendererMatrix20p12 modelview;
     NDSEntryPartDraw draw;
-    u8 variant;
+    u8 variant = 0u;
 
     if ((ndsFxMaterials(call->dobj, call->part, materials, &variant) == FALSE) ||
         (((call->part->flags & NDS_ENTRY_PART_LIT) != 0u) &&

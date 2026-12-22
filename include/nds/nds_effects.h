@@ -415,8 +415,10 @@ extern volatile u32 gNdsEffectRendererDObjFieldMask;
 /* P2-2p8 native draw-list A/B word and evidence counters.  The first two
  * slots are the closed M1 meanings and stay stable for its same-ROM receipt;
  * later Phase-2 owners append new slots in source-order migration batches. */
-/* 2 and 3 were Lakitu and Bronto Burt (baked effect roots since 2026-10-12);
- * the numbers stay so the dispatch counters keep their indices. */
+/* 0: an effect drawn without its display proc. 1 was the damage slash, 2 and 3
+ * Lakitu and Bronto Burt (baked effect roots since 2026-10-12); the numbers
+ * stay so the dispatch counters keep their indices. */
+#define NDS_NDL_KIND_EFFECT 0u
 #define NDS_NDL_KIND_GR_YOSTER_CLOUD 4u
 #define NDS_NDL_KIND_GR_TARUCANN     5u
 #define NDS_NDL_KIND_WP_FIREBALL      6u
@@ -431,6 +433,9 @@ extern volatile u32 gNdsNdlNegativeBindCount;
 s32 ndsRendererAdapterNdlDispatchEffect(void *camera_gobj,
                                         void *display_gobj,
                                         s32 link_id);
+s32 ndsStageGCDrawAllLoopIsNdlEffect(void *display_gobj);
+s32 ndsStageGCDrawAllLoopSubmitNdlEffect(void *camera_gobj,
+                                         void *display_gobj);
 u32 ndsStageGCDrawAllLoopNdlGroundKind(void *display_gobj);
 s32 ndsStageGCDrawAllLoopSubmitNdlGround(void *camera_gobj,
                                           void *display_gobj,

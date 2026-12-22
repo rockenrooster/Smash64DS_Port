@@ -273,14 +273,13 @@ def no_program_guard_variable(stem: str, adapter: str) -> str | None:
     # stems, which is a source change, not a checker change.
     #
     # What IS caught, and what this checker should be trusted for: a guard
-    # missing from ONE of the two arms, a missing Makefile PREREQ variable,
+    # missing from the NO_PROGRAM condition, a missing Makefile PREREQ variable,
     # and a grouped emit rule that lost its prerequisite. All three are RED
     # under mutation.
 
     # `_native_settled` first, for the same reason settled_bonus exists below:
-    # it is the stronger terminal state, and an owner that has both (DamageSlash)
-    # must be guarded on the settled one. Taking `_native_handled` here instead
-    # reported damage_slash as missing its guard from every arm.
+    # it is the stronger terminal state, and an owner that has both must be
+    # guarded on the settled one.
     for suffix in ("_native_settled", "_native_handled"):
         candidate = stem + suffix
         if candidate in variables:
@@ -304,10 +303,10 @@ def no_program_guard_variable(stem: str, adapter: str) -> str | None:
                 score += 1
         have_join = "_".join(sorted(have))
         exact_bonus = 4 if have_join == owner_join else 0
-        # A settled flag is the stronger terminal state: owners such as
-        # DamageSlash set it after either drawing or publishing their precise
-        # REJECTED_PROGRAM failure.  The generic NO_PROGRAM guard must test
-        # that state when both variables exist or one event records two causes.
+        # A settled flag is the stronger terminal state: an owner sets it after
+        # either drawing or publishing its precise REJECTED_PROGRAM failure.
+        # The generic NO_PROGRAM guard must test that state when both variables
+        # exist or one event records two causes.
         settled_bonus = 1 if suffix == "_native_settled" else 0
         scored.append(
             (score + exact_bonus, -len(have ^ wanted), settled_bonus, variable)
@@ -324,19 +323,15 @@ def add_failure(failures: list[str], stem: str, step: str, detail: str) -> None:
     failures.append(f"OWNER {stem}: missing {step} -- {detail}")
 
 
-def no_program_arms(adapter: str) -> tuple[str, str]:
-    """The two conditions every owner's handled/settled flag must hold: the
-    impact-wave submit's and the NO_PROGRAM rejection's after it. (A third,
-    the impact-wave OFF arm, went with its build flag in cb344c4671b.)"""
-    submit = adapter.index(
-        "impact_wave_native_handled = ndsRendererSubmitNativeImpactWave"
+def no_program_arms(adapter: str) -> tuple[str, ...]:
+    """The condition every owner's handled/settled flag must hold: the
+    NO_PROGRAM rejection's. (There was one more in front of it, the impact
+    wave's submit, until the wave became an entry part.)"""
+    on_failure = adapter.index(
+        "ndsStageRejectNativeRender(dobj, dl,\n"
+        "            NDS_NATIVE_FAILURE_NO_PROGRAM, render_stats);"
     )
-    start = adapter.rindex("\n    if (\n", 0, submit)
-    on_failure = adapter.index("NDS_NATIVE_FAILURE_NO_PROGRAM", submit)
-    return (
-        adapter[start:submit],
-        adapter[submit:on_failure],
-    )
+    return (adapter[adapter.rindex("\n    if (\n", 0, on_failure):on_failure],)
 
 
 def main() -> int:
@@ -644,7 +639,7 @@ def main() -> int:
                 add_failure(
                     failures,
                     stem,
-                    "both NO_PROGRAM arms",
+                    "NO_PROGRAM guard",
                     f"renderer_adapter_stage.c lacks {guard_variable} in arm(s) {','.join(map(str, missing_arms))} (breaks at runtime)",
                 )
                 failed_owners.add(stem)

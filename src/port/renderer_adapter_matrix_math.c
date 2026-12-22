@@ -3,6 +3,8 @@
  * the Sector Z Arwing's basis. A slice of reloc_backend_renderer_dl.c, after
  * renderer_adapter_matrix.c. */
 
+#include <nds/nds_dobj_local.h>
+
 static void ndsRendererAdapterMtxIdentity20p12(
     NDSRendererMatrix20p12 *out)
 {
@@ -548,21 +550,6 @@ static void ndsRendererAdapterBuildBillboardMtxF(Mtx44f *mtx_f,
         (*mtx_f)[3][1] = dobj->translate.vec.f.y;
         (*mtx_f)[3][2] = dobj->translate.vec.f.z;
     }
-}
-
-static sb32 ndsRendererAdapterBuildBillboardMtx(DObj *dobj, u32 kind,
-                                                Mtx *mtx)
-{
-    Mtx44f mtx_f;
-
-    if ((dobj == NULL) || (mtx == NULL))
-    {
-        return FALSE;
-    }
-
-    ndsRendererAdapterBuildBillboardMtxF(&mtx_f, dobj, kind);
-    syMatrixF2LFixedW(&mtx_f, mtx);
-    return TRUE;
 }
 
 static sb32 ndsRendererAdapterBuildRecalcLocalMtx(DObj *dobj, u32 kind,
@@ -1399,8 +1386,17 @@ static sb32 ndsRendererAdapterBuildDObjXObjMatrix(
     case 38:
     case 39:
     case 40:
-        ndsRendererAdapterBuildBillboardMtx(dobj, xobj->kind, &mtx);
+    {
+        Mtx44f billboard;
+
+        ndsRendererAdapterBuildBillboardMtxF(&billboard, dobj, xobj->kind);
+        if (ndsRendererAdapterF2LDirect20p12(&billboard, out) != FALSE)
+        {
+            return TRUE;
+        }
+        syMatrixF2LFixedW(&billboard, &mtx);
         break;
+    }
     case NDS_RENDERER_ADAPTER_ROT_SCA_MTX_KIND:
         /* lbCommonRotScaFuncMatrix: rotate + row scale, ZERO translation.
          *
@@ -1425,20 +1421,13 @@ static sb32 ndsRendererAdapterBuildDObjXObjMatrix(
          * DObj's own rotate/scale, which the key already covers. */
         if (dobj->xobjs_num > 1)
         {
-            syMatrixTraRotRpyRSca(&mtx, 0.0F, 0.0F, 0.0F,
-                                  dobj->rotate.vec.f.x,
-                                  dobj->rotate.vec.f.y,
-                                  dobj->rotate.vec.f.z,
-                                  dobj->scale.vec.f.x,
-                                  dobj->scale.vec.f.y,
-                                  dobj->scale.vec.f.z);
+            ndsDObjLocalBuild(NULL, &dobj->rotate.vec.f.x, &dobj->scale.vec.f.x,
+                              NDS_DOBJ_LOCAL_ROT | NDS_DOBJ_LOCAL_SCA, out->m);
             NDS_DIAG(gNdsRendererAdapterCustom45AppliedCount++);
+            return TRUE;
         }
-        else
-        {
-            ndsRendererAdapterBuildDObjFallbackMtx(dobj, &mtx);
-            NDS_DIAG(gNdsRendererAdapterCustom45SoloCount++);
-        }
+        ndsRendererAdapterBuildDObjFallbackMtx(dobj, &mtx);
+        NDS_DIAG(gNdsRendererAdapterCustom45SoloCount++);
         break;
     case nGCMatrixKindRecalcRotPyrR:
     case nGCMatrixKindRecalcRotRpyR:

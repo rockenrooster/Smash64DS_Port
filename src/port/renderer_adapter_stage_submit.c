@@ -18,9 +18,6 @@ static void __attribute__((noinline)) ndsRendererAdapterSubmitStageDLBody(
     NDSRendererMatrix20p12 initial_modelview;
     const NDSRendererMatrix20p12 *initial_projection_ptr;
     const NDSRendererMatrix20p12 *initial_modelview_ptr;
-    NDSRendererNativeMaterial impact_wave_material;
-    sb32 impact_wave_native_candidate = FALSE;
-    sb32 impact_wave_native_handled = FALSE;
 #if NDS_STAGE_INISHIE
     NDSRendererNativeMaterial inishie_pakkun_material;
     NDSRelocLoadedFile *inishie_pakkun_palette_file = NULL;
@@ -45,14 +42,6 @@ static void __attribute__((noinline)) ndsRendererAdapterSubmitStageDLBody(
     u32 thunder_fx_bytes = 0u;
     sb32 thunder_fx_native_candidate = FALSE;
     sb32 thunder_fx_native_handled = FALSE;
-    NDSRendererNativeMaterial damage_slash_material;
-    const void *damage_slash_base = NULL;
-    u32 damage_slash_bytes = 0u;
-    u32 damage_slash_root = 0u;
-    sb32 damage_slash_native_seen = FALSE;
-    sb32 damage_slash_native_candidate = FALSE;
-    sb32 damage_slash_native_handled = FALSE;
-    sb32 damage_slash_native_settled = FALSE;
     NDSRendererNativeMaterial ness_pkfire_materials[2];
     sb32 ness_pkfire_native_candidate = FALSE;
     sb32 ness_pkfire_native_handled = FALSE;
@@ -276,13 +265,6 @@ static void __attribute__((noinline)) ndsRendererAdapterSubmitStageDLBody(
     }
     else
 #endif
-    if (damage_slash_native_candidate != FALSE)
-    {
-        /* The native owner consumes the typed live MObj snapshot directly at
-         * the source segment-E position.  Building a Gfx material branch here
-         * would reintroduce the generic N64 command path this owner removes. */
-    }
-    else
 #if NDS_STAGE_INISHIE
     if (inishie_pakkun_native_candidate != FALSE)
     {
@@ -301,14 +283,6 @@ static void __attribute__((noinline)) ndsRendererAdapterSubmitStageDLBody(
         /* The owner already captured the two live LIGHT1|LIGHT2 materials as
          * typed snapshots.  Building a segment-E Gfx stream here would
          * reintroduce the generic command path and duplicate those updates. */
-    }
-    else
-    if ((sNdsRendererAdapterImpactWaveNativeActive != FALSE) &&
-        (dobj->mobj != NULL) &&
-        (ndsRendererAdapterBuildNativeMaterial(
-             dobj->mobj, &impact_wave_material) != FALSE))
-    {
-        impact_wave_native_candidate = TRUE;
     }
     else
     {
@@ -673,51 +647,46 @@ static void ndsRendererAdapterSubmitStageDObjTreeDepth(
  * sites, while the shared stage entry stays a single-node submit. This keeps
  * the measured stage regression out of normal frames without flattening a
  * source DObj tree such as Link's Boomerang into its transform-only root. */
-void ndsRendererAdapterSubmitEffectDObjTree(void *dobj_ptr, u32 kind,
-                                            void *camera_gobj_ptr,
-                                            u32 initial_geometry_mode)
+/* The short way alone: FALSE, with nothing drawn, for an effect that has none. */
+static sb32 ndsRendererAdapterSubmitEffectShort(DObj *root, u32 kind,
+                                                GObj *camera_gobj,
+                                                u32 initial_geometry_mode)
 {
-    DObj *root = (DObj *)dobj_ptr;
     u32 template_index = 0u;
     sb32 drawn;
 
-    if (root == NULL)
-    {
-        return;
-    }
     /* The port's own flat shapes: proc plus vars, by GObj. The DObj cannot
      * answer this -- sNdsVisualTemplates is static to battleship_efmanager.c
      * and the list has no asset id -- so the effect owner is asked. */
     if ((root->parent_gobj != NULL) &&
         (ndsEFManagerVisualTemplateIndex(root->parent_gobj, &template_index) != FALSE))
     {
-        ndsRendererAdapterFxShape(root, kind, camera_gobj_ptr, template_index);
-        return;
+        ndsRendererAdapterFxShape(root, kind, camera_gobj, template_index);
+        return TRUE;
     }
     sNdsRendererAdapterEffectSubmitActive = TRUE;
-    drawn = ndsRendererAdapterFxTree(root, kind, camera_gobj_ptr,
+    drawn = ndsRendererAdapterFxTree(root, kind, camera_gobj,
                                      initial_geometry_mode);
     sNdsRendererAdapterEffectSubmitActive = FALSE;
-    if (drawn != FALSE)
+    return drawn;
+}
+
+void ndsRendererAdapterSubmitEffectDObjTree(void *dobj_ptr, u32 kind,
+                                            void *camera_gobj_ptr,
+                                            u32 initial_geometry_mode)
+{
+    if ((dobj_ptr == NULL) ||
+        (ndsRendererAdapterSubmitEffectShort(dobj_ptr, kind, camera_gobj_ptr,
+                                             initial_geometry_mode) != FALSE))
     {
         return;
     }
-
     ndsRendererAdapterBeginStageTraversal();
-    sNdsRendererAdapterImpactWaveVariant = 0u;
-    sNdsRendererAdapterImpactWaveNativeActive =
-        ((root->parent_gobj != NULL) &&
-         (ndsEFManagerImpactWaveVariant(
-              root->parent_gobj,
-              &sNdsRendererAdapterImpactWaveVariant) != FALSE)) ?
-            TRUE : FALSE;
     sNdsRendererAdapterEffectSubmitActive = TRUE;
     ndsRendererAdapterSubmitStageDObjTreeDepth(dobj_ptr, kind, camera_gobj_ptr,
                                                initial_geometry_mode, 0u);
     sNdsRendererAdapterEffectSubmitActive = FALSE;
     ndsRendererAdapterEndStageTraversal();
-    sNdsRendererAdapterImpactWaveNativeActive = FALSE;
-    sNdsRendererAdapterImpactWaveVariant = 0u;
 }
 
 /* P2-6 (2026-10-03): the Race's rolling barrel bombs and the stage bumpers

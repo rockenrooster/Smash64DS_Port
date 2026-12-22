@@ -419,44 +419,6 @@
             NDS_DIAG(gNdsThunderJoltFxSubmitFailCount++);
         }
     }
-    if (damage_slash_native_seen != FALSE)
-    {
-        if (damage_slash_native_candidate != FALSE)
-        {
-            NDSRendererConfig slash_config = config;
-            NDSRendererMatrix20p12 slash_identity;
-
-            if ((slash_config.initial_projection == NULL) &&
-                (slash_config.initial_modelview != NULL))
-            {
-                ndsRendererAdapterMtxIdentity20p12(&slash_identity);
-                slash_config.initial_projection = &slash_identity;
-            }
-            else if ((slash_config.initial_modelview == NULL) &&
-                     (slash_config.initial_projection != NULL))
-            {
-                ndsRendererAdapterMtxIdentity20p12(&slash_identity);
-                slash_config.initial_modelview = &slash_identity;
-            }
-            damage_slash_native_handled = ndsRendererSubmitNativeDamageSlash(
-                damage_slash_base, damage_slash_bytes, damage_slash_root,
-                &damage_slash_material, &slash_config, render_stats);
-        }
-        if (damage_slash_native_handled != FALSE)
-        {
-            NDS_DIAG(gNdsDamageSlashDrawCount++);
-        }
-        else
-        {
-            NDS_DIAG(gNdsDamageSlashSubmitFailCount++);
-            ndsStageRejectNativeRender(dobj, dl,
-                NDS_NATIVE_FAILURE_REJECTED_PROGRAM, render_stats);
-        }
-        /* Whether it drew or published its precise rejection, this source root
-         * has been resolved by its owner.  Suppress the generic NO_PROGRAM
-         * guard below so one event cannot record two contradictory reasons. */
-        damage_slash_native_settled = TRUE;
-    }
 #if NDS_STAGE_CASTLE
     if (castle_bumper_native_candidate != FALSE)
     {
@@ -1591,16 +1553,20 @@
             NDS_DIAG(gNdsItemTomatoSubmitFailCount++);
         }
     }
+    /* Every owner above has its term here: one left out would draw its list and
+     * have it recorded as a list without a program as well. */
     if (
 #if NDS_STAGE_INISHIE
         (inishie_pakkun_native_handled == FALSE) &&
         (inishie_powblock_native_handled == FALSE) &&
 #endif
+#if NDS_STAGE_SECTOR
+        (sector_laser_native_handled == FALSE) &&
+#endif
         (charge_shot_native_handled == FALSE) &&
         (thunder_jolt_native_handled == FALSE) &&
         (thunder_ground_native_handled == FALSE) &&
         (thunder_fx_native_handled == FALSE) &&
-        (damage_slash_native_settled == FALSE) &&
         (ness_pkfire_native_handled == FALSE) &&
         (ness_pkthunder_native_handled == FALSE) &&
         (yoshi_entryegg_native_handled == FALSE) &&
@@ -1613,9 +1579,6 @@
         (ness_pktail_native_handled == FALSE) &&
 #if NDS_STAGE_CASTLE
         (castle_bumper_native_handled == FALSE) &&
-#endif
-#if NDS_STAGE_SECTOR
-        (sector_laser_native_handled == FALSE) &&
 #endif
 #if NDS_LINK
         (link_bomb_native_handled == FALSE) &&
@@ -1651,106 +1614,8 @@
         (item_iwark_native_handled == FALSE) &&
         (item_tomato_native_handled == FALSE) &&
         (item_kirbystar_native_handled == FALSE) &&
-        (item_baked_native_handled == FALSE) &&
-        (impact_wave_native_candidate != FALSE))
+        (item_baked_native_handled == FALSE))
     {
-        impact_wave_native_handled = ndsRendererSubmitNativeImpactWave(
-            sNdsImpactWaveVertices,
-            (u32)(sizeof(sNdsImpactWaveVertices) /
-                  sizeof(sNdsImpactWaveVertices[0])),
-            sNdsImpactWaveTriangles,
-            (u32)(sizeof(sNdsImpactWaveTriangles) / 3u),
-            dl,
-            &impact_wave_material,
-            sNdsRendererAdapterImpactWaveVariant,
-            &config,
-            render_stats);
-    }
-    if (
-#if NDS_STAGE_INISHIE
-        /* The Pakkun owner is checked here as well as in the impact-wave
-         * OFF arm below. Without this term the item drew natively 600
-         * times in a 300-present run and the stage still recorded 600
-         * NO_PROGRAM failures at its own root, because the default build
-         * has NDS_IMPACT_WAVE_NATIVE = 1 and takes this branch. */
-        (inishie_pakkun_native_handled == FALSE) &&
-        /* The POW block owner is checked here for the identical reason. */
-        (inishie_powblock_native_handled == FALSE) &&
-#endif
-#if NDS_STAGE_SECTOR
-        /* The laser owner is checked here AND in the OFF arm below, for the
-         * identical reason the Pakkun comment above records. */
-        (sector_laser_native_handled == FALSE) &&
-#endif
-        (charge_shot_native_handled == FALSE) &&
-        (thunder_jolt_native_handled == FALSE) &&
-        (thunder_ground_native_handled == FALSE) &&
-        (thunder_fx_native_handled == FALSE) &&
-        (damage_slash_native_settled == FALSE) &&
-        (ness_pkfire_native_handled == FALSE) &&
-        (ness_pkthunder_native_handled == FALSE) &&
-        (yoshi_entryegg_native_handled == FALSE) &&
-        (yoshi_egg_native_handled == FALSE) &&
-        (yoshi_egglay_native_handled == FALSE) &&
-        (purin_sing_native_handled == FALSE) &&
-        (kirby_vulcan_native_handled == FALSE) &&
-        (pikachu_thunder_native_handled == FALSE) &&
-        (samus_bomb_native_handled == FALSE) &&
-        (ness_pktail_native_handled == FALSE) &&
-#if NDS_STAGE_CASTLE
-        (castle_bumper_native_handled == FALSE) &&
-#endif
-#if NDS_LINK
-        /* The bomb owner is checked here AND in the OFF arm below, for the
-         * identical reason the Pakkun comment above records. */
-        (link_bomb_native_handled == FALSE) &&
-#endif
-#if NDS_STAGE_YAMABUKI
-        /* The Marumine owner is checked here AND in the OFF arm below, for the
-         * identical reason the Pakkun comment above records. */
-        (marumine_native_handled == FALSE) &&
-#endif
-#if NDS_STAGE_YAMABUKI
-        (glucky_native_handled == FALSE) &&
-        (porygon_native_handled == FALSE) &&
-        (hitokage_native_handled == FALSE) &&
-        (fushigibana_native_handled == FALSE) &&
-#endif
-        (item_star_native_handled == FALSE) &&
-        (item_sword_native_handled == FALSE) &&
-        (item_hammer_native_handled == FALSE) &&
-        (item_mball_native_handled == FALSE) &&
-        (item_gshell_native_handled == FALSE) &&
-        (item_rshell_native_handled == FALSE) &&
-        (item_bat_native_handled == FALSE) &&
-        (item_capsule_native_handled == FALSE) &&
-        (item_bombhei_native_handled == FALSE) &&
-        (item_lgun_native_handled == FALSE) &&
-        (item_harisen_native_handled == FALSE) &&
-        (item_heart_native_handled == FALSE) &&
-        (item_starrod_native_handled == FALSE) &&
-        (item_fflower_native_handled == FALSE) &&
-        (item_msbomb_native_handled == FALSE) &&
-        (item_nbumper_native_handled == FALSE) &&
-        (item_box_native_handled == FALSE) &&
-        (item_taru_native_handled == FALSE) &&
-        (item_egg_native_handled == FALSE) &&
-        (item_iwark_native_handled == FALSE) &&
-        (item_tomato_native_handled == FALSE) &&
-        (item_kirbystar_native_handled == FALSE) &&
-        (item_baked_native_handled == FALSE) &&
-        (impact_wave_native_handled == FALSE))
-    {
-        if (impact_wave_native_candidate != FALSE)
-        {
-            /* Keep the existing rejection witness; this cannot select a
-             * different renderer or discard the failure as an empty draw. */
-            NDS_DIAG(gNdsImpactWaveNativeFallbackCount++);
-        }
         ndsStageRejectNativeRender(dobj, dl,
             NDS_NATIVE_FAILURE_NO_PROGRAM, render_stats);
-    }
-    else
-    {
-        NDS_DIAG(gNdsImpactWaveNativeDrawCount++);
     }
