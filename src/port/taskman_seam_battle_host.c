@@ -628,13 +628,16 @@ static void ndsBattlePlayablePresentFrame(void)
 #define NDS_BATTLE_PACE_MARGIN_MAX 60000u
 /* ... and what a run of two-tick frames must show to be spare: the frame's
  * work outside its tick and draw (~25K) and room for the next ones to vary. */
-#define NDS_BATTLE_PACE_ENTER_ROOM 45000u
-#define NDS_BATTLE_PACE_ENTER_RUN 6u
-#define NDS_BATTLE_PACE_ENTER_RUN_MAX 24u
-/* A frame that slipped adds 6, one that kept its VBlank takes 1 back: about
- * one slip in seven frames is kept up with, five in a row are not. */
-#define NDS_BATTLE_PACE_SLIP 6u
-#define NDS_BATTLE_PACE_SLIP_LEAVE 30u
+#define NDS_BATTLE_PACE_ENTER_ROOM 30000u
+/* (2026-12-22: 2 and 8 frames, were 6 and 24. On a real DS the owner saw the
+ * drop from 60 to a held 30 more than anything else, and half of the frames
+ * held there would have fitted: a busy second should mix, not hold.) */
+#define NDS_BATTLE_PACE_ENTER_RUN 2u
+#define NDS_BATTLE_PACE_ENTER_RUN_MAX 8u
+/* A frame that slipped adds 2, one that kept its VBlank takes 1 back: up to
+ * one slip in three frames is kept up with, ten in a row are not. */
+#define NDS_BATTLE_PACE_SLIP 2u
+#define NDS_BATTLE_PACE_SLIP_LEAVE 20u
 #define NDS_BATTLE_PACE_SETTLED 60u
 
 #ifndef NDS_BATTLE_PACE
