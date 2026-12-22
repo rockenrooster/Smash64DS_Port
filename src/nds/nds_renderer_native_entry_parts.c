@@ -452,6 +452,41 @@ NDS_RENDERER_COLD const NDSEntryPart *ndsRendererEntryPartMake(
     return part;
 }
 
+/* What the first sight of any root would pay in the middle of a fight, at the
+ * battle's load instead: the corners' normals, the proof of every root whose
+ * corners are here, which images take a ramp palette. */
+NDS_RENDERER_COLD static void ndsRendererEntryEffectPrepareFirstSights(void)
+{
+    u32 i;
+
+    (void)ndsRendererEntryEffectFastCornersReady();
+    for (i = 0u; i < NDS_ENTRY_EFFECT_ROOT_COUNT; i++)
+    {
+#ifdef NDS_ENTRY_EFFECT_P4_CORNER_BLOCKS
+        if (i >= NDS_ENTRY_EFFECT_P4_ROOT_FIRST)
+        {
+            const u32 content =
+                sNdsEntryEffectP4Roots[i - NDS_ENTRY_EFFECT_P4_ROOT_FIRST].content;
+
+            if ((content >= NDS_ENTRY_EFFECT_P4_CONTENT_SLOTS) ||
+                ((sNdsEntryEffectP4CornerBlocks[content].count != 0u) &&
+                 (sNdsEntryP4CornerData[content] == NULL)))
+            {
+                continue;       /* a content that is not in this match */
+            }
+        }
+#endif
+        if (ndsRendererEntryEffectCornersSelect(i) != FALSE)
+        {
+            (void)ndsRendererEntryEffectProve(&sNdsEntryEffectRoots[i], i);
+        }
+    }
+    for (i = 0u; i < NDS_ENTRY_EFFECT_TEXTURE_COUNT; i++)
+    {
+        (void)ndsRendererEntryRampSlotEligible(i);
+    }
+}
+
 /* The image a TEXID root shows. */
 static u32 ndsRendererEntryPartVariantSlot(u32 root_index, u32 variant)
 {
