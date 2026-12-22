@@ -377,7 +377,7 @@ static u32 sSssScrollWait;
  * and drawn every tic, retired at the exit. */
 void ndsMNMapsPreviewInit(s32 gkind);
 void ndsMNMapsPreviewRequest(s32 gkind);
-void ndsMNMapsPreviewFrame(void);
+void ndsMNMapsPreviewFrame(sb32 is_travelling);
 void ndsMNMapsPreviewExit(void);
 
 static void ndsMenuShellSssCue(u32 id)

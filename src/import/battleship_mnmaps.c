@@ -358,12 +358,18 @@ extern volatile u32 gNdsNativeStageWarmUploadLimit;
 extern void ndsRendererAdapterSetStagePreviewLayers(void *const *layers);
 extern volatile u32 gNdsRendererAdapterStagePreviewArmed;
 extern void ndsPlatformSet3DLayerEnabled(s32 is_enabled);
+extern u32 ndsPlatformVBlankCount(void);
+extern u32 ndsPlatformTicksUntilVBlank(u32 vblank);
+#if NDS_PLAYTEST_LINES
+extern void ndsMenuShellPreviewWait(u32 vblanks);
+#endif
 extern void syTaskmanResetGraphicsHeap(void);
 extern void func_80004AB0(void);
 
-/* Tics the cursor rests on a stage before its preview loads: a hold that
- * scrolls the row (12 tics a step) never loads the stages it passes. */
-#define NDS_MAPS_PREVIEW_DWELL_TICS 6u
+/* Tics a stage waits for its preview while a direction is held: more than a
+ * step of the scroll takes (12), so a hold never loads the stages it passes.
+ * With none held the load begins at once. */
+#define NDS_MAPS_PREVIEW_DWELL_TICS 14u
 #define NDS_MAPS_PREVIEW_GKIND_NONE (-1)
 /* The packet blob's body cap (nds_native_stage_blob.c) and the slack the
  * blob header, alignment and a preloaded asset outside the tree may take. */
@@ -374,9 +380,11 @@ extern void func_80004AB0(void);
 #else
 #define NDS_MAPS_PREVIEW_BLOB_BYTES (48u * 1024u)
 #endif
-/* A stage's first draws each upload textures for about this many ticks
- * (at least one): 0.7 of a VBlank. */
-#define NDS_MAPS_PREVIEW_WARM_TICKS 400000u
+/* A stage's first draws, one a tic, each upload textures for about this many
+ * ticks (at least one), so that the tic mostly fits its VBlank. */
+#define NDS_MAPS_PREVIEW_WARM_TICKS 250000u
+/* A load goes on to another step while this much of the frame is left. */
+#define NDS_MAPS_PREVIEW_STEP_ROOM 250000u
 
 enum
 {
@@ -437,6 +445,9 @@ static GObj *sNdsMapsPreviewActors[NDS_MAPS_PREVIEW_ACTOR_MAX];
 static s32 sNdsMapsPreviewShown = NDS_MAPS_PREVIEW_GKIND_NONE;
 static s32 sNdsMapsPreviewWanted = NDS_MAPS_PREVIEW_GKIND_NONE;
 static u32 sNdsMapsPreviewDwell;
+#if NDS_PLAYTEST_LINES
+static u32 sNdsMapsPreviewWaitFrom; /* VBlank count + 1 of the move, or 0 */
+#endif
 static u32 sNdsMapsPreviewDrawPhase;
 static sb32 sNdsMapsPreviewHasModel;
 static sb32 sNdsMapsPreviewFreshDraw;
@@ -1132,7 +1143,7 @@ void ndsMNMapsPreviewInit(s32 gkind)
     syRdpSetFuncLights(mnMapsFuncLights);
     sNdsMapsPreviewActive = TRUE;
     sNdsMapsPreviewWanted = gkind;
-    sNdsMapsPreviewDwell = NDS_MAPS_PREVIEW_DWELL_TICS;
+    sNdsMapsPreviewDwell = 0u;
     /* The select's first stage loads whole, behind the scene's entry. */
     ndsMNMapsPreviewBegin(gkind);
     while ((sNdsMapsPreviewStep != NDS_MAPS_PREVIEW_STEP_IDLE) &&
@@ -1152,6 +1163,10 @@ void ndsMNMapsPreviewRequest(s32 gkind)
     {
         sNdsMapsPreviewWanted = gkind;
         sNdsMapsPreviewDwell = 0u;
+#if NDS_PLAYTEST_LINES
+        sNdsMapsPreviewWaitFrom = (ndsMNMapsPreviewFileInfo(gkind) != NULL) ?
+            (ndsPlatformVBlankCount() + 1u) : 0u;
+#endif
     }
 }
 
@@ -1263,9 +1278,13 @@ static void ndsMNMapsPreviewShow(sb32 visible)
     }
 }
 
-void ndsMNMapsPreviewFrame(void)
+/* `is_travelling`: a direction is held, so the cursor moves on in twelve
+ * tics. */
+void ndsMNMapsPreviewFrame(sb32 is_travelling)
 {
+    const u32 vblank = ndsPlatformVBlankCount() + 1u;
     u32 draw_start;
+    sb32 stepped = FALSE;
     sb32 armed;
 
     if (sNdsMapsPreviewActive == FALSE)
@@ -1283,26 +1302,38 @@ void ndsMNMapsPreviewFrame(void)
         /* The panel already shows the new stage's art: the old model goes
          * at once and the new one loads once the cursor rests. */
         ndsMNMapsPreviewShow(FALSE);
-        if (sNdsMapsPreviewDwell < NDS_MAPS_PREVIEW_DWELL_TICS)
+        if ((is_travelling != FALSE) &&
+            (sNdsMapsPreviewDwell < NDS_MAPS_PREVIEW_DWELL_TICS))
         {
             sNdsMapsPreviewDwell++;
         }
         else
         {
             ndsMNMapsPreviewBegin(sNdsMapsPreviewWanted);
+            stepped = TRUE;
         }
     }
-    else if ((sNdsMapsPreviewStep != NDS_MAPS_PREVIEW_STEP_IDLE) &&
-             (sNdsMapsPreviewStep != NDS_MAPS_PREVIEW_STEP_WARM))
+    while ((sNdsMapsPreviewWanted == sNdsMapsPreviewShown) &&
+           (sNdsMapsPreviewStep != NDS_MAPS_PREVIEW_STEP_IDLE) &&
+           (sNdsMapsPreviewStep != NDS_MAPS_PREVIEW_STEP_WARM) &&
+           ((stepped == FALSE) ||
+            (ndsPlatformTicksUntilVBlank(vblank) >= NDS_MAPS_PREVIEW_STEP_ROOM)))
     {
         ndsMNMapsPreviewStepLoad();
+        stepped = TRUE;
     }
     /* The camera's bob is the scene's only process (mnmaps.c:1319). */
     gcRunAll();
+    if (sNdsMapsPreviewWanted != sNdsMapsPreviewShown)
+    {
+        return; /* the model still built is the last stage's, and hidden */
+    }
     /* 30 Hz like the character select's previews: BG0 retains the last
-     * frame between draws. */
+     * frame between draws. A stage still uploading its textures has none to
+     * retain. */
     sNdsMapsPreviewDrawPhase ^= 1u;
-    if (sNdsMapsPreviewDrawPhase == 0u)
+    if ((sNdsMapsPreviewDrawPhase == 0u) &&
+        (sNdsMapsPreviewStep != NDS_MAPS_PREVIEW_STEP_WARM))
     {
         return;
     }
@@ -1334,6 +1365,15 @@ void ndsMNMapsPreviewFrame(void)
         if (sNdsMapsPreviewStep == NDS_MAPS_PREVIEW_STEP_WARM)
         {
             sNdsMapsPreviewStep = NDS_MAPS_PREVIEW_STEP_IDLE;
+#if NDS_PLAYTEST_LINES
+            if (sNdsMapsPreviewWaitFrom != 0u)
+            {
+                /* The next VBlank swaps it in, the one after shows BG0. */
+                ndsMenuShellPreviewWait(ndsPlatformVBlankCount() + 3u -
+                                        sNdsMapsPreviewWaitFrom);
+                sNdsMapsPreviewWaitFrom = 0u;
+            }
+#endif
         }
     }
     gNdsMapsPreviewDraws++;
