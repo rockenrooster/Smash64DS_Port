@@ -4,24 +4,6 @@
  * them before the body. Included in order by reloc_backend_renderer_dl.c;
  * not a translation unit of its own. */
 
-/* One list's matrices, prepared ahead of its submit (Sector Z's Arwing in two
- * passes, ndsRendererAdapterSubmitArwingTwoPass): exactly what
- * ndsRendererAdapterPrepareInitialMatrices returned for this DObj, before the
- * identity fill. Set only around that list's submit. */
-typedef struct NDSRendererAdapterEntryPrepared
-{
-    DObj *dobj;
-    const Gfx *dl;
-    u32 list_id;
-    u32 prepared;
-    u32 projection_valid;
-    u32 modelview_valid;
-    NDSRendererMatrix20p12 projection;
-    NDSRendererMatrix20p12 modelview;
-} NDSRendererAdapterEntryPrepared;
-
-static const NDSRendererAdapterEntryPrepared *sNdsRendererAdapterEntryPrepared;
-
 #if defined(NDS_LAB_FOURCPU_SWEEP) && NDS_LAB_FOURCPU_SWEEP
 /* LAB ONLY (the any-stage sweep ROM): the FoxSpecial3 Arwing roots this
  * owner draws (Sector Z's hazard, Fox's entry), in the order of the root
@@ -36,8 +18,7 @@ volatile u32 gNdsLabArwingRootCensus[8][5] __attribute__((used));
 #endif
 
 /* The entry owner's inherited state, as the executor's stats see it at
- * submit; shared by ndsRendererAdapterTryNativeEntryEffect and the Arwing's
- * replay submit so the two cannot drift. */
+ * submit. */
 static inline __attribute__((always_inline)) void
 ndsRendererAdapterEntryEffectSeedStats(DObj *dobj, NDSRendererStats *stats)
 {
@@ -906,25 +887,11 @@ static sb32 ndsRendererAdapterTryNativeEntryEffect(
         native_materials = &snapshot.common;
         native_material_count = 1u;
     }
-    if ((sNdsRendererAdapterEntryPrepared != NULL) &&
-        (sNdsRendererAdapterEntryPrepared->dobj == dobj) &&
-        (sNdsRendererAdapterEntryPrepared->dl == dl))
-    {
-        /* Prepared by the Arwing's first pass with this same call; the
-         * identity fill below still applies. */
-        projection_ptr = (sNdsRendererAdapterEntryPrepared->projection_valid != 0u) ?
-            &sNdsRendererAdapterEntryPrepared->projection : NULL;
-        modelview_ptr = (sNdsRendererAdapterEntryPrepared->modelview_valid != 0u) ?
-            &sNdsRendererAdapterEntryPrepared->modelview : NULL;
-    }
-    else
-    {
-        ndsRendererAdapterPrepareInitialMatrices(
-            dobj,
-            (camera_gobj != NULL) ? CObjGetStruct(camera_gobj) :
-                ((gGCCurrentCamera != NULL) ? CObjGetStruct(gGCCurrentCamera) : NULL),
-            &projection, &projection_ptr, &modelview, &modelview_ptr);
-    }
+    ndsRendererAdapterPrepareInitialMatrices(
+        dobj,
+        (camera_gobj != NULL) ? CObjGetStruct(camera_gobj) :
+            ((gGCCurrentCamera != NULL) ? CObjGetStruct(gGCCurrentCamera) : NULL),
+        &projection, &projection_ptr, &modelview, &modelview_ptr);
     NDS_LAB_ARW_MARK(lab_t[1]);
     /* The default battle camera has one legitimate split shape where the
      * complete camera transform lives on only one side of the DS pair (the

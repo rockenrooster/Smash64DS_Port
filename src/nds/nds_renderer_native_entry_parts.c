@@ -744,6 +744,9 @@ void ndsRendererEntryPartsBegin(void)
     sNdsEntryPartsAlphaTest = NDS_ENTRY_PARTS_NO_ALPHA_TEST;
 }
 
+/* nds_renderer_native_fighter_packet.c */
+static void ndsRendererForgetLibndsTexture(void);
+
 void ndsRendererEntryPartsEnd(void)
 {
     /* What the executor's batches leave outside the FIFO, and every tracker

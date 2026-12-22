@@ -772,70 +772,6 @@ static void ndsRendererEntryEffectEmitShadedCorners(u32 first, u32 count,
                                                     s32 use_material_color,
                                                     u32 textured);
 
-/* P2-2p8 (2026-09-29): FoxSpecial3's resolved group state, kept across draws.
- *
- * What a group resolves before its corners -- its alpha, the combine's colour
- * source, the polygon format, the tile's texture parameters, the engine-light
- * decision and its diffuse/ambient word -- is a function of the generated
- * tables and of the state the root inherits at submit: the initial prim, env
- * and othermode, the geometry mode, the combine count (the polygon ID), the
- * light direction's presence and, only where a lit group reads colours no
- * earlier group of the root wrote, the seeded light colours. The same
- * FoxSpecial3 roots draw Fox's entry Arwing and Sector Z's, eight roots and 27
- * groups on about half of a Sector Z match's frames, and that resolution was
- * ~2,500 cycles a group (instruction-cache misses across ~15 helpers).
- *
- * A root whose every drawn group takes the fast corners records those values
- * on one ordinary draw, and replays them while its inherited state is
- * unchanged. What names the live texture system holds is still derived on
- * every draw: the texture name, the bind, the merged parameter word and the
- * ramp palette. Same GX words. */
-u32 gNdsEntryEffectStateRecords;
-u32 gNdsEntryEffectStateReplays;
-
-#define NDS_ENTRY_STATE_ROOTS 8u
-#define NDS_ENTRY_STATE_GROUPS 32u
-#define NDS_ENTRY_STATE_SKIP 0x01u
-#define NDS_ENTRY_STATE_LIT 0x02u
-#define NDS_ENTRY_STATE_HW_LIT 0x04u
-#define NDS_ENTRY_STATE_RAMP 0x08u
-/* An unlit group that is no ramp: its corners take a colour (P8, 2026-10-23:
- * Palutena's glow, light, gate and the wing roots no cross-matrix corner
- * bends drew through the per-corner CPU loop). Without VCOLOR, dif_amb is the
- * group's one packed colour; with it, every corner's own vertex colour, times
- * dif_amb (the material colour) with MCOLOR. */
-#define NDS_ENTRY_STATE_SHADE 0x10u
-#define NDS_ENTRY_STATE_VCOLOR 0x20u
-#define NDS_ENTRY_STATE_MCOLOR 0x40u
-
-typedef struct NDSEntryEffectGroupState
-{
-    u32 poly_fmt;
-    u32 texture_params; /* before the merge with the bound texture's word */
-    u32 dif_amb;        /* or a SHADE group's colour word */
-    u32 othermode_l;    /* what the batch's alpha-test state reads */
-    u32 flags;
-} NDSEntryEffectGroupState;
-
-typedef struct NDSEntryEffectStateRoot
-{
-    u32 valid;          /* 0 = none, 1 = recording, 2 = replayable */
-    u32 light_seed;     /* the seeded light colours are part of the key */
-    u32 prim_color;
-    u32 env_color;
-    u32 othermode_h;
-    u32 othermode_l;
-    u32 geometry_mode;
-    u32 combine_count;
-    u32 light_dir_mask;
-    u32 light_color_1;
-    u32 light_color_2;
-    u32 light_color_mask;
-    u32 words;          /* ndsRendererEntryEffectStateWords at the record */
-} NDSEntryEffectStateRoot;
-
-static NDSEntryEffectStateRoot sNdsEntryEffectStateRoots[NDS_ENTRY_STATE_ROOTS];
-
 /* P2-2p8 (2026-09-29): a root's composed (modelview x projection) CPU matrix
  * is read only by CPU-projected corners -- its own no-Z or cross-matrix
  * groups, or a later root's cross-matrix corners that name it. The roots such
@@ -900,38 +836,6 @@ static u32 ndsRendererEntryEffectMatrixSlot(u32 root_index)
     }
     return (u32)sNdsEntryEffectMatrixSlot[root_index];
 }
-static NDSEntryEffectGroupState
-    sNdsEntryEffectStateGroups[NDS_ENTRY_STATE_GROUPS];
-
-static inline __attribute__((always_inline)) u32
-ndsRendererEntryEffectStateWords(void)
-{
-    /* The engine-light and fast-corner arms the recorded state assumes
-     * (their A/B words' shipped values, 2 and 1). */
-    return 2u | (1u << 8);
-}
-
-static u32 ndsRendererEntryEffectStateMatches(
-    const NDSEntryEffectStateRoot *state, const NDSRendererStats *stats,
-    u32 prim_color, u32 env_color, u32 othermode_h, u32 othermode_l,
-    u32 geometry_mode)
-{
-    return ((state->valid == 2u) &&
-            (state->prim_color == prim_color) &&
-            (state->env_color == env_color) &&
-            (state->othermode_h == othermode_h) &&
-            (state->othermode_l == othermode_l) &&
-            (state->geometry_mode == geometry_mode) &&
-            (state->combine_count == stats->texture_combine_count) &&
-            (state->light_dir_mask ==
-             (stats->light_dir_mask & NDS_RENDERER_LIGHT_DIR_1_MASK)) &&
-            (state->words == ndsRendererEntryEffectStateWords()) &&
-            ((state->light_seed == 0u) ||
-             ((state->light_color_1 == stats->light_color_1) &&
-              (state->light_color_2 == stats->light_color_2) &&
-              (state->light_color_mask == stats->light_color_mask)))) ?
-        1u : 0u;
-}
 
 #define NDS_ENTRY_EFFECT_LIGHT_COLORS \
     (NDS_RENDERER_LIGHT_COLOR_1_MASK | NDS_RENDERER_LIGHT_COLOR_2_MASK)
@@ -971,102 +875,6 @@ static void __attribute__((noinline)) ndsRendererEntryEffectLoadLitMatrices(
     ndsRendererHardwareFighterLoadModelviewWorldScaled(modelview);
     ndsRendererHardwareFighterSetMatrixMode(GL_MODELVIEW);
 }
-
-/* P2-2p8 (2026-09-30): FoxSpecial3 roots replayed by DMA.
- *
- * A root the state cache replays writes the same GX commands on every draw:
- * per group the bound texture's TEXIMAGE_PARAM and PLTT_BASE, DIF_AMB,
- * POLYGON_ATTR, BEGIN, a COLOR, and the corners' NORMAL / TEX_COORD /
- * VERTEX16 from const tables. On Sector Z that loop is the Arwing's eight
- * roots on ~45% of a match's frames, and it ran at 16-90 cycles an
- * instruction: scattered table reads missing the 4 KB data cache, and GX FIFO
- * writes stalling on the geometry engine. The first replayed draw of a root
- * now also records those commands as a packed list (the fighter packet's
- * format); later draws send it by DMA, which reads memory without the CPU and
- * feeds the FIFO at the engine's own pace. The one per-draw input inside the
- * loop -- the lit-matrix load, whose light vector and position matrix come
- * from this draw's modelview -- stays a CPU write between two DMA segments,
- * at its place in the command order.
- *
- * Texture state is recorded as the state the polygons take, not as the calls
- * that set it: after the batch begins, libnds's bound object holds the merged
- * TEXIMAGE_PARAM the loop wrote and its palette's base (0 without one). What
- * those words bake stays true while the key holds: the state cache replayed
- * this draw, each group binds the same texture and ramp names, and since the
- * record no scene texture reset, entry texture prepare or release, or ramp
- * palette bake has happened. A ramp-eligible texture is drawn only through a
- * ramp (ndsRendererEntryRampSlotEligible), so no group reads a palette another
- * group assigned. The registers outside the FIFO that the loop's batches leave
- * behind -- texturing on, the last threshold group's alpha reference, fog,
- * alpha test off -- are set on the CPU. The arena exists only on Sector Z
- * (ndsGRSectorSetupInitAll); elsewhere Fox's entry Arwing is one fly-by.
- */
-__attribute__((used)) volatile u32 gNdsEntryEffectPacketRecords;
-__attribute__((used)) volatile u32 gNdsEntryEffectPacketReplays;
-__attribute__((used)) volatile u32 gNdsEntryEffectPacketFaults;
-__attribute__((used)) volatile u32 gNdsEntryEffectPacketArenaWords;
-
-#define NDS_ENTRY_PACKET_COUNTERS 13u
-
-typedef struct NDSEntryEffectPacket
-{
-    u32 *words;
-    u32 capacity;
-    u32 count;
-    u32 split;              /* words sent before the lit-matrix load */
-    u32 valid;
-    u32 disabled;           /* a record faulted: the loop draws it this scene */
-    u32 lit;                /* the loop loads the lit matrices */
-    u32 batches;            /* groups drawn */
-    u32 scene_generation;
-    u32 ramp_bakes;
-    u32 texture_prepares;
-    u32 texture_releases;
-    u32 alpha_valid;
-    u32 alpha_othermode_l;  /* the last drawn group with a threshold compare */
-    u32 last_othermode_l;   /* the last drawn group */
-    /* What the loop adds to the stats and the owner's counters
-     * (ndsEntryPacketCounters). */
-    u32 delta[NDS_ENTRY_PACKET_COUNTERS];
-} NDSEntryEffectPacket;
-
-typedef struct NDSEntryEffectPacketRecorder
-{
-    NDSEntryEffectPacket *packet;
-    u32 cmd_word;
-    u32 cmd_slot;
-    u32 fault;
-    u32 before[NDS_ENTRY_PACKET_COUNTERS];
-} NDSEntryEffectPacketRecorder;
-
-static NDSEntryEffectPacket sNdsEntryEffectPackets[NDS_ENTRY_STATE_ROOTS];
-/* Indexed like sNdsEntryEffectStateGroups: the names each group's words bake. */
-static u32 sNdsEntryEffectPacketNames[NDS_ENTRY_STATE_GROUPS];
-static u32 sNdsEntryEffectPacketRamps[NDS_ENTRY_STATE_GROUPS];
-static u32 sNdsEntryEffectPacketArenaGeneration;
-
-static NDSEntryEffectPacket *ndsRendererEntryEffectPacketFor(u32 slot);
-static u32 ndsRendererEntryEffectPacketCurrent(
-    const NDSEntryEffectPacket *packet, const NDSEntryEffectRoot *root,
-    u32 first, const u32 *ramp_names);
-static void ndsRendererEntryEffectPacketBegin(
-    NDSEntryEffectPacketRecorder *rec, NDSEntryEffectPacket *packet,
-    const NDSRendererStats *stats);
-static void ndsEntryPacketCmd(NDSEntryEffectPacketRecorder *rec, u32 opcode,
-                              u32 param_count, u32 p0, u32 p1);
-static void ndsEntryPacketSplit(NDSEntryEffectPacketRecorder *rec);
-static void ndsEntryPacketRecordGroup(NDSEntryEffectPacketRecorder *rec,
-                                      const NDSEntryEffectGroup *group,
-                                      const NDSEntryEffectGroupState *state,
-                                      u32 textured, u32 texture_name,
-                                      u32 hw_lit);
-static void ndsRendererEntryEffectPacketEnd(
-    NDSEntryEffectPacketRecorder *rec, const NDSEntryEffectRoot *root,
-    u32 first, const u32 *ramp_names, const NDSRendererStats *stats);
-static void __attribute__((noinline)) ndsRendererEntryEffectPacketReplay(
-    const NDSEntryEffectPacket *packet, NDSRendererStats *stats,
-    const NDSRendererMatrix20p12 *modelview,
-    NDSRendererHardwareLightDirection *direction, u32 direction_ready);
 
 /* DS-native landed entry-prop immutable presentation owner.
  *
@@ -1493,50 +1301,6 @@ u32 ndsRendererEntryEffectStartupIdleFrames(void)
            sNdsEntryEffectStartupDrawSerial;
 }
 
-#if defined(NDS_LAB_FOURCPU_SWEEP) && NDS_LAB_FOURCPU_SWEEP
-/* LAB ONLY: what each FoxSpecial3 packet replay hands the GX -- the root, both
- * matrices, the packet's words and the stats it reads -- folded per frame by
- * both the executor's branch and the replay submit, so the two can be compared
- * at the same logic frame without screen captures (gdb resets it). */
-__attribute__((used)) volatile u32 gNdsLabFoxGxHash;
-__attribute__((used)) volatile u32 gNdsLabFoxGxHashCount;
-static void __attribute__((noinline, cold)) ndsLabFoxGxHash(u32 root_index,
-    const NDSRendererConfig *config, const NDSEntryEffectPacket *packet,
-    const NDSRendererStats *stats)
-{
-    u32 h = gNdsLabFoxGxHash ^ (root_index * 0x9e3779b1u);
-    const u32 *p = (const u32 *)(const void *)config->initial_projection;
-    const u32 *m = (const u32 *)(const void *)config->initial_modelview;
-    u32 i;
-
-#define NDS_LAB_FOX_MIX(v) (h = (h ^ (u32)(v)) * 0x01000193u)
-    for (i = 0u; i < sizeof(NDSRendererMatrix20p12) / 4u; i++)
-    {
-        NDS_LAB_FOX_MIX(p[i]);
-        NDS_LAB_FOX_MIX(m[i]);
-    }
-    NDS_LAB_FOX_MIX((uintptr_t)packet->words);
-    NDS_LAB_FOX_MIX(packet->count);
-    NDS_LAB_FOX_MIX(packet->split);
-    NDS_LAB_FOX_MIX(packet->lit);
-    for (i = 0u; i < packet->count; i++)
-    {
-        NDS_LAB_FOX_MIX(packet->words[i]);
-    }
-    NDS_LAB_FOX_MIX(stats->light_dir_x);
-    NDS_LAB_FOX_MIX(stats->light_dir_y);
-    NDS_LAB_FOX_MIX(stats->light_dir_z);
-    NDS_LAB_FOX_MIX(stats->light_dir_mask);
-    NDS_LAB_FOX_MIX(stats->othermode_l);
-#undef NDS_LAB_FOX_MIX
-    gNdsLabFoxGxHash = h;
-    NDS_DIAG(gNdsLabFoxGxHashCount++);
-}
-#define NDS_LAB_FOX_GX_HASH(r, c, p, s) ndsLabFoxGxHash((r), (c), (p), (s))
-#else
-#define NDS_LAB_FOX_GX_HASH(r, c, p, s) ((void)0)
-#endif
-
 /* P2-2p8 (2026-10-05): a no-Z entry group whose corners all load under its
  * root's matrix draws through the GX instead of transforming and dividing
  * every corner on the CPU (ndsRendererHardwareClipVertex). That painter path
@@ -1684,13 +1448,6 @@ s32 ndsRendererSubmitNativeEntryEffect(
     u32 ko_part = 0xffffffffu;
     u32 hw_light_loaded = FALSE;
     u32 last_dif_amb = 0xffffffffu;
-    NDSEntryEffectStateRoot *state_root = NULL;
-    NDSEntryEffectGroupState *state_groups = NULL;
-    u32 state_recording = FALSE;
-    u32 state_ok = TRUE;
-    u32 state_replayed = FALSE;
-    u32 state_fox = FALSE;
-    u32 state_light_written = 0u;
     u32 composed_ready = FALSE;
 
     if ((config == NULL) || (stats == NULL) ||
@@ -2107,246 +1864,7 @@ s32 ndsRendererSubmitNativeEntryEffect(
         config->initial_projection, config->initial_modelview,
         matrix_generation);
 
-    if ((material_count == 0u) &&
-        (root_offset != gNdsEntryEffectWitnessRoot))
-    {
-        if ((owner_asset_id == 161u) &&
-            (root_index >= NDS_ENTRY_EFFECT_FOX_ROOT_FIRST) &&
-            (root_index <
-             NDS_ENTRY_EFFECT_FOX_ROOT_FIRST + NDS_ENTRY_STATE_ROOTS))
-        {
-            u32 first = (u32)root->first_group -
-                (u32)sNdsEntryEffectRoots[
-                    NDS_ENTRY_EFFECT_FOX_ROOT_FIRST].first_group;
-
-            if (first + (u32)root->group_count <= NDS_ENTRY_STATE_GROUPS)
-            {
-                state_root = &sNdsEntryEffectStateRoots[
-                    root_index - NDS_ENTRY_EFFECT_FOX_ROOT_FIRST];
-                state_groups = &sNdsEntryEffectStateGroups[first];
-                state_fox = TRUE;
-            }
-        }
-        if (state_root != NULL)
-        {
-            if (ndsRendererEntryEffectStateMatches(
-                    state_root, stats, initial_prim_color, initial_env_color,
-                    initial_othermode_h, initial_othermode_l,
-                    config->initial_geometry_mode) != 0u)
-            {
-                state_replayed = TRUE;
-            }
-            else
-            {
-                state_recording = TRUE;
-                state_root->valid = 1u;
-                state_root->light_seed = 0u;
-                state_root->prim_color = initial_prim_color;
-                state_root->env_color = initial_env_color;
-                state_root->othermode_h = initial_othermode_h;
-                state_root->othermode_l = initial_othermode_l;
-                state_root->geometry_mode = config->initial_geometry_mode;
-                state_root->combine_count = stats->texture_combine_count;
-                state_root->light_dir_mask =
-                    stats->light_dir_mask & NDS_RENDERER_LIGHT_DIR_1_MASK;
-                state_root->light_color_1 = stats->light_color_1;
-                state_root->light_color_2 = stats->light_color_2;
-                state_root->light_color_mask = stats->light_color_mask;
-                state_root->words = ndsRendererEntryEffectStateWords();
-            }
-        }
-    }
-    if (state_replayed != FALSE)
-    {
-        u32 ramp_names[NDS_ENTRY_STATE_GROUPS];
-        const u32 packet_first = (state_fox != FALSE) ?
-            (u32)(state_groups - &sNdsEntryEffectStateGroups[0]) : 0u;
-        NDSEntryEffectPacket *packet = NULL;
-        NDSEntryEffectPacketRecorder packet_rec;
-        u32 packet_recording = FALSE;
-        u32 packet_sent = FALSE;
-
-        /* Ramp palettes first: a lookup may upload, and a failed one leaves
-         * the ordinary loop a clean start. */
-        for (group_offset = 0u; group_offset < root->group_count;
-             group_offset++)
-        {
-            u32 index = (u32)root->first_group + group_offset;
-            const NDSEntryEffectGroup *group = &sNdsEntryEffectGroups[index];
-
-            ramp_names[group_offset] = 0u;
-            if ((state_groups[group_offset].flags & NDS_ENTRY_STATE_RAMP) != 0u)
-            {
-                u32 prim = ((sNdsEntryEffectColorWriteMasks[index] & 1u) != 0u) ?
-                    sNdsEntryEffectPrimColors[group->prim_color_index] :
-                    initial_prim_color;
-                u32 env = ((sNdsEntryEffectColorWriteMasks[index] & 2u) != 0u) ?
-                    sNdsEntryEffectEnvColors[group->env_color_index] :
-                    initial_env_color;
-
-                ramp_names[group_offset] = ndsRendererEntryRampPalette(
-                    &sNdsEntryEffectTextures[group->texture_slot], prim, env);
-                if (ramp_names[group_offset] == 0u)
-                {
-                    state_replayed = FALSE;
-                    state_root->valid = 0u;
-                    break;
-                }
-            }
-        }
-        if ((state_replayed != FALSE) && (state_fox != FALSE))
-        {
-            packet = ndsRendererEntryEffectPacketFor(
-                root_index - NDS_ENTRY_EFFECT_FOX_ROOT_FIRST);
-        }
-        if (packet != NULL)
-        {
-            if (ndsRendererEntryEffectPacketCurrent(
-                    packet, root, packet_first, ramp_names) != 0u)
-            {
-                u32 bit = 1u << root_slot;
-
-                NDS_LAB_FOX_GX_HASH(root_index, config, packet, stats);
-                ndsRendererEntryEffectPacketReplay(
-                    packet, stats, config->initial_modelview,
-                    &light_direction_by_slot[root_slot],
-                    light_direction_valid_slots & bit);
-                if (packet->lit != 0u)
-                {
-                    light_direction_valid_slots |= bit;
-                }
-                packet_sent = TRUE;
-            }
-            else
-            {
-                ndsRendererEntryEffectPacketBegin(&packet_rec, packet, stats);
-                packet_recording = TRUE;
-            }
-        }
-        for (group_offset = 0u;
-             (state_replayed != FALSE) && (packet_sent == FALSE) &&
-             (group_offset < root->group_count);
-             group_offset++)
-        {
-            const NDSEntryEffectGroup *group =
-                &sNdsEntryEffectGroups[(u32)root->first_group + group_offset];
-            const NDSEntryEffectGroupState *state = &state_groups[group_offset];
-            u32 corner_count = (u32)group->triangle_count * 3u;
-            u32 textured = (group->texture_slot != NDS_ENTRY_EFFECT_TEXTURE_NONE) ?
-                TRUE : FALSE;
-            u32 hw_lit = ((state->flags & NDS_ENTRY_STATE_HW_LIT) != 0u) ?
-                TRUE : FALSE;
-            u32 texture_name = 0u;
-
-            if ((state->flags & NDS_ENTRY_STATE_SKIP) != 0u)
-            {
-                gNdsEntryEffectNativeAlphaSkipCount++;
-                continue;
-            }
-            if (textured != FALSE)
-            {
-                texture_name =
-                    sNdsRendererEntryEffectTextureName[group->texture_slot];
-                ndsRendererHardwareBindTextureName(stats, texture_name);
-                if ((state->flags & NDS_ENTRY_STATE_RAMP) != 0u)
-                {
-                    glAssignColorTable(GL_TEXTURE_2D,
-                                       (int)ramp_names[group_offset]);
-                    gNdsEntryRampPaletteDraws++;
-                }
-                ndsRendererHardwareApplyTextureParams(
-                    ndsRendererHardwareMergeTextureParams(
-                        state->texture_params));
-                sNdsRendererHardwareActiveTextureEntry = NULL;
-                stats->hardware_texture_ready_count++;
-                gNdsEntryEffectNativeTextureBindCount++;
-            }
-            if (hw_lit != FALSE)
-            {
-                if (hw_light_loaded == FALSE)
-                {
-                    if ((light_direction_valid_slots & (1u << root_slot)) == 0u)
-                    {
-                        ndsRendererHardwarePrepareLitDirection(
-                            stats, config->initial_modelview,
-                            &light_direction_by_slot[root_slot]);
-                        light_direction_valid_slots |= 1u << root_slot;
-                    }
-                    ndsRendererEntryEffectLoadLitMatrices(
-                        config->initial_modelview,
-                        &light_direction_by_slot[root_slot]);
-                    hw_light_loaded = TRUE;
-                    if (packet_recording != FALSE)
-                    {
-                        ndsEntryPacketSplit(&packet_rec);
-                    }
-                }
-                if (state->dif_amb != last_dif_amb)
-                {
-                    ndsRendererHardwareWriteDiffuseAmbient(state->dif_amb);
-                    last_dif_amb = state->dif_amb;
-                    if (packet_recording != FALSE)
-                    {
-                        ndsEntryPacketCmd(&packet_rec, FIFO_DIFFUSE_AMBIENT, 1u,
-                                          state->dif_amb, 0u);
-                    }
-                }
-                gNdsEntryEffectHwLitGroups++;
-            }
-            else if ((state->flags & NDS_ENTRY_STATE_LIT) != 0u)
-            {
-                gNdsEntryEffectCpuLitGroups++;
-            }
-            stats->othermode_l = state->othermode_l;
-            ndsRendererHardwareBeginTriangleBatch(
-                stats, textured, texture_name, state->poly_fmt,
-                sNdsRendererHardwareMatrixMode,
-                sNdsRendererHardwareMatrixGeneration);
-            if (packet_recording != FALSE)
-            {
-                ndsEntryPacketRecordGroup(&packet_rec, group, state, textured,
-                                          texture_name, hw_lit);
-            }
-            if ((state->flags & NDS_ENTRY_STATE_VCOLOR) != 0u)
-            {
-                ndsRendererEntryEffectEmitShadedCorners(
-                    (u32)group->first_vertex, corner_count, state->dif_amb,
-                    ((state->flags & NDS_ENTRY_STATE_MCOLOR) != 0u) ? TRUE : FALSE,
-                    (textured != FALSE) ? 1u : 0u);
-            }
-            else
-            {
-                if (hw_lit == FALSE)
-                {
-                    glColor(((state->flags & NDS_ENTRY_STATE_SHADE) != 0u) ?
-                        (rgb)state->dif_amb : 0x7fffu);
-                }
-                ndsRendererEntryEffectEmitFastCorners(
-                    (u32)group->first_vertex, corner_count,
-                    (hw_lit != FALSE) ? 1u : 0u, (textured != FALSE) ? 1u : 0u);
-            }
-            gNdsEntryEffectFastCornerGroups++;
-            sNdsRendererHardwareSubmitted = TRUE;
-            stats->triangle_count += group->triangle_count;
-            stats->transformed_triangle_count += group->triangle_count;
-            stats->hardware_triangle_count += group->triangle_count;
-            stats->hardware_vertex_count += corner_count;
-            stats->hardware_zbuffer_triangle_count += group->triangle_count;
-            ndsRendererHardwareEndBatch();
-        }
-        if (packet_recording != FALSE)
-        {
-            ndsRendererEntryEffectPacketEnd(&packet_rec, root, packet_first,
-                                            ramp_names, stats);
-        }
-        if (state_replayed != FALSE)
-        {
-            NDS_DIAG(gNdsEntryEffectStateReplays++);
-        }
-    }
-
-    for (group_offset = (state_replayed != FALSE) ? (u32)root->group_count : 0u;
-         group_offset < root->group_count; group_offset++)
+    for (group_offset = 0u; group_offset < root->group_count; group_offset++)
     {
         const NDSEntryEffectGroup *group =
             &sNdsEntryEffectGroups[(u32)root->first_group + group_offset];
@@ -2437,7 +1955,6 @@ s32 ndsRendererSubmitNativeEntryEffect(
             stats->light_color_2 = light_state->b;
             stats->light_color_mask |= NDS_RENDERER_LIGHT_COLOR_2_MASK;
         }
-        state_light_written |= light_mask & 3u;
         if (group->material_slot != 0xffu)
         {
             const NDSRendererNativeMaterial *material =
@@ -2463,19 +1980,9 @@ s32 ndsRendererSubmitNativeEntryEffect(
              * ramp reaches alpha 0 at source tick 50 while its rotation track
              * runs to 130. */
             gNdsEntryEffectNativeAlphaSkipCount++;
-            if (state_recording != FALSE)
-            {
-                state_groups[group_offset].flags = NDS_ENTRY_STATE_SKIP;
-            }
             continue;
         }
         lit = ndsRendererHardwareLitShadeCombine(stats);
-        if ((state_recording != FALSE) && (lit != FALSE) &&
-            ((state_light_written & 3u) != 3u))
-        {
-            /* A lit group reads a colour this root did not write. */
-            state_root->light_seed = 1u;
-        }
         if (root_offset == gNdsEntryEffectWitnessRoot)
         {
             gNdsEntryEffectWitness[0] = polygon_alpha;
@@ -2572,10 +2079,6 @@ s32 ndsRendererSubmitNativeEntryEffect(
                  * Only the selected binding changes; texels stay resident. */
                 glAssignColorTable(GL_TEXTURE_2D,
                     (int)ndsRendererEntryKoPalette(ko_part, stats->prim_color, stats->env_color));
-            }
-            if (state_recording != FALSE)
-            {
-                state_groups[group_offset].texture_params = params;
             }
             ndsRendererHardwareApplyTextureParams(
                 ndsRendererHardwareMergeTextureParams(params));
@@ -2676,24 +2179,6 @@ s32 ndsRendererSubmitNativeEntryEffect(
         {
             gNdsEntryEffectCpuLitGroups++;
         }
-        if (state_recording != FALSE)
-        {
-            NDSEntryEffectGroupState *state = &state_groups[group_offset];
-
-            state->poly_fmt = poly_fmt;
-            state->dif_amb = (hw_lit_group != FALSE) ?
-                ndsRendererEntryEffectDiffuseAmbient(
-                    stats->light_color_1, stats->light_color_2) : shade_word;
-            state->othermode_l = stats->othermode_l;
-            state->flags = ((lit != FALSE) ? NDS_ENTRY_STATE_LIT : 0u) |
-                ((hw_lit_group != FALSE) ? NDS_ENTRY_STATE_HW_LIT : 0u) |
-                ((ramp_palette != 0u) ? NDS_ENTRY_STATE_RAMP : 0u) |
-                ((shade_group != FALSE) ? NDS_ENTRY_STATE_SHADE : 0u) |
-                (((shade_group != FALSE) && (use_vertex_color != FALSE)) ?
-                    NDS_ENTRY_STATE_VCOLOR : 0u) |
-                (((shade_group != FALSE) && (use_material_color != FALSE)) ?
-                    NDS_ENTRY_STATE_MCOLOR : 0u);
-        }
         ndsRendererHardwareBeginTriangleBatch(
             stats, use_texture, texture_name, poly_fmt,
             sNdsRendererHardwareMatrixMode,
@@ -2741,16 +2226,6 @@ s32 ndsRendererSubmitNativeEntryEffect(
             }
             gNdsEntryEffectFastCornerGroups++;
             corner = corner_count;
-            if ((shade_group != FALSE) && (state_fox != FALSE))
-            {
-                /* The Arwing's packet records white for an unlit group. */
-                state_ok = FALSE;
-            }
-        }
-        else
-        {
-            /* The replay only draws fast corners. */
-            state_ok = FALSE;
         }
         for (; corner < corner_count; corner++)
         {
@@ -2885,11 +2360,6 @@ s32 ndsRendererSubmitNativeEntryEffect(
         }
         ndsRendererHardwareEndBatch();
     }
-    if ((state_recording != FALSE) && (state_ok != FALSE))
-    {
-        state_root->valid = 2u;
-        NDS_DIAG(gNdsEntryEffectStateRecords++);
-    }
     NDS_DIAG(gNdsEntryEffectNativeDrawCount++);
     {
         u32 g;
@@ -2924,213 +2394,5 @@ s32 ndsRendererSubmitNativeEntryEffect(
             gNdsEntryEffectNativeRootDraws[root_index]++;
         }
     }
-    return TRUE;
-}
-
-/* P2-2p8 (2026-10-04, owner r75 Sector Z row): Sector Z's Arwing draws eight
- * FoxSpecial3 roots a frame, and once their packets are recorded every draw is
- * the executor's replay branch above: the static checks, the modelview store,
- * the split matrix load, the state match and one packet DMA. Reaching it
- * through the general executor walked ~15 KB of every other owner's code per
- * root (42.8K cycles a frame at 7.9 cycles an instruction in the lab profile,
- * artifacts/task37-census/sz-szprof02). This is that branch alone, for owner
- * 161 with no materials, in the executor's order and with its stores. It
- * returns FALSE whenever the executor would not take the branch -- before any
- * GX write, except when a ramp palette or the packet turns out stale after
- * the matrix load, which the executor then repeats with the same values.
- */
-__attribute__((used)) volatile u32 gNdsEntryEffectFoxReplayDraws;
-__attribute__((used)) volatile u32 gNdsEntryEffectFoxReplayDeclines;
-
-
-s32 ndsRendererReplayNativeEntryEffectFox(u32 root_offset,
-    const NDSRendererConfig *config, NDSRendererStats *stats)
-{
-    const NDSEntryEffectRoot *root;
-    NDSEntryEffectStateRoot *state_root;
-    const NDSEntryEffectGroupState *state_groups;
-    NDSEntryEffectPacket *packet;
-    NDSRendererHardwareLightDirection light_direction;
-    u32 ramp_names[NDS_ENTRY_STATE_GROUPS];
-    u32 root_index;
-    u32 root_slot;
-    u32 root_bit;
-    u32 first;
-    u32 group_offset;
-    u32 has_ramp = FALSE;
-    u32 initial_prim_color;
-    u32 initial_env_color;
-
-    NDS_FIGHTER_PACKET_DMA_WAIT();
-    if ((config == NULL) ||
-        (stats == NULL) || (config->initial_projection == NULL) ||
-        (config->initial_modelview == NULL) ||
-        (root_offset == gNdsEntryEffectWitnessRoot))
-    {
-        return FALSE;
-    }
-    root = ndsRendererEntryEffectRoot(161u, root_offset);
-    if ((root == NULL) || (root->group_count == 0u) ||
-        ((u32)root->first_group + root->group_count >
-         NDS_ENTRY_EFFECT_GROUP_COUNT))
-    {
-        return FALSE;
-    }
-    root_index = (u32)(root - &sNdsEntryEffectRoots[0]);
-    root_bit = 1u << (root_index & 31u);
-    root_slot = (root_index < NDS_ENTRY_EFFECT_ROOT_COUNT) ?
-        ndsRendererEntryEffectMatrixSlot(root_index) : NDS_ENTRY_EFFECT_MATRIX_SLOTS;
-    if (root_slot >= NDS_ENTRY_EFFECT_MATRIX_SLOTS)
-    {
-        return FALSE;
-    }
-    if ((root_index < NDS_ENTRY_EFFECT_FOX_ROOT_FIRST) ||
-        (root_index >= NDS_ENTRY_EFFECT_FOX_ROOT_FIRST + NDS_ENTRY_STATE_ROOTS) ||
-        ((sNdsEntryEffectRootStaticOk[root_index >> 5] & root_bit) == 0u))
-    {
-        return FALSE;
-    }
-    first = (u32)root->first_group -
-        (u32)sNdsEntryEffectRoots[NDS_ENTRY_EFFECT_FOX_ROOT_FIRST].first_group;
-    if (first + (u32)root->group_count > NDS_ENTRY_STATE_GROUPS)
-    {
-        return FALSE;
-    }
-    state_root = &sNdsEntryEffectStateRoots[
-        root_index - NDS_ENTRY_EFFECT_FOX_ROOT_FIRST];
-    state_groups = &sNdsEntryEffectStateGroups[first];
-    initial_prim_color = stats->prim_color;
-    initial_env_color = stats->env_color;
-    if (ndsRendererEntryEffectStateMatches(
-            state_root, stats, initial_prim_color, initial_env_color,
-            stats->othermode_h, stats->othermode_l,
-            config->initial_geometry_mode) == 0u)
-    {
-        return FALSE;
-    }
-    packet = ndsRendererEntryEffectPacketFor(
-        root_index - NDS_ENTRY_EFFECT_FOX_ROOT_FIRST);
-    if ((packet == NULL) || (packet->valid == 0u))
-    {
-        return FALSE;
-    }
-    /* The executor's traversal reset, ahead of its override checks. */
-    if (root_index == NDS_ENTRY_EFFECT_FOX_ROOT_FIRST)
-    {
-        memset(sNdsRendererEntryEffectModelviewValidMask, 0,
-               sizeof(sNdsRendererEntryEffectModelviewValidMask));
-    }
-    /* Its static-proven checks: the ones that read live state. */
-    for (group_offset = 0u; group_offset < root->group_count; group_offset++)
-    {
-        const NDSEntryEffectGroup *group =
-            &sNdsEntryEffectGroups[(u32)root->first_group + group_offset];
-        u32 override_index;
-
-        if (group->material_slot != 0xffu)
-        {
-            return FALSE;
-        }
-        for (override_index = 0u;
-             override_index < group->matrix_override_count;
-             override_index++)
-        {
-            u32 source_root = sNdsEntryEffectMatrixOverrideRoot[
-                (u32)group->matrix_override_first + override_index];
-
-            if (((sNdsRendererEntryEffectModelviewValidMask[source_root >> 5] &
-                  (1u << (source_root & 31u))) == 0u) ||
-                (ndsRendererEntryEffectMatrixSlot(source_root) >=
-                 NDS_ENTRY_EFFECT_MATRIX_SLOTS))
-            {
-                return FALSE;
-            }
-        }
-        if ((group->texture_slot != NDS_ENTRY_EFFECT_TEXTURE_NONE) &&
-            (sNdsRendererEntryEffectTextureName[group->texture_slot] == 0u))
-        {
-            return FALSE;
-        }
-        ramp_names[group_offset] = 0u;
-        if ((state_groups[group_offset].flags & NDS_ENTRY_STATE_RAMP) != 0u)
-        {
-            has_ramp = TRUE;
-        }
-    }
-    if ((has_ramp == FALSE) &&
-        (ndsRendererEntryEffectPacketCurrent(packet, root, first,
-                                             ramp_names) == 0u))
-    {
-        return FALSE;
-    }
-
-    ndsRendererHardwareEndBatch();
-    sNdsRendererEntryEffectModelview[root_slot] = *config->initial_modelview;
-    if (ndsRendererEntryEffectIsOverrideSource(root_index) != 0u)
-    {
-        ndsRendererMtxMul20p12(
-            config->initial_modelview, config->initial_projection,
-            &sNdsRendererEntryEffectComposed[root_slot]);
-    }
-    sNdsRendererEntryEffectModelviewValidMask[root_index >> 5] |= root_bit;
-    ndsRendererLoadHardwareSplitMatrices(
-        config->initial_projection, config->initial_modelview,
-        ndsRendererNextMatrixGeneration());
-    if (has_ramp != FALSE)
-    {
-        /* After the matrix load, as the executor looks them up. */
-        for (group_offset = 0u; group_offset < root->group_count;
-             group_offset++)
-        {
-            u32 index = (u32)root->first_group + group_offset;
-            const NDSEntryEffectGroup *group = &sNdsEntryEffectGroups[index];
-
-            if ((state_groups[group_offset].flags & NDS_ENTRY_STATE_RAMP) == 0u)
-            {
-                continue;
-            }
-            ramp_names[group_offset] = ndsRendererEntryRampPalette(
-                &sNdsEntryEffectTextures[group->texture_slot],
-                ((sNdsEntryEffectColorWriteMasks[index] & 1u) != 0u) ?
-                    sNdsEntryEffectPrimColors[group->prim_color_index] :
-                    initial_prim_color,
-                ((sNdsEntryEffectColorWriteMasks[index] & 2u) != 0u) ?
-                    sNdsEntryEffectEnvColors[group->env_color_index] :
-                    initial_env_color);
-            if (ramp_names[group_offset] == 0u)
-            {
-                /* The executor invalidates the state and resolves the root. */
-                NDS_DIAG(gNdsEntryEffectFoxReplayDeclines++);
-                return FALSE;
-            }
-        }
-        if (ndsRendererEntryEffectPacketCurrent(packet, root, first,
-                                                ramp_names) == 0u)
-        {
-            NDS_DIAG(gNdsEntryEffectFoxReplayDeclines++);
-            return FALSE;
-        }
-    }
-    NDS_LAB_FOX_GX_HASH(root_index, config, packet, stats);
-    ndsRendererEntryEffectPacketReplay(packet, stats, config->initial_modelview,
-                                       &light_direction, 0u);
-    NDS_DIAG(gNdsEntryEffectStateReplays++);
-    NDS_DIAG(gNdsEntryEffectNativeDrawCount++);
-    for (group_offset = 0u; group_offset < (u32)root->group_count;
-         group_offset++)
-    {
-        u32 slot = sNdsEntryEffectGroups[(u32)root->first_group + group_offset]
-            .texture_slot;
-
-        if ((slot != NDS_ENTRY_EFFECT_TEXTURE_NONE) &&
-            (sNdsEntryEffectTextureStartupOnly[slot] != 0u))
-        {
-            sNdsEntryEffectStartupDrawSerial =
-                sNdsRendererHardwareFrameSerial + 1u;
-            break;
-        }
-    }
-    gNdsEntryEffectNativeRootDraws[root_index]++;
-    NDS_DIAG(gNdsEntryEffectFoxReplayDraws++);
     return TRUE;
 }

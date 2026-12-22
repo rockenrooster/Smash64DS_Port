@@ -1864,7 +1864,6 @@ static void ndsStageGCDrawAllLoopSubmitGroundActorDObj(GObj *actor_gobj,
     sb32 is_actor = FALSE;
 #if NDS_STAGE_SECTOR
     sb32 is_sector_arwing = FALSE;
-    u32 two_pass_dobjs = 0u;
 #endif
 
     NDS_DIAG(gNdsStageGCDrawAllLoopGroundActorCallCount++);
@@ -1925,21 +1924,17 @@ static void ndsStageGCDrawAllLoopSubmitGroundActorDObj(GObj *actor_gobj,
      * aliased them onto Dream Land's map GObjs) and drew correctly; the item
      * tree submit this arm used to call drew the Zebes acid out of place and
      * cost ~5 FPS on the same frame, so the proven stage route stays. */
-    ndsRendererAdapterBeginStageTraversal();
     sNdsStageGCDrawAllLoopActorKeepsZBuffer = TRUE;
 #if NDS_STAGE_SECTOR
-    /* Sector Z's Arwing: the scan's lists in two passes, matrices first
-     * (ndsRendererAdapterSubmitArwingTwoPass). The scan's own bookkeeping for
-     * an actor (owner mask 0) is the submit count and the kind bit. */
+    /* Sector Z's Arwing: its lists are roots of the entry packet, as those of
+     * Fox's own are, so its tree goes out as an effect's does. */
     if ((is_sector_arwing != FALSE) &&
-        (callback_kind == NDS_OPENING_ROOM_DRAW_CALLBACK_DOBJ_TREE_DLLINKS) &&
         (sNdsStageGCDrawAllLoopHardwareSubmitActive != FALSE) &&
-        (ndsRendererAdapterSubmitArwingTwoPass(
-             root, sNdsStageGCDrawAllLoopCurrentCameraGObj,
-             ndsStageGCDrawAllLoopInitialGeometryMode(),
-             &two_pass_dobjs) != FALSE))
+        (ndsRendererAdapterFxTree(
+             root, callback_kind, sNdsStageGCDrawAllLoopCurrentCameraGObj,
+             ndsStageGCDrawAllLoopInitialGeometryMode()) != FALSE))
     {
-        sNdsStageGCDrawAllLoopHardwareSubmitCount += two_pass_dobjs;
+        sNdsStageGCDrawAllLoopHardwareSubmitCount++;
         gNdsStageGCDrawAllLoopHardwareSubmitCount =
             sNdsStageGCDrawAllLoopHardwareSubmitCount;
         gNdsStageGCDrawAllLoopDObjDrawKindMask |=
@@ -1948,12 +1943,13 @@ static void ndsStageGCDrawAllLoopSubmitGroundActorDObj(GObj *actor_gobj,
     else
 #endif
     {
+        ndsRendererAdapterBeginStageTraversal();
         ndsStageGCDrawAllLoopScanDObjs(actor_gobj, 0u, FALSE,
                                        (callback_kind < 32u) ? callback_kind : 31u,
                                        callback_kind);
+        ndsRendererAdapterEndStageTraversal();
     }
     sNdsStageGCDrawAllLoopActorKeepsZBuffer = FALSE;
-    ndsRendererAdapterEndStageTraversal();
     triangle_delta =
         gNdsStageGCDrawAllLoopHardwareTriangleCount - triangle_before;
     if (triangle_delta == 0u)
