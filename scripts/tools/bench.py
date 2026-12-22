@@ -237,7 +237,15 @@ def script(d, port, run, args, queue):
     return '\n'.join(s) + '\n'
 
 
+def need_rom(rom):
+    """melonDS answers a missing ROM with a message box on the owner's screen, and a
+    build deletes its ROM before it writes the new one: looked at before every start."""
+    if not os.path.isfile(rom) or os.path.getsize(rom) < 1 << 20:
+        raise RuntimeError(f'no ROM (is it being rebuilt?): {rom}')
+
+
 def play(d, port, rom, elf, run, args):
+    need_rom(rom)
     for f in os.listdir(d):
         if f.startswith('ring'):
             os.remove(d + f)
