@@ -80,7 +80,7 @@ ROSTERS = {
     'duoCS': ([0, 1, 255, 255], [9, 13, 0, 0], 1),      # Crash, Sonic
     'duoGI': ([0, 7, 255, 255], [17, 19, 0, 0], 1),     # MrGAW, Ike
 }
-EMULATORS = 2
+EMULATORS = 3        # the owner, 2026-12-22 (2 before)
 HIDE = subprocess.STARTUPINFO()
 HIDE.dwFlags |= subprocess.STARTF_USESHOWWINDOW
 HIDE.wShowWindow = 0
