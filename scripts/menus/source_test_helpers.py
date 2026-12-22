@@ -28,6 +28,7 @@ SPLIT_SOURCES = {
         "nds_renderer_texture_convert.c",
         "nds_renderer_texture_resolve.c",
         "nds_renderer_submit.c",
+        "nds_renderer_fx_memo.c",
         "nds_renderer_fighter_vram.c",
     )),
     "port/reloc_backend_source_shims.c": ("port/reloc_backend.c", (
