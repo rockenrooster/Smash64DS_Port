@@ -637,6 +637,38 @@ u32 ndsFtrLeanPacketPatch(u32 battle_slot, const NDSFtrLeanPatchView *view,
 /* Returns the hardware triangles the list presents (slice 5: no stats
  * block; the frame summary is accounted directly). */
 u32 ndsFtrLeanPacketSubmit(u32 battle_slot);
+/* The steady draw's half on the list's side (src/port/renderer_fighter_steady.c:
+ * a draw that moves nothing but the joints, the camera and the tint). Arm:
+ * where such a draw writes the active list, FALSE when it could not. Steady:
+ * TRUE while the list needs no more than that, i.e. the guard would pass and
+ * the patch would leave its tiles and its light alone. Tint: the shade words
+ * for the draw's colour modulate, as the patch derives them. Patch: the camera
+ * and Link's texgen words, and the lines of the sites the kernel wrote,
+ * cleaned. */
+typedef struct NDSFtrLeanSteadyList
+{
+    const void *packet;         /* the list these are in */
+    u32 *projection;
+    u32 row3_shift;
+} NDSFtrLeanSteadyList;
+u32 ndsFtrLeanPacketSteadyArm(u32 battle_slot, NDSFtrLeanSteadyList *list);
+u32 ndsFtrLeanPacketSteady(u32 battle_slot, const NDSFtrLeanSteadyList *list);
+u32 ndsFtrLeanPacketSteadyTint(
+    u32 battle_slot, const NDSFtrLeanSteadyList *list,
+    const NDSRendererNativeFighterPreamble *preambles, const u8 *event_index,
+    u32 modulate);
+u32 ndsFtrLeanPacketSteadyPatch(u32 battle_slot,
+                                const NDSFtrLeanSteadyList *list,
+                                u32 *const *mv_sites, u32 root_count,
+                                const NDSRendererMatrix20p12 *projection,
+                                const NDSRendererMatrix20p12 *worlds,
+                                u32 owner_slot, u32 use_low_detail);
+#if NDS_TICK_HUD
+/* Lab: the active list's words as they are now, to compare them later. Compare
+ * returns the blocks that differ, and the first one's first word. */
+u32 ndsFtrLeanPacketKeep(u32 battle_slot);
+u32 ndsFtrLeanPacketCompareKept(u32 battle_slot, u32 *first);
+#endif
 /* P4 S4 (Remix 0xD9): scale the active list's POLY_FORMAT alphas by
  * alpha/255 for its next submit; the restore puts them back (the next lean
  * draw and the frame end call it while one is pending). */

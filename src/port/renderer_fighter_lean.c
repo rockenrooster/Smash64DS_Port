@@ -2064,6 +2064,83 @@ static u32 ndsFtrLeanProve(u32 slot, FTStruct *fp, NDSFtrLeanInstance *inst,
     return reason;
 }
 
+/* The camera matrices are a per-frame, per-camera constant (the adapter's own
+ * frame cache); fetched once per frame. The storage is the old path's
+ * projection, which any draw of this frame rewrites with the same value. */
+static sb32 __attribute__((noinline)) ndsFtrLeanCameraReady(void)
+{
+    CObj *cobj = (gGCCurrentCamera != NULL) ?
+        CObjGetStruct(gGCCurrentCamera) : NULL;
+
+    if ((sNdsFtrLeanCamFrame != gNdsRendererProfileFrameCount + 1u) ||
+        (sNdsFtrLeanCamCobj != cobj))
+    {
+        NDSRendererMatrix20p12 camera_modelview;
+        u32 camera_projection_valid = FALSE;
+        u32 camera_modelview_valid = FALSE;
+
+        ndsRendererAdapterGetFrameCameraMatrices(
+            cobj, &sNdsFtrLeanProjection, &camera_projection_valid,
+            &camera_modelview, &camera_modelview_valid, NULL, NULL,
+            NULL);
+        sNdsFtrLeanCamFrame = gNdsRendererProfileFrameCount + 1u;
+        sNdsFtrLeanCamCobj = cobj;
+        sNdsFtrLeanCamOk = ((camera_projection_valid != FALSE) &&
+                            (camera_modelview_valid == FALSE)) ?
+            TRUE : FALSE;
+    }
+    return (sNdsFtrLeanCamOk != FALSE) ? TRUE : FALSE;
+}
+
+/* Slice 6: Fox's blaster (and Kirby's Fox copy) is the sidecar the old path
+ * submits after either body path (DrawForSlot's tail): the same builder --
+ * which gates on the kind, the gameplay owner and the live joint-17 model
+ * part, and refreshes that joint's mtx_translate exactly as the old path's
+ * call does -- under the fighter's profile owner. The gun waits for this
+ * list's DMA itself. Then a custom power's hat on joint 6, the same way, and
+ * Meta Knight's tornado while he spins. */
+static void ndsFtrLeanDrawSidecars(FTStruct *fp)
+{
+    if (ndsFighterHoldsFoxGunSource(fp) != FALSE)
+    {
+        ndsFighterDrawFoxGunSidecar(fp);
+    }
+    ndsFighterDrawKirbyHatSidecar(fp);
+    ndsFighterDrawKirbyTornadoSidecar(fp);
+}
+
+/* The bookkeeping DrawForSlot does after a successful native draw (RAF tail),
+ * so every verifier count agrees. */
+static void ndsFtrLeanAccountDraw(u32 slot, const FTStruct *fp,
+                                  u32 hardware_triangles)
+{
+    if (slot == 0u)
+    {
+        gNdsFighterDLAllDrawP0HardwareTriangleCount += hardware_triangles;
+        gNdsFighterDLAllDrawP0StatusAfter = (u32)fp->status_id;
+        gNdsFighterDLAllDrawP0MotionAfter = (u32)fp->motion_id;
+        gNdsFighterDLAllDrawP0GAAfter = (u32)fp->ga;
+    }
+    else if (slot == 1u)
+    {
+        NDS_DIAG(gNdsFighterDLAllDrawP1HardwareTriangleCount += hardware_triangles);
+        gNdsFighterDLAllDrawP1StatusAfter = (u32)fp->status_id;
+        gNdsFighterDLAllDrawP1MotionAfter = (u32)fp->motion_id;
+        NDS_DIAG(gNdsFighterDLAllDrawP1GAAfter = (u32)fp->ga);
+    }
+    if (hardware_triangles != 0u)
+    {
+        NDS_DIAG(gNdsFighterDLAllDrawSlotTriangleMask |= 1u << (slot & 3u));
+    }
+    gNdsFighterMarioFoxDLAllDrawCount++;
+}
+
+/* renderer_fighter_steady.c: the draws after this one that need none of it. */
+static void ndsFtrSteadyDisarm(u32 slot);
+static void ndsFtrSteadyArm(u32 slot, const FTStruct *fp,
+                            const NDSFtrLeanInstance *inst,
+                            u32 *const *mv_sites, u32 sites, u32 owner_slot);
+
 /* Returns TRUE when the lean path drew the fighter. */
 static inline __attribute__((always_inline)) sb32
 ndsFtrLeanRun(u32 slot, FTStruct *fp)
@@ -2085,13 +2162,11 @@ ndsFtrLeanRun(u32 slot, FTStruct *fp)
     u32 *mv_sites[NDS_FTR_LEAN_ROOT_MAX];
     s32 shuffle_x = 0;
     s32 shuffle_y = 0;
-    NDSRendererMatrix20p12 camera_modelview;
     NDSFtrLeanPatchView view;
     u32 hardware_triangles;
-    u32 camera_projection_valid = FALSE;
-    u32 camera_modelview_valid = FALSE;
     u32 row = slot & 3u;        /* counter row (NDS_FTR_LEAN_KINDS) */
 
+    ndsFtrSteadyDisarm(slot);
     if (gNdsFtrLeanAlphaPending != 0u)
     {
         ndsFtrLeanPacketAlphaRestore();
@@ -2120,32 +2195,10 @@ ndsFtrLeanRun(u32 slot, FTStruct *fp)
         ndsFtrLeanDecline(row, nNDSFtrLeanDeclineSkeleton);
         return FALSE;
     }
+    if (ndsFtrLeanCameraReady() == FALSE)
     {
-        /* The camera matrices are a per-frame, per-camera constant (the
-         * adapter's own frame cache); fetch them once per frame. The storage
-         * is the old path's projection, which any draw of this frame
-         * rewrites with the same value. */
-        CObj *cobj = (gGCCurrentCamera != NULL) ?
-            CObjGetStruct(gGCCurrentCamera) : NULL;
-
-        if ((sNdsFtrLeanCamFrame != gNdsRendererProfileFrameCount + 1u) ||
-            (sNdsFtrLeanCamCobj != cobj))
-        {
-            ndsRendererAdapterGetFrameCameraMatrices(
-                cobj, &sNdsFtrLeanProjection, &camera_projection_valid,
-                &camera_modelview, &camera_modelview_valid, NULL, NULL,
-                NULL);
-            sNdsFtrLeanCamFrame = gNdsRendererProfileFrameCount + 1u;
-            sNdsFtrLeanCamCobj = cobj;
-            sNdsFtrLeanCamOk = ((camera_projection_valid != FALSE) &&
-                                (camera_modelview_valid == FALSE)) ?
-                TRUE : FALSE;
-        }
-        if (sNdsFtrLeanCamOk == FALSE)
-        {
-            ndsFtrLeanDecline(row, nNDSFtrLeanDeclineCamera);
-            return FALSE;
-        }
+        ndsFtrLeanDecline(row, nNDSFtrLeanDeclineCamera);
+        return FALSE;
     }
     NDS_FTR_LEAN_GUARD_PART(2u, mark);
     /* Slice 6: Captain HIGH is a lean draw. Its G_AC_THRESHOLD cutout (root 6)
@@ -2309,8 +2362,7 @@ ndsFtrLeanRun(u32 slot, FTStruct *fp)
     NDS_FTR_LEAN_TCTR(gNdsFtrLean.patch_ticks += t1 - t0);
     NDS_FTR_LEAN_TCTR(gNdsFtrLean.k_patch_ticks[row] += t1 - t0);
 
-    /* Submit, then the bookkeeping DrawForSlot does after a
-     * successful native draw (RAF tail), so every verifier count agrees. */
+    /* Submit, then the bookkeeping. */
     gNdsFtrDeclineStage = 0u;
     gNdsFtrDeclineDisplayListClause = 0u;
     gNdsFtrRootProgramsTried = 0u;
@@ -2338,40 +2390,10 @@ ndsFtrLeanRun(u32 slot, FTStruct *fp)
     t1 = NDS_FTR_LEAN_CLOCK();
     NDS_FTR_LEAN_TCTR(gNdsFtrLean.submit_ticks += t1 - t0);
     NDS_FTR_LEAN_TCTR(gNdsFtrLean.k_submit_ticks[row] += t1 - t0);
-    /* Slice 6: Fox's blaster (and Kirby's Fox copy) is the sidecar the old
-     * path submits after either body path (DrawForSlot's tail): the same
-     * builder -- which gates on the kind, the gameplay owner and the live
-     * joint-17 model part, and refreshes that joint's mtx_translate exactly
-     * as the old path's call does -- under the fighter's profile owner. The
-     * gun waits for this list's DMA itself. */
-    if (ndsFighterHoldsFoxGunSource(fp) != FALSE)
-    {
-        ndsFighterDrawFoxGunSidecar(fp);
-    }
-    /* A custom power's hat on joint 6, the same way, and Meta Knight's
-     * tornado while he spins. */
-    ndsFighterDrawKirbyHatSidecar(fp);
-    ndsFighterDrawKirbyTornadoSidecar(fp);
+    ndsFtrLeanDrawSidecars(fp);
     ndsRendererProfileSetOwner(NDS_RENDERER_PROFILE_OWNER_NONE);
-    if (slot == 0u)
-    {
-        gNdsFighterDLAllDrawP0HardwareTriangleCount += hardware_triangles;
-        gNdsFighterDLAllDrawP0StatusAfter = (u32)fp->status_id;
-        gNdsFighterDLAllDrawP0MotionAfter = (u32)fp->motion_id;
-        gNdsFighterDLAllDrawP0GAAfter = (u32)fp->ga;
-    }
-    else if (slot == 1u)
-    {
-        NDS_DIAG(gNdsFighterDLAllDrawP1HardwareTriangleCount += hardware_triangles);
-        gNdsFighterDLAllDrawP1StatusAfter = (u32)fp->status_id;
-        gNdsFighterDLAllDrawP1MotionAfter = (u32)fp->motion_id;
-        NDS_DIAG(gNdsFighterDLAllDrawP1GAAfter = (u32)fp->ga);
-    }
-    if (hardware_triangles != 0u)
-    {
-        NDS_DIAG(gNdsFighterDLAllDrawSlotTriangleMask |= 1u << (slot & 3u));
-    }
-    gNdsFighterMarioFoxDLAllDrawCount++;
+    ndsFtrLeanAccountDraw(slot, fp, hardware_triangles);
+    ndsFtrSteadyArm(slot, fp, inst, mv_sites, sites, owner_slot);
     NDS_FTR_LEAN_TCTR(gNdsFtrLean.book_ticks += NDS_FTR_LEAN_CLOCK() - t1);
     NDS_FTR_LEAN_CTR(gNdsFtrLean.draws++);
     NDS_FTR_LEAN_CTR(gNdsFtrLean.k_draws[row]++);

@@ -7,6 +7,12 @@
 #include <port/coroutine.h>
 
 static void ndsFtDisplayMainProcDisplayBody(GObj *fighter_gobj);
+/* renderer_fighter_steady.c */
+sb32 ndsFtrSteadyDraw(GObj *fighter_gobj);
+#if NDS_TICK_HUD
+extern volatile u32 gNdsFtrSteadyVerify;
+void ndsFtrSteadyVerifyDraw(GObj *fighter_gobj);
+#endif
 
 static unsigned int ndsFtDisplayMainProcDisplayOnHotStack(void *arg)
 {
@@ -60,7 +66,17 @@ static void ndsFtDisplayMainProcDisplayBody(GObj *fighter_gobj)
             return;
         }
     }
-    ndsFighterDisplayContractSubmit(fighter_gobj);
+#if NDS_TICK_HUD
+    if (gNdsFtrSteadyVerify != 0u)
+    {
+        ndsFtrSteadyVerifyDraw(fighter_gobj);
+        return;
+    }
+#endif
+    if (ndsFtrSteadyDraw(fighter_gobj) == FALSE)
+    {
+        ndsFighterDisplayContractSubmit(fighter_gobj);
+    }
 }
 
 sb32 (*dLBCommonFuncMatrixList[])(void) = { NULL };

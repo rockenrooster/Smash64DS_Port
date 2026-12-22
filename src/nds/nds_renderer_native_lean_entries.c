@@ -2349,6 +2349,234 @@ ndsFtrLeanPacketSubmit(u32 battle_slot)
     return raw + cross;
 }
 
+/* ---- the steady draw (renderer_fighter_lean.h) ---------------------------- */
+
+u32 ndsFtrLeanPacketSteadyArm(u32 battle_slot, NDSFtrLeanSteadyList *list)
+{
+    NDSFtrLeanEntryState *state;
+    NDSFighterPacket *packet = ndsFtrLeanActive(battle_slot, &state);
+
+    if ((packet == NULL) ||
+        ((packet->texgen_group_count != 0u) &&
+         (state->texgen_map != NDS_FTR_LEAN_TEXGEN_MAP_READY)))
+    {
+        return FALSE;
+    }
+    list->packet = packet;
+    list->projection = &packet->words[packet->projection_index];
+    list->row3_shift = NDS_RENDERER_HW_WORLD_UNIT_SHIFT -
+        ((state->vtx10 == 1u) ? 2u : ((state->vtx10 == 2u) ? 1u : 0u));
+    return TRUE;
+}
+
+u32 ndsFtrLeanPacketSteady(u32 battle_slot, const NDSFtrLeanSteadyList *list)
+{
+    NDSFtrLeanEntryState *state;
+    const NDSFighterPacket *packet = ndsFtrLeanActive(battle_slot, &state);
+
+    if ((packet == NULL) || (packet != list->packet) ||
+        (state->tint_set_generation != gNdsFighterTintSetGeneration) ||
+        (state->tint_repatch != 0u) ||
+        ((state->light_valid == 0u) && (packet->light_valid != 0u) &&
+         (packet->light_index != NDS_FIGHTER_PACKET_INDEX_NONE)))
+    {
+        return FALSE;
+    }
+    if (((state->fence_needed != 0u) &&
+         (state->fence != ndsFtrLeanFenceNow())) ||
+        ((state->fence_needed == 0u) && (packet->needs_fence != 0u) &&
+         (packet->key[5] != ndsFtrLeanFenceNow())))
+    {
+        return FALSE;
+    }
+    if (state->all_pinned == 0u)
+    {
+        if (ndsFighterPacketTexturesResident(packet) == FALSE)
+        {
+            return FALSE;
+        }
+        ndsFighterPacketTouchTextures(packet);
+    }
+    return TRUE;
+}
+
+/* ndsFtrLeanPacketPatch's tint step for roots whose prims are the last
+ * draw's: a moved modulate derives the shade words again. */
+u32 ndsFtrLeanPacketSteadyTint(
+    u32 battle_slot, const NDSFtrLeanSteadyList *list,
+    const NDSRendererNativeFighterPreamble *preambles, const u8 *event_index,
+    u32 modulate)
+{
+    NDSFighterPacket *packet = (NDSFighterPacket *)list->packet;
+    NDSFtrLeanEntryState *state;
+    u32 prims[NDS_FIGHTER_PACKET_ROOT_MAX];
+    u32 i;
+
+    if (packet->tint_modulate == modulate)
+    {
+        return TRUE;
+    }
+    for (i = 0u; i < packet->root_count; i++)
+    {
+        prims[i] = preambles[event_index[i]].prim_color;
+    }
+    if ((ndsFtrLeanActive(battle_slot, &state) != packet) ||
+        (ndsFighterPacketApplyTintPrims(packet, prims, modulate) == FALSE))
+    {
+        return FALSE;
+    }
+    for (i = 0u; i < packet->site_count; i++)
+    {
+        ndsFtrLeanMarkDirty(state, packet->words, packet->sites[i].index, 1u);
+    }
+    return TRUE;
+}
+
+/* Writes the lines `words`..`words + count` lie on back to memory, where the
+ * transfer reads them, as DC_FlushRange does. */
+static inline __attribute__((always_inline)) void
+ndsFtrLeanCleanWords(const u32 *words, u32 count)
+{
+    uintptr_t line = (uintptr_t)words & ~(uintptr_t)31u;
+    const uintptr_t last = (uintptr_t)&words[count - 1u];
+
+    do
+    {
+        __asm__ volatile("mcr p15, 0, %0, c7, c14, 1" : : "r"(line) : "memory");
+        line += 32u;
+    } while (line <= last);
+}
+
+static void __attribute__((noinline, target("arm")))
+ndsFtrLeanSteadyClean(const NDSFtrLeanSteadyList *list,
+                      u32 *const *mv_sites, u32 root_count)
+{
+    u32 i;
+
+    for (i = 0u; i < root_count; i++)
+    {
+        ndsFtrLeanCleanWords(mv_sites[i], 12u);
+    }
+    ndsFtrLeanCleanWords(list->projection, 16u);
+    __asm__ volatile("mcr p15, 0, %0, c7, c10, 4" : : "r"(0) : "memory");
+}
+
+u32 ndsFtrLeanPacketSteadyPatch(u32 battle_slot,
+                                const NDSFtrLeanSteadyList *list,
+                                u32 *const *mv_sites, u32 root_count,
+                                const NDSRendererMatrix20p12 *projection,
+                                const NDSRendererMatrix20p12 *worlds,
+                                u32 owner_slot, u32 use_low_detail)
+{
+    NDSFighterPacket *packet = (NDSFighterPacket *)list->packet;
+    u32 *site = list->projection;
+    u32 i;
+
+    /* P', as ndsFtrLeanPacketPatch writes it. */
+    for (i = 0u; i < 12u; i++)
+    {
+        site[i] = (u32)projection->m[i >> 2][i & 3u];
+    }
+    for (i = 0u; i < 4u; i++)
+    {
+        site[12u + i] = (u32)ndsRendererRoundShiftS32Signed(
+            projection->m[3][i], list->row3_shift);
+    }
+    ndsFtrLeanSteadyClean(list, mv_sites, root_count);
+#if NDS_LINK
+    if (packet->texgen_group_count != 0u)
+    {
+        NDSFtrLeanEntryState *state;
+
+        if ((ndsFtrLeanActive(battle_slot, &state) != packet) ||
+            (ndsRendererNativeSelectFighterRuntimeTables(
+                 owner_slot, use_low_detail) == FALSE) ||
+            (ndsFtrLeanPatchTexgenMapped(
+                 packet, ndsFtrLeanTexgenMapOf(packet), worlds,
+                 root_count) == FALSE))
+        {
+            return FALSE;
+        }
+        if (state->texgen_first <= state->texgen_last)
+        {
+            ndsFtrLeanMarkDirty(state, packet->words, state->texgen_first,
+                                state->texgen_last - state->texgen_first +
+                                    1u);
+        }
+    }
+#else
+    (void)battle_slot;
+    (void)worlds;
+    (void)owner_slot;
+    (void)use_low_detail;
+#endif
+    return TRUE;
+}
+
+#if NDS_TICK_HUD
+#define NDS_FTR_LEAN_KEPT_BLOCKS 64u
+static u32 sNdsFtrLeanKept[NDS_FTR_LEAN_KEPT_BLOCKS];
+
+static u32 ndsFtrLeanKeptBlock(const NDSFighterPacket *packet, u32 block,
+                               u32 size)
+{
+    u32 end = (block + 1u) * size;
+    u32 h = 2166136261u ^ packet->word_count;
+    u32 i;
+
+    for (i = block * size; (i < end) && (i < packet->word_count); i++)
+    {
+        h = (h ^ packet->words[i]) * 16777619u;
+    }
+    return h;
+}
+
+u32 ndsFtrLeanPacketKeep(u32 battle_slot)
+{
+    NDSFtrLeanEntryState *state;
+    const NDSFighterPacket *packet = ndsFtrLeanActive(battle_slot, &state);
+    u32 block;
+
+    if (packet == NULL)
+    {
+        return FALSE;
+    }
+    for (block = 0u; block < NDS_FTR_LEAN_KEPT_BLOCKS; block++)
+    {
+        sNdsFtrLeanKept[block] = ndsFtrLeanKeptBlock(
+            packet, block, (packet->word_count / NDS_FTR_LEAN_KEPT_BLOCKS) + 1u);
+    }
+    return TRUE;
+}
+
+u32 ndsFtrLeanPacketCompareKept(u32 battle_slot, u32 *first)
+{
+    NDSFtrLeanEntryState *state;
+    const NDSFighterPacket *packet = ndsFtrLeanActive(battle_slot, &state);
+    u32 differ = 0u;
+    u32 block;
+
+    if (packet == NULL)
+    {
+        return NDS_FTR_LEAN_KEPT_BLOCKS;
+    }
+    for (block = 0u; block < NDS_FTR_LEAN_KEPT_BLOCKS; block++)
+    {
+        const u32 size = (packet->word_count / NDS_FTR_LEAN_KEPT_BLOCKS) + 1u;
+
+        if (sNdsFtrLeanKept[block] != ndsFtrLeanKeptBlock(packet, block, size))
+        {
+            if (differ == 0u)
+            {
+                *first = block * size;
+            }
+            differ++;
+        }
+    }
+    return differ;
+}
+#endif
+
 /* P4 S4, Remix SET ENV COLOR (0xD9): a content whose env-colour alpha is
  * under 0xFF draws translucent, as Remix's alpha render modes draw it. The
  * active list's POLY_FORMAT alphas are scaled in place for its one DMA and

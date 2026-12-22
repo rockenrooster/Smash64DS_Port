@@ -1,0 +1,317 @@
+/* The steady draw: a fighter whose list is the last one's but for its pose, its
+ * tint and the camera (2026-12-21). Included by renderer_adapter_fighter.c after the
+ * lean path, whose statics it reads; not in CFILES.
+ *
+ * ndsFighterDisplayContractSubmit proves a fighter's list on every draw: the
+ * head or its replay, the plan, the status, the model file, the materials, the
+ * list's textures, its tints and its light. That is about 8 KB of code, the
+ * whole instruction cache, so each of four fighters fetched it again. Nearly
+ * always nothing has moved, and what such a draw then does is the pose kernel,
+ * one projection and one transfer.
+ *
+ * So a draw that took the lean path's quiet way leaves its list armed here,
+ * and the next one asks every input the proofs read whether it moved: the
+ * writers' serials, and the words themselves where no writer counts. If none
+ * did, the list is posed and sent from this file. If any did, nothing has been
+ * written that the submit does not write itself: it draws as it always has,
+ * and arms the list again. */
+
+typedef struct NDSFtrSteady
+{
+    const FTStruct *fp;         /* NULL: not armed */
+    const GObj *gobj;
+    u32 serial;                 /* the memo fill + 1 its preambles are from */
+    u32 run_mode;
+    u32 owner_slot;
+    s32 pkind;
+    u32 content;
+    u32 sites;                  /* NDS_FTR_LEAN_SITES_* */
+    NDSFtrLeanSteadyList list;
+    u32 *mv_sites[NDS_FTR_LEAN_ROOT_MAX];
+} NDSFtrSteady;
+
+static NDSFtrSteady sNdsFtrSteady[GMCOMMON_PLAYERS_MAX];
+
+#if NDS_TICK_HUD
+/* Steady draws, and what kept the others from it (the order of the checks in
+ * ndsFtrSteadyReady); 0 is the draws. */
+volatile u32 gNdsFtrSteadyCount[8];
+#define NDS_FTR_STEADY_COUNT(index) (gNdsFtrSteadyCount[index]++)
+#else
+#define NDS_FTR_STEADY_COUNT(index) ((void)0)
+#endif
+
+static void ndsFtrSteadyDisarm(u32 slot)
+{
+    if (slot < GMCOMMON_PLAYERS_MAX)
+    {
+        sNdsFtrSteady[slot].fp = NULL;
+    }
+}
+
+/* The lean run just sent this slot's list: keep it armed if the next draw
+ * could be nothing but its pose and its camera. */
+static void __attribute__((noinline))
+ndsFtrSteadyArm(u32 slot, const FTStruct *fp, const NDSFtrLeanInstance *inst,
+                u32 *const *mv_sites, u32 sites, u32 owner_slot)
+{
+    NDSFtrSteady *steady;
+
+    if ((slot >= GMCOMMON_PLAYERS_MAX) || (sNdsFtrLeanMemoFromSlot == 0u) ||
+        (sNdsIntroTransientActive != FALSE) || (fp == sNdsFighterMagnifyFp) ||
+        (sNdsFtrHeadMemo[slot].valid == 0u) || (fp->fighter_gobj == NULL) ||
+        ((sites & NDS_FTR_LEAN_SITES_INPUTS) != 0u) ||
+        (inst->watch_count == NDS_FTR_LEAN_WATCH_ALL))
+    {
+        return;
+    }
+    steady = &sNdsFtrSteady[slot];
+    if (ndsFtrLeanPacketSteadyArm(slot, &steady->list) == FALSE)
+    {
+        return;
+    }
+    memcpy(steady->mv_sites, mv_sites, inst->root_count * sizeof(u32 *));
+    steady->gobj = fp->fighter_gobj;
+    steady->serial = sNdsFtrLeanMemoFill[slot] + 1u;
+    steady->run_mode = gNdsRendererFastRunMode;
+    steady->owner_slot = owner_slot;
+    steady->pkind = (s32)fp->pkind;
+    steady->content = fp->nds_p4_content;
+    steady->sites = sites;
+    steady->fp = fp;
+}
+
+/* TRUE when a submit would draw the armed list again with nothing moved but
+ * the joints, the camera and the tint of a flash or a team: what ndsFighterDisplayContractCapture,
+ * ndsFtrHeadReplay, ndsFtrLeanRun and ndsFtrLeanProve ask before they get
+ * there. The camera is brought up to date on the way, as they do. */
+static sb32 __attribute__((noinline))
+ndsFtrSteadyReady(u32 slot, const NDSFtrSteady *steady, FTStruct *fp,
+                  const GObj *fighter_gobj)
+{
+    const NDSFtrLeanInstance *inst = &sNdsFtrLeanInstances[slot];
+    const NDSFtrHeadMemo *head = &sNdsFtrHeadMemo[slot];
+    const NDSRelocLoadedFile *file = inst->owner_file;
+    void *graphics_heap = gSYTaskmanGraphicsHeap.ptr;
+    CObj *cobj;
+    u32 inputs[NDS_FTR_HEAD_INPUT_WORDS];
+    u32 moved = 0u;
+    u32 i;
+
+    if ((steady->fp != fp) || (steady->gobj != fighter_gobj) ||
+        (steady->serial != sNdsFtrLeanMemoFill[slot] + 1u) ||
+        (sNdsFtrDrawMemo[slot].valid == 0u) || (head->valid == 0u) ||
+        (inst->valid == 0u) || (inst->rebind != 0u) || (inst->reprove != 0u) ||
+        (inst->status_gen != sNdsFighterStatusGeneration[slot]) ||
+        (inst->pre_serial != steady->serial) ||
+        (inst->patch_serial != steady->serial) ||
+        (inst->texpart_serial != sNdsFtrLeanTexPartSerial[slot]) ||
+        (inst->heap_gen != gNdsTaskmanHeapGeneration) ||
+        (inst->root != fp->joints[nFTPartsJointTopN]))
+    {
+        NDS_FTR_STEADY_COUNT(1);
+        return FALSE;
+    }
+    if ((sNdsFighterDisplayContractLastFrame[slot] ==
+         gNdsRendererProfileFrameCount) ||
+        (gNdsFtrDrawMemoRoute.route == 0u) || (NDS_FTR_LEAN_SLOW_WORD() != 0u) ||
+        (sNdsIntroTransientActive != FALSE) || (sNdsFighterMagnifyFp != NULL) ||
+        (gNdsFtrLeanAlphaPending != 0u) ||
+        (gNdsRendererFastRunMode != steady->run_mode) ||
+        (gGCCurrentCamera == NULL) || (gGMCameraGObj == NULL) ||
+        (gGCCurrentCamera->id != nGCCommonKindMainCamera))
+    {
+        NDS_FTR_STEADY_COUNT(2);
+        return FALSE;
+    }
+    if (((s32)fp->pkind != steady->pkind) || (fp->is_invisible != FALSE) ||
+        (fp->camera_mode == nFTCameraModeEntry) || (fp->dl_link == 19u) ||
+        (fp->afterimage.drawstatus >= 2) ||
+        (fp->nds_p4_content != steady->content) ||
+        (ndsP4EnvAlpha(fp) != 0xFFu) ||
+        (file == NULL) || (file->data != inst->file_data) ||
+        (file->asset_id != inst->file_asset) ||
+        (file->owner_generation != inst->file_generation) ||
+        (file->data_size != inst->file_size))
+    {
+        NDS_FTR_STEADY_COUNT(3);
+        return FALSE;
+    }
+    ndsFtrHeadInputs(inputs, fp, (const void *)fighter_gobj->obj);
+    for (i = 0u; i < NDS_FTR_HEAD_INPUT_WORDS; i++)
+    {
+        moved |= inputs[i] ^ head->in[i];
+    }
+    for (i = 0u; (moved == 0u) && (i < inst->watch_count); i++)
+    {
+        moved = ndsRendererAdapterMaterialAnimHash(inst->watch[i]) ^
+            inst->watch_hash[i];
+    }
+    if (moved != 0u)
+    {
+        NDS_FTR_STEADY_COUNT(4);
+        return FALSE;
+    }
+    if (ndsFtrLeanPacketSteady(slot, &steady->list) == FALSE)
+    {
+        NDS_FTR_STEADY_COUNT(5);
+        return FALSE;
+    }
+    cobj = CObjGetStruct(gGMCameraGObj);
+    if (cobj == NULL)
+    {
+        return FALSE;
+    }
+    ndsFtrCameraRefresh(cobj);
+    gSYTaskmanGraphicsHeap.ptr = graphics_heap;
+    if ((fp->status_id != nFTCommonStatusDeadUpStar) &&
+        (fp->status_id != nFTCommonStatusDeadUpFall) &&
+        (ndsFtrHeadOnScreen(fp, cobj) == FALSE))
+    {
+        NDS_FTR_STEADY_COUNT(6);
+        return FALSE;
+    }
+    return ndsFtrLeanCameraReady();
+}
+
+/* The armed list with this draw's joints, camera, tint and reflections written
+ * in. FALSE when a joint was re-parented: the submit collects them again. */
+static sb32 ndsFtrSteadyPose(u32 slot, const NDSFtrSteady *steady,
+                             const FTStruct *fp)
+{
+    const NDSFtrLeanInstance *inst = &sNdsFtrLeanInstances[slot];
+
+    ndsRendererAdapterSetShuffleOffset(fp);
+    if (ndsFtrLeanKernelCompose(
+            inst->joints, inst->joint_count, steady->mv_sites,
+            sNdsFtrLeanWorlds, steady->sites, sNdsShuffleWorldX,
+            sNdsShuffleWorldY, (fp->is_use_animlocks != FALSE) ? 1u : 0u,
+            ndsFtrLeanSlowLocal) == FALSE)
+    {
+        return FALSE;
+    }
+    if (inst->alias_dst != 0xffu)
+    {
+        ndsFtrLeanApplyAlias(inst, steady->mv_sites, steady->sites);
+    }
+    /* What a draw leaves for the next reader of Link's and Kirby's tables. */
+    ndsRendererNativeFighterSetRootProgram(steady->owner_slot, inst->program);
+    ndsRendererNativeKirbyTrioSetHeadKey(inst->head_key);
+    if (ndsFtrLeanPacketSteadyTint(
+            slot, &steady->list, sNdsFtrDrawMemo[slot].preambles,
+            inst->event_index, ndsRendererAdapterFighterColorModulate(fp)) ==
+        FALSE)
+    {
+        return FALSE;
+    }
+    return ndsFtrLeanPacketSteadyPatch(
+        slot, &steady->list, steady->mv_sites, inst->root_count,
+        &sNdsFtrLeanProjection, sNdsFtrLeanWorlds, steady->owner_slot,
+        (fp->detail_curr == nFTPartsDetailLow) ? TRUE : FALSE);
+}
+
+/* TRUE when the fighter was drawn here. */
+sb32 ndsFtrSteadyDraw(GObj *fighter_gobj)
+{
+    extern Vec3f gLBCommonScale;
+    FTStruct *fp = ftGetStruct(fighter_gobj);
+    const NDSFtrSteady *steady;
+    const NDSFtrHeadMemo *head;
+    u32 slot;
+    u32 triangles;
+#if NDS_TICK_HUD
+    const u32 start = NDS_TICK_HUD_SPAN_CLOCK();
+#endif
+
+    if ((fp == NULL) || ((u32)fp->nds_slot >= GMCOMMON_PLAYERS_MAX))
+    {
+        return FALSE;
+    }
+    slot = (u32)fp->nds_slot;
+    steady = &sNdsFtrSteady[slot];
+    if ((ndsFtrSteadyReady(slot, steady, fp, fighter_gobj) == FALSE) ||
+        (ndsFtrSteadyPose(slot, steady, fp) == FALSE))
+    {
+        return FALSE;
+    }
+    head = &sNdsFtrHeadMemo[slot];
+    sNdsFighterDisplayContractLastFrame[slot] = gNdsRendererProfileFrameCount;
+    gNdsFighterFacingLr = fp->lr;
+    gNdsFighterFacingSlot = slot;
+    fp->is_magnify_show = FALSE;
+    gLBCommonScale.x = 1.0F;
+    gLBCommonScale.y = 1.0F;
+    gLBCommonScale.z = 1.0F;
+    sNdsFighterDisplayCurrentLightCount = head->light_count;
+    sNdsFighterDisplayCurrentLight = head->light;
+    sNdsFighterDisplayCurrentLightValid = head->light_valid;
+    gNdsFighterDisplayContractSelectedCount += sNdsFtrDrawMemo[slot].event_count;
+    sNdsFtrLeanRunOwner = steady->owner_slot;
+    ndsRendererProfileSetOwner(
+        ndsFighterNativeOwnerProfileId(steady->owner_slot));
+    triangles = ndsFtrLeanPacketSubmit(slot);
+    if ((fp->fkind == nFTKindFox) || (fp->fkind == nFTKindKirby))
+    {
+        /* The pistol, a power's weapon, hat or tornado beside the body, under
+         * the submit's own bracket and with the contract a replay leaves. */
+        const u32 saved_no_oracle = ndsRendererHardwareNoOracleEnabled();
+
+        ndsFtrHeadApply(slot);
+        ndsRendererHardwareSetNoOracle(TRUE);
+        ndsRendererHardwareSetTexelAlphaGraded(TRUE);
+        ndsFtrLeanDrawSidecars(fp);
+        ndsRendererHardwareSetTexelAlphaGraded(FALSE);
+        ndsRendererHardwareSetNoOracle(saved_no_oracle);
+    }
+    ndsRendererProfileSetOwner(NDS_RENDERER_PROFILE_OWNER_NONE);
+    ndsFtrLeanAccountDraw(slot, fp, triangles);
+    gNdsStageGCDrawAllLoopHardwareFighterSubmitCount++;
+    NDS_FTR_STEADY_COUNT(0);
+#if NDS_TICK_HUD
+    gNdsTickHudFighterTicks += NDS_TICK_HUD_SPAN_CLOCK() - start;
+#endif
+    return TRUE;
+}
+
+#if NDS_TICK_HUD
+/* Lab (poke 1): every fighter drawn by the submit, after the steady draw wrote
+ * the list it would have sent. The submit writes the same list, so its words
+ * must come out the same: [0] draws compared, [1] that differ, [2] the last
+ * one's slot, first differing word and count. */
+volatile u32 gNdsFtrSteadyVerify;
+volatile u32 gNdsFtrSteadyVerified[5];
+
+void ndsFtrSteadyVerifyDraw(GObj *fighter_gobj)
+{
+    FTStruct *fp = ftGetStruct(fighter_gobj);
+    u32 armed = FALSE;
+
+    if ((fp != NULL) && ((u32)fp->nds_slot < GMCOMMON_PLAYERS_MAX))
+    {
+        const NDSFtrSteady *steady = &sNdsFtrSteady[(u32)fp->nds_slot];
+
+        if ((ndsFtrSteadyReady((u32)fp->nds_slot, steady, fp, fighter_gobj) !=
+             FALSE) &&
+            (ndsFtrSteadyPose((u32)fp->nds_slot, steady, fp) != FALSE))
+        {
+            armed = ndsFtrLeanPacketKeep((u32)fp->nds_slot);
+        }
+    }
+    ndsFighterDisplayContractSubmit(fighter_gobj);
+    if (armed != FALSE)
+    {
+        u32 first = 0u;
+        const u32 differ =
+            ndsFtrLeanPacketCompareKept((u32)fp->nds_slot, &first);
+
+        gNdsFtrSteadyVerified[0]++;
+        if (differ != 0u)
+        {
+            gNdsFtrSteadyVerified[1]++;
+            gNdsFtrSteadyVerified[2] = (u32)fp->nds_slot;
+            gNdsFtrSteadyVerified[3] = first;
+            gNdsFtrSteadyVerified[4] = differ;
+        }
+    }
+}
+#endif

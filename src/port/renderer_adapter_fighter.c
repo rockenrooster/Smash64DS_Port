@@ -4,8 +4,9 @@
  * fixed-point viewport projection, the per-slot draw caches and their
  * invalidation on a status change, and ndsFighterDisplayContractSubmit,
  * which hands each fighter to its lean list or production owner. Includes
- * renderer_fighter_lean.c and renderer_fighter_magnify.c at its end. A
- * slice of reloc_backend_renderer_dl.c. */
+ * renderer_fighter_lean.c, renderer_fighter_steady.c (the draws that need
+ * none of this) and renderer_fighter_magnify.c at its end. A slice of
+ * reloc_backend_renderer_dl.c. */
 
 typedef struct NDSFighterDisplayContractEvent {
     DObj *dobj;
@@ -1209,6 +1210,29 @@ static s32 ndsFtrHeadOnScreen(const FTStruct *fp, const CObj *cobj)
     return ((acc[0] <= acc[2]) && (acc[1] <= acc[2])) ? TRUE : FALSE;
 }
 
+static void ndsFtrHeadApply(u32 index)
+{
+    const NDSFtrDrawMemoSlot *slot = &sNdsFtrDrawMemo[index];
+    const NDSFtrHeadMemo *head = &sNdsFtrHeadMemo[index];
+
+    sNdsFighterDisplayReplayEvents = slot->events;
+    sNdsFighterDisplayReplayPreambles = slot->preambles;
+    sNdsFighterDisplayContract.event_count = slot->event_count;
+    sNdsFighterDisplayContract.selected_overflow_count = 0u;
+    sNdsFighterDisplayContract.geometry_mode = head->geometry_mode;
+    sNdsFighterDisplayContract.cycle_type = head->cycle_type;
+    sNdsFighterDisplayContract.render_mode = head->render_mode;
+    sNdsFighterDisplayContract.prim_color = head->prim_color;
+    sNdsFighterDisplayContract.env_color = head->env_color;
+    sNdsFighterDisplayContract.light_count = head->light_count;
+    sNdsFighterDisplayContract.light = head->light;
+    sNdsFighterDisplayContract.light_valid = head->light_valid;
+    sNdsFighterDisplayCurrentLightCount = head->light_count;
+    sNdsFighterDisplayCurrentLight = head->light;
+    sNdsFighterDisplayCurrentLightValid = head->light_valid;
+    sNdsFtrLeanMemoFromSlot = 1u;
+}
+
 static s32 ndsFtrHeadReplay(FTStruct *fp, const u32 *in, const CObj *cobj)
 {
     extern Vec3f gLBCommonScale;
@@ -1242,23 +1266,8 @@ static s32 ndsFtrHeadReplay(FTStruct *fp, const u32 *in, const CObj *cobj)
     gLBCommonScale.x = 1.0F;
     gLBCommonScale.y = 1.0F;
     gLBCommonScale.z = 1.0F;
-    sNdsFighterDisplayReplayEvents = slot->events;
-    sNdsFighterDisplayReplayPreambles = slot->preambles;
-    sNdsFighterDisplayContract.event_count = slot->event_count;
-    sNdsFighterDisplayContract.selected_overflow_count = 0u;
-    sNdsFighterDisplayContract.geometry_mode = head->geometry_mode;
-    sNdsFighterDisplayContract.cycle_type = head->cycle_type;
-    sNdsFighterDisplayContract.render_mode = head->render_mode;
-    sNdsFighterDisplayContract.prim_color = head->prim_color;
-    sNdsFighterDisplayContract.env_color = head->env_color;
-    sNdsFighterDisplayContract.light_count = head->light_count;
-    sNdsFighterDisplayContract.light = head->light;
-    sNdsFighterDisplayContract.light_valid = head->light_valid;
-    sNdsFighterDisplayCurrentLightCount = head->light_count;
-    sNdsFighterDisplayCurrentLight = head->light;
-    sNdsFighterDisplayCurrentLightValid = head->light_valid;
+    ndsFtrHeadApply(index);
     gNdsFighterDisplayContractSelectedCount += slot->event_count;
-    sNdsFtrLeanMemoFromSlot = 1u;
     return TRUE;
 }
 
@@ -4067,4 +4076,5 @@ static void ndsFighterDisplayContractSubmitStageFighters(void)
 /* P2-2p8 Phase 1 slice 1: the lean fighter path shares this translation
  * unit (it reads the draw plan, contract and matrix statics above). */
 #include "renderer_fighter_lean.c"
+#include "renderer_fighter_steady.c"
 #include "renderer_fighter_magnify.c"
