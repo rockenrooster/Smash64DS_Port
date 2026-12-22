@@ -189,7 +189,7 @@ NDS_LAB_RESET_WRAP2(ftParamMoveDLLink, GObj *, u8)
 static void *ndsLabTimedForceExtern(const void *file_id, void *heap)
 {
     u32 start = cpuGetTiming();
-    void *file = lbRelocGetForceExternHeapFile(file_id, heap);
+    void *file = ndsRelocGetMotionClip(file_id, heap);
 
     gNdsTickHudSrcHitDetectTicks += cpuGetTiming() - start;
     return file;
@@ -207,6 +207,8 @@ static void ndsLabTimedAddFigatree(DObj *root_dobj, void *figatree,
 #define lbCommonAddFighterPartsFigatree ndsLabTimedAddFigatree
 #else
 #define NDS_LAB_STATUS_PRICE 0
+/* The setter binds the clip it asks for: it may take one still landing. */
+#define lbRelocGetForceExternHeapFile ndsRelocGetMotionClip
 #endif
 
 #define ftMainCheckGetUpdateDamage battleship_ftMainCheckGetUpdateDamage
@@ -568,8 +570,8 @@ void ndsP4FTMainUpdateAbsorbStatWeapon(WPStruct *wp, WPAttackColl *wp_attack_col
 #undef ftMainProcUpdateInterrupt
 #undef ftMainProcPhysicsMapDefault
 #undef ftMainProcPhysicsMapCapture
-#if NDS_LAB_STATUS_PRICE
 #undef lbRelocGetForceExternHeapFile
+#if NDS_LAB_STATUS_PRICE
 #undef lbCommonAddFighterPartsFigatree
 #undef ftParamUpdateAnimKeys
 #undef ftParamsUpdateFighterPartsTransform

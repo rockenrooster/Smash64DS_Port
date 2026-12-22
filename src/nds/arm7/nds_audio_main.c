@@ -27,7 +27,8 @@ static uint32_t sMediaGeneration;
 static Mutex sMediaMutex;
 static NdsAudioStorageMap sFileMap;
 static volatile NdsAudioStorageHealth *sHealth;
-static uint8_t sSectorBuffer[512] __attribute__((aligned(4)));
+/* A sector read for a part of it, or a landing's part on its way. */
+static uint8_t sSectorBuffer[NDS_AUDIO_STORAGE_LANDING_PART] __attribute__((aligned(4)));
 extern bool ndsAudioDldiInstall(void);
 extern volatile uint32_t gNdsArm7DldiSerialized;
 
@@ -57,6 +58,45 @@ static bool ndsAudioStorageOpenMap(const NdsAudioStorageMap *map)
     return true;
 }
 
+/* Through a file map every part of a read is a command to the SD card's driver.
+ * On some cards starting one costs less than a sector, on others more than the
+ * clip that is waited for. So the driver's calls are timed, from boot on
+ * (running means, x8, in tickGetCount units): a sector in the long ones, and
+ * what a call for one or two takes beyond its sectors. Until starting one has
+ * been seen to cost no more than a sector, and again if it turns out dearer,
+ * every read is made as it was before there were landings: whole, and straight
+ * to where it goes. */
+static uint32_t sSectorTicks8;
+static uint32_t sStartTicks8;   /* and 1, so that 0 is not known */
+
+static void ndsAudioStorageNoteCall(uint32_t sectors, uint32_t ticks)
+{
+    uint32_t *mean = &sSectorTicks8;
+
+    if (sectors >= 8u) ticks /= sectors;
+    else
+    {
+        const uint32_t bytes = (sectors * sSectorTicks8) / 8u;
+
+        if ((sectors > 2u) || (sSectorTicks8 == 0u)) return;
+        mean = &sStartTicks8;
+        ticks = (ticks > bytes ? ticks - bytes : 0u) + 1u;
+    }
+    *mean = (*mean == 0u) ? ticks * 8u : *mean - *mean / 8u + ticks;
+}
+
+static int ndsAudioStorageStartsQuickly(void)
+{
+    return sStartTicks8 && sStartTicks8 <= sSectorTicks8 + 8u;
+}
+
+/* The parts a landing comes in. On the card bus a sector is a command anyway. */
+static uint32_t ndsAudioStorageLandingPart(void)
+{
+    return (!sFileMap.extent_count || ndsAudioStorageStartsQuickly()) ?
+        NDS_AUDIO_STORAGE_LANDING_PART : 8192u;
+}
+
 static bool ndsAudioStorageReadMap(uint32_t offset, uint8_t *out, uint32_t bytes)
 {
     const NdsAudioExtent *map = (const NdsAudioExtent *)(uintptr_t)sFileMap.extents;
@@ -69,7 +109,10 @@ static bool ndsAudioStorageReadMap(uint32_t offset, uint8_t *out, uint32_t bytes
                                     sectors ? sectors : 1u, &lba, &available)) return false;
         if (sectors)
         {
+            uint32_t start = (uint32_t)tickGetCount();
+
             if (!blkDevReadSectors((BlkDevice)sFileMap.device, out, lba, available)) return false;
+            ndsAudioStorageNoteCall(available, (uint32_t)tickGetCount() - start);
             part = available * 512u;
         }
         else
@@ -85,7 +128,26 @@ static bool ndsAudioStorageReadMap(uint32_t offset, uint8_t *out, uint32_t bytes
 
 uint32_t ndsAudioStorageRomSize(void) { return sRomBytes; }
 
-int ndsAudioStorageReadRom(uint32_t offset, void *destination, uint32_t bytes)
+/* ndsAudioStorageReadRom in parts of at most `most` bytes; `landed`, if not
+ * NULL, counts those that are in main memory.
+ *
+ * They are when it says so. The ARM7 has no cache and no write buffer: a store
+ * is done when the next instruction runs, and main memory is one chip that
+ * takes them in that order. The part is copied there by this CPU
+ * (armCopyMem32), or, of a read made whole, by a call that returns when its
+ * transfer is over (blkDevReadSectors); either way it is there before the count
+ * is stored, and the barrier keeps the compiler from storing it sooner. What the
+ * ARM9 must do to see them is told at ndsAudioStorageLandingWait
+ * (nds_audio_storage.c).
+ *
+ * A landing's small part comes by way of this CPU's own memory because the ARM9
+ * is at work meanwhile: a card's driver stores word after word as they come, each a
+ * main-memory access of its own, and the ARM9's cache misses took twice as long
+ * under it. The copy goes in bursts of eight words. A landing is whole sectors,
+ * so its part never meets sSectorBuffer's other use. */
+static int ndsAudioStorageReadRomParts(uint32_t offset, void *destination,
+                                       uint32_t bytes, uint32_t most,
+                                       volatile uint32_t *landed)
 {
     uint8_t *out = destination;
     uint32_t generation;
@@ -99,7 +161,7 @@ int ndsAudioStorageReadRom(uint32_t offset, void *destination, uint32_t bytes)
     {
         /* Bound ownership so a high-priority refill can run between large
          * foreground transfers; the generation fences a close/reopen. */
-        uint32_t part = bytes < 8192u ? bytes : 8192u;
+        uint32_t part = bytes < most ? bytes : most;
         mutexLock(&sMediaMutex);
 #if defined(NDS_ARM7_LAB_SLOW_CARD_US) && NDS_ARM7_LAB_SLOW_CARD_US
         /* P8 S2 slow storage (lab: NDS_ARM7_LAB_FLAGS=-DNDS_ARM7_LAB_SLOW_CARD_US=N,
@@ -108,14 +170,26 @@ int ndsAudioStorageReadRom(uint32_t offset, void *destination, uint32_t bytes)
          * holds it, so the BGM refills wait too. */
         threadSleep(NDS_ARM7_LAB_SLOW_CARD_US);
 #endif
+        uint8_t *to = (landed != NULL && most <= sizeof(sSectorBuffer)) ? sSectorBuffer : out;
         int ok = generation == sMediaGeneration &&
-            (sFileMap.extent_count ? ndsAudioStorageReadMap(offset, out, part) :
-             sCardOpen && ntrcardRomRead(-1, offset, out, part));
+            (sFileMap.extent_count ? ndsAudioStorageReadMap(offset, to, part) :
+             sCardOpen && ntrcardRomRead(-1, offset, to, part));
+        if (ok && to != out) armCopyMem32(out, to, part);
         mutexUnlock(&sMediaMutex);
         if (!ok) return 0;
         offset += part; out += part; bytes -= part;
+        if (landed != NULL)
+        {
+            __asm__ volatile("" ::: "memory");
+            *landed += part;
+        }
     }
     return 1;
+}
+
+int ndsAudioStorageReadRom(uint32_t offset, void *destination, uint32_t bytes)
+{
+    return ndsAudioStorageReadRomParts(offset, destination, bytes, 8192u, NULL);
 }
 
 static int ndsAudioStorageThread(void *unused)
@@ -184,6 +258,21 @@ static int ndsAudioStorageThread(void *unused)
                         gNdsArm7StorageBytes += request->bytes;
                     }
                     break;
+                case NDS_AUDIO_STORAGE_READ_CARD_LANDING:
+                    if (!sCardOpen && !sFileMap.extent_count)
+                        status = NDS_AUDIO_STORAGE_NOT_OPEN;
+                    else if (!ndsAudioStorageReadRomParts(request->offset,
+                                   (void *)(uintptr_t)request->destination, request->bytes,
+                                   ndsAudioStorageLandingPart(),
+                                   (volatile uint32_t *)(uintptr_t)&request->reserved[0]))
+                        status = NDS_AUDIO_STORAGE_IO_ERROR;
+                    else
+                    {
+                        status = NDS_AUDIO_STORAGE_OK;
+                        gNdsArm7StorageReads++;
+                        gNdsArm7StorageBytes += request->bytes;
+                    }
+                    break;
                 case NDS_AUDIO_STORAGE_OPEN_MAP:
                     mutexLock(&sMediaMutex);
                     status = ndsAudioStorageOpenMap((const NdsAudioStorageMap *)(uintptr_t)
@@ -197,8 +286,10 @@ static int ndsAudioStorageThread(void *unused)
         if (status != NDS_AUDIO_STORAGE_OK) gNdsArm7StorageFailures++;
         if ((message <= (UINT32_MAX >> 5)) &&
             ndsAudioStorageMainRange(address, sizeof(NdsAudioStorageRequest)) &&
-            (((const volatile NdsAudioStorageRequest *)(uintptr_t)address)->operation ==
-             NDS_AUDIO_STORAGE_READ_CARD_ASYNC))
+            ((((const volatile NdsAudioStorageRequest *)(uintptr_t)address)->operation ==
+              NDS_AUDIO_STORAGE_READ_CARD_ASYNC) ||
+             (((const volatile NdsAudioStorageRequest *)(uintptr_t)address)->operation ==
+              NDS_AUDIO_STORAGE_READ_CARD_LANDING)))
         {
             /* The ARM9 is not waiting: the reply goes into its request line.
              * A malformed async request still completes (with its status), so

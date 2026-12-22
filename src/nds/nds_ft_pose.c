@@ -197,6 +197,14 @@ static void ndsFtPoseClear(NdsFtPose *pose)
     pose->joint_mask_lo = 0u;
     pose->joint_mask_hi = 0u;
     pose->last_run = -1;
+    pose->landing = 0u;
+}
+
+/* The clip is about to be read past what its first parse took. */
+static void __attribute__((noinline)) ndsFtPoseLanded(NdsFtPose *pose)
+{
+    ndsAnimClipLandTo(pose->landing_end);
+    pose->landing = 0u;
 }
 
 static NdsFtPose *ndsFtPoseOpen(GObj *gobj, u32 count)
@@ -406,6 +414,20 @@ ndsFtPoseBindTree(DObj *root, void **figatree, const u8 *base, u32 size,
     room = pose->capacity;
     joint = pose->joints;
     due = pose->due;
+    if (gNdsAnimLandings != 0u)
+    {
+        const u8 *end = ndsAnimClipLandingEnd(base);
+
+        if (end != NULL)
+        {
+            /* The slot table, a word a joint. */
+            const u8 *table = base + (room * sizeof(u32));
+
+            ndsAnimClipLandTo((table < end) ? table : end);
+            pose->landing = 1u;
+            pose->landing_end = end;
+        }
+    }
 
     do
     {
@@ -539,6 +561,11 @@ void ndsFtPoseUnbind(GObj *gobj)
 
     if ((pose != NULL) && (pose->bound != 0u))
     {
+        if (pose->landing != 0u)
+        {
+            /* The generic player has the scripts from here on. */
+            ndsFtPoseLanded(pose);
+        }
         pose->bound = 0u;
         gNdsFtPoseUnbinds++;
     }
@@ -1191,6 +1218,26 @@ static void __attribute__((noinline, cold)) ndsFtPoseThaw(NdsFtPose *pose)
     }
 }
 
+/* Where entry e's stream has certainly ended: where the next one begins. The
+ * packs lay a clip's streams in the order its slot table first names them
+ * (generate_battlepack_anim.py emit_stream_pack; a stream two joints share lies
+ * where the first of them put it), so the next is the first later entry's that
+ * lies further on. A stream's loops stay inside it. */
+static const void *ndsFtPoseStreamEnd(const NdsFtPose *pose, u32 e)
+{
+    const AObjEvent16 *script = pose->joints[e].script;
+
+    while (++e < pose->entry_count)
+    {
+        if ((pose->due[e] != NDS_FT_POSE_STOPPED) &&
+            (pose->joints[e].script > script))
+        {
+            return pose->joints[e].script;
+        }
+    }
+    return pose->landing_end;
+}
+
 /* The first update after a bind: AOBJ_ANIM_CHANGED's `anim_wait = -anim_frame`
  * and every joint's first commands. */
 static void __attribute__((noinline, target("arm")))
@@ -1210,6 +1257,10 @@ ndsFtPoseStart(NdsFtPose *pose, u32 speed_bits)
         if (pose->due[e] == NDS_FT_POSE_STOPPED)
         {
             continue;
+        }
+        if (pose->landing != 0u)
+        {
+            ndsAnimClipLandTo(ndsFtPoseStreamEnd(pose, e));
         }
         joint->dobj->anim_wait = NDS_FT_POSE_RUNNING;
         /* Every joint starts at the bind's one anim_frame. */
@@ -1400,6 +1451,10 @@ ndsFtPoseUpdate(GObj *gobj, FTStruct *fp, Vec3f *translate_scales,
     }
     *owned_mask_lo = pose->joint_mask_lo;
     *owned_mask_hi = pose->joint_mask_hi;
+    if ((pose->landing != 0u) && (pose->attach_pending == 0u))
+    {
+        ndsFtPoseLanded(pose);
+    }
     body = ((gNdsFtPoseEvalTick != 0u) ||
             (pose->attach_pending != 0u)) ? 1u : 0u;
     pose->body_evaluated = (u8)body;

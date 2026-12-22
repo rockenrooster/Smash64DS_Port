@@ -1342,6 +1342,11 @@ void lbCommonAddFighterPartsFigatree(DObj *root_dobj, void *figatree,
             return;
         }
     }
+    if (gNdsAnimLandings != 0u)
+    {
+        /* The generic player reads the scripts whenever it likes. */
+        ndsAnimClipLandTo(ndsAnimClipLandingEnd(figatree));
+    }
     if ((bind_anim_joint != FALSE) && (root_dobj->parent != NULL))
     {
         /* HAND-OVER FROM THE TRACK ENGINE. An event32 motion is played by

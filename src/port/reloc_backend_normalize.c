@@ -2605,6 +2605,12 @@ static s32 ndsRelocNormalizeBattleInterfaceSprites(
     {
         return FALSE;
     }
+    /* No row below is a fighter's clip, and asking all ~950 took ~25K ticks of
+     * the tick that changes the action. */
+    if (ndsRelocIsFighterAObj16Asset(loaded->asset_id) != FALSE)
+    {
+        return TRUE;
+    }
 
     for (i = 0; i < ARRAY_COUNT(sNdsBattleInterfaceSpriteDescs); i++)
     {

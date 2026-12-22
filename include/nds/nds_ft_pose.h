@@ -177,11 +177,21 @@ typedef struct NdsFtPose
                                          * fixed */
     u8 held;                            /* updates since the body was last
                                          * evaluated */
+    u8 landing;                         /* the clip was not all there at the
+                                         * last update */
     s32 held_q;                         /* their speeds' sum, Q12 (the whole
                                          * clock's are `held` ones) */
     u32 stale_kinds[2];                 /* joint IDs whose AObjs may have
                                          * kinds (ndsFtPoseNoteKinds) */
+    const void *landing_end;            /* where a landing clip ends */
 } NdsFtPose;
+
+/* A clip on its way from the card (reloc_backend_motion_cache.c): how many
+ * are, where the one at `clip` ends (NULL: it is all there), and the wait for
+ * the bytes below `end`. */
+extern u32 gNdsAnimLandings;
+const void *ndsAnimClipLandingEnd(const void *clip);
+void ndsAnimClipLandTo(const void *end);
 
 /* Published by the battle update loop: 1 on the last source tick of a
  * presented frame (the pose the draw will show), 0 on the others. */
