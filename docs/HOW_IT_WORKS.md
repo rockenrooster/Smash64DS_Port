@@ -79,8 +79,8 @@ the sprite tiles of its letters, and those of TIME UP and GAME SET until they ar
 Costs are counted in ticks of the DS's 33.5 MHz timer, two ARM9 cycles each. A 60 FPS frame has 0.56 million, a 30 FPS
 frame 1.12 million. On the accurate emulator, eight matches of four CPU players ran at 59.99 FPS after GO
 (2 of 12,668 frames late), and in a match of large fighters on Sector Z with as many items as there can be none of 3,418
-was (2026-12-23; two evenings before, four players on Dream Land made 36 FPS). Before GO only the match's first four
-frames take two refreshes, because its pacing begins there. None of this has been measured on a real DS yet.
+was (2026-12-23; two evenings before, four players on Dream Land made 36 FPS). A match opens at 60 too. None of this has
+been measured on a real DS yet.
 
 The goal in [PROJECT_GOAL.md](../PROJECT_GOAL.md) is that, in representative play, 95% of frames fit in 1.12 million, and
 that a stress match (four CPU players with the most demanding fighters on the heaviest stage, every item on) still feels

@@ -673,12 +673,17 @@ static struct
     u32 kept;           /* one-tick frames since the plan was taken up */
 } sNdsBattlePace;
 
+/* A match opens at one tick a frame, on a stage without fighters yet: a tick and a
+ * draw of its first pictures took some 150K ticks with four of them on their way
+ * (2026-12-23). Opened at two, its first three pictures stood for two VBlanks each,
+ * four fifths of that waiting. */
 static void ndsBattlePaceReset(void)
 {
     memset(&sNdsBattlePace, 0, sizeof(sNdsBattlePace));
-    sNdsBattlePace.draw = NDS_BATTLE_VBLANK_TICKS;
-    sNdsBattlePace.draws[0] = NDS_BATTLE_VBLANK_TICKS;
-    sNdsBattlePace.draws[1] = NDS_BATTLE_VBLANK_TICKS;
+    sNdsBattlePace.one = 1u;
+    sNdsBattlePace.draw = NDS_BATTLE_VBLANK_TICKS / 2u;
+    sNdsBattlePace.draws[0] = NDS_BATTLE_VBLANK_TICKS / 2u;
+    sNdsBattlePace.draws[1] = NDS_BATTLE_VBLANK_TICKS / 2u;
     sNdsBattlePace.tick = NDS_BATTLE_VBLANK_TICKS / 4u;
     sNdsBattlePace.margin = NDS_BATTLE_PACE_MARGIN;
     sNdsBattlePace.enter_run = NDS_BATTLE_PACE_ENTER_RUN;
