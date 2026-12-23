@@ -46,6 +46,21 @@ void ndsPlatformBeginFrame(void);
 s32 ndsPlatformGlTextureAlias(int name, int source, int type,
                               int size_x, int size_y, int params);
 void ndsPlatformGlTextureAliasReset(void);
+
+/* While a battle shows pictures, what glTexImage2D and glColorTableEXT are given
+ * goes into texture memory at the retrace that swaps its frame in (UNDER A
+ * PICTURE, nds_platform_gl_wraps.c). The memory it waits in, whole cache lines;
+ * NULL at the battle's end: nothing waits any more. */
+void ndsPlatformGlLaterSetBuffer(void *memory, u32 bytes);
+/* Whether so much more could wait now. TRUE where nothing has to. */
+u32 ndsPlatformGlLaterHasRoom(u32 bytes);
+/* Room for an upload that its caller makes there itself and gives to glTexImage2D
+ * next. NULL: it does not wait, or there is none now. */
+void *ndsPlatformGlLaterRoom(u32 bytes);
+/* The uploads made so far, a frame's when it is finished; and so many of them into
+ * their places, at its retrace. */
+u32 ndsPlatformGlLaterMade(void);
+void ndsPlatformGlLaterCommit(u32 made);
 /* Mandatory scene workspace; reserve before optional animation caches. */
 s32 ndsPlatformReserveOriginalSpritePreview(void);
 u16 *ndsPlatformBeginOriginalSpritePreview(u32 width, u32 height,

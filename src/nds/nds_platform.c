@@ -3736,6 +3736,7 @@ void ndsPlatformPresentLeadEnable(u32 enable)
     {
         ndsPlatformQueueDrain();
         ndsGxsSetBuffer(NULL, 0u);
+        ndsPlatformGlLaterSetBuffer(NULL, 0u);
         (void)ndsPlatformPresentLeadRetire();
         if (sNdsPresentLeadOn != 0u)
         {

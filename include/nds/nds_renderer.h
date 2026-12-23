@@ -1802,6 +1802,7 @@ typedef struct NDSDeferredPalettes
     u32 env_reset;
     u32 ramp;                   /* the entry ramps */
     u32 ramp_banks;
+    u32 uploads;                /* ndsPlatformGlLaterMade */
 } NDSDeferredPalettes;
 void ndsRendererSealDeferredPalettes(NDSDeferredPalettes *sealed);
 void ndsRendererCommitSealedPalettes(const NDSDeferredPalettes *sealed);

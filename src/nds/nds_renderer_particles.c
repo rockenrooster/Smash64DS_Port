@@ -932,13 +932,16 @@ static NDS_RENDERER_COLD s32 ndsRendererParticleAtlasUploadSheet(
 {
     int name = 0;
     int palette_format = -1;
+    /* Where it waits for its retrace, if it has to. */
+    void *const room = ndsPlatformGlLaterRoom(NDS_PARTICLE_QUAD_SHEET_BYTES);
+    void *const texels = (room != NULL) ? room :
+        (void *)sNdsRendererHardwareTextureScratch;
 
     if ((ndsRendererHardwareFencedTextureFseek(
              file, (long)(sheet * NDS_PARTICLE_QUAD_SHEET_BYTES),
              SEEK_SET) != 0) ||
         (ndsRendererHardwareFencedTextureFread(
-             sNdsRendererHardwareTextureScratch, 1,
-             NDS_PARTICLE_QUAD_SHEET_BYTES, file) !=
+             texels, 1, NDS_PARTICLE_QUAD_SHEET_BYTES, file) !=
          NDS_PARTICLE_QUAD_SHEET_BYTES))
     {
         return FALSE;
@@ -968,7 +971,7 @@ static NDS_RENDERER_COLD s32 ndsRendererParticleAtlasUploadSheet(
      * their source size instead of halved. */
     if (ndsRendererHardwareFencedGlTexImage2D(
             GL_TEXTURE_2D, 0, GL_RGB32_A3, size_x, size_y, 0,
-            TEXGEN_TEXCOORD, sNdsRendererHardwareTextureScratch) == 0)
+            TEXGEN_TEXCOORD, texels) == 0)
     {
         return FALSE;
     }
@@ -1284,9 +1287,13 @@ static inline void ndsRendererParticleAnimationPump(void)
 {
     if (sNdsParticleAnimNextSheet != 0u)
     {
+        /* (And its palette's: both wait for their retrace.) */
         if ((gNdsBattleIterationStartTick != 0u) &&
             (sNdsParticleAnimDeferRun < NDS_PARTICLE_ANIM_DEFER_MAX) &&
-            (ndsPlatformTicksToScheduledPresent() < NDS_PARTICLE_ANIM_PUMP_ROOM))
+            ((ndsPlatformTicksToScheduledPresent() <
+              NDS_PARTICLE_ANIM_PUMP_ROOM) ||
+             (ndsPlatformGlLaterHasRoom(NDS_PARTICLE_QUAD_SHEET_BYTES +
+                                        512u) == FALSE)))
         {
             sNdsParticleAnimDeferRun++;
             gNdsParticleAnimDeferredFrames++;

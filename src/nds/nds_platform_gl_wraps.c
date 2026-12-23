@@ -183,6 +183,279 @@ NDS_COLD s32 ndsPlatformGlTextureAlias(int name, int source, int type,
 #define NDS_PLATFORM_GL_LIBC_ROOM 4096u
 __attribute__((used)) volatile u32 gNdsPlatformGlLibcRefusals;
 
+/* UNDER A PICTURE (owner's DS, 2026-12-23: black lines across the picture in the
+ * first seconds of a match). A bank takes writes only while it is no texture
+ * memory, and the 3D engine draws on every line but 192 to 213. What it draws with
+ * a bank away is black: five lines of the screen while one of the particles' sheets
+ * went in, right behind GO one a frame for eight frames, and a piece of one for each
+ * palette. (melonDS draws a picture at one go and shows nothing of it.)
+ *
+ * So once a battle shows pictures, an upload only takes its place -- libnds copies
+ * nothing from a NULL source -- and its bytes wait in a ring until the retrace that
+ * swaps in the frame they were made for (ndsRendererCommitSealedPalettes, line 192).
+ * What it replaces has then left the screen, too.
+ *
+ * With the ring full of frames that wait, the next retrace takes them all: the game
+ * loses the rest of that one's time and the picture nothing. A battle whose heap had
+ * no room for the ring uploads as libnds does. */
+#define NDS_GL_LATER_COPIES 32u
+
+typedef struct NDSGlLaterCopy
+{
+    u32 *to;                    /* the bank's place for the CPU */
+    const u32 *from;
+    u32 bytes;
+    u32 end;                    /* `put` behind them */
+} NDSGlLaterCopy;
+
+static struct
+{
+    u8 *ring;
+    u32 size;
+    u32 at;                     /* where the next ones go */
+    u8 *room;                   /* handed out, its upload still to come */
+    volatile u32 put;           /* bytes ever taken from the ring, ... */
+    volatile u32 taken;         /* ... and given back */
+    volatile u32 made;          /* uploads ever, ... */
+    volatile u32 done;          /* ... and in their places */
+    NDSGlLaterCopy copies[NDS_GL_LATER_COPIES];
+} sNdsGlLater;
+
+#if NDS_TICK_HUD
+/* Lab: uploads that waited, their bytes, the most at one retrace, retraces the
+ * copies ran out of (the engine draws again from line 214), waits for a retrace, and
+ * uploads that libnds copied under a picture. */
+__attribute__((used)) volatile u32 gNdsGlLaterCount;
+__attribute__((used)) volatile u32 gNdsGlLaterBytes;
+__attribute__((used)) volatile u32 gNdsGlLaterMostBytes;
+__attribute__((used)) volatile u32 gNdsGlLaterOverruns;
+__attribute__((used)) volatile u32 gNdsGlLaterLastLine;
+__attribute__((used)) volatile u32 gNdsGlLaterWaits;
+__attribute__((used)) volatile u32 gNdsGlLaterDirect;
+#define NDS_GL_LATER_LAB(statement) (statement)
+#else
+#define NDS_GL_LATER_LAB(statement) ((void)0)
+#endif
+
+/* Whether uploads wait: a battle's, once its cover is off. */
+static u32 ndsPlatformGlUnderPicture(void)
+{
+    return ((sNdsGlLater.ring != NULL) &&
+            (ndsPlatformSceneLoading() == FALSE)) ? TRUE : FALSE;
+}
+
+/* The ring's next `bytes`, whole lines, in one piece: how many of its last ones are
+ * left out for that. ~0u while it is full of what waits. */
+static u32 ndsPlatformGlLaterFits(u32 bytes)
+{
+    const u32 skip = ((sNdsGlLater.at + bytes) > sNdsGlLater.size) ?
+        (sNdsGlLater.size - sNdsGlLater.at) : 0u;
+
+    if (sNdsGlLater.made == sNdsGlLater.done)
+    {
+        /* Nothing waits, so nobody else looks at these. */
+        sNdsGlLater.taken = sNdsGlLater.put;
+        sNdsGlLater.at = 0u;
+        return (bytes <= sNdsGlLater.size) ? 0u : ~0u;
+    }
+    return (((sNdsGlLater.made - sNdsGlLater.done) < NDS_GL_LATER_COPIES) &&
+            ((sNdsGlLater.put + skip + bytes - sNdsGlLater.taken) <=
+             sNdsGlLater.size)) ? skip : ~0u;
+}
+
+static u8 *ndsPlatformGlLaterTake(u32 bytes)
+{
+    u8 *taken;
+    u32 skip;
+
+    bytes = (bytes + 31u) & ~31u;
+    skip = ndsPlatformGlLaterFits(bytes);
+    if (skip == ~0u)
+    {
+        return NULL;
+    }
+    if ((sNdsGlLater.at + bytes) > sNdsGlLater.size)
+    {
+        sNdsGlLater.at = 0u;    /* (with nothing to leave out at its very end) */
+    }
+    taken = sNdsGlLater.ring + sNdsGlLater.at;
+    sNdsGlLater.at += bytes;
+    sNdsGlLater.put += skip + bytes;
+    return taken;
+}
+
+u32 ndsPlatformGlLaterHasRoom(u32 bytes)
+{
+    return ((ndsPlatformGlUnderPicture() == FALSE) ||
+            (ndsPlatformGlLaterFits((bytes + 31u) & ~31u) != ~0u)) ?
+        TRUE : FALSE;
+}
+
+void *ndsPlatformGlLaterRoom(u32 bytes)
+{
+    sNdsGlLater.room = (ndsPlatformGlUnderPicture() != FALSE) ?
+        ndsPlatformGlLaterTake(bytes) : NULL;
+    return sNdsGlLater.room;
+}
+
+u32 ndsPlatformGlLaterMade(void)
+{
+    return sNdsGlLater.made;
+}
+
+/* A bank's number, A to G, which is its control byte's behind A's. */
+static u32 ndsPlatformGlBankOf(uintptr_t place)
+{
+    if (place < (uintptr_t)VRAM_E)
+    {
+        return (u32)((place - (uintptr_t)VRAM_A) >> 17);
+    }
+    return (place < (uintptr_t)VRAM_F) ? 4u :
+           ((place < (uintptr_t)VRAM_G) ? 5u : 6u);
+}
+
+/* Not by DMA: the present thread does this, maybe in the middle of a draw that is
+ * about to start one. */
+static void ndsPlatformGlLaterPlace(const NDSGlLaterCopy *copy)
+{
+    vu8 *const control = &VRAM_A_CR;
+    const u32 first = ndsPlatformGlBankOf((uintptr_t)copy->to);
+    const u32 last = ndsPlatformGlBankOf((uintptr_t)copy->to + copy->bytes - 1u);
+    u8 mapped[7];
+    u32 i;
+
+    for (i = first; i <= last; i++)
+    {
+        mapped[i] = control[i];
+        control[i] = VRAM_ENABLE;
+    }
+    armCopyMem32(copy->to, copy->from, copy->bytes);
+    for (i = first; i <= last; i++)
+    {
+        control[i] = mapped[i];
+    }
+}
+
+void ndsPlatformGlLaterCommit(u32 made)
+{
+#if NDS_TICK_HUD
+    const u32 before = sNdsGlLater.done;
+    u32 bytes = 0u;
+#endif
+
+    while ((s32)(made - sNdsGlLater.done) > 0)
+    {
+        const NDSGlLaterCopy *const copy =
+            &sNdsGlLater.copies[sNdsGlLater.done % NDS_GL_LATER_COPIES];
+
+        ndsPlatformGlLaterPlace(copy);
+#if NDS_TICK_HUD
+        bytes += copy->bytes;
+#endif
+        sNdsGlLater.taken = copy->end;
+        sNdsGlLater.done++;
+    }
+#if NDS_TICK_HUD
+    if (sNdsGlLater.done != before)
+    {
+        const u32 line = REG_VCOUNT;
+
+        gNdsGlLaterCount += sNdsGlLater.done - before;
+        gNdsGlLaterBytes += bytes;
+        if (bytes > gNdsGlLaterMostBytes)
+        {
+            gNdsGlLaterMostBytes = bytes;
+        }
+        if ((line < 192u) || (line > 213u))
+        {
+            gNdsGlLaterOverruns++;
+        }
+        else if (line > gNdsGlLaterLastLine)
+        {
+            gNdsGlLaterLastLine = line;
+        }
+    }
+#endif
+}
+
+/* All that waits goes in at the next retrace. */
+static NDS_COLD void ndsPlatformGlLaterWait(void)
+{
+    NDS_FREEZE_DIAGNOSTICS_VBLANK_WAIT();
+    swiWaitForVBlank();
+    ndsPlatformGlLaterCommit(sNdsGlLater.made);
+    NDS_GL_LATER_LAB(gNdsGlLaterWaits++);
+}
+
+void ndsPlatformGlLaterSetBuffer(void *memory, u32 bytes)
+{
+    if (sNdsGlLater.made != sNdsGlLater.done)
+    {
+        ndsPlatformGlLaterWait();
+    }
+    memset(&sNdsGlLater, 0, sizeof(sNdsGlLater));
+    if (memory != NULL)
+    {
+        sNdsGlLater.ring = memory;
+        sNdsGlLater.size = bytes;
+    }
+}
+
+/* What libnds has just made a place for, `from` a caller's memory or the room it
+ * was given. `opaque`: texels that need their top bit, as libnds sets it. */
+static void ndsPlatformGlLater(void *to, const void *from, u32 bytes, u32 opaque)
+{
+    NDSGlLaterCopy *copy;
+    u8 *kept;
+
+    bytes = (bytes + 3u) & ~3u;
+    if ((to == NULL) || (bytes == 0u))
+    {
+        return;
+    }
+    if ((sNdsGlLater.room != NULL) && (from == sNdsGlLater.room))
+    {
+        kept = sNdsGlLater.room;
+        sNdsGlLater.room = NULL;
+    }
+    else
+    {
+        kept = ndsPlatformGlLaterTake(bytes);
+        if (kept == NULL)
+        {
+            ndsPlatformGlLaterWait();
+            kept = ndsPlatformGlLaterTake(bytes);
+        }
+        if (kept == NULL)
+        {
+            /* Larger than the ring: right behind that retrace, then. */
+            const NDSGlLaterCopy whole = { to, from, bytes, 0u };
+
+            ndsPlatformGlLaterPlace(&whole);
+            return;
+        }
+        memcpy(kept, from, bytes);
+        if (opaque != FALSE)
+        {
+            u16 *const texels = (u16 *)(void *)kept;
+            u32 i;
+
+            for (i = 0u; i < (bytes / sizeof(u16)); i++)
+            {
+                texels[i] |= 0x8000u;
+            }
+        }
+    }
+    copy = &sNdsGlLater.copies[sNdsGlLater.made % NDS_GL_LATER_COPIES];
+    copy->to = to;
+    copy->from = (const u32 *)(const void *)kept;
+    copy->bytes = bytes;
+    copy->end = sNdsGlLater.put;
+    /* The present thread may come in at any time, and looks at this first. */
+    __asm__ volatile("" ::: "memory");
+    sNdsGlLater.made++;
+}
+
 /* libnds's texture upload copies on DMA 0 (glTexImage2D programs DMA0SAD..
  * DMA0CNT), the channel the geometry FIFO's transfers run on, and the
  * renderer leaves a FIFO transfer running for the next writer to wait on.
@@ -225,6 +498,9 @@ int __wrap_glTexImage2D(int target, int empty1, GL_TEXTURE_TYPE_ENUM type,
                         int sizeX, int sizeY, int empty2, int param,
                         const void *texture)
 {
+    const u32 later = ((texture != NULL) && (type != GL_NOTEXTURE) &&
+                       (type != GL_COMPRESSED)) ?
+        ndsPlatformGlUnderPicture() : FALSE;
     int result;
 
     ndsPlatformTransitionThawIf3DShown();
@@ -237,8 +513,27 @@ int __wrap_glTexImage2D(int target, int empty1, GL_TEXTURE_TYPE_ENUM type,
     ndsPlatformGlTextureAliasHandOver(glGlobalData.activeTexture);
     ndsGxsHold();
     result = __real_glTexImage2D(target, empty1, type, sizeX, sizeY, empty2,
-                                 param, texture);
+                                 param, (later != FALSE) ? NULL : texture);
     ndsGxsRelease();
+    if ((later != FALSE) && (result != 0))
+    {
+        const gl_texture_data *const place =
+            ndsPlatformGlTextureRecord(glGlobalData.activeTexture);
+
+        if (place != NULL)
+        {
+            ndsPlatformGlLater(place->vramAddr, texture, place->texSize,
+                               (type == GL_RGB) ? TRUE : FALSE);
+        }
+    }
+#if NDS_TICK_HUD
+    else if ((result != 0) && (texture != NULL) &&
+             (gNdsBattlePlayablePacingPresentedFrames != 0u) &&
+             (ndsPlatformSceneLoading() == FALSE))
+    {
+        gNdsGlLaterDirect++;
+    }
+#endif
     ndsPlatformGlRecordTexture();
     return result;
 }
@@ -267,6 +562,9 @@ int __wrap_glDeleteTextures(int n, int *names)
 void __wrap_glColorTableEXT(int target, int empty1, u16 width, int empty2,
                             int empty3, const u16 *table)
 {
+    const u32 later = ((width != 0u) && (table != NULL)) ?
+        ndsPlatformGlUnderPicture() : FALSE;
+
     ndsPlatformTransitionThawIf3DShown();
     /* A zero width (with no table) frees the palette: never refused. */
     if ((width != 0u) && (table != NULL) &&
@@ -276,8 +574,23 @@ void __wrap_glColorTableEXT(int target, int empty1, u16 width, int empty2,
         return;
     }
     ndsGxsHold();
-    __real_glColorTableEXT(target, empty1, width, empty2, empty3, table);
+    __real_glColorTableEXT(target, empty1, width, empty2, empty3,
+                           (later != FALSE) ? NULL : table);
     ndsGxsRelease();
+    if ((later != FALSE) && (glGlobalData.activeTexture != 0) &&
+        (glGlobalData.activePalette != 0))
+    {
+        const gl_palette_data *const place =
+            (const gl_palette_data *)DynamicArrayGet(
+                &glGlobalData.palettePtrs,
+                (unsigned int)glGlobalData.activePalette);
+
+        if (place != NULL)
+        {
+            ndsPlatformGlLater(place->vramAddr, table,
+                               (u32)width * sizeof(u16), FALSE);
+        }
+    }
     ndsPlatformGlRecordTexture();
 }
 

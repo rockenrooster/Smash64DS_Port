@@ -1375,6 +1375,25 @@ static NDS_COLD void ndsBattleQueuePrepare(void)
     }
 }
 
+/* Where textures wait for the retrace that brings them (nds_platform_gl_wraps.c, UNDER
+ * A PICTURE), if the battle can spare it: two of the particles' sheets and what else
+ * two frames want. In four matches a frame had 9,344 bytes at the most, a sheet
+ * 8,192 of them. */
+#define NDS_BATTLE_UPLOADS_BYTES (20u * 1024u)
+static NDS_COLD void ndsBattleUploadsPrepare(void)
+{
+    if (((uintptr_t)gSYTaskmanGeneralHeap.end >
+         (uintptr_t)gSYTaskmanGeneralHeap.ptr) &&
+        ((u32)((uintptr_t)gSYTaskmanGeneralHeap.end -
+               (uintptr_t)gSYTaskmanGeneralHeap.ptr) >=
+         NDS_BATTLE_UPLOADS_BYTES + NDS_BATTLE_QUEUE_KEEP_FREE))
+    {
+        ndsPlatformGlLaterSetBuffer(
+            syTaskmanMalloc(NDS_BATTLE_UPLOADS_BYTES, 32u),
+            NDS_BATTLE_UPLOADS_BYTES);
+    }
+}
+
 NDS_COLD void ndsHostBattlePrepare(void)
 {
 #if defined(NDS_BENCHMARK) && NDS_BENCHMARK
@@ -1388,6 +1407,7 @@ NDS_COLD void ndsHostBattlePrepare(void)
     /* Bounded pipelining for this battle's frames (owner 2026-10-19). */
     ndsPlatformPresentLeadEnable(TRUE);
     ndsBattleQueuePrepare();
+    ndsBattleUploadsPrepare();
     ndsFighterPrepareMatch();
     ndsFTCommonPrepareEntrances();
 }

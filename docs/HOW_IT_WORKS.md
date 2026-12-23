@@ -119,7 +119,7 @@ works very differently, so **no N64 graphics commands are interpreted on the DS*
 | ITCM (fast code memory) | 32 KB | The hottest code: the float and memory-copy routines, parts of the renderer and collision, and hot game functions, chosen by replaying recorded matches through the instruction cache's rules (`scripts/tools/fastmem_select.py`). 32,216 of 32,768 bytes used. |
 | DTCM (fast data memory) | 16 KB | The main stack and hot data. 12,176 bytes used. |
 | Shared WRAM | 32 KB | All of it given to the ARM9, for the battle fighters' structures, their pose data and their objects. |
-| VRAM | 656 KB | Textures, palettes and 2D graphics, assigned per screen. |
+| VRAM | 656 KB | Textures, palettes and 2D graphics, assigned per screen. New textures go in between two pictures only: lines the 3D engine draws meanwhile would be black on a real DS, though not in an emulator. |
 | ARM7's own WRAM | 64 KB | The ARM7 program. Full; parts of the ARM7's work run from main RAM. |
 
 The menus' code and data live in an **overlay**: a region of memory a battle borrows for its own data while no menu

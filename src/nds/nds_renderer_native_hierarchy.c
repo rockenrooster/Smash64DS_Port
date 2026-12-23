@@ -685,10 +685,13 @@ void ndsRendererSealDeferredPalettes(NDSDeferredPalettes *sealed)
 {
     ndsRendererParticleEnvVariantSeal(sealed);
     ndsRendererEntryRampPaletteSeal(sealed);
+    sealed->uploads = ndsPlatformGlLaterMade();
 }
 
 void ndsRendererCommitSealedPalettes(const NDSDeferredPalettes *sealed)
 {
+    /* New palettes before what a later draw has rewritten in them. */
+    ndsPlatformGlLaterCommit(sealed->uploads);
     ndsRendererParticleEnvVariantCommit(sealed);
     ndsRendererEntryRampPaletteCommit(sealed);
 }
