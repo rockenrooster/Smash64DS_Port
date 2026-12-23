@@ -1588,12 +1588,12 @@ void ndsUiKitFillRect(s32 x, s32 y, u32 width, u32 height, u16 texel)
     }
 }
 
-u16 *ndsUiKitBackgroundSpare(u32 *out_bytes)
+u16 *ndsUiKitSpareRows(s32 is_foreground, u32 *out_bytes)
 {
     u32 pitch = 0u;
     u32 layer_h = 0u;
-    u16 *layer = ndsPlatformGetOriginalSpriteOverlayLayer(FALSE, &pitch, NULL,
-                                                          &layer_h, NULL);
+    u16 *layer = ndsPlatformGetOriginalSpriteOverlayLayer(is_foreground, &pitch,
+                                                          NULL, &layer_h, NULL);
 
     if (out_bytes != NULL)
     {
@@ -1612,8 +1612,9 @@ u16 *ndsUiKitBackgroundSpare(u32 *out_bytes)
 
 /* A surface's metric rectangle clipped to the screen (as the row writer
  * clips it) and the layer it lies on, or NULL. */
-static u16 *ndsUiKitSurfaceScreenRect(u32 surface, u32 *pitch, u32 *x,
-                                      u32 *y, u32 *w, u32 *h)
+static u16 *ndsUiKitSurfaceScreenRect(u32 surface, s32 is_foreground,
+                                      u32 *pitch, u32 *x, u32 *y, u32 *w,
+                                      u32 *h)
 {
     const NdsUiKitSurfaceMetric *metric;
     u32 layer_w = 0u;
@@ -1628,8 +1629,8 @@ static u16 *ndsUiKitSurfaceScreenRect(u32 surface, u32 *pitch, u32 *x,
     {
         return NULL;
     }
-    layer = ndsPlatformGetOriginalSpriteOverlayLayer(FALSE, pitch, &layer_w,
-                                                     &layer_h, NULL);
+    layer = ndsPlatformGetOriginalSpriteOverlayLayer(is_foreground, pitch,
+                                                     &layer_w, &layer_h, NULL);
     if ((layer == NULL) || (*pitch == 0u))
     {
         return NULL;
@@ -1658,7 +1659,8 @@ static u16 *ndsUiKitSurfaceScreenRect(u32 surface, u32 *pitch, u32 *x,
     return layer;
 }
 
-s32 ndsUiKitSaveSurfaceRect(u32 surface, u16 *spare, u32 capacity)
+s32 ndsUiKitSaveSurfaceRect(u32 surface, s32 is_foreground, u16 *spare,
+                            u32 capacity)
 {
     u32 pitch = 0u;
     u32 x = 0u;
@@ -1666,7 +1668,8 @@ s32 ndsUiKitSaveSurfaceRect(u32 surface, u16 *spare, u32 capacity)
     u32 w = 0u;
     u32 h = 0u;
     u32 row;
-    u16 *layer = ndsUiKitSurfaceScreenRect(surface, &pitch, &x, &y, &w, &h);
+    u16 *layer = ndsUiKitSurfaceScreenRect(surface, is_foreground, &pitch, &x,
+                                           &y, &w, &h);
 
     if ((layer == NULL) || (spare == NULL) ||
         ((w * h * (u32)sizeof(u16)) > capacity))
@@ -1681,7 +1684,8 @@ s32 ndsUiKitSaveSurfaceRect(u32 surface, u16 *spare, u32 capacity)
     return TRUE;
 }
 
-s32 ndsUiKitRestoreSurfaceRect(u32 surface, const u16 *spare)
+s32 ndsUiKitRestoreSurfaceRect(u32 surface, s32 is_foreground,
+                               const u16 *spare)
 {
     u32 pitch = 0u;
     u32 x = 0u;
@@ -1689,7 +1693,8 @@ s32 ndsUiKitRestoreSurfaceRect(u32 surface, const u16 *spare)
     u32 w = 0u;
     u32 h = 0u;
     u32 row;
-    u16 *layer = ndsUiKitSurfaceScreenRect(surface, &pitch, &x, &y, &w, &h);
+    u16 *layer = ndsUiKitSurfaceScreenRect(surface, is_foreground, &pitch, &x,
+                                           &y, &w, &h);
 
     if ((layer == NULL) || (spare == NULL))
     {

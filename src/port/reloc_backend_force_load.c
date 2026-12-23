@@ -457,6 +457,32 @@ static void ndsLabClipTraceNote(u32 asset_id, const void *heap, u32 outcome)
 #define NDS_LAB_CLIP_TRACE_ON 0
 #endif
 
+/* Set while a character select runs (nds_fighter_preview.h). */
+const void *(*gNdsFighterPreviewClip)(u32 asset_id, const void *heap,
+                                      u32 *bytes);
+
+/* A fighter of the character select plays his clips where they lie, in his
+ * span: each is pinned there as a clip of the cache's is, for as long as it is
+ * his. NULL when `heap` is no such fighter's. */
+NDS_COLD static void *ndsRelocGetPreviewClip(u32 asset_id, void *heap)
+{
+    NDSAnimCacheEntry clip;
+    const void *file;
+
+    memset(&clip, 0, sizeof(clip));
+    file = gNdsFighterPreviewClip(asset_id, heap, &clip.size);
+    if (file == NULL)
+    {
+        return NULL;
+    }
+    clip.payload = (void *)(uintptr_t)file;
+    ndsAnimPinsDropHeap(heap);
+    file = ndsAnimPinTake(heap, &clip, asset_id);
+    file = (file != NULL) ? file : heap;
+    ndsRelocRecordAuthoritativeForceFile(heap, (void *)(uintptr_t)file);
+    return (void *)(uintptr_t)file;
+}
+
 void *lbRelocGetForceExternHeapFile(const void *file_id, void *heap)
 {
     u32 token = ndsRelocFileID(file_id);
@@ -482,6 +508,14 @@ void *lbRelocGetForceExternHeapFile(const void *file_id, void *heap)
         ndsAnimPinsDropHeap(heap);
         ndsRelocRecordAuthoritativeForceFile(heap, file);
         return file;
+    }
+    if (gNdsFighterPreviewClip != NULL)
+    {
+        file = ndsRelocGetPreviewClip(asset_id, heap);
+        if (file != NULL)
+        {
+            return file;
+        }
     }
 
     if ((heap != NULL) &&

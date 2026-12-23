@@ -603,7 +603,7 @@ if (-not [string]::IsNullOrWhiteSpace($AnalyzeOnly)) {
             'info symbol $pc',
             ('printf "LOOPDONE enters=%u exits=%u rej=%u unreg=%u mism=%u walkloops=%u ' +
              'budget=%u rematch=%u press=%u steps=%u input=%u trans=%u denied=%u ' +
-             'rescap=%u respool=%u respoolstage=%u ' +
+             'previewfail=%u previewheap=%u ' +
              'sd=%u winm=%u winf=%u resb=%u dwell=%u posefull=%u\n", ' +
              'gNdsSceneManagerEnterCount, gNdsSceneManagerExitCount, ' +
              'gNdsSceneManagerRejectCount, gNdsSceneManagerUnregisteredEnterCount, ' +
@@ -611,8 +611,8 @@ if (-not [string]::IsNullOrWhiteSpace($AnalyzeOnly)) {
              'gNdsMenuShellWalkBudget, gNdsVSResultsRematchCount, ' +
              'gNdsMenuShellWalkResultsPressCount, gNdsMenuShellWalkSteps, ' +
              'gNdsMenuShellInputCount, gNdsMenuShellTransitionCount, ' +
-             'gNdsMenuShellDeniedCount, gNdsPlayersVSPreviewResidentCapacityFailCount, ' +
-             'gNdsPlayersVSPreviewPoolFailCount, gNdsPlayersVSPreviewPoolFailStage, ' +
+             'gNdsMenuShellDeniedCount, gNdsFighterPreviewFails, ' +
+             'gNdsPlayersVSPreviewFighterHeapShortCount, ' +
              'gNdsSCVSBattleSuddenDeathPrepareCount, ' +
              'gNdsAudioBgmWinMarioPlayCount, gNdsAudioBgmWinFoxPlayCount, ' +
              'gNdsAudioBgmResidentBytes, gNdsMenuShellWalkDwellSteps, ' +
@@ -837,14 +837,12 @@ if ($null -ne $done) {
     Assert-Loop ($d['posefull'] -eq 0) (
         "FIGHTER POSE SLOTS: gNdsFtPoseBindFull=$($d['posefull']), expected 0. " +
         'A CSS destroy/rebuild exhausted the fixed pose-slot pool.')
-    Assert-Loop ($d['rescap'] -eq 0) (
-        "CSS RESIDENT CAPACITY: gNdsPlayersVSPreviewResidentCapacityFailCount=$($d['rescap']), expected 0. " +
-        'An FPC1 preview left too little of its fixed resident block for both owner images.')
-    Assert-Loop ($d['respool'] -eq 0) (
-        "CSS PREVIEW POOLS: gNdsPlayersVSPreviewPoolFailCount=$($d['respool']) " +
-        "(stage $($d['respoolstage'])), expected 0. A character select opened with every " +
-        'VS preview switched off (stage 4: the scene heap could not hold the animation ' +
-        'working set and its keep-free floor).')
+    Assert-Loop ($d['previewfail'] -eq 0) (
+        "CSS PREVIEWS: gNdsFighterPreviewFails=$($d['previewfail']), expected 0. " +
+        'The card did not give the preview archive or one of its fighters.')
+    Assert-Loop ($d['previewheap'] -eq 0) (
+        "CSS PREVIEW HEAP: gNdsPlayersVSPreviewFighterHeapShortCount=$($d['previewheap']), expected 0. " +
+        'A slot showed no fighter because the scene heap had no room for his objects.')
     Assert-Loop ($d['unreg'] -eq $expectedUnregistered) (
         "UNREGISTERED ENTRIES: $($d['unreg']), expected $expectedUnregistered " +
         '(nSCKindStartup alone).')

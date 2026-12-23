@@ -15,11 +15,13 @@
 
 #include <ssb_types.h>
 #include <nds/nds_card_read.h>
+#include <nds/nds_gx_stream.h>
 #include <nds/nds_hwmath_unit.h>
 #include <nds/nds_platform.h>
 #include <nds/nds_reloc_assets.h>
 #include <nds/nds_renderer.h>
 #include <nds/nds_stage_preview.h>
+#include <nds/nds_texture_place.h>
 #include <nds/nds_ui_kit.h>
 #if NDS_PLAYTEST_LINES
 #include <nds/nds_menu_shell.h>
@@ -32,7 +34,7 @@
 #define NDS_STAGE_PREVIEW_HEAD_BYTES 1024u
 #define NDS_STAGE_PREVIEW_ROWS 16u
 #define NDS_STAGE_PREVIEW_CELLS 18u
-/* A read's worth of textures, and the most one frame puts in place. */
+/* A read's worth of textures. */
 #define NDS_STAGE_PREVIEW_STAGING (16u * 1024u)
 /* What the screen's heap keeps free. */
 #define NDS_STAGE_PREVIEW_HEAP_KEEP (32u * 1024u)
@@ -115,7 +117,8 @@ static struct
     u32 row_count;
     s32 drop;                   /* the visit's (ndsStagePreviewInit) */
     u8 *staging;                /* textures on their way to their place */
-    u32 staged;                 /* the bytes in it that wait for it */
+    u32 staged;                 /* how many of them, ... */
+    u32 staged_placed;          /* ... and how many are there */
     u32 placed[NDS_STAGE_PREVIEW_ROWS]; /* texture bytes that are there */
     u32 *words[NDS_STAGE_PREVIEW_ROWS];
     u8 ready[NDS_STAGE_PREVIEW_ROWS];
@@ -237,7 +240,8 @@ static void ndsStagePreviewReadNext(void)
             sView.cells[best].surfaces[sView.reading], &offset);
 
         ndsCardReadStart(&sView.read, &sView.surfaces, offset,
-                         sView.pictures[best][sView.reading].bytes, bytes);
+                         sView.pictures[best][sView.reading].bytes, bytes,
+                         FALSE);
         return;
     }
     row = ndsStagePreviewRowOf(best);
@@ -248,43 +252,34 @@ static void ndsStagePreviewReadNext(void)
 
         sView.staged = (left < NDS_STAGE_PREVIEW_STAGING) ? left :
             NDS_STAGE_PREVIEW_STAGING;
+        sView.staged_placed = 0u;
         ndsCardReadStart(&sView.read, &sView.file,
                          r->offset + sView.placed[row], sView.staging,
-                         sView.staged);
+                         sView.staged, FALSE);
     }
     else
     {
         ndsCardReadStart(&sView.read, &sView.file,
                          r->offset + r->texture_bytes, sView.words[row],
-                         r->words * 4u);
+                         r->words * 4u, FALSE);
     }
 }
 
-/* The engine draws from banks A and B from line 214 on, and this screen's
- * models begin below line 80: a bank may be away until the lines above them
- * are out (it draws 48 lines ahead at most, and a part takes about ten). */
-static s32 ndsStagePreviewBanksFree(void)
+/* FALSE: the rest of them goes with the next retrace. */
+static s32 ndsStagePreviewPlaceTextures(u32 row)
 {
-    const u32 line = REG_VCOUNT;
+    const u32 part = ndsTexturePlace(
+        sView.rows[row].texture_place + sView.placed[row],
+        sView.staging + sView.staged_placed,
+        sView.staged - sView.staged_placed, sView.drawn);
 
-    return ((line >= 192u) || (line < 16u)) ? TRUE : FALSE;
+    sView.placed[row] += part;
+    sView.staged_placed += part;
+    return (sView.staged_placed == sView.staged) ? TRUE : FALSE;
 }
 
-static void ndsStagePreviewPlaceTextures(u32 row)
-{
-    vramSetBankA(VRAM_A_LCD);
-    vramSetBankB(VRAM_B_LCD);
-    dmaCopyWords(3, sView.staging, (u8 *)VRAM_A +
-                     sView.rows[row].texture_place + sView.placed[row],
-                 sView.staged);
-    vramSetBankA(VRAM_A_TEXTURE);
-    vramSetBankB(VRAM_B_TEXTURE);
-    sView.placed[row] += sView.staged;
-}
-
-/* What landed goes where it belongs, and the next read starts. `now`: behind
- * the screen's entry, where nothing is drawn. */
-static void ndsStagePreviewService(s32 now)
+/* What landed goes where it belongs, and the next read starts. */
+static void ndsStagePreviewService(void)
 {
     const u32 row = ndsStagePreviewRowOf(sView.reading_cell);
 
@@ -294,7 +289,7 @@ static void ndsStagePreviewService(s32 now)
 
         if ((landed == 0) ||
             ((landed > 0) && (sView.reading == NDS_STAGE_PREVIEW_TEXTURES) &&
-             (now == FALSE) && (ndsStagePreviewBanksFree() == FALSE)))
+             (ndsStagePreviewPlaceTextures(row) == FALSE)))
         {
             return;
         }
@@ -316,11 +311,7 @@ static void ndsStagePreviewService(s32 now)
         {
             sView.words[row] = NULL;
         }
-        else if (sView.reading == NDS_STAGE_PREVIEW_TEXTURES)
-        {
-            ndsStagePreviewPlaceTextures(row);
-        }
-        else
+        else if (sView.reading == NDS_STAGE_PREVIEW_WORDS)
         {
             sView.ready[row] = TRUE;
         }
@@ -376,25 +367,28 @@ static void ndsStagePreviewSendCamera(const NDSStagePreviewRow *r)
         { -r->side[0], -ndsStagePreviewTurn(r->side[1], tip),
           ndsStagePreviewTurn(r->side[1], flat) }
     };
+    u32 matrix[16];
     u32 i;
 
-    /* VIEWPORT, MTX_MODE projection, MTX_IDENTITY, MTX_MODE position. */
-    GFX_FIFO = FIFO_COMMAND_PACK(0x60u, 0x10u, 0x15u, 0x10u);
-    GFX_FIFO = (255u << 16) | (191u << 24);
-    GFX_FIFO = GL_PROJECTION;
-    GFX_FIFO = GL_POSITION;
-    GFX_FIFO = 0x16u; /* MTX_LOAD_4x4 */
     for (i = 0u; i < 3u; i++)
     {
-        GFX_FIFO = (u32)ndsStagePreviewAxis(p[0], axes[i][0], r->unit);
-        GFX_FIFO = (u32)ndsStagePreviewAxis(p[1], axes[i][1], r->unit);
-        GFX_FIFO = (u32)ndsStagePreviewAxis(p[2], axes[i][2], r->unit);
-        GFX_FIFO = (u32)ndsStagePreviewAxis(-(1 << 12), axes[i][2], r->unit);
+        matrix[i * 4u] = (u32)ndsStagePreviewAxis(p[0], axes[i][0], r->unit);
+        matrix[(i * 4u) + 1u] =
+            (u32)ndsStagePreviewAxis(p[1], axes[i][1], r->unit);
+        matrix[(i * 4u) + 2u] =
+            (u32)ndsStagePreviewAxis(p[2], axes[i][2], r->unit);
+        matrix[(i * 4u) + 3u] =
+            (u32)ndsStagePreviewAxis(-(1 << 12), axes[i][2], r->unit);
     }
-    GFX_FIFO = (u32)ndsStagePreviewPlace(p[0], r->right);
-    GFX_FIFO = (u32)ndsStagePreviewPlace(p[1], up);
-    GFX_FIFO = (u32)(ndsStagePreviewPlace(p[2], -depth) + (p[3] >> 8));
-    GFX_FIFO = (u32)ndsStagePreviewPlace(1 << 12, depth);
+    matrix[12] = (u32)ndsStagePreviewPlace(p[0], r->right);
+    matrix[13] = (u32)ndsStagePreviewPlace(p[1], up);
+    matrix[14] = (u32)(ndsStagePreviewPlace(p[2], -depth) + (p[3] >> 8));
+    matrix[15] = (u32)ndsStagePreviewPlace(1 << 12, depth);
+    ndsGxs1(NDS_GX_CMD_VIEWPORT, (255u << 16) | (191u << 24));
+    ndsGxs1(NDS_GX_CMD_MTX_MODE, GL_PROJECTION);
+    ndsGxs1(NDS_GX_CMD_MTX_IDENTITY, 0u);
+    ndsGxs1(NDS_GX_CMD_MTX_MODE, GL_POSITION);
+    ndsGxsWords(NDS_GX_CMD_MTX_LOAD4X4, matrix, 16u);
 }
 
 static void ndsStagePreviewDraw(u32 row)
@@ -403,12 +397,10 @@ static void ndsStagePreviewDraw(u32 row)
 
     /* The flush waits for the DMA and nothing trusts what the engine holds. */
     ndsRendererHardwareForeignFrame();
-    GFX_CONTROL = (GFX_CONTROL & ~(u32)(GL_ALPHA_TEST | GL_FOG)) |
-        GL_TEXTURE_2D | GL_BLEND;
+    ndsGxsSetControl((ndsGxsControl() & ~(u32)(GL_ALPHA_TEST | GL_FOG)) |
+                     GL_TEXTURE_2D | GL_BLEND);
     ndsStagePreviewSendCamera(r);
-    DMA_SRC(0) = (u32)(uintptr_t)sView.words[row];
-    DMA_DEST(0) = (u32)(uintptr_t)&GFX_FIFO;
-    DMA_CR(0) = DMA_FIFO | r->words;
+    ndsGxsCall(sView.words[row], r->words);
     /* A stage's textures lie in one bank (Memory.place, the generator). */
     ndsPlatformSetForeignTextureBanks(1u << (r->texture_place >> 17));
     gNdsStagePreviewShownGkind = r->gkind;
@@ -511,7 +503,7 @@ void ndsStagePreviewInit(const NdsStagePreviewCell *cells, u32 count,
     /* The cursor's cell is there when the screen opens. */
     while (ndsStagePreviewMissing(cursor) != NDS_STAGE_PREVIEW_NOTHING)
     {
-        ndsStagePreviewService(TRUE);
+        ndsStagePreviewService();
     }
 }
 
@@ -524,6 +516,14 @@ void ndsStagePreviewMove(u32 cursor)
 #endif
 }
 
+void ndsStagePreviewRetrace(void)
+{
+    if (sView.active != FALSE)
+    {
+        ndsStagePreviewService();
+    }
+}
+
 void ndsStagePreviewFrame(void)
 {
     u32 row;
@@ -532,7 +532,6 @@ void ndsStagePreviewFrame(void)
     {
         return;
     }
-    ndsStagePreviewService(FALSE);
     sView.bob = (sView.bob + 1u) % NDS_STAGE_PREVIEW_BOB_TICS;
     row = ndsStagePreviewRowOf(sView.cursor);
     if ((row < NDS_STAGE_PREVIEW_ROWS) && (sView.ready[row] != FALSE))

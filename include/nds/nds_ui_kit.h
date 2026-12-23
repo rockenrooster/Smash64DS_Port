@@ -280,13 +280,16 @@ s32 ndsUiKitDrawCopyRect(u32 surface, const u8 *buffer, u32 src_x, u32 src_y,
 /* P7 U9: a solid BG2 rectangle (DS BGR5551, bit 15 opaque), clipped: grid
  * lines, cursor highlights and erased table cells. */
 void ndsUiKitFillRect(s32 x, s32 y, u32 width, u32 height, u16 texel);
-/* The same copy without arena bytes: BG2's offscreen rows (192-255 of its
+/* The same copy without arena bytes: a layer's offscreen rows (192-255 of its
  * 256x256 bitmap; every backdrop row clips to the 192-row screen) hold a
  * surface's on-screen rectangle, saved after its blit and restored VRAM to
- * VRAM. ndsUiKitBackgroundSpare returns those rows (and their byte count). */
-u16 *ndsUiKitBackgroundSpare(u32 *out_bytes);
-s32 ndsUiKitSaveSurfaceRect(u32 surface, u16 *spare, u32 capacity);
-s32 ndsUiKitRestoreSurfaceRect(u32 surface, const u16 *spare);
+ * VRAM. ndsUiKitSpareRows returns those rows (and their byte count), of BG2 or,
+ * when `is_foreground`, of BG3; so do the other two with the rectangle. */
+u16 *ndsUiKitSpareRows(s32 is_foreground, u32 *out_bytes);
+s32 ndsUiKitSaveSurfaceRect(u32 surface, s32 is_foreground, u16 *spare,
+                            u32 capacity);
+s32 ndsUiKitRestoreSurfaceRect(u32 surface, s32 is_foreground,
+                               const u16 *spare);
 void ndsUiKitDrawCachedSurface(void);
 /* P2-1N (3): draw a keyed sub-rectangle of the cached surface at an arbitrary
  * destination, clipped horizontally to [clip_x0, clip_x1) and to the layer.

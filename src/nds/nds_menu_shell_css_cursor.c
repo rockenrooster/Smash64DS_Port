@@ -345,6 +345,59 @@ static u32 ndsMenuShellCssCheckReady(void)
     return (sCssStatus == NDS_CSS_STATUS_GRAB) ? FALSE : TRUE;
 }
 
+/* The band as it stands on the screen in either state, covers and all, and the
+ * lit one's foreground, 256 x 18 texels each, wait in the foreground layer's
+ * rows below the screen: read from the card at every edge of the blink, they
+ * took two thirds of a frame. */
+#define NDS_CSS_READY_COPY_BYTES (256u * 18u * 2u)
+#define NDS_CSS_READY_COPY_FOREGROUND 2u
+
+static u16 *ndsMenuShellCssReadyCopy(u32 which)
+{
+    u32 bytes = 0u;
+    u16 *const spare = ndsUiKitSpareRows(TRUE, &bytes);
+
+    return ((spare != NULL) &&
+            (((which + 1u) * NDS_CSS_READY_COPY_BYTES) <= bytes)) ?
+        spare + (which * (NDS_CSS_READY_COPY_BYTES / sizeof(u16))) : NULL;
+}
+
+static sb32 ndsMenuShellCssRestoreReady(u32 lit, NdsUiKitSurfaceId band)
+{
+    if ((((u32)sCssReadyKept >> lit) & 1u) == 0u)
+    {
+        return FALSE;
+    }
+    if (lit == 0u)
+    {
+        ndsUiKitClearForegroundRect(NDS_CSS_DS(0), NDS_CSS_DS(71),
+                                    (u32)NDS_CSS_DS(320), 18u);
+    }
+    else if (ndsUiKitRestoreSurfaceRect(
+                 NDS_MN_UI_KIT_SURFACE_CSS_READY_FOREGROUND, TRUE,
+                 ndsMenuShellCssReadyCopy(NDS_CSS_READY_COPY_FOREGROUND)) ==
+             FALSE)
+    {
+        return FALSE;
+    }
+    return ndsUiKitRestoreSurfaceRect(band, FALSE,
+                                      ndsMenuShellCssReadyCopy(lit));
+}
+
+static void ndsMenuShellCssKeepReady(u32 lit, NdsUiKitSurfaceId band)
+{
+    if ((ndsUiKitSaveSurfaceRect(band, FALSE, ndsMenuShellCssReadyCopy(lit),
+                                 NDS_CSS_READY_COPY_BYTES) != FALSE) &&
+        ((lit == 0u) ||
+         (ndsUiKitSaveSurfaceRect(
+              NDS_MN_UI_KIT_SURFACE_CSS_READY_FOREGROUND, TRUE,
+              ndsMenuShellCssReadyCopy(NDS_CSS_READY_COPY_FOREGROUND),
+              NDS_CSS_READY_COPY_BYTES) != FALSE)))
+    {
+        sCssReadyKept |= (u8)(1u << lit);
+    }
+}
+
 static void ndsMenuShellCssShowReady(u32 lit)
 {
     /* mnPlayersVSMakeReady owns TWO GObjs on the same 40/30 blink but on
@@ -375,24 +428,32 @@ static void ndsMenuShellCssShowReady(u32 lit)
         band[0] = (lit != FALSE) ? NDS_MN_UI_KIT_SURFACE_ONEP_P4_READY_ON :
                                    NDS_MN_UI_KIT_SURFACE_ONEP_P4_READY_OFF;
     }
-    band_count = ndsMenuShellCssLockedCellCovers(band, 1u,
-                                                 (lit != FALSE) ? 1u : 0u);
-    if (ndsUiKitBlitSurfacesSparing(band, band_count) != FALSE)
+    if (ndsMenuShellCssRestoreReady((lit != FALSE) ? 1u : 0u, band[0]) ==
+        FALSE)
     {
-        gNdsMenuShellCssPanelBlitCount += band_count;
+        band_count = ndsMenuShellCssLockedCellCovers(
+            band, 1u, (lit != FALSE) ? 1u : 0u);
+        if (ndsUiKitBlitSurfacesSparing(band, band_count) != FALSE)
+        {
+            gNdsMenuShellCssPanelBlitCount += band_count;
+        }
+        /* baked 22-source-row box -> 18 DS rows */
+        ndsUiKitClearForegroundRect(NDS_CSS_DS(0), NDS_CSS_DS(71),
+                                    (u32)NDS_CSS_DS(320), 18u);
+        if (lit != FALSE)
+        {
+            NdsUiKitSurfaceId foreground =
+                NDS_MN_UI_KIT_SURFACE_CSS_READY_FOREGROUND;
+
+            if (ndsUiKitBlitForegroundSurfaces(&foreground, 1u) != FALSE)
+            {
+                gNdsMenuShellCssPanelBlitCount++;
+            }
+        }
+        ndsMenuShellCssKeepReady((lit != FALSE) ? 1u : 0u, band[0]);
     }
-    ndsUiKitClearForegroundRect(NDS_CSS_DS(0), NDS_CSS_DS(71),
-                                (u32)NDS_CSS_DS(320),
-                                18u); /* baked 22-source-row box -> 18 DS rows */
     if (lit != FALSE)
     {
-        NdsUiKitSurfaceId foreground =
-            NDS_MN_UI_KIT_SURFACE_CSS_READY_FOREGROUND;
-
-        if (ndsUiKitBlitForegroundSurfaces(&foreground, 1u) != FALSE)
-        {
-            gNdsMenuShellCssPanelBlitCount++;
-        }
         /* P3: only the host's START starts the match, so a guest sees
          * READY TO FIGHT without the prompt. */
         if (ndsMenuShellCssNetGuest() == FALSE)

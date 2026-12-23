@@ -260,6 +260,7 @@ static void ndsMenuShellUpdate(u32 screen, u32 held, u32 taps)
         u32 phase_ticks;
 
         ndsMenuShellUpdateCss(held, taps);
+        ndsMenuShellCssAskCard();
         phase_end = cpuGetTiming();
         phase_ticks = phase_end - phase_start;
         gNdsMenuShellCssUpdateTicks += phase_ticks;
@@ -279,6 +280,10 @@ static void ndsMenuShellUpdate(u32 screen, u32 held, u32 taps)
         }
 
         phase_start = phase_end;
+        if (sMenuLeaving != FALSE)
+        {
+            ndsFighterPreviewLeave();
+        }
         ndsMNPlayersVSPreviewFrame();
         phase_end = cpuGetTiming();
         phase_ticks = phase_end - phase_start;
@@ -460,8 +465,12 @@ static void ndsMenuShellRun(u32 screen)
      * what stops a menu entered straight out of a battle showing one frame of
      * scaled artwork. */
     ndsPlatformCommitOriginalSpriteOverlayTransform();
+    /* The selects' fighters are on their way meanwhile. */
+    ndsFighterPreviewService();
     ndsMenuShellEnterBackdrop(screen);
+    ndsFighterPreviewService();
     ndsMenuShellPopulate(screen);
+    ndsMenuShellAwaitPreviews();
 
     gNdsMenuShellEnterTicks[screen] = cpuGetTiming() - enter_start;
 
@@ -526,6 +535,11 @@ static void ndsMenuShellRun(u32 screen)
             ndsAudioReleaseDeferredBGM();
         }
         ndsPlatformEndFrame();
+        if (screen == NDS_MENU_SHELL_SCREEN_SSS)
+        {
+            ndsStagePreviewRetrace();
+        }
+        ndsFighterPreviewRetrace();
         if (sMenuLeaving != FALSE)
         {
             ndsPlatformTransitionHoldBegin();
@@ -558,6 +572,10 @@ static void ndsMenuShellRun(u32 screen)
          * every remaining GObj. */
         ndsMNPlayersVSPreviewExit();
         ndsPlatformSet3DLayerEnabled(FALSE);
+    }
+    if (screen == NDS_MENU_SHELL_SCREEN_CSS)
+    {
+        ndsMenuShellCssCardClose();
     }
     if (screen == NDS_MENU_SHELL_SCREEN_SSS)
     {

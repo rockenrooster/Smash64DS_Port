@@ -3,87 +3,107 @@
 #include <nds/arm9/cache.h>
 #include <filesystem.h>
 
-/* One request. Every other reader waits for the one in flight. */
+/* One request. Every other reader waits for the one the ARM7 is at. */
 #define NDS_CARD_READ_PART (16u * 1024u)
 
 void ndsCardReadStart(NdsCardRead *read, NdsRelocAssetStream *file, u32 offset,
-                      void *to, u32 bytes)
+                      void *to, u32 bytes, u32 urgent)
 {
     read->file = file;
     read->offset = offset;
     read->to = to;
     read->left = (bytes + 31u) & ~31u;
+    read->first = 0u;
     read->asked = 0u;
+    read->urgent = urgent;
+}
+
+/* Asks for the next part, or reads it here. FALSE when the card failed. */
+static s32 ndsCardReadAsk(NdsCardRead *read)
+{
+    const u32 part = (read->left < NDS_CARD_READ_PART) ?
+        read->left : NDS_CARD_READ_PART;
+    NitroRom *rom = (NitroRom *)read->file->rom;
+
+    /* A landing is served between the parts of an ordinary read. */
+    if ((rom != NULL) &&
+        (((read->urgent != 0u) ? ndsAudioStorageReadLanding :
+                                 ndsAudioStorageReadAsync)(
+             &read->requests[(read->first + read->asked) &
+                             (NDS_CARD_READ_DEPTH - 1u)],
+             nitroromGetFileOffset(rom, (u16)read->file->nitro_id) +
+                 read->offset,
+             read->to, part) != 0))
+    {
+        read->asked++;
+    }
+    else
+    {
+        /* No storage service (a loader without one), or the ROM's last line:
+         * the bytes there are, read here. */
+        const u32 size = read->file->size;
+        const u32 there = (read->offset < size) ? (size - read->offset) : 0u;
+
+        if ((there == 0u) ||
+            (ndsRelocAssetStreamRead(read->file, read->offset, read->to,
+                                     (there < part) ? there : part) == FALSE))
+        {
+            return FALSE;
+        }
+        DC_FlushRange(read->to, part);
+    }
+    read->offset += part;
+    read->to += part;
+    read->left -= part;
+    return TRUE;
 }
 
 s32 ndsCardReadPoll(NdsCardRead *read)
 {
-    if (read->asked != 0u)
+    while (read->asked != 0u)
     {
-        const s32 landed = ndsAudioStorageReadAsyncPoll(&read->request);
+        const s32 landed =
+            ndsAudioStorageReadAsyncPoll(&read->requests[read->first]);
 
-        if (landed <= 0)
+        if (landed == 0)
         {
-            if (landed < 0)
-            {
-                read->asked = 0u;
-                read->left = 0u;
-            }
-            return landed;
+            break;
         }
-        read->offset += read->asked;
-        read->to += read->asked;
-        read->left -= read->asked;
-        read->asked = 0u;
+        read->first = (read->first + 1u) & (NDS_CARD_READ_DEPTH - 1u);
+        read->asked--;
+        if (landed < 0)
+        {
+            ndsCardReadStop(read);
+            return -1;
+        }
     }
-    if (read->left == 0u)
+    while ((read->asked < NDS_CARD_READ_DEPTH) && (read->left != 0u))
     {
-        return 1;
-    }
-    {
-        const u32 part = (read->left < NDS_CARD_READ_PART) ?
-            read->left : NDS_CARD_READ_PART;
-        NitroRom *rom = (NitroRom *)read->file->rom;
+        const u32 asked = read->asked;
 
-        if ((rom != NULL) &&
-            (ndsAudioStorageReadAsync(
-                 &read->request,
-                 nitroromGetFileOffset(rom, (u16)read->file->nitro_id) +
-                     read->offset,
-                 read->to, part) != 0))
+        if (ndsCardReadAsk(read) == FALSE)
         {
-            read->asked = part;
-            return 0;
+            ndsCardReadStop(read);
+            return -1;
         }
-        /* No storage service (a loader without one), or the ROM's last line:
-         * the bytes there are, read here. */
+        if (read->asked == asked)
         {
-            const u32 size = read->file->size;
-            const u32 there = (read->offset < size) ? (size - read->offset) : 0u;
-
-            if ((there == 0u) ||
-                (ndsRelocAssetStreamRead(read->file, read->offset, read->to,
-                                         (there < part) ? there : part) ==
-                 FALSE))
-            {
-                read->left = 0u;
-                return -1;
-            }
-            DC_FlushRange(read->to, part);
+            /* Read here: enough for one call. */
+            break;
         }
-        read->offset += part;
-        read->to += part;
-        read->left -= part;
-        return (read->left == 0u) ? 1 : 0;
     }
+    return ((read->asked == 0u) && (read->left == 0u)) ? 1 : 0;
 }
 
 void ndsCardReadStop(NdsCardRead *read)
 {
-    while ((read->asked != 0u) &&
-           (ndsAudioStorageReadAsyncPoll(&read->request) == 0))
+    while (read->asked != 0u)
     {
+        while (ndsAudioStorageReadAsyncPoll(&read->requests[read->first]) == 0)
+        {
+        }
+        read->first = (read->first + 1u) & (NDS_CARD_READ_DEPTH - 1u);
+        read->asked--;
     }
-    read->asked = 0u;
     read->left = 0u;
 }

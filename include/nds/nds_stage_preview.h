@@ -18,8 +18,11 @@ typedef struct NdsStagePreviewCell
 void ndsStagePreviewInit(const NdsStagePreviewCell *cells, u32 count,
                          u32 columns, u32 cursor);
 void ndsStagePreviewMove(u32 cursor);
-/* Every menu frame, right after its VBlank. */
+/* Every menu frame's 3D. */
 void ndsStagePreviewFrame(void);
+/* Right after its retrace has begun (ndsPlatformEndFrame), the time to change
+ * texture memory: what has landed finds its place, and the next read starts. */
+void ndsStagePreviewRetrace(void);
 /* A surface's bytes, for ndsUiKitBlitSurfaceCopy. NULL: not there yet
  * (`*pending` TRUE), or never will be. */
 const u8 *ndsStagePreviewSurface(u32 surface, s32 *pending);

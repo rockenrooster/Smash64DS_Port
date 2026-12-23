@@ -491,7 +491,7 @@ ifeq ($(NDS_UI_KIT),1)
 CFILES += nds_ui_kit.c
 endif
 ifeq ($(NDS_MENU_SHELL),1)
-CFILES += nds_menu_shell.c nds_card_read.c nds_stage_preview.c
+CFILES += nds_menu_shell.c nds_card_read.c nds_stage_preview.c nds_fighter_preview.c
 endif
 CFILES += nds_p4.c
 # Every content's generated data in one TU, plus the native code the contents
