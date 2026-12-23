@@ -27,6 +27,7 @@
 #include "nds_p4_peach.c"
 #endif
 
+#include <nds/nds_ft_pose.h>
 #include <ef/effect.h>
 #include <ft/ftcomputer.h>
 #include <macros.h>
@@ -2085,6 +2086,9 @@ static void ndsP4PalutenaDress(GObj *fighter_gobj, FTStruct *fp)
         }
         d->vel = vel;
     }
+    /* The clip's pose first: a clip begun this tick may still owe it, and would
+     * overwrite the spring at the tick's end (nds_ft_pose.h). */
+    ndsFtPoseLook(fighter_gobj);
     ndsP4PalutenaDressField(d, 0, 0, &row[0]->rotate.vec.f.x, FALSE, d->swing * 0.65F);
     ndsP4PalutenaDressField(d, 1, 1, &row[1]->scale.vec.f.x, TRUE, d->flare * 0.5F);
     ndsP4PalutenaDressField(d, 1, 2, &row[1]->scale.vec.f.y, TRUE, d->flare * 0.5F);
