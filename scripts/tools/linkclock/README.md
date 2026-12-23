@@ -19,6 +19,16 @@ Each console reports its time while its radio is on; one that is more than
 the clock off. VBlank counts of two consoles can be compared now: they differ by the
 difference at which their radios went on.
 
+## A card for each
+
+With DLDI switched on (`[DLDI] Enable = true` in `melonDS.toml`) the game reads and saves
+through the flashcart's driver, as on a real DS. Each console then has a card image of
+its own, `dldi.bin`, `dldi.bin.2` and so on: melonDS copies the ROM onto the image at
+every start, and two consoles that did so on one image at once left one of them without
+a readable card. `MELONDS_SD=SEEK,NEXT,EVERY,SPIKE` makes the card take its time, in
+microseconds: `1000,250,0,0` is a slow one, and `"0,0,0,0/1000,250,0,0"` gives the first
+console a fast one and all others the slow one.
+
 ## Making it
 
 The patch is against the owner's melonDS-Accurate at commit `4a1abf61`, with or

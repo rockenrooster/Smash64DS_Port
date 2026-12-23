@@ -1,6 +1,97 @@
+diff --git a/src/NDSCart.cpp b/src/NDSCart.cpp
+--- a/src/NDSCart.cpp
++++ b/src/NDSCart.cpp
+@@ -16,7 +16,10 @@
+     with melonDS. If not, see http://www.gnu.org/licenses/.
+ */
+ 
++#include <stdio.h>
++#include <stdlib.h>
+ #include <string.h>
++#include <atomic>
+ #include "NDS.h"
+ #include "DSi.h"
+ #include "NDSCart.h"
+@@ -29,6 +32,37 @@
+ 
+ namespace melonDS
+ {
++// How long an SD card takes for a sector, in 33 MHz cycles. MELONDS_SD=SEEK,NEXT,EVERY,SPIKE in
++// microseconds: SEEK for a sector that does not follow the last one, NEXT for one that does (each half
++// to one and a half times that), and at every EVERY-th sector SPIKE more. With linked consoles a card
++// for each, "0,0,0,0/1000,250,0,0": the first console to read has the first, the last holds for all
++// others.
++static u32 SdDelay(u32 sector)
++{
++    static thread_local int us[4] = {-1, 0, 0, 0};
++    static thread_local u32 next = 0, n = 0, rng = 2463534242u;
++    if (us[0] < 0)
++    {
++        static std::atomic<int> consoles {0};
++        const char* e = getenv("MELONDS_SD");
++        us[0] = 0;
++        for (int i = consoles++; e && i > 0; i--)
++        {
++            const char* more = strchr(e, '/');
++            if (!more) break;
++            e = more + 1;
++        }
++        if (e) sscanf(e, "%d,%d,%d,%d", &us[0], &us[1], &us[2], &us[3]);
++    }
++    if (!us[0] && !us[1] && !us[2]) return 0;
++    rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
++    u32 t = sector == next ? us[1] : us[0];
++    next = sector + 1;
++    t = t / 2 + (u32)(((u64)t * (rng >> 8)) >> 24);
++    if (us[2] && ++n % us[2] == 0) t += us[3];
++    return (u32)((u64)t * 3351 / 100);
++}
++
+ using Platform::Log;
+ using Platform::LogLevel;
+ 
+@@ -1915,6 +1949,10 @@ void NDSCartSlot::WriteROMCnt(u32 val) noexcept
+     // TODO: advance read position if bit28 is set
+     // TODO: during a write transfer, bit23 is set immediately when beginning the transfer(?)
+ 
++    // melonDLDI's read of a sector
++    const u32 card = (TransferCmd[0] == 0xC0) ?
++        SdDelay((TransferCmd[1]<<24) | (TransferCmd[2]<<16) | (TransferCmd[3]<<8) | TransferCmd[4]) : 0;
++
+     u32 xfercycle = (ROMCnt & (1<<27)) ? 8 : 5;
+     u32 cmddelay = 10;
+ 
+@@ -1930,13 +1968,13 @@ void NDSCartSlot::WriteROMCnt(u32 val) noexcept
+         NDS.ScheduleEvent(Event_ROMTransfer, false, xfercycle*cmddelay+4, ROMTransfer_End, 0);
+     else
+     {
+-        NDS.ScheduleEvent(Event_ROMTransfer, false, xfercycle*(cmddelay+3)+3, ROMTransfer_PrepareData, 0);
++        NDS.ScheduleEvent(Event_ROMTransfer, false, xfercycle*(cmddelay+3)+3 + card, ROMTransfer_PrepareData, 0);
+         
+         u64 curts;
+         if (NDS.ExMemCnt[0] & (1<<11)) curts = NDS.ARM7Timestamp;
+         else                           curts = (std::max(NDS.ARM9Timestamp, NDS.DMA9Timestamp)) >> NDS.ARM9ClockShift;
+ 
+-        ROMTransferTime = (xfercycle*(cmddelay+8)) + curts + 3;
++        ROMTransferTime = (xfercycle*(cmddelay+8)) + curts + 3 + card;
+     }
+ }
+ 
+diff --git a/src/Platform.h b/src/Platform.h
+--- a/src/Platform.h
++++ b/src/Platform.h
+@@ -295,6 +295,7 @@ void WriteDateTime(int year, int month, int day, int hour, int minute, int secon
+ // packet type: DS-style TX header (12 bytes) + original 802.11 frame
+ void MP_Begin(void* userdata);
+ void MP_End(void* userdata);
++void MP_Pace(u64 us, void* userdata);     // Smash64DS harness: LinkClock
+ int MP_SendPacket(u8* data, int len, u64 timestamp, void* userdata);
+ int MP_RecvPacket(u8* data, u64* timestamp, void* userdata);
+ int MP_SendCmd(u8* data, int len, u64 timestamp, void* userdata);
+diff --git a/src/Wifi.cpp b/src/Wifi.cpp
 --- a/src/Wifi.cpp
 +++ b/src/Wifi.cpp
-@@ -354,6 +354,7 @@
+@@ -354,6 +354,7 @@ void Wifi::UpdatePowerOn()
  
          ScheduleTimer(true);
  
@@ -8,7 +99,7 @@
          Platform::MP_Begin(NDS.UserData);
      }
      else
-@@ -1753,6 +1754,9 @@
+@@ -1753,6 +1754,9 @@ void Wifi::MSTimer()
  void Wifi::USTimer(u32 param)
  {
      USTimestamp += kTimerInterval;
@@ -18,9 +109,10 @@
  
      if (IsMPClient && (!ComStatus))
      {
+diff --git a/src/Wifi.h b/src/Wifi.h
 --- a/src/Wifi.h
 +++ b/src/Wifi.h
-@@ -194,6 +194,7 @@
+@@ -194,6 +194,7 @@ private:
  
      // general, always-on microsecond counter
      u64 USTimestamp;
@@ -28,16 +120,100 @@
  
      u64 USCounter;
      u64 USCompare;
---- a/src/Platform.h
-+++ b/src/Platform.h
-@@ -295,6 +295,7 @@
- // packet type: DS-style TX header (12 bytes) + original 802.11 frame
- void MP_Begin(void* userdata);
- void MP_End(void* userdata);
-+void MP_Pace(u64 us, void* userdata);     // Smash64DS harness: LinkClock
- int MP_SendPacket(u8* data, int len, u64 timestamp, void* userdata);
- int MP_RecvPacket(u8* data, u64* timestamp, void* userdata);
- int MP_SendCmd(u8* data, int len, u64 timestamp, void* userdata);
+diff --git a/src/frontend/qt_sdl/EmuInstance.cpp b/src/frontend/qt_sdl/EmuInstance.cpp
+--- a/src/frontend/qt_sdl/EmuInstance.cpp
++++ b/src/frontend/qt_sdl/EmuInstance.cpp
+@@ -1142,8 +1142,14 @@ std::optional<FATStorageArgs> EmuInstance::getSDCardArgs(const string& key) noex
+     if (!sdopt.GetBool("Enable"))
+         return std::nullopt;
+ 
++    // Linked consoles: each has a card of its own. The ROM is copied onto it at every
++    // start, and two consoles that do so on one image at once spoil its FAT.
++    string path = sdopt.GetString("ImagePath");
++    if (instanceID > 0)
++        path += "." + std::to_string(instanceID + 1);
++
+     return FATStorageArgs {
+-            sdopt.GetString("ImagePath"),
++            path,
+             imgsizes[sdopt.GetInt("ImageSize")],
+             sdopt.GetBool("ReadOnly"),
+             sdopt.GetBool("FolderSync") ? std::make_optional(sdopt.GetString("FolderPath")) : std::nullopt
+diff --git a/src/frontend/qt_sdl/Platform.cpp b/src/frontend/qt_sdl/Platform.cpp
+--- a/src/frontend/qt_sdl/Platform.cpp
++++ b/src/frontend/qt_sdl/Platform.cpp
+@@ -39,6 +39,7 @@
+ #include "CameraManager.h"
+ #include "Net.h"
+ #include "MPInterface.h"
++#include "LocalMP.h"
+ #include "SPI_Firmware.h"
+ 
+ #ifdef __WIN32__
+@@ -469,14 +470,21 @@ void MP_Begin(void* userdata)
+ {
+     int inst = ((EmuInstance*)userdata)->getInstanceID();
+     MPInterface::Get().Begin(inst);
++    LinkClock::Begin(inst);
+ }
+ 
+ void MP_End(void* userdata)
+ {
+     int inst = ((EmuInstance*)userdata)->getInstanceID();
++    LinkClock::End(inst);
+     MPInterface::Get().End(inst);
+ }
+ 
++void MP_Pace(u64 us, void* userdata)
++{
++    LinkClock::Pace(((EmuInstance*)userdata)->getInstanceID(), us);
++}
++
+ int MP_SendPacket(u8* data, int len, u64 timestamp, void* userdata)
+ {
+     int inst = ((EmuInstance*)userdata)->getInstanceID();
+diff --git a/src/frontend/qt_sdl/Window.cpp b/src/frontend/qt_sdl/Window.cpp
+--- a/src/frontend/qt_sdl/Window.cpp
++++ b/src/frontend/qt_sdl/Window.cpp
+@@ -694,7 +694,14 @@ MainWindow::MainWindow(int id, EmuInstance* inst, QWidget* parent) :
+         // if the window was closed in fullscreen do not restore this
+         setWindowState(windowState() & ~Qt::WindowFullScreen);
+     }
+-    show();
++    // Smash64DS harness: never take focus from the user.
++    if (getenv("MELONDS_NO_ACTIVATE"))
++    {
++        setAttribute(Qt::WA_ShowWithoutActivating);
++        showMinimized();
++    }
++    else
++        show();
+ 
+     panel = nullptr;
+     createScreenPanel();
+diff --git a/src/frontend/qt_sdl/main.cpp b/src/frontend/qt_sdl/main.cpp
+--- a/src/frontend/qt_sdl/main.cpp
++++ b/src/frontend/qt_sdl/main.cpp
+@@ -375,6 +375,18 @@ int main(int argc, char** argv)
+ 
+         win->preloadROMs(dsfile, gbafile, options->boot);
+ 
++        // Smash64DS harness: extra linked instances of the same ROM.
++        if (const char* mpn = getenv("MELONDS_MP_INSTANCES"))
++        {
++            int n = atoi(mpn);
++            for (int i = 1; i < n && i < kMaxEmuInstances; i++)
++            {
++                if (!createEmuInstance()) break;
++                emuInstances[i]->getMainWindow()->preloadROMs(dsfile, gbafile, options->boot);
++            }
++        }
++
++
+         if (options->fullscreen)
+             win->toggleFullscreen();
+     }
+diff --git a/src/net/LocalMP.cpp b/src/net/LocalMP.cpp
 --- a/src/net/LocalMP.cpp
 +++ b/src/net/LocalMP.cpp
 @@ -16,6 +16,11 @@
@@ -52,7 +228,7 @@
  #include <cstring>
  
  #include "LocalMP.h"
-@@ -29,6 +34,74 @@
+@@ -29,6 +34,74 @@ using Platform::LogLevel;
  namespace melonDS
  {
  
@@ -127,9 +303,10 @@
  LocalMP::LocalMP() noexcept :
      MPQueueLock(Mutex_Create())
  {
+diff --git a/src/net/LocalMP.h b/src/net/LocalMP.h
 --- a/src/net/LocalMP.h
 +++ b/src/net/LocalMP.h
-@@ -38,6 +38,16 @@
+@@ -38,6 +38,16 @@ constexpr u32 kPacketQueueSize = 0x10000;
  constexpr u32 kReplyQueueSize = 0x10000;
  constexpr u32 kMaxFrameSize = 0x948;
  
@@ -146,74 +323,3 @@
  class LocalMP : public MPInterface
  {
  public:
---- a/src/frontend/qt_sdl/Platform.cpp
-+++ b/src/frontend/qt_sdl/Platform.cpp
-@@ -39,6 +39,7 @@
- #include "CameraManager.h"
- #include "Net.h"
- #include "MPInterface.h"
-+#include "LocalMP.h"
- #include "SPI_Firmware.h"
- 
- #ifdef __WIN32__
-@@ -469,14 +470,21 @@
- {
-     int inst = ((EmuInstance*)userdata)->getInstanceID();
-     MPInterface::Get().Begin(inst);
-+    LinkClock::Begin(inst);
- }
- 
- void MP_End(void* userdata)
- {
-     int inst = ((EmuInstance*)userdata)->getInstanceID();
-+    LinkClock::End(inst);
-     MPInterface::Get().End(inst);
- }
- 
-+void MP_Pace(u64 us, void* userdata)
-+{
-+    LinkClock::Pace(((EmuInstance*)userdata)->getInstanceID(), us);
-+}
-+
- int MP_SendPacket(u8* data, int len, u64 timestamp, void* userdata)
- {
-     int inst = ((EmuInstance*)userdata)->getInstanceID();
---- a/src/frontend/qt_sdl/main.cpp
-+++ b/src/frontend/qt_sdl/main.cpp
-@@ -375,6 +375,18 @@
- 
-         win->preloadROMs(dsfile, gbafile, options->boot);
- 
-+        // Smash64DS harness: extra linked instances of the same ROM.
-+        if (const char* mpn = getenv("MELONDS_MP_INSTANCES"))
-+        {
-+            int n = atoi(mpn);
-+            for (int i = 1; i < n && i < kMaxEmuInstances; i++)
-+            {
-+                if (!createEmuInstance()) break;
-+                emuInstances[i]->getMainWindow()->preloadROMs(dsfile, gbafile, options->boot);
-+            }
-+        }
-+
-+
-         if (options->fullscreen)
-             win->toggleFullscreen();
-     }
---- a/src/frontend/qt_sdl/Window.cpp
-+++ b/src/frontend/qt_sdl/Window.cpp
-@@ -694,7 +694,14 @@
-         // if the window was closed in fullscreen do not restore this
-         setWindowState(windowState() & ~Qt::WindowFullScreen);
-     }
--    show();
-+    // Smash64DS harness: never take focus from the user.
-+    if (getenv("MELONDS_NO_ACTIVATE"))
-+    {
-+        setAttribute(Qt::WA_ShowWithoutActivating);
-+        showMinimized();
-+    }
-+    else
-+        show();
- 
-     panel = nullptr;
-     createScreenPanel();
