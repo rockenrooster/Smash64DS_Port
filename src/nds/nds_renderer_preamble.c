@@ -263,6 +263,19 @@ static inline void ndsRendererGxGlFogShift(int shift)
     ndsGxsSetControl((ndsGxsControl() & 0xf0ffu) | ((u32)shift << 8));
 }
 
+/* While no frame is recorded, words go to the command FIFO itself, and a list
+ * sent there before them may still be on its way (ndsGxsCall): in the middle of
+ * it they would land between a command and its parameters. Most writers wait at
+ * their head; a texture is also bound where nobody draws, for an upload, a tint
+ * or a shield's first picture. */
+static inline void ndsRendererGxFifoFree(void)
+{
+    if (ndsGxsIsDirect() != 0u)
+    {
+        NDS_GX_DMA0_WAIT(10u);
+    }
+}
+
 /* glBindTexture and glTexParameter as libnds has them, but for where their two
  * words go. */
 static void __attribute__((noinline)) ndsRendererGxGlBindTexture(int target,
@@ -297,6 +310,7 @@ static void __attribute__((noinline)) ndsRendererGxGlBindTexture(int target,
     }
     glGlobalData.activeTexture = name;
     glGlobalData.activePalette = palette_name;
+    ndsRendererGxFifoFree();
     GFX_TEX_FORMAT = format;
     GFX_PAL_FORMAT = palette;
 }
@@ -316,6 +330,7 @@ static void __attribute__((noinline)) ndsRendererGxGlTexParameter(int target,
         format = (texture->texFormat & 0x1ff0ffffu) | (u32)param;
         texture->texFormat = format;
     }
+    ndsRendererGxFifoFree();
     GFX_TEX_FORMAT = format;
 }
 

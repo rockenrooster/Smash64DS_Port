@@ -127,6 +127,11 @@ uint32_t ndsGxsRecording(void)
     return (gNdsGxs.step != 0u) ? 1u : 0u;
 }
 
+uint32_t ndsGxsIsDirect(void)
+{
+    return (gNdsGxs.at == NDS_GXS_FIFO) ? 1u : 0u;
+}
+
 static void ndsGxsReset(void)
 {
     sGxs.count = 0u;

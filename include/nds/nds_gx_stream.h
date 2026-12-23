@@ -211,6 +211,9 @@ uint32_t ndsGxsHasBuffer(void);
  * left, not the register's. */
 void ndsGxsRecordBegin(uint32_t behind);
 uint32_t ndsGxsRecording(void);
+/* The next word goes to the FIFO itself: neither into a frame's buffer nor, as
+ * between two frames, nowhere. */
+uint32_t ndsGxsIsDirect(void);
 /* The frame's last word is written; the chain waits. Until the next recording,
  * or ndsGxsDirect, a stray command goes nowhere: at the FIFO it would land inside
  * one of the chain's. */
