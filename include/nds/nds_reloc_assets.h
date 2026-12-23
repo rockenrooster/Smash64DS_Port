@@ -37,6 +37,7 @@ void ndsRelocReleaseSceneStatusBuffers(void);
  * config defines being visible before it; definitions/callers are guarded by
  * NDS_ANIM_CACHE. */
 void ndsAnimCachePreloadMatch(void);
+s32 ndsAnimCacheRosterIsPair(void);
 void ndsAnimCachePreloadClip(u32 file_id);
 void ndsAnimCachePreloadStep(void);
 s32 ndsAnimCachePreloadFinish(void);

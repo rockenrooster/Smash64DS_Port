@@ -2799,25 +2799,52 @@ volatile u32 gNdsAnimWarmBytes;
 volatile u32 gNdsAnimWarmFailed;
 static u32 sNdsAnimWarmCursor;
 
-/* R2-04's warm list was measured on the historical Mario/Fox gate. Once P2-3
- * admitted four distinct fighter kinds, blindly loading that same list became
- * actively harmful: an argmax Samus/Fox/Captain/Donkey match spent scarce raw
- * cache bytes on Mario clips that cannot execute, then rejected live Samus /
- * Captain / Donkey clips and fell back to NitroFS during gameplay.
- *
- * This is only a preload filter. It does not alter BattleShip's motion tables,
+/* At most two different fighters. Only then are motions loaded before a match,
+ * Mario's and Fox's: their list was measured with those two (R2-04), and with
+ * more fighters it takes the raw cache from the clips the others play and turns
+ * their next actions into card reads. A content is a fighter of its own: its kind
+ * is its parent's, its clips are not. With Ike, Palutena, Fox and Mario the
+ * list's 110 clips, 234 KB before the match, spared 12 of 125 reads in 1,800
+ * pictures (2026-12-23). */
+NDS_COLD s32 ndsAnimCacheRosterIsPair(void)
+{
+    u32 seen[2] = { 0u, 0u };           /* the game's own kinds, contents */
+    u32 count = 0u;
+    s32 i;
+
+    if (gSCManagerBattleState == NULL)
+    {
+        return TRUE;
+    }
+    for (i = 0; i < (s32)GMCOMMON_PLAYERS_MAX; i++)
+    {
+        const u32 content = ndsP4MatchContent(i);
+        const u32 fkind = (u32)gSCManagerBattleState->players[i].fkind;
+        const u32 bit = 1u << ((content != 0u) ? content : fkind);
+        u32 *const of = &seen[(content != 0u) ? 1u : 0u];
+
+        if ((gSCManagerBattleState->players[i].pkind == nFTPlayerKindNot) ||
+            ((content == 0u) && (fkind > (u32)nFTKindPlayableEnd)) ||
+            ((*of & bit) != 0u))
+        {
+            continue;
+        }
+        *of |= bit;
+        count++;
+    }
+    return (count <= 2u) ? TRUE : FALSE;
+}
+
+/* This is only a preload filter. It does not alter BattleShip's motion tables,
  * asset identity, force-load semantics, or the cache miss path. Unknown setup
  * state keeps the historical behaviour; once the battle roster is settled, a
  * Mario/Fox warm asset is useful only if that source fighter is actually in the
- * match. P2-3 fighters are still admitted on demand through the exact generic
- * loader until they earn their own measured warm set. */
+ * match. The others are admitted on demand through the exact generic loader until
+ * they earn their own measured warm set. */
 static sb32 ndsAnimWarmAssetMatchesRoster(u32 asset_id)
 {
-    s32 i;
     u32 wanted_kind;
-    u32 seen = 0u;
-    u32 distinct = 0u;
-    sb32 wanted_present = FALSE;
+    s32 i;
 
     if (gSCManagerBattleState == NULL)
     {
@@ -2837,49 +2864,22 @@ static sb32 ndsAnimWarmAssetMatchesRoster(u32 asset_id)
     {
         return TRUE;
     }
-
-    for (i = 0; i < (s32)GMCOMMON_PLAYERS_MAX; i++)
-    {
-        u32 fkind;
-
-        if (gSCManagerBattleState->players[i].pkind == nFTPlayerKindNot)
-        {
-            continue;
-        }
-        /* A content's kind is its parent's, its clips are its own: of the 106
-         * here, read for Crash, Sonic, Mr. Game & Watch and Palutena, 3,600
-         * pictures asked for 5 (2026-12-23). It wants none of them and does
-         * not count, as with the pack (ndsBattlePackCarveWorthIt): a Mario
-         * beside it still has his. */
-        if (ndsP4MatchContent(i) != 0u)
-        {
-            continue;
-        }
-        fkind = (u32)gSCManagerBattleState->players[i].fkind;
-        if (fkind <= (u32)nFTKindPlayableEnd)
-        {
-            u32 mask = 1u << fkind;
-
-            if ((seen & mask) == 0u)
-            {
-                seen |= mask;
-                distinct++;
-            }
-        }
-        if (fkind == wanted_kind)
-        {
-            wanted_present = TRUE;
-        }
-    }
-    /* The historical list is a measured two-kind optimization, not a gameplay
-     * requirement. At three or more distinct kinds it displaces the active
-     * roster's own clips and turns future action changes into cartridge I/O.
-     * Leave the whole raw cache demand-driven on that topology. */
-    if (distinct > 2u)
+    if (ndsAnimCacheRosterIsPair() == FALSE)
     {
         return FALSE;
     }
-    return wanted_present;
+    for (i = 0; i < (s32)GMCOMMON_PLAYERS_MAX; i++)
+    {
+        /* Of the 106 clips here Crash, Sonic, Mr. Game & Watch and Palutena
+         * asked for 5 in 3,600 pictures. */
+        if ((gSCManagerBattleState->players[i].pkind != nFTPlayerKindNot) &&
+            (ndsP4MatchContent(i) == 0u) &&
+            ((u32)gSCManagerBattleState->players[i].fkind == wanted_kind))
+        {
+            return TRUE;
+        }
+    }
+    return FALSE;
 }
 
 /* R2-06 E13. Move ndsRelocNormalizeFighterAObj16File off the gameplay frame.

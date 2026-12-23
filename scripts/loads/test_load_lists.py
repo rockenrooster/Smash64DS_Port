@@ -172,13 +172,19 @@ def test_the_text_of_this_tree(capsys):
 
 def test_the_recorder_finds_whose_a_file_is():
     """A made-up game whose lists are known: whatever the matches, the recorder tells them back."""
-    fighters = [("kind", i, i, f"k{i}") for i in range(12)] + [("content", i, i % 12, f"c{i}") for i in range(1, 20)]
+    fighters = [("kind", i, i, name) for i, name in enumerate(record_loads.KINDS)] + [
+        ("content", i, i % 12, f"c{i}") for i in range(1, 20)]
     stages = {i: f"s{i}" for i in range(16)}
     plan = record_loads.matches(fighters, stages)
-    seen = [f for _, who in plan for f in who]
+    fours = [who for _, who in plan if len(set(who)) == 4]
+    seen = [f for who in fours for f in who]
     assert min(seen.count(f) for f in fighters) >= 3
-    pairs = [frozenset((a, b)) for _, who in plan for a in who for b in who if a != b]
+    pairs = [frozenset((a, b)) for who in fours for a in who for b in who if a != b]
     assert max(pairs.count(p) for p in set(pairs)) == 2         # each counted from both sides: once
+    # And those with only two, each time another one beside Mario or Fox.
+    twos = [who for _, who in plan if len(set(who)) == 2]
+    assert len(twos) == 4 and len(plan) == len(fours) + 4 and len({who[1] for who in twos}) == 4
+    assert [who[0][3] for who in twos] == ["mario", "fox", "mario", "fox"]
     found, keys = {}, {}
     chance = random.Random(1)
     for i, (stage, who) in enumerate(plan):
@@ -191,11 +197,14 @@ def test_the_recorder_finds_whose_a_file_is():
         reads += [("after", 0), (f"late-{stage}", 0)]
         for s in range(6):
             reads += [(f"pack-{f[3]}", s) for f in who]
+        if len(set(who)) == 2:
+            reads += [(f"motions-{f[3]}", 0) for f in who if f[3] in ("mario", "fox")]
         reads += [("end", 0), (f"chance{chance.randrange(10 ** 9)}", 0)]
         found[name] = list(dict.fromkeys(reads))
-        for key in ["scene 22", f"stage {stage}", *(f"{f[0]} {f[1]}" for f in who)]:
+        for key in record_loads.owners(stage, who):
             keys.setdefault(key, set()).add(name)
     lists = record_loads.whose(found, keys)
+    assert lists["motions-mario", 0] == ["pair 0"] and lists["motions-fox", 0] == ["pair 1"]
     assert lists["middle", 0] == ["scene 22"] and lists["stage3", 1] == ["stage 3"] and lists["body-c7", 2] == ["content 7"]
     assert all(not owners for (path, _), owners in lists.items() if path.startswith("chance"))
     want = {f"{f[0]} {f[1]}" for f in fighters if f[2] in (1, 5)}

@@ -9,7 +9,9 @@ The text names files and places in them, never what they hold:
     [scene 22]                  what every load of a scene reads,
     [stage 4 hyrule]            what a stage adds,
     [kind 1 fox]                and a fighter: one of the game's own kinds
-    [content 7 crash]           or a content
+    [content 7 crash]           or a content,
+    [pair 1 fox]                and what one of the first has loaded besides in a
+                                match of at most two different fighters
     3 reloc/reloc_effects/EFCommonEffects1          phase and file, or a part of
     5 p4/entry_texels.bin 28672 2660                it: from, bytes
 
@@ -42,7 +44,7 @@ NAME = "loads.bin"
 MAGIC = 0x3153444C  # "LDS1"
 SECTOR = 512
 HEAD = 5                # words: magic, own sector, files, turns, lists
-KEYS = {"scene": 0x100, "stage": 0x200, "kind": 0x300, "content": 0x400}
+KEYS = {"scene": 0x100, "stage": 0x200, "kind": 0x300, "content": 0x400, "pair": 0x500}
 PHASES = 32
 MOST = 255              # sectors in a row
 ROWS_MOST = 767         # in a list (NDS_LOAD_AHEAD_ROWS)

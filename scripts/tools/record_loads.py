@@ -5,10 +5,11 @@
 
 BUILD is a gate ROM directory (build_gate_rom.ps1) with every fighter and every
 stage in it. Its matches are played up to their first picture under the
-debugger, 32 of them, about a minute each, and every read of a file is noted:
+debugger, 36 of them, about a minute each, and every read of a file is noted:
 four fighters a match, each fighter in four matches with other company every
-time, each stage in two. Then it is told apart what belongs to every match, to a
-stage and to a fighter, and in which order a load comes to it.
+time, each stage in two; and Mario and Fox twice each with only one other
+fighter, when more of theirs is loaded. Then it is told apart what belongs to
+every match, to a stage and to a fighter, and in which order a load comes to it.
 
 --logs  where the notes of each match are kept (default: builds/load-logs)
 --keep  play only what has no notes there yet; without a missing one, only the
@@ -44,6 +45,9 @@ STAGES = {0: "castle", 1: "sector", 2: "jungle", 3: "zebes", 4: "hyrule", 5: "yo
           6: "pupupu", 7: "yamabuki", 8: "inishie", 13: "metal", 14: "zako", 16: "last"}
 P5_VERSUS = range(41, 45)               # the rest of P5's are bonus boards
 APPEAR = 4                              # matches a fighter is in
+# In a match of at most two different fighters these have motions loaded before
+# it (ndsAnimCacheRosterIsPair, src/port/reloc_backend_motion_cache.c).
+PAIRED = ("mario", "fox")
 PORT = 7820
 # A phase in which the scene changes between its fighters more often than this
 # many times as it would have to takes them in turns.
@@ -84,7 +88,20 @@ def matches(fighters: list, stages: dict[int, str]) -> list[tuple[int, list]]:
                 if a is not b:
                     met[frozenset((a, b))] += 1
         rounds.append((sorted(stages)[i % len(stages)], who))
+    # Two of the one and two of the other, never the same other one, nor the same stage.
+    named = {f[3]: f for f in fighters if f[0] == "kind"}
+    others = [f for f in named.values() if f[3] not in PAIRED]
+    for i, name in enumerate(PAIRED * 2):
+        rounds.append((sorted(stages)[(2 * i + 1) % len(stages)], [named[name], others[i], named[name], others[i]]))
     return rounds
+
+
+def owners(stage: int, who: list) -> dict[str, str]:
+    """The lists a match reads by, and whose they are."""
+    names = {f"scene {SCENE}": "", f"stage {stage}": ""} | {f"{f[0]} {f[1]}": f[3] for f in who}
+    if len({f[:2] for f in who}) <= 2:
+        names |= {f"pair {f[1]}": f[3] for f in who if f[0] == "kind" and f[3] in PAIRED}
+    return names
 
 
 def files_of(rom: Path) -> list[tuple[int, int, str]]:
@@ -239,7 +256,7 @@ def text(rows: dict, turns: list[int], sizes: dict[str, int], names: dict[str, s
            f"#     {how}", ""]
     if turns:
         out += ["turns " + " ".join(map(str, turns)), ""]
-    order = {"scene": 0, "stage": 1, "kind": 2, "content": 3}
+    order = {"scene": 0, "stage": 1, "kind": 2, "pair": 3, "content": 4}
     for owner in sorted(rows, key=lambda o: (order[o.split()[0]], int(o.split()[1]))):
         out.append(f"[{owner} {names[owner]}]".replace(" ]", "]"))
         for phase in sorted(rows[owner]):
@@ -272,7 +289,7 @@ def main() -> int:
     args.logs.mkdir(parents=True, exist_ok=True)
     found: dict[str, list] = {}
     keys: dict[str, set] = defaultdict(set)
-    names = {f"scene {SCENE}": ""}
+    names: dict[str, str] = {}
     plan = matches(fighters, stages)
     for i, (stage, who) in enumerate(plan):
         log = args.logs / f"{stage}-{'.'.join(f[3] for f in who)}.txt"
@@ -280,12 +297,10 @@ def main() -> int:
             play(build, stage, who, log)
         found[log.name] = sectors(log, files)
         print(f"{i + 1} of {len(plan)}: {log.stem}, {len(found[log.name]) * SECTOR // 1024} KB", flush=True)
-        keys[f"scene {SCENE}"].add(log.name)
-        keys[f"stage {stage}"].add(log.name)
+        for key, name in owners(stage, who).items():
+            keys[key].add(log.name)
+            names[key] = name
         names[f"stage {stage}"] = stages[stage]
-        for f in who:
-            keys[f"{f[0]} {f[1]}"].add(log.name)
-            names[f"{f[0]} {f[1]}"] = f[3]
     lists = whose(found, keys)
     rows, turns = arrange(found, keys, lists, f"scene {SCENE}")
     sizes = {path: end - start for start, end, path in files}

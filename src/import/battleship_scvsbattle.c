@@ -131,6 +131,7 @@ __attribute__((used)) volatile u32 gNdsLabLoadMusic;
 /* What this match reads from here on, ahead of it. */
 static void ndsSCVSBattleReadAhead(void)
 {
+    const sb32 pair = ndsAnimCacheRosterIsPair();
     uint16_t keys[NDS_LOAD_AHEAD_KEYS];
     u32 count = 0u;
     s32 i;
@@ -156,6 +157,7 @@ static void ndsSCVSBattleReadAhead(void)
         }
 #endif
         keys[count++] = NDS_LOAD_AHEAD_KIND(player->fkind);
+        if (pair != FALSE) keys[count++] = NDS_LOAD_AHEAD_PAIR(player->fkind);
     }
     ndsLoadAheadBegin(keys, count);
 }

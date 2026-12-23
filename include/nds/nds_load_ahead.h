@@ -7,13 +7,16 @@
 
 /* Whose list it is, as loads.bin files it (scripts/nds_load_lists.py): what
  * every load of a scene reads, what a stage adds, and what a fighter does, one
- * of the game's own kinds or a content. */
+ * of the game's own kinds or a content; and what one of those kinds has loaded
+ * besides when at most two different fighters are there: motions
+ * (ndsAnimCacheRosterIsPair). */
 #define NDS_LOAD_AHEAD_SCENE(kind_) (0x100u + (uint32_t)(kind_))
 #define NDS_LOAD_AHEAD_STAGE(gkind_) (0x200u + (uint32_t)(gkind_))
 #define NDS_LOAD_AHEAD_KIND(fkind_) (0x300u + (uint32_t)(fkind_))
 #define NDS_LOAD_AHEAD_CONTENT(content_) (0x400u + (uint32_t)(content_))
-/* A scene, a stage, four fighters. */
-#define NDS_LOAD_AHEAD_KEYS 6u
+#define NDS_LOAD_AHEAD_PAIR(fkind_) (0x500u + (uint32_t)(fkind_))
+/* A scene, a stage, four fighters, each of them in a pair. */
+#define NDS_LOAD_AHEAD_KEYS 10u
 
 /* A load begins: the lists of these, a key that is there twice only once. */
 void ndsLoadAheadBegin(const uint16_t *keys, uint32_t count);
