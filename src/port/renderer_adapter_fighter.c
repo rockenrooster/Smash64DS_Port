@@ -714,10 +714,12 @@ void gcDrawMObjForDObj(DObj *dobj, Gfx **dls)
  * performs the real walk and refills from the new DObjs. This also covers
  * same-status/same-motion re-entry, which a key made only from status_id /
  * motion_id / anim_desc.word would miss.
- * Two states are refused outright rather than keyed: a display_mode other than
+ * One state is refused outright rather than keyed: a display_mode other than
  * Master (the MapCollision and hit-outline blocks re-read DObjGetStruct AFTER
- * the walk) and a pending afterimage draw (ftDisplayMainDrawAfterImage runs
- * inside ftDisplayMainDrawAll and builds fresh scratch geometry every frame).
+ * the walk). A sword trail was another until 2026-12-22, which kept a fighter
+ * from every short way for as long as the sword swung; but the capture skips the
+ * source's trail (battleship_ftdisplaymain.c), and ours is drawn beside the
+ * fighter's list (ndsFighterDrawAfterImage), so the walk does not know of it.
  * ========================================================================= */
 
 #define NDS_FTR_DRAW_MEMO_KEY_WORDS 16u
@@ -848,9 +850,7 @@ static void ndsFtrDrawMemoBuildKey(u32 *k, const FTStruct *fp,
             (((u32)(u8)fp->shade) << 16) |
             (((u32)(u8)fp->costume) << 24);
     k[12] = ((u32)(u8)fp->detail_curr) |
-            (((u32)(u8)fp->is_modelpart_modify) << 8) |
-            (((u32)(u8)fp->afterimage.drawstatus) << 16) |
-            (((u32)(u8)fp->afterimage.is_itemswing) << 24);
+            (((u32)(u8)fp->is_modelpart_modify) << 8);
     k[13] = (u32)fp->fkind;
     k[14] = (u32)fp->lr;
     k[15] = (u32)fp->display_mode;
@@ -873,8 +873,7 @@ void ndsFighterDisplayContractHeadBoundary(u32 sky_fog_alpha, u32 is_shade_fog,
         return;
     }
     sNdsFtrDrawMemoState = 3u;      /* boundary seen; not cacheable yet */
-    if ((display_mode_master == 0u) || (fp == NULL) ||
-        (fp->afterimage.drawstatus >= 2))
+    if ((display_mode_master == 0u) || (fp == NULL))
     {
         return;
     }
@@ -1110,7 +1109,7 @@ static void ndsFtrCameraRefresh(CObj *cobj)
  * walk in a battle (ftdisplaymain.c:1079-1213) and the scene light it finds
  * and leaves; what the walk reads is the memo's own business, invalidated by
  * its writers. Anything else -- off screen, invisible, another camera, the
- * magnifier's second draw, an entry, a sword trail -- takes the head.
+ * magnifier's second draw, an entry -- takes the head.
  * ========================================================================= */
 #define NDS_FTR_HEAD_INPUT_WORDS 14u
 
@@ -1245,7 +1244,7 @@ static s32 ndsFtrHeadReplay(FTStruct *fp, const u32 *in, const CObj *cobj)
     u32 i;
 
     if ((slot->valid == 0u) || (head->valid == 0u) ||
-        (fp->is_invisible != FALSE) || (fp->afterimage.drawstatus >= 2) ||
+        (fp->is_invisible != FALSE) ||
         (sNdsFighterMagnifyFp != NULL) || (gGCCurrentCamera == NULL) ||
         (gGCCurrentCamera->id != nGCCommonKindMainCamera))
     {
