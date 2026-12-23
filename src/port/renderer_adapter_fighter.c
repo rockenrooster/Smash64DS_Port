@@ -3724,149 +3724,160 @@ extern SYColorRGBA dFTDisplayMainItemAfterImageColor2;
 
 /* Three edges, and at most six interpolated edges between two of them (a
  * turn of at most 180 degrees in 30 degree steps): 15 edges, 30 vertices. */
-#define NDS_AFTERIMAGE_MAX_VERTICES 32u
+#define NDS_AFTERIMAGE_MAX_EDGES 16u
 
-/* One strip of the trail: the samples' line from `var_f20` to `var_f22`
- * along each sample's direction, `color1` at the first end. */
-static void ndsFighterDrawAfterImageStrip(FTStruct *fp, f32 var_f20,
-                                          f32 var_f22, const u8 color1[3],
-                                          const u8 color2[3])
+/* An edge of the trail: where the sword's joint was, and which way it held it. */
+typedef struct NDSAfterImageEdge
 {
-    s16 xyz[NDS_AFTERIMAGE_MAX_VERTICES][3];
-    u8 rgba[NDS_AFTERIMAGE_MAX_VERTICES][4];
-    f32 rotate;
-    s32 add_alpha = 0;
-    s32 base_alpha = 0xFF;
-    s32 i, j, index, next_index = 0;
+    s16 at[3];
+    u8 alpha;
+    Vec3f way;
+} NDSAfterImageEdge;
+
+/* The samples and what the source puts between them, however many strips are cut out
+ * of them (2026-12-23: Palutena's two took the vectors, the angle and the turns twice,
+ * 9K ticks). Returns how many. */
+static u32 ndsFighterAfterImageEdges(FTStruct *fp, NDSAfterImageEdge *edges)
+{
+    const f32 rotate = F_CLC_DTOR32(30.0F);
+    const s32 last = fp->afterimage.drawstatus - 1;
+    const s32 add_alpha = 0;
+    const s32 base_alpha = 0xFF;
+    s32 index = fp->afterimage.desc_id;
+    s32 next_index = 0;
     s32 alpha;
+    s32 i;
+    s32 j;
     u32 count = 0u;
-    u32 v;
-    s16 origin[3];
-    NDSRendererMatrix20p12 composed;
 
-    rotate = F_CLC_DTOR32(30.0F);
+    index = (index != 0) ? (index - 1) :
+        (s32)ARRAY_COUNT(fp->afterimage.desc) - 1;
 
-    index = fp->afterimage.desc_id;
-    if (index != 0)
-    {
-        index = index - 1;
-    }
-    else index = ARRAY_COUNT(fp->afterimage.desc) - 1;
-
-#define NDS_AFTERIMAGE_EMIT(x_, y_, z_, rgb_, a_) do { \
-    xyz[count][0] = (x_); xyz[count][1] = (y_); xyz[count][2] = (z_); \
-    rgba[count][0] = (rgb_)[0]; rgba[count][1] = (rgb_)[1]; \
-    rgba[count][2] = (rgb_)[2]; rgba[count][3] = (u8)(a_); count++; \
+#define NDS_AFTERIMAGE_EDGE(x_, y_, z_, way_, alpha_) do { \
+    edges[count].at[0] = (x_); edges[count].at[1] = (y_); \
+    edges[count].at[2] = (z_); edges[count].way = (way_); \
+    edges[count].alpha = (u8)(alpha_); count++; \
 } while (0)
-    for (i = fp->afterimage.drawstatus - 1; i >= 0; index = next_index, i--)
+    for (i = last; (i >= 0) && (count < NDS_AFTERIMAGE_MAX_EDGES);
+         index = next_index, i--)
     {
         FTAfterImage *afterimage = &fp->afterimage.desc[index];
+        FTAfterImage *next_afterimage;
+        Vec3f axis;
 
-        if ((count + 2u) > NDS_AFTERIMAGE_MAX_VERTICES)
+        alpha = (((base_alpha - add_alpha) / last) * i) + add_alpha;
+        NDS_AFTERIMAGE_EDGE(afterimage->translate_x, afterimage->translate_y,
+                            afterimage->translate_z, afterimage->vec, alpha);
+        if (i == 0)
         {
             break;
         }
-        alpha = (((base_alpha - add_alpha) / (fp->afterimage.drawstatus - 1)) * i) + add_alpha;
-        NDS_AFTERIMAGE_EMIT(
-            (s16)(afterimage->translate_x + (afterimage->vec.x * var_f20)),
-            (s16)(afterimage->translate_y + (afterimage->vec.y * var_f20)),
-            (s16)(afterimage->translate_z + (afterimage->vec.z * var_f20)),
-            color1, alpha);
-        NDS_AFTERIMAGE_EMIT(
-            (s16)(afterimage->translate_x + (afterimage->vec.x * var_f22)),
-            (s16)(afterimage->translate_y + (afterimage->vec.y * var_f22)),
-            (s16)(afterimage->translate_z + (afterimage->vec.z * var_f22)),
-            color2, alpha);
-
-        if (i != 0)
+        next_index = (index != 0) ? (index - 1) :
+            (s32)ARRAY_COUNT(fp->afterimage.desc) - 1;
+        next_afterimage = &fp->afterimage.desc[next_index];
+        if (syVectorNormCross3D(&afterimage->vec, &next_afterimage->vec,
+                                &axis) != NULL)
         {
-            FTAfterImage *next_afterimage;
-            Vec3f spC8;
+            f32 f_angle_diff = syVectorAngleDiff3D(&afterimage->vec,
+                                                   &next_afterimage->vec);
+            s32 target_angle = f_angle_diff / rotate;
 
-            if (index != 0)
+            if (target_angle != 0)
             {
-                next_index = index - 1;
-            }
-            else next_index = ARRAY_COUNT(fp->afterimage.desc) - 1;
+                s16 at_x = afterimage->translate_x;
+                s16 at_y = afterimage->translate_y;
+                s16 at_z = afterimage->translate_z;
+                s16 step_x, step_y, step_z;
+                s32 alphainc;
+                f32 scale;
+                Vec3f way = afterimage->vec;
 
-            next_afterimage = &fp->afterimage.desc[next_index];
-
-            if (syVectorNormCross3D(&afterimage->vec, &next_afterimage->vec, &spC8) != NULL)
-            {
-                f32 f_angle_diff = syVectorAngleDiff3D(&afterimage->vec, &next_afterimage->vec);
-                s32 target_angle = f_angle_diff / rotate;
-
-                if (target_angle != 0)
+                target_angle++;
+                scale = 1.0F / (target_angle);
+                f_angle_diff *= scale;
+                step_x = ((next_afterimage->translate_x - at_x) * scale);
+                step_y = ((next_afterimage->translate_y - at_y) * scale);
+                step_z = ((next_afterimage->translate_z - at_z) * scale);
+                alphainc = (((((base_alpha - add_alpha) / last) * (i - 1)) +
+                             add_alpha) - alpha) * scale;
+                for (j = 0; (j < target_angle - 1) &&
+                     (count < NDS_AFTERIMAGE_MAX_EDGES); j++)
                 {
-                    s16 n_ai_x, n_ai_y, n_ai_z;
-                    s16 vtx_x, vtx_y, vtx_z;
-                    s32 alphainc;
-                    f32 scale;
-                    Vec3f spAC;
-
-                    target_angle++;
-
-                    scale = 1.0F / (target_angle);
-
-                    n_ai_x = afterimage->translate_x;
-                    n_ai_y = afterimage->translate_y;
-                    n_ai_z = afterimage->translate_z;
-
-                    f_angle_diff *= scale;
-
-                    vtx_x = ((next_afterimage->translate_x - n_ai_x) * scale);
-                    vtx_y = ((next_afterimage->translate_y - n_ai_y) * scale);
-                    vtx_z = ((next_afterimage->translate_z - n_ai_z) * scale);
-
-                    spAC = afterimage->vec;
-
-                    alphainc = (((((base_alpha - add_alpha) / (fp->afterimage.drawstatus - 1)) * (i - 1)) + add_alpha) - alpha) * scale;
-
-                    for (j = 0; j < target_angle - 1; j++)
-                    {
-                        if ((count + 2u) > NDS_AFTERIMAGE_MAX_VERTICES)
-                        {
-                            break;
-                        }
-                        n_ai_x += vtx_x;
-                        n_ai_y += vtx_y;
-                        n_ai_z += vtx_z;
-
-                        syVectorRotateAbout3D(&spAC, &spC8, f_angle_diff);
-
-                        alpha += alphainc;
-
-                        NDS_AFTERIMAGE_EMIT(
-                            (s16)(n_ai_x + (spAC.x * var_f20)),
-                            (s16)(n_ai_y + (spAC.y * var_f20)),
-                            (s16)(n_ai_z + (spAC.z * var_f20)),
-                            color1, alpha);
-                        NDS_AFTERIMAGE_EMIT(
-                            (s16)(n_ai_x + (spAC.x * var_f22)),
-                            (s16)(n_ai_y + (spAC.y * var_f22)),
-                            (s16)(n_ai_z + (spAC.z * var_f22)),
-                            color2, alpha);
-                    }
+                    at_x += step_x;
+                    at_y += step_y;
+                    at_z += step_z;
+                    syVectorRotateAbout3D(&way, &axis, f_angle_diff);
+                    alpha += alphainc;
+                    NDS_AFTERIMAGE_EDGE(at_x, at_y, at_z, way, alpha);
                 }
             }
         }
     }
-#undef NDS_AFTERIMAGE_EMIT
-    if (count < 4u)
+#undef NDS_AFTERIMAGE_EDGE
+    return count;
+}
+
+/* (s16)(at + (way * reach)) as binary32 has it, for a way of a unit vector and a reach
+ * of some hundred units: the product at Q32. The two roundings move the sum by less
+ * than 2^-9, so where it is not that near a whole number its whole part is the float's;
+ * one time in 256 the float is asked. */
+static s16 __attribute__((noinline, target("arm")))
+ndsAfterImageReach(s32 at, f32 way, f32 reach)
+{
+    union { f32 f; u32 u; } w = { way };
+    union { f32 f; u32 u; } r = { reach };
+    const u32 shift = 268u - ((w.u >> 23) & 0xffu) - ((r.u >> 23) & 0xffu);
+
+    if (shift < 48u)
+    {
+        const u64 far = ((u64)((w.u & 0x7fffffu) | 0x800000u) *
+                         ((r.u & 0x7fffffu) | 0x800000u)) >> shift;
+        const s64 sum = ((s64)at << 32) +
+            ((((w.u ^ r.u) >> 31) != 0u) ? -(s64)far : (s64)far);
+
+        if ((u32)((u32)sum + 0x800000u) >= 0x1000000u)
+        {
+            return (s16)((s32)(sum >> 32) + ((sum < 0) ? 1 : 0));
+        }
+    }
+    return (s16)(at + (way * reach));
+}
+
+/* One strip of the trail: the edges' line from `var_f20` to `var_f22` along each
+ * one's direction, `color1` at the first end. */
+static void ndsFighterDrawAfterImageStrip(const NDSAfterImageEdge *edges,
+                                          u32 count, f32 var_f20, f32 var_f22,
+                                          const u8 color1[3],
+                                          const u8 color2[3])
+{
+    s16 xyz[NDS_AFTERIMAGE_MAX_EDGES * 2u][3];
+    u8 rgba[NDS_AFTERIMAGE_MAX_EDGES * 2u][4];
+    s16 origin[3];
+    NDSRendererMatrix20p12 composed;
+    u32 v;
+
+    if (count < 2u)
     {
         return;
     }
-    origin[0] = xyz[0][0];
-    origin[1] = xyz[0][1];
-    origin[2] = xyz[0][2];
-    for (v = 0u; v < count; v++)
+    for (v = 0u; v < count * 2u; v++)
     {
+        const NDSAfterImageEdge *const edge = &edges[v >> 1];
+        const f32 *const way = &edge->way.x;
+        const f32 reach = ((v & 1u) != 0u) ? var_f22 : var_f20;
+        const u8 *const color = ((v & 1u) != 0u) ? color2 : color1;
         u32 axis;
 
         for (axis = 0u; axis < 3u; axis++)
         {
-            s32 d = (s32)xyz[v][axis] - (s32)origin[axis];
+            const s16 place = ndsAfterImageReach(edge->at[axis], way[axis], reach);
+            s32 d;
 
+            if (v == 0u)
+            {
+                origin[axis] = place;
+            }
+            d = (s32)place - (s32)origin[axis];
             if ((d > NDS_RENDERER_AFTERIMAGE_VERTEX_LIMIT) ||
                 (d < -NDS_RENDERER_AFTERIMAGE_VERTEX_LIMIT))
             {
@@ -3874,7 +3885,9 @@ static void ndsFighterDrawAfterImageStrip(FTStruct *fp, f32 var_f20,
                 return;
             }
             xyz[v][axis] = (s16)d;
+            rgba[v][axis] = color[axis];
         }
+        rgba[v][3] = edge->alpha;
     }
     if (ndsRendererAdapterBuildWorldOriginMtx(
             (gGCCurrentCamera != NULL) ? CObjGetStruct(gGCCurrentCamera) : NULL,
@@ -3883,11 +3896,13 @@ static void ndsFighterDrawAfterImageStrip(FTStruct *fp, f32 var_f20,
         return;
     }
     (void)ndsRendererSubmitAfterImage(&composed, (const s16 (*)[3])xyz,
-                                      (const u8 (*)[4])rgba, count);
+                                      (const u8 (*)[4])rgba, count * 2u);
 }
 
 static void ndsFighterDrawAfterImage(FTStruct *fp)
 {
+    NDSAfterImageEdge edges[NDS_AFTERIMAGE_MAX_EDGES];
+    u32 count;
     u8 color1[3];
     u8 color2[3];
     f32 var_f20;
@@ -3938,13 +3953,17 @@ static void ndsFighterDrawAfterImage(FTStruct *fp)
 #undef NDS_AFTERIMAGE_RGB
     /* A row with a gap (P6, owner 2026-10-19: Palutena's staff, its middle third
      * clear) is two strips of the same samples around it. */
+    count = ndsFighterAfterImageEdges(fp, edges);
     if (gap_lo < gap_hi)
     {
-        ndsFighterDrawAfterImageStrip(fp, var_f20, gap_lo, color1, color2);
-        ndsFighterDrawAfterImageStrip(fp, gap_hi, var_f22, color1, color2);
+        ndsFighterDrawAfterImageStrip(edges, count, var_f20, gap_lo, color1,
+                                      color2);
+        ndsFighterDrawAfterImageStrip(edges, count, gap_hi, var_f22, color1,
+                                      color2);
         return;
     }
-    ndsFighterDrawAfterImageStrip(fp, var_f20, var_f22, color1, color2);
+    ndsFighterDrawAfterImageStrip(edges, count, var_f20, var_f22, color1,
+                                  color2);
 }
 
 void ndsFighterDisplayContractSubmit(GObj *fighter_gobj)
