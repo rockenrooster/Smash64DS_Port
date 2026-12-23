@@ -173,6 +173,12 @@ however little is wanted. So small reads are served from a row of sectors kept i
 (`scripts/nds_nitrofs_names.py`), with one read where the DS's own file system takes three to seven. A four-player match
 that asked the card 3,389 times while it loaded asks 460 times now, and loads in 1.4 seconds on the emulator, not 2.3.
 
+What a match will ask for is also known before it asks. The build puts lists of it into the ROM: one for every match, one
+for each stage and one for each fighter, recorded from 36 matches (`scripts/loads/load_lists.txt`). While the ARM9 works on
+one file, the ARM7 already reads the next ones into memory that the match does not need yet (`src/nds/nds_load_ahead.c`).
+A list can be out of date without harm: what is not there is read as ever. The heaviest match loads in 1.1 seconds on the
+emulator with it, and in 1.7 from an emulated slow card (2.7 before).
+
 The second means is **not to do what nobody sees**. The N64 poses a fighter's whole body at every change of his action,
 even if the next change comes in the same update; here the pose waits until something looks at a joint
 (`include/nds/nds_ft_pose.h`). A blow farther from a fighter's hip than his bones are long is ruled out
