@@ -12,9 +12,9 @@ generate_native_wallpapers.py.
 Covers: every output row for RGB555 battle and Results intensity
 expansion (backward, in place), cached reuse without any stream reads,
 reload on epoch change / palette change / invalidation, rejection of
-unknown assets, wrong offsets, bad formats/sizes, palette-presence
-mismatch, missing files, short reads and corrupt texels (with the
-partial-row damage boundary checked), and the affine contract: queued
+unknown assets, wrong offsets, bad formats/sizes and palette-presence
+mismatch, missing files, short reads and corrupt texels (the picture is
+kept as far as it came and not asked for again), and the affine contract: queued
 pa/pd/dx/dy plus first/last sampled texels at the Results full-screen
 crop and at real battle transforms derived from the source pan/zoom law
 (grwallpaper.c 1.004..2.0 scale, pos clamps) through the port's 9/8
@@ -274,6 +274,28 @@ class NativeWallpaperRuntimeTests(unittest.TestCase):
         self.assertEqual(block["queued"], "0", "nothing queued")
         self.assertEqual(len(dump), VRAM_BYTES, "layer dump size")
 
+    def check_part(self, asset, offset, *, reads, rows, palette=0):
+        """A picture that breaks off: what came of it is the wallpaper, on
+        black, for as long as the layer holds it. Asked for at every frame, one
+        bad sector held a match at 1 to 3 pictures a second (2026-12-23)."""
+        blocks, dump = self.run_harness("epoch_cycle", asset, offset,
+                                        *IDENTITY, palette=palette)
+        for name, times in (("d1", 1), ("d2", 2)):
+            block = blocks[name]
+            self.assertEqual(block["result"], "1", "it is drawn")
+            self.assertEqual(block["queued"], "1", "and placed")
+            for field in ("load", "fail", "opens", "notices"):
+                self.assertEqual(block[field], str(times), field)
+            self.assertEqual(block["reads"], str(times * reads), "rows read")
+        self.assertEqual(dump, build_vram(rows))
+        blocks, dump = self.run_harness("draw_twice", asset, offset,
+                                        *IDENTITY, palette=palette)
+        self.assertEqual(blocks["d2"]["result"], "1")
+        self.assertEqual(blocks["d2"]["reuse"], "1")
+        for field in ("load", "fail", "opens", "notices"):
+            self.assertEqual(blocks["d2"][field], "1", field)
+        self.assertEqual(dump, build_vram(rows))
+
     def test_battle_rgb555_writes_every_output_row(self):
         origin_x, origin_y, sx, sy = FLOOR
         blocks, dump = self.run_harness("draw", BATTLE_ID, BATTLE_OFF,
@@ -379,42 +401,22 @@ class NativeWallpaperRuntimeTests(unittest.TestCase):
                                                 *IDENTITY, palette=palette)
                 self.check_reject(blocks["d1"], opens=0, fail=0, dump=dump)
 
-    def test_missing_file_reject(self):
-        blocks, dump = self.run_harness("draw", ABSENT_ID, BATTLE_OFF,
-                                        *IDENTITY)
-        self.check_reject(blocks["d1"], opens=1, fail=1, dump=dump)
-        self.assertEqual(blocks["d1"]["reads"], "0")
-        # The open fails before dmaFill, so the layer keeps its zeros.
-        self.assertEqual(dump, b"\x00" * VRAM_BYTES, "no clear on open fail")
+    def test_missing_file_is_black(self):
+        self.check_part(ABSENT_ID, BATTLE_OFF, reads=0, rows=[])
 
-    def test_short_read_rejects_with_partial_rows(self):
-        blocks, dump = self.run_harness("draw", SHORT_ID, BATTLE_OFF,
-                                        *IDENTITY)
-        self.check_reject(blocks["d1"], opens=1, fail=1, dump=dump)
-        self.assertEqual(blocks["d1"]["reads"], "90", "rows read before cut")
-        rows = battle_rows(self.short, count=90)
-        self.assertEqual(dump, build_vram(rows),
-                         "90 loaded rows then the dmaFill clear")
+    def test_short_read_keeps_the_rows_before_it(self):
+        self.check_part(SHORT_ID, BATTLE_OFF, reads=90,
+                        rows=battle_rows(self.short, count=90))
 
-    def test_non_opaque_battle_texel_rejects_at_that_row(self):
-        blocks, dump = self.run_harness("draw", NOALPHA_ID, BATTLE_OFF,
-                                        *IDENTITY)
-        self.check_reject(blocks["d1"], opens=1, fail=1, dump=dump)
-        self.assertEqual(blocks["d1"]["reads"], "5", "stops at corrupt row 4")
+    def test_non_opaque_battle_texel_ends_the_picture_there(self):
         rows = battle_rows(self.noalpha, count=4)
         rows.append(list(
             struct.unpack_from(f"<{9}H", self.noalpha, 4 * W * 2)))
-        self.assertEqual(dump, build_vram(rows),
-                         "rows before the bad texel plus 9 pixels of row 4")
+        self.check_part(NOALPHA_ID, BATTLE_OFF, reads=5, rows=rows)
 
-    def test_bad_intensity_rejects_before_writing_that_row(self):
-        blocks, dump = self.run_harness("draw", BADINT_ID, RESULTS_OFF,
-                                        *IDENTITY, palette=1)
-        self.check_reject(blocks["d1"], opens=1, fail=1, dump=dump)
-        self.assertEqual(blocks["d1"]["reads"], "6", "stops at corrupt row 5")
-        rows = results_rows(self.badint, PALETTE_A, count=5)
-        self.assertEqual(dump, build_vram(rows),
-                         "5 expanded rows; row 5 never reaches VRAM")
+    def test_bad_intensity_ends_the_picture_before_that_row(self):
+        self.check_part(BADINT_ID, RESULTS_OFF, reads=6, palette=1,
+                        rows=results_rows(self.badint, PALETTE_A, count=5))
 
     def test_affine_results_full_screen_first_and_last_texels(self):
         blocks, _ = self.run_harness("draw", RESULTS_ID, RESULTS_OFF,

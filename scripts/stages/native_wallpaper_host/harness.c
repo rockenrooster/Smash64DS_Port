@@ -165,6 +165,16 @@ s32 ndsPlatformTransitionSnapshotHoldsBg2(void)
 volatile u32 gNdsSceneManagerCurrKind = 0xffffffffu;
 gl_hidden_globals glGlobalData;
 
+/* The card's side (nds_card_errors.c): a wallpaper is read as something its
+ * scene can do without, and the player is told when it does not come. */
+u32 gNdsCardOptional;
+static u32 sNotices;
+
+void ndsCardNotice(void)
+{
+    sNotices++;
+}
+
 static void hostNotHosted(const char *name)
 {
     fprintf(stderr, "%s is not hosted\n", name);
@@ -255,6 +265,10 @@ s32 ndsRelocAssetStreamOpen(NdsRelocAssetStream *stream, const char *path)
     FILE *file;
 
     sOpens++;
+    if (gNdsCardOptional != 1u)
+    {
+        hostNotHosted("a wallpaper's read that its scene waits for");
+    }
     if ((stream == NULL) || (path == NULL))
     {
         return FALSE;
@@ -312,6 +326,7 @@ static void reportDraw(const char *tag, s32 result)
            (unsigned)gNdsNativeWallpaperReadFailureCount);
     printf("%s.opens=%u\n", tag, (unsigned)sOpens);
     printf("%s.reads=%u\n", tag, (unsigned)sReads);
+    printf("%s.notices=%u\n", tag, (unsigned)sNotices);
     printf("%s.qpa=%d\n", tag, (int)sQueued[0]);
     printf("%s.qpd=%d\n", tag, (int)sQueued[1]);
     printf("%s.qdx=%d\n", tag, (int)sQueued[2]);

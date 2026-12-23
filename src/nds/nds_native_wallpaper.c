@@ -11,6 +11,7 @@
 #include <math.h>
 #include <string.h>
 
+#include <nds/nds_card_errors.h>
 #include <nds/nds_native_wallpaper.h>
 #include <nds/nds_platform.h>
 #include <nds/nds_reloc_assets.h>
@@ -280,9 +281,9 @@ void ndsNativeWallpaperInvalidate(void)
 
 /* `fill_rows` rows of `pitch` take BG2's black (0x8000) first, the picture
  * then its own rows. */
-static s32 ndsNativeWallpaperUpload(const NDSNativeWallpaper *asset,
-                                   u16 *dest, u32 pitch, u32 fill_rows,
-                                   const u16 *palette)
+static s32 ndsNativeWallpaperRead(const NDSNativeWallpaper *asset,
+                                  u16 *dest, u32 pitch, u32 fill_rows,
+                                  const u16 *palette)
 {
     NdsRelocAssetStream stream = { NULL };
     char path[96];
@@ -297,11 +298,11 @@ static s32 ndsNativeWallpaperUpload(const NDSNativeWallpaper *asset,
     }
     memcpy(path, prefix, sizeof(prefix) - 1u);
     memcpy(path + sizeof(prefix) - 1u, asset->nitro_filename, name_bytes);
+    dmaFillHalfWords(0x8000u, dest, pitch * fill_rows * sizeof(u16));
     if (ndsRelocAssetStreamOpen(&stream, path) == FALSE)
     {
         return FALSE;
     }
-    dmaFillHalfWords(0x8000u, dest, pitch * fill_rows * sizeof(u16));
     for (y = 0u; y < asset->native_h; y++)
     {
         u32 x;
@@ -343,6 +344,26 @@ static s32 ndsNativeWallpaperUpload(const NDSNativeWallpaper *asset,
     }
     ndsRelocAssetStreamClose(&stream);
     return TRUE;
+}
+
+/* The picture as far as the card gives it, or gives it right, and black from
+ * there on. That is the scene's wallpaper then: it can do without the rest, and
+ * asking for it at every frame held a match at 1 to 3 pictures a second for one
+ * bad sector (2026-12-23). */
+static void ndsNativeWallpaperUpload(const NDSNativeWallpaper *asset,
+                                     u16 *dest, u32 pitch, u32 fill_rows,
+                                     const u16 *palette)
+{
+    s32 read;
+
+    gNdsCardOptional++;
+    read = ndsNativeWallpaperRead(asset, dest, pitch, fill_rows, palette);
+    gNdsCardOptional--;
+    if (read == FALSE)
+    {
+        gNdsNativeWallpaperReadFailureCount++;
+        ndsCardNotice();
+    }
 }
 
 /* Converted texels already include the 4/5 source-to-DS scale. For battle,
@@ -481,8 +502,8 @@ static s32 ndsNativeWallpaperTilesMake(const NDSNativeWallpaper *asset)
         const u8 c_cr = cr[2];
 
         cr[2] = VRAM_ENABLE;
-        ok = ndsNativeWallpaperUpload(asset, (u16 *)(uintptr_t)addr, 256u,
-                                      NDS_WALLPAPER_TILE_ROWS, NULL);
+        ndsNativeWallpaperUpload(asset, (u16 *)(uintptr_t)addr, 256u,
+                                 NDS_WALLPAPER_TILE_ROWS, NULL);
         cr[2] = c_cr;
     }
     if (ok == FALSE)
@@ -597,12 +618,7 @@ s32 ndsNativeWallpaperDraw(u32 asset_id, u32 bitmap_offset,
          * frame's commit, so the new picture appears whole and under the
          * owner's tint of the same frame (Results tic 80). */
         ndsPlatformHideOriginalSpriteOverlayUntilCommit(FALSE);
-        if (ndsNativeWallpaperUpload(asset, dest, pitch, 192u,
-                                     palette) == FALSE)
-        {
-            gNdsNativeWallpaperReadFailureCount++;
-            return FALSE;
-        }
+        ndsNativeWallpaperUpload(asset, dest, pitch, 192u, palette);
         epoch = ndsPlatformCommitOriginalSpriteFinalLayer(FALSE, 256u * 192u);
         if (epoch == 0u)
         {
