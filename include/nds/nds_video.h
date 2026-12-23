@@ -14,6 +14,8 @@ void ndsVideoBootstrapStart(void);
 void ndsVideoBootstrapUpdate(void);
 /* Apply queued blackout changes in the platform's VBlank commit window. */
 void ndsVideoBlackoutCommit(void);
+/* The lower screen readable under any cover, until the next commit. */
+void ndsVideoLightLowerScreen(void);
 /* Port loading cover (see include/sys/video.h): set at a scene exit, released
  * only by a scene-owned complete draw. */
 void ndsVideoSetTransitionBlackout(s32 black);

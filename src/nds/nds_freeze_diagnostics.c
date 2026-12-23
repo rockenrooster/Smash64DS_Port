@@ -21,6 +21,7 @@
 #include <nds/nds_cold.h>
 #include <nds/nds_freeze_diagnostics.h>
 #include <nds/nds_startup.h>
+#include <nds/nds_video.h>
 
 #define NDS_FREEZE_DIAGNOSTICS_REPORT_STALL 0x5354414cu /* STAL */
 #define NDS_FREEZE_DIAGNOSTICS_REPORT_EXCEPTION 0x45584350u /* EXCP */
@@ -224,6 +225,9 @@ static NDS_COLD void ndsFreezeDiagnosticsClearReport(void)
     u32 row;
     u32 column;
 
+    /* A load keeps the lower screen black: the report of a crash in one was
+     * drawn where nobody saw it. */
+    ndsVideoLightLowerScreen();
     for (row = 0u; row < NDS_FREEZE_DIAGNOSTICS_VISIBLE_ROWS; row++)
     {
         for (column = 0u; column < NDS_FREEZE_DIAGNOSTICS_COLUMNS; column++)

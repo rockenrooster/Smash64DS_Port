@@ -153,6 +153,17 @@ u16 ndsVideoResolveBrightnessValue(u32 blackout, u32 fade_level)
     return (u16)((2u << 14) | level);
 }
 
+/* The lower screen can be read whatever cover or fade lies on it: the game
+ * stands still for a message (the freeze report). The next
+ * commit puts it back as it was. */
+void ndsVideoLightLowerScreen(void)
+{
+#ifdef ARM9
+    REG_MASTER_BRIGHT_SUB = 0u;
+#endif
+    sNdsVideoBrightnessDirty = TRUE;
+}
+
 void ndsVideoBlackoutCommit(void)
 {
     if (sNdsVideoBrightnessDirty == FALSE)
