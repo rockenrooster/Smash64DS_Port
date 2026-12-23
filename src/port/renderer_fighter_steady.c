@@ -298,7 +298,6 @@ static sb32 ndsFtrSteadyPose(u32 slot, const NDSFtrSteady *steady,
                              const FTStruct *fp)
 {
     const NDSFtrLeanInstance *inst = &sNdsFtrLeanInstances[slot];
-    const NDSRendererNativeFighterRoot *inputs = NULL;
     const u32 modulate = ndsRendererAdapterFighterColorModulate(fp);
 
     ndsRendererAdapterSetShuffleOffset(fp);
@@ -323,16 +322,9 @@ static sb32 ndsFtrSteadyPose(u32 slot, const NDSFtrSteady *steady,
     {
         return FALSE;
     }
-    if ((steady->sites & NDS_FTR_LEAN_SITES_INPUTS) != 0u)
-    {
-        /* Metal parts: their texture matrix comes from the shared inputs. */
-        sNdsFighterDisplayReplayPreambles = sNdsFtrDrawMemo[slot].preambles;
-        ndsFtrLeanRefreshInputs(inst, modulate);
-        inputs = sNdsRendererAdapterNativeOwnerWorkspace.production_roots;
-    }
     return ndsFtrLeanPacketSteadyPatch(
         slot, &steady->list, steady->mv_sites, inst->root_count,
-        &sNdsFtrLeanProjection, sNdsFtrLeanWorlds, inputs, steady->owner_slot,
+        &sNdsFtrLeanProjection, sNdsFtrLeanWorlds, steady->owner_slot,
         inst->detail);
 }
 

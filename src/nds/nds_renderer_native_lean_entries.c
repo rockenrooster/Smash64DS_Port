@@ -2161,13 +2161,6 @@ ndsFtrLeanPacketModelviewSites(u32 battle_slot, u32 **sites,
             mask |= 1u << packet->texgen_groups[i].root;
         }
     }
-    if ((packet->texgen_group_count != 0u) &&
-        (state->texgen_map == NDS_FTR_LEAN_TEXGEN_MAP_NONE))
-    {
-        /* No site map: the generic texgen patch reads the refreshed
-         * production inputs (the caller refreshes them for this draw). */
-        mask |= NDS_FTR_LEAN_SITES_INPUTS;
-    }
     if (state->vtx10 == 1u)
     {
         mask |= NDS_FTR_LEAN_SITES_VTX10;
@@ -2517,11 +2510,9 @@ u32 ndsFtrLeanPacketPatch(u32 battle_slot, const NDSFtrLeanPatchView *view,
         else
 #endif
         {
-            /* No site map: the generic patch reads the refreshed production
-             * inputs (the caller refreshed them: NDS_FTR_LEAN_SITES_INPUTS). */
-            texgen_ok = (view->inputs != NULL) ?
-                ndsFighterPacketPatchTexgen(packet, view->inputs,
-                                            view->root_count) : FALSE;
+            /* No site map: the generic patch. */
+            texgen_ok = ndsFighterPacketPatchTexgen(packet, view->worlds,
+                                                    view->root_count);
         }
         if (texgen_ok == FALSE)
         {
@@ -2837,7 +2828,6 @@ u32 ndsFtrLeanPacketSteadyPatch(u32 battle_slot,
                                 u32 *const *mv_sites, u32 root_count,
                                 const NDSRendererMatrix20p12 *projection,
                                 const NDSRendererMatrix20p12 *worlds,
-                                const NDSRendererNativeFighterRoot *inputs,
                                 u32 owner_slot, u32 use_low_detail)
 {
     NDSFighterPacket *packet = (NDSFighterPacket *)list->packet;
@@ -2875,9 +2865,8 @@ u32 ndsFtrLeanPacketSteadyPatch(u32 battle_slot,
                 return FALSE;
             }
         }
-        else if ((inputs == NULL) ||
-                 (ndsFighterPacketPatchTexgen(packet, inputs, root_count) ==
-                  FALSE))
+        else if (ndsFighterPacketPatchTexgen(packet, worlds, root_count) ==
+                 FALSE)
         {
             return FALSE;
         }
@@ -2891,7 +2880,6 @@ u32 ndsFtrLeanPacketSteadyPatch(u32 battle_slot,
 #else
     (void)battle_slot;
     (void)worlds;
-    (void)inputs;
     (void)owner_slot;
     (void)use_low_detail;
 #endif

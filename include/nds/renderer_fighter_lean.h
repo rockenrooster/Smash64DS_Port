@@ -380,12 +380,10 @@ typedef struct NDSFtrLeanCounters
 extern NDSFtrLeanCounters gNdsFtrLean;
 #endif
 
-/* Slice 5 cost A/B (any tick-HUD ROM, like bits 1/2/4): each bit puts one
+/* Slice 5 cost A/B (any tick-HUD ROM, like bits 1/2/4): the bit puts one
  * slice 5 cut back to its slice 4 form on the same ROM.
- *   128  the head's camera LookAt runs for every fighter (no reuse)
- *   256  the per-draw patch refreshes the shared production inputs first */
+ *   128  the head's camera LookAt runs for every fighter (no reuse) */
 #define NDS_FTR_LEAN_SLOW_HEAD_LOOKAT 128u
-#define NDS_FTR_LEAN_SLOW_REFRESH 256u
 
 /* A9: the per-draw phase clocks (head, guard and its parts, kernel, patch and
  * its parts, book, submit and its parts: ~30 clock reads per frame per
@@ -601,7 +599,6 @@ typedef struct NDSFtrLeanPatchView
     u32 modulate;
     const NDSRendererMatrix20p12 *projection;
     const NDSRendererMatrix20p12 *worlds;
-    const NDSRendererNativeFighterRoot *inputs;
 } NDSFtrLeanPatchView;
 #define NDS_FTR_LEAN_VIEW_PRE(view, root) \
     (&(view)->preambles[(view)->event_index[(root)]])
@@ -649,13 +646,9 @@ u32 ndsFtrLeanMaterialize(u32 battle_slot, u32 entry, const u32 *key,
 void ndsFtrLeanPacketDrop(u32 battle_slot);
 /* The active list's per-root LOAD4x3 parameter sites, for the kernel to
  * write (their cache lines are marked for the submit). Returns the mask of
- * roots whose Q20.12 world the patch also reads (Link's texgen group roots),
- * or NDS_FTR_LEAN_SITES_NONE. Slice 5: bit 31 (NDS_FTR_LEAN_SITES_INPUTS, no
- * root -- NDS_FTR_LEAN_ROOT_MAX is 24) says the list's texgen patch reads the
- * refreshed production inputs (NDSFtrLeanPatchView.inputs): texgen sites and
- * no site map. */
+ * roots whose Q20.12 world the patch also reads (the texgen groups' roots), or
+ * NDS_FTR_LEAN_SITES_NONE. */
 #define NDS_FTR_LEAN_SITES_NONE 0xffffffffu
-#define NDS_FTR_LEAN_SITES_INPUTS 0x80000000u
 /* Bit 30: the list's corners are VTX_10 (NDS_FTR_LEAN_ENTRY_VTX16 above): the
  * kernel writes each site's translation row at 4x. */
 #define NDS_FTR_LEAN_SITES_VTX10 0x40000000u
@@ -692,8 +685,7 @@ void ndsFtrLeanPacketAgain(u32 battle_slot);
  * TRUE while the list needs no more than that, i.e. the guard would pass and
  * the patch would leave its tiles and its light alone. Tint: the shade words
  * for the draw's colour modulate, as the patch derives them. Patch: the camera
- * and the texgen words (`inputs`: as NDSFtrLeanPatchView's), and the lines of
- * the sites the kernel wrote, cleaned. */
+ * and the texgen words, and the lines of the sites the kernel wrote, cleaned. */
 typedef struct NDSFtrLeanSteadyList
 {
     const void *packet;         /* the list these are in */
@@ -711,7 +703,6 @@ u32 ndsFtrLeanPacketSteadyPatch(u32 battle_slot,
                                 u32 *const *mv_sites, u32 root_count,
                                 const NDSRendererMatrix20p12 *projection,
                                 const NDSRendererMatrix20p12 *worlds,
-                                const NDSRendererNativeFighterRoot *inputs,
                                 u32 owner_slot, u32 use_low_detail);
 #if NDS_TICK_HUD
 /* Lab: the active list's words as they are now, to compare them later. Compare

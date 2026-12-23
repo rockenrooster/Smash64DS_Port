@@ -321,10 +321,11 @@ static inline u32 ndsFighterPacketTexgenRgba(
     return rgba;
 }
 
+/* `worlds`: the roots' own, as the kernel wrote them for this draw. */
 static s32 ndsFighterPacketPatchTexgen(
     NDSFighterPacket *packet,
-    const NDSRendererNativeFighterRoot *inputs,
-    u32 input_count)
+    const NDSRendererMatrix20p12 *worlds,
+    u32 root_count)
 {
     const LookAt *look_at;
     const NDSRendererMatrix20p12 *directions_for = NULL;
@@ -358,30 +359,28 @@ static s32 ndsFighterPacketPatchTexgen(
     {
         const NDSFighterPacketTexgenGroup *group =
             &packet->texgen_groups[group_index];
+        const NDSRendererMatrix20p12 *world = &worlds[group->root];
         u32 first_site;
         u32 site_end;
         u32 site_index;
 
         first_site = group->first_site;
         site_end = first_site + group->site_count;
-        if (((u32)group->root >= input_count) ||
-            (inputs[group->root].modelview_matrix == NULL) ||
+        if (((u32)group->root >= root_count) ||
             (site_end > (u32)packet->texgen_site_count))
         {
             return FALSE;
         }
-        if (inputs[group->root].modelview_matrix != directions_for)
+        if (world != directions_for)
         {
             if ((ndsRendererNativePrepareTexgenDirectionQ15(
-                     &look_at->l[0], inputs[group->root].modelview_matrix,
-                     &lookat_x) == FALSE) ||
+                     &look_at->l[0], world, &lookat_x) == FALSE) ||
                 (ndsRendererNativePrepareTexgenDirectionQ15(
-                     &look_at->l[1], inputs[group->root].modelview_matrix,
-                     &lookat_y) == FALSE))
+                     &look_at->l[1], world, &lookat_y) == FALSE))
             {
                 return FALSE;
             }
-            directions_for = inputs[group->root].modelview_matrix;
+            directions_for = world;
         }
         if (group->reserved[1] != 0u)
         {
@@ -486,12 +485,12 @@ static s32 ndsFighterPacketPatchTexgen(
 #else
 static s32 ndsFighterPacketPatchTexgen(
     NDSFighterPacket *packet,
-    const NDSRendererNativeFighterRoot *inputs,
-    u32 input_count)
+    const NDSRendererMatrix20p12 *worlds,
+    u32 root_count)
 {
     (void)packet;
-    (void)inputs;
-    (void)input_count;
+    (void)worlds;
+    (void)root_count;
     return TRUE;
 }
 
