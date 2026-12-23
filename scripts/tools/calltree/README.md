@@ -26,13 +26,19 @@ jump into another function is a tail call; an interrupt is a frame of its own;
 a return to an address no frame holds has switched stacks (a coroutine or a
 thread) and takes that stack up again.
 
-Two recorders ride on the profiler, both for the profiled window only:
+Three recorders ride on the profiler, all for the profiled window only:
 
 - `MELONDS_ARM9_RUNS=FILE`: every straight run of main-RAM and ITCM code the ARM9
-  executed, in order, as two words, its first and its last instruction. The input of
-  a cache simulation (`scripts/tools/itcm_select.py`).
+  executed, in order, as two words, its first and its last instruction.
+- `MELONDS_ARM9_DATA=FILE`: the address of every read the data cache answered or
+  fetched a line for, and of every read of ITCM and DTCM, in order, a word each. The
+  two together are the input of a cache simulation (`scripts/tools/fastmem_select.py`).
 - `MELONDS_ARM9_FLOW=CSV` with `MELONDS_ARM9_FLOW_TICKS=FIRST,COUNT`: which memory the
   draw of a frame wrote and the next logic tick read, by the functions at both ends.
+
+`MELONDS_ARM9_SHIFT=2` runs the ARM9 at twice its clock beside the same memory and
+bus, as a DSi does for a program in DSi mode (`ndsCpuClockOfADsi`, src/nds/main.c):
+what the game does there, and how much it gains, without a DSi's firmware.
 
 Its source and build live in `D:\Stuff\DevFolder\Recomps_DS\melonDS-calltree`.
 To make it again, from PowerShell (not Git Bash: ccache needs USERPROFILE):

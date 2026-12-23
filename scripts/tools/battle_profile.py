@@ -25,7 +25,7 @@ unit, because GCC refuses a profile another compile has open; a unit without one
 compiled as ever. Lines count from their function's first one, so a profile outlives
 edits elsewhere; a function rewritten since is compiled by stale counts, correct but
 no better than without. Make it anew after a merge that moves much code, then choose
-ITCM again (itcm_select.py): inlining changes what is worth a place there.
+ITCM and DTCM again (fastmem_select.py): inlining changes what is worth a place there.
 """
 import argparse
 import bisect

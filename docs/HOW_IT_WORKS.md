@@ -112,7 +112,7 @@ works very differently, so **no N64 graphics commands are interpreted on the DS*
 | Memory | Size | What the port uses it for |
 | --- | --- | --- |
 | Main RAM | 4 MB | The program: about 2.9 MB including its data. The rest is the heaps for the current screen. In the heaviest wireless test matches the free heap went down to about 30 KB. |
-| ITCM (fast code memory) | 32 KB | The hottest code: the float and memory-copy routines, parts of the renderer and collision, and hot game functions, chosen by replaying recorded matches through the instruction cache's rules (`scripts/tools/itcm_select.py`). 32,328 of 32,768 bytes used. |
+| ITCM (fast code memory) | 32 KB | The hottest code: the float and memory-copy routines, parts of the renderer and collision, and hot game functions, chosen by replaying recorded matches through the instruction cache's rules (`scripts/tools/fastmem_select.py`). 32,328 of 32,768 bytes used. |
 | DTCM (fast data memory) | 16 KB | The main stack and hot data. 12,244 bytes used. |
 | Shared WRAM | 32 KB | All of it given to the ARM9, for the battle fighters' structures, their pose data and their objects. |
 | VRAM | 656 KB | Textures, palettes and 2D graphics, assigned per screen. |

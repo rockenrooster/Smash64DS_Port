@@ -1,5 +1,5 @@
 diff --git a/src/ARM.cpp b/src/ARM.cpp
-index 880eeab..bbbafba 100644
+index 3228369..cee4c2e 100644
 --- a/src/ARM.cpp
 +++ b/src/ARM.cpp
 @@ -1517,10 +1517,42 @@ int ARM::RemoteCmd(const u8* cmd, size_t len)
@@ -68,7 +68,7 @@ index 880eeab..bbbafba 100644
  }
  #endif
 diff --git a/src/ARM9PerformanceProfiler.cpp b/src/ARM9PerformanceProfiler.cpp
-index cc92ad3..3d88ba8 100644
+index 60cd09c..a71fe59 100644
 --- a/src/ARM9PerformanceProfiler.cpp
 +++ b/src/ARM9PerformanceProfiler.cpp
 @@ -12,6 +12,7 @@
@@ -79,7 +79,7 @@ index cc92ad3..3d88ba8 100644
  #include <cstdlib>
  #include <fstream>
  #include <iomanip>
-@@ -78,6 +79,32 @@ void ARM9PerformanceProfiler::ConfigureFromEnvironment()
+@@ -78,6 +79,34 @@ void ARM9PerformanceProfiler::ConfigureFromEnvironment()
      {
          OutputPath = path;
          Enabled = true;
@@ -90,6 +90,8 @@ index cc92ad3..3d88ba8 100644
 +            Recording = false;
 +            const char* runs = std::getenv("MELONDS_ARM9_RUNS");
 +            if (runs && *runs) RunsPath = runs;
++            const char* data = std::getenv("MELONDS_ARM9_DATA");
++            if (data && *data) { DataPath = data; DataEnabled = true; }
 +            const char* flow = std::getenv("MELONDS_ARM9_FLOW");
 +            const char* ticks = std::getenv("MELONDS_ARM9_FLOW_TICKS");
 +            if (flow && *flow && ticks &&
@@ -112,7 +114,7 @@ index cc92ad3..3d88ba8 100644
          return;
      }
  
-@@ -121,6 +148,26 @@ void ARM9PerformanceProfiler::FinalizeCurrent(u64 timestamp)
+@@ -121,6 +150,26 @@ void ARM9PerformanceProfiler::FinalizeCurrent(u64 timestamp)
          TimestampDiscontinuities++;
      }
  
@@ -139,7 +141,7 @@ index cc92ad3..3d88ba8 100644
      const Key key{CurrentPC, ActiveRegion, static_cast<u8>(CurrentThumb), 0};
      Entry& entry = Entries[key];
      if (entry.Instructions == 0)
-@@ -162,6 +209,12 @@ void ARM9PerformanceProfiler::ApplyPendingControls(u64 timestamp)
+@@ -162,6 +211,12 @@ void ARM9PerformanceProfiler::ApplyPendingControls(u64 timestamp)
  
      if (PendingReset)
      {
@@ -152,7 +154,7 @@ index cc92ad3..3d88ba8 100644
          Entries.clear();
          RegionEntries.clear();
          TimestampDiscontinuities = 0;
-@@ -192,6 +245,22 @@ void ARM9PerformanceProfiler::BeginInstruction(
+@@ -192,6 +247,22 @@ void ARM9PerformanceProfiler::BeginInstruction(
  
      FinalizeCurrent(timestamp);
      ApplyPendingControls(timestamp);
@@ -175,7 +177,7 @@ index cc92ad3..3d88ba8 100644
  
      CurrentPC = pc;
      CurrentThumb = thumb;
-@@ -202,6 +271,317 @@ void ARM9PerformanceProfiler::BeginInstruction(
+@@ -202,6 +273,317 @@ void ARM9PerformanceProfiler::BeginInstruction(
      Finished = false;
  }
  
@@ -493,10 +495,16 @@ index cc92ad3..3d88ba8 100644
  bool ARM9PerformanceProfiler::HandleMarker(u32 value, u64 timestamp)
  {
      if ((value & MarkerMask) != MarkerMagic)
-@@ -336,8 +716,17 @@ std::string ARM9PerformanceProfiler::MetadataReportPath(const std::string& pcPat
+@@ -336,8 +718,23 @@ std::string ARM9PerformanceProfiler::MetadataReportPath(const std::string& pcPat
  
  bool ARM9PerformanceProfiler::WriteReports() const
  {
++    if (!DataPath.empty())
++    {
++        std::ofstream file(DataPath, std::ios::binary);
++        file.write(reinterpret_cast<const char*>(Data.data()),
++                   static_cast<std::streamsize>(Data.size() * sizeof(u32)));
++    }
 +    if (!RunsPath.empty())
 +    {
 +        std::ofstream file(RunsPath, std::ios::binary);
@@ -512,7 +520,7 @@ index cc92ad3..3d88ba8 100644
      using PCRow = std::pair<Key, Entry>;
      std::vector<PCRow> pcRows;
 diff --git a/src/ARM9PerformanceProfiler.h b/src/ARM9PerformanceProfiler.h
-index 7800324..17542e2 100644
+index 7d0a54c..0563a1f 100644
 --- a/src/ARM9PerformanceProfiler.h
 +++ b/src/ARM9PerformanceProfiler.h
 @@ -16,6 +16,7 @@
@@ -523,25 +531,31 @@ index 7800324..17542e2 100644
  
  #include "types.h"
  
-@@ -43,6 +44,11 @@ public:
+@@ -43,6 +44,13 @@ public:
      static constexpr u16 MarkerReset = 0xFFFE;
      static constexpr u16 MarkerRegionOff = 0xFFFF;
  
 +    // A data access of the guest's, before it happens (see Flows below).
 +    bool FlowEnabled = false;
++    bool DataEnabled = false;
++    void DataRead(u32 addr) { if (Recording) Data.push_back(addr); }
 +    void FlowRead(u32 addr, u32 size) noexcept;
 +    void FlowWrite(u32 addr, u32 size) noexcept;
 +
      // Which hardware unit the ARM9 was blocked on.
      //
      // Classes below GXBlamed are a partition of the ARM9Timestamp delta: they
-@@ -206,6 +212,14 @@ public:
+@@ -206,6 +214,18 @@ public:
      };
  
  private:
 +    // MELONDS_ARM9_RUNS=path: the straight runs of main-RAM code the ARM9
 +    // executes, in order, while recording: first and last instruction (a cache
 +    // simulation's input).
++    // MELONDS_ARM9_DATA=path: the address of every read the data cache served or
++    // refilled for, and of every read of ITCM and DTCM, in order, while recording.
++    std::string DataPath;
++    std::vector<u32> Data;
 +    std::string RunsPath;
 +    std::vector<u32> Runs;
 +    u32 RunFirst = 0;
@@ -550,7 +564,7 @@ index 7800324..17542e2 100644
      struct Key
      {
          u32 PC = 0;
-@@ -243,6 +257,87 @@ private:
+@@ -243,6 +263,87 @@ private:
          std::array<s64, StallClassCount> Classes{};
      };
  
@@ -639,10 +653,19 @@ index 7800324..17542e2 100644
      void FinalizeCurrent(u64 timestamp);
      void ApplyPendingControls(u64 timestamp);
 diff --git a/src/CP15.cpp b/src/CP15.cpp
-index 7695dd0..59c1ba0 100644
+index 5204026..2fb1563 100644
 --- a/src/CP15.cpp
 +++ b/src/CP15.cpp
-@@ -2324,6 +2324,9 @@ void ARMv5::DCacheFin8()
+@@ -592,6 +592,8 @@ bool ARMv5::DCacheLookup(const u32 addr)
+     ARM9PerformanceProfiler::ScopedStallClass a9cls(
+         PerformanceProfiler, NDS.ARM9Timestamp, ARM9PerformanceProfiler::StallClass::DCacheFill);
+ 
++    if (PerformanceProfiler.DataEnabled)
++        PerformanceProfiler.DataRead(addr);
+     //Log(LogLevel::Debug,"DCache load @ %08x\n", addr);
+     const u32 tag = (addr & ~(DCACHE_LINELENGTH - 1));
+     const u32 id = ((addr >> DCACHE_LINELENGTH_LOG2) & (DCACHE_LINESPERSET-1)) << DCACHE_SETS_LOG2;
+@@ -2324,6 +2326,9 @@ void ARMv5::DCacheFin8()
  
  bool ARMv5::DataRead8(u32 addr, u8 reg)
  {
@@ -652,7 +675,23 @@ index 7695dd0..59c1ba0 100644
      // Data Aborts
      // Exception is handled in the actual instruction implementation
      if (!(PU_Map[addr>>12] & CP15_MAP_READABLE)) [[unlikely]]
-@@ -2464,6 +2467,9 @@ void ARMv5::DCacheFin16()
+@@ -2357,6 +2362,7 @@ void ARMv5::DRead8_2()
+         NDS.ARM9Timestamp += DataCycles = 1;
+         ITCMTimestamp = NDS.ARM9Timestamp;
+         DataRegion = Mem9_ITCM;
++        if (PerformanceProfiler.DataEnabled) PerformanceProfiler.DataRead(addr);
+         *val = *(u8*)&ITCM[addr & (ITCMPhysicalSize - 1)];
+         return;
+     }
+@@ -2364,6 +2370,7 @@ void ARMv5::DRead8_2()
+     {
+         NDS.ARM9Timestamp += DataCycles = 1;
+         DataRegion = Mem9_DTCM;
++        if (PerformanceProfiler.DataEnabled) PerformanceProfiler.DataRead(addr);
+         *val = *(u8*)&DTCM[addr & (DTCMPhysicalSize - 1)];
+         return;
+     }
+@@ -2464,6 +2471,9 @@ void ARMv5::DCacheFin16()
  
  bool ARMv5::DataRead16(u32 addr, u8 reg)
  {
@@ -662,7 +701,23 @@ index 7695dd0..59c1ba0 100644
      // Data Aborts
      // Exception is handled in the actual instruction implementation
      if (!(PU_Map[addr>>12] & CP15_MAP_READABLE)) [[unlikely]]
-@@ -2605,6 +2611,9 @@ void ARMv5::DCacheFin32()
+@@ -2499,6 +2509,7 @@ void ARMv5::DRead16_2()
+         NDS.ARM9Timestamp += DataCycles = 1;
+         ITCMTimestamp = NDS.ARM9Timestamp + DataCycles;
+         DataRegion = Mem9_ITCM;
++        if (PerformanceProfiler.DataEnabled) PerformanceProfiler.DataRead(addr);
+         *val = *(u16*)&ITCM[addr & (ITCMPhysicalSize - 1)];
+         return;
+     }
+@@ -2506,6 +2517,7 @@ void ARMv5::DRead16_2()
+     {
+         NDS.ARM9Timestamp += DataCycles = 1;
+         DataRegion = Mem9_DTCM;
++        if (PerformanceProfiler.DataEnabled) PerformanceProfiler.DataRead(addr);
+         *val = *(u16*)&DTCM[addr & (DTCMPhysicalSize - 1)];
+         return;
+     }
+@@ -2605,6 +2617,9 @@ void ARMv5::DCacheFin32()
  
  bool ARMv5::DataRead32(u32 addr, u8 reg)
  {
@@ -672,7 +727,23 @@ index 7695dd0..59c1ba0 100644
      // Data Aborts
      // Exception is handled in the actual instruction implementation
      if (!(PU_Map[addr>>12] & CP15_MAP_READABLE)) [[unlikely]]
-@@ -2744,6 +2753,9 @@ void ARMv5::DRead32_5()
+@@ -2640,6 +2655,7 @@ void ARMv5::DRead32_2()
+         NDS.ARM9Timestamp += DataCycles = 1;
+         ITCMTimestamp = NDS.ARM9Timestamp + DataCycles;
+         DataRegion = Mem9_ITCM;
++        if (PerformanceProfiler.DataEnabled) PerformanceProfiler.DataRead(addr);
+         *val = *(u32*)&ITCM[addr & (ITCMPhysicalSize - 1)];
+         LDRRegs &= ~1<<reg;
+         return;
+@@ -2648,6 +2664,7 @@ void ARMv5::DRead32_2()
+     {
+         NDS.ARM9Timestamp += DataCycles = 1;
+         DataRegion = Mem9_DTCM;
++        if (PerformanceProfiler.DataEnabled) PerformanceProfiler.DataRead(addr);
+         *val = *(u32*)&DTCM[addr & (DTCMPhysicalSize - 1)];
+         LDRRegs &= ~1<<reg;
+         return;
+@@ -2744,6 +2761,9 @@ void ARMv5::DRead32_5()
  
  bool ARMv5::DataRead32S(u32 addr, u8 reg)
  {
@@ -682,7 +753,23 @@ index 7695dd0..59c1ba0 100644
      // Data Aborts
      // Exception is handled in the actual instruction implementation
      if (!(PU_Map[addr>>12] & CP15_MAP_READABLE)) [[unlikely]]
-@@ -2921,6 +2933,9 @@ void ARMv5::DRead32S_5B()
+@@ -2772,6 +2792,7 @@ void ARMv5::DRead32S_2()
+         NDS.ARM9Timestamp += DataCycles = 1;
+         // we update the timestamp during the actual function, as a sequential itcm access can only occur during instructions with strange itcm wait cycles
+         DataRegion = Mem9_ITCM;
++        if (PerformanceProfiler.DataEnabled) PerformanceProfiler.DataRead(addr);
+         *val = *(u32*)&ITCM[addr & (ITCMPhysicalSize - 1)];
+         LDRRegs &= ~1<<reg;
+         return;
+@@ -2780,6 +2801,7 @@ void ARMv5::DRead32S_2()
+     {
+         NDS.ARM9Timestamp += DataCycles = 1;
+         DataRegion = Mem9_DTCM;
++        if (PerformanceProfiler.DataEnabled) PerformanceProfiler.DataRead(addr);
+         *val = *(u32*)&DTCM[addr & (DTCMPhysicalSize - 1)];
+         LDRRegs &= ~1<<reg;
+         return;
+@@ -2921,6 +2943,9 @@ void ARMv5::DRead32S_5B()
  
  bool ARMv5::DataWrite8(u32 addr, u8 val, u8 reg)
  {
@@ -692,7 +779,7 @@ index 7695dd0..59c1ba0 100644
      // Data Aborts
      // Exception is handled in the actual instruction implementation
      if (!(PU_Map[addr>>12] & CP15_MAP_WRITEABLE)) [[unlikely]]
-@@ -3056,6 +3071,9 @@ void ARMv5::DWrite8_5()
+@@ -3056,6 +3081,9 @@ void ARMv5::DWrite8_5()
  
  bool ARMv5::DataWrite16(u32 addr, u16 val, u8 reg)
  {
@@ -702,7 +789,7 @@ index 7695dd0..59c1ba0 100644
      // Data Aborts
      // Exception is handled in the actual instruction implementation
      if (!(PU_Map[addr>>12] & CP15_MAP_WRITEABLE)) [[unlikely]]
-@@ -3193,6 +3211,9 @@ void ARMv5::DWrite16_5()
+@@ -3193,6 +3221,9 @@ void ARMv5::DWrite16_5()
  
  bool ARMv5::DataWrite32(u32 addr, u32 val, u8 reg)
  {
@@ -712,7 +799,7 @@ index 7695dd0..59c1ba0 100644
      // Data Aborts
      // Exception is handled in the actual instruction implementation
      if (!(PU_Map[addr>>12] & CP15_MAP_WRITEABLE)) [[unlikely]]
-@@ -3339,6 +3360,9 @@ void ARMv5::DWrite32_5()
+@@ -3339,6 +3370,9 @@ void ARMv5::DWrite32_5()
  
  bool ARMv5::DataWrite32S(u32 addr, u32 val, u8 reg)
  {
@@ -722,3 +809,17 @@ index 7695dd0..59c1ba0 100644
      // Data Aborts
      // Exception is handled in the actual instruction implementation
      if (!(PU_Map[addr>>12] & CP15_MAP_WRITEABLE)) [[unlikely]]
+diff --git a/src/NDS.cpp b/src/NDS.cpp
+index 515679f..f3770fa 100644
+--- a/src/NDS.cpp
++++ b/src/NDS.cpp
+@@ -464,7 +464,8 @@ void NDS::Reset()
+     }
+     else
+     {
+-        ARM9ClockShift = 1;
++        { const char* shift = getenv("MELONDS_ARM9_SHIFT"); /* 2: a DSi's 134 MHz */
++          ARM9ClockShift = ((shift != nullptr) && (*shift == '2')) ? 2 : 1; }
+         MainRAMMask = 0x3FFFFF;
+     }
+     // has to be called before InitTimings
