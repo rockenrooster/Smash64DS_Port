@@ -2287,22 +2287,35 @@ static u32 ndsBattlePlaytestQueueSwitch(u32 paused)
     return pressed;
 }
 
-static void ndsBattlePlaytestLoad(void)
+/* `first`: this is the match's first picture. (The row is written with the others
+ * behind it: the screen is wiped once more in between.) */
+static void ndsBattlePlaytestLoad(u32 first)
 {
     extern u32 gNdsPlaytestLoadBegan;
     extern u32 gNdsPlaytestLoadBytes;
     extern volatile uint32_t gNdsAudioStorageBytes;
     extern volatile uint32_t gNdsLoadAheadTaken;
+    static u32 s_vblanks;
+    static u32 s_bytes;
+    static u32 s_ahead;
 
-    if (gNdsPlaytestLoadBegan == 0u)
+    if (first != 0u)
     {
-        return;
+        s_vblanks = 0u;
+        if (gNdsPlaytestLoadBegan != 0u)
+        {
+            s_vblanks = ndsPlatformVBlankCount() - gNdsPlaytestLoadBegan;
+            s_bytes = gNdsAudioStorageBytes - gNdsPlaytestLoadBytes;
+            s_ahead = gNdsLoadAheadTaken;
+        }
+        gNdsPlaytestLoadBegan = 0u;
     }
-    ndsNetUiLine(4u, "LOAD %luVB %luKB %lu AHEAD",
-                 (unsigned long)(ndsPlatformVBlankCount() - gNdsPlaytestLoadBegan),
-                 (unsigned long)((gNdsAudioStorageBytes - gNdsPlaytestLoadBytes) >> 10),
-                 (unsigned long)(gNdsLoadAheadTaken >> 10));
-    gNdsPlaytestLoadBegan = 0u;
+    else if (s_vblanks != 0u)
+    {
+        ndsNetUiLine(4u, "LOAD %luVB %luKB %lu AHEAD",
+                     (unsigned long)s_vblanks, (unsigned long)(s_bytes >> 10),
+                     (unsigned long)(s_ahead >> 10));
+    }
 }
 
 static void ndsBattlePlaytestLines(void)
@@ -2339,9 +2352,12 @@ static void ndsBattlePlaytestLines(void)
     {
         s.on = 0u;
     }
+    if (frames == 0u)
+    {
+        ndsBattlePlaytestLoad(1u);
+    }
     if (frames < 3u)
     {
-        ndsBattlePlaytestLoad();
         /* (The first retrace still tells of the picture before the match.) */
         ndsPlatformPlaytestRetraces(&s.retraces[0]);
         ndsPlatformPlaytestRetraces(&s.retraces[0]);
@@ -2384,6 +2400,8 @@ static void ndsBattlePlaytestLines(void)
                 if (i == 0u)
                 {
                     const u32 waits = ndsPlatformPlaytestSwapWaits();
+
+                    ndsBattlePlaytestLoad(0u);
 
                     ndsNetUiLine(10u, "SWAP 198 %s 222 %s 100 %s",
                                  ((waits & 1u) != 0u) ? "WAIT" : "ONCE",
