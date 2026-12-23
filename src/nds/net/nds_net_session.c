@@ -498,9 +498,10 @@ static void ndsNetHandleLeave(const u8 *src, u32 port)
     if (ndsNetLobbyMemberLeft(src, port) == 0u)
         return;
     if (name[0] != '\0')
-        ndsNetUiLine(21, " %s left the match.", name);
+        ndsNetUiLine(NDS_NET_UI_MATCH_NOTICE, " %s left the match.", name);
     else
-        ndsNetUiLine(21, " Player %lu left the match.", (unsigned long)(who + 1u));
+        ndsNetUiLine(NDS_NET_UI_MATCH_NOTICE, " Player %lu left the match.",
+                     (unsigned long)(who + 1u));
     ndsNetLockstepAbort();
 }
 
@@ -666,13 +667,14 @@ static void ndsNetWaitNotice(u32 tick)
             strncpy(name, ndsNetLobbyMemberName(p), NDS_NET_NAME_LEN);
             name[NDS_NET_NAME_LEN] = '\0';
             if (name[0] != '\0')
-                ndsNetUiLine(21, " Waiting for %s...", name);
+                ndsNetUiLine(NDS_NET_UI_MATCH_NOTICE, " Waiting for %s...", name);
             else
-                ndsNetUiLine(21, " Waiting for player %lu...", (unsigned long)(p + 1u));
+                ndsNetUiLine(NDS_NET_UI_MATCH_NOTICE, " Waiting for player %lu...",
+                             (unsigned long)(p + 1u));
             return;
         }
     }
-    ndsNetUiLine(21, " Waiting for the other players...");
+    ndsNetUiLine(NDS_NET_UI_MATCH_NOTICE, " Waiting for the other players...");
 }
 
 /* Ends the match without inventing a result. As the source's pause quit
@@ -710,7 +712,7 @@ static u32 ndsNetHoldsLeave(u32 stalled)
         if (sNetLeaveHeldSince != 0u)
         {
             sNetLeaveHeldSince = 0u;
-            ndsNetUiLine(22, "");
+            ndsNetUiLine(NDS_NET_UI_MATCH_HINT, "");
         }
         return 0u;
     }
@@ -719,14 +721,14 @@ static u32 ndsNetHoldsLeave(u32 stalled)
         if (sNetLeaveHeldSince != 0u)
         {
             sNetLeaveHeldSince = 0u;
-            ndsNetUiLine(22, "");
+            ndsNetUiLine(NDS_NET_UI_MATCH_HINT, "");
         }
         return 0u;
     }
     if (sNetLeaveHeldSince == 0u)
     {
         sNetLeaveHeldSince = now;
-        ndsNetUiLine(22, " Hold START to leave the match.");
+        ndsNetUiLine(NDS_NET_UI_MATCH_HINT, " Hold START to leave the match.");
     }
     return ((now - sNetLeaveHeldSince) >= NDS_NET_LEAVE_HOLD_VBLANKS) ? 1u : 0u;
 }
@@ -734,8 +736,8 @@ static u32 ndsNetHoldsLeave(u32 stalled)
 static void ndsNetLeaveMatch(void)
 {
     sNetLeaveHeldSince = 0u;
-    ndsNetUiLine(22, "");
-    ndsNetUiLine(21, " You left the match.");
+    ndsNetUiLine(NDS_NET_UI_MATCH_HINT, "");
+    ndsNetUiLine(NDS_NET_UI_MATCH_NOTICE, " You left the match.");
     ndsNetLockstepAbort();
     /* LEAVE to the room, then the radio stops: this console is out of it. */
     ndsNetSessionClose();
@@ -797,14 +799,14 @@ static void __attribute__((noinline)) ndsNetWaitForTick(void)
             noticed = 1u;
             ndsNetWaitNotice(sNetTick);
             if (sNetLeaveHeldSince == 0u)
-                ndsNetUiLine(22, " Hold START to leave.");
+                ndsNetUiLine(NDS_NET_UI_MATCH_HINT, " Hold START to leave.");
         }
 #if NDS_FREEZE_DIAGNOSTICS
         /* Diagnostic playtests: the radio's own counters (frames sent and
          * received, TX buffer stalls, RX ring overflows) and the tick it
          * waits on, refreshed twice a second while it waits. */
         if (waited >= NDS_NET_STALL_NOTICE && ((waited - NDS_NET_STALL_NOTICE) % 30u) == 0u)
-            ndsNetUiLine(20, " T%lu R%lu N%lu F%lu B%lu",
+            ndsNetUiLine(NDS_NET_UI_MATCH_RADIO, " T%lu R%lu N%lu F%lu B%lu",
                          (unsigned long)ndsNetLinkStat(NDS_NET_STAT_TX_SENT),
                          (unsigned long)ndsNetLinkStat(NDS_NET_STAT_RX_FRAMES),
                          (unsigned long)ndsNetLinkStat(NDS_NET_STAT_TX_NO_BUFFER),
@@ -820,20 +822,20 @@ static void __attribute__((noinline)) ndsNetWaitForTick(void)
             gNdsNetStallVBlanks += waited;
             if (waited > gNdsNetStallMaxVBlanks)
                 gNdsNetStallMaxVBlanks = waited;
-            ndsNetUiLine(21, " Connection lost.");
+            ndsNetUiLine(NDS_NET_UI_MATCH_NOTICE, " Connection lost.");
             if (sNetLeaveHeldSince == 0u)
-                ndsNetUiLine(22, "");
+                ndsNetUiLine(NDS_NET_UI_MATCH_HINT, "");
             ndsNetLockstepAbort();
             return;
         }
     }
     if (noticed != 0u)
     {
-        ndsNetUiLine(21, "");
+        ndsNetUiLine(NDS_NET_UI_MATCH_NOTICE, "");
         if (sNetLeaveHeldSince == 0u)
-            ndsNetUiLine(22, "");
+            ndsNetUiLine(NDS_NET_UI_MATCH_HINT, "");
 #if NDS_FREEZE_DIAGNOSTICS
-        ndsNetUiLine(20, "");
+        ndsNetUiLine(NDS_NET_UI_MATCH_RADIO, "");
 #endif
     }
     if (waited != 0u)
@@ -857,9 +859,9 @@ void ndsNetBattleGate(void)
         /* Plan 7.3: a divergence ends the match, naming the first tick whose
          * digests differ; state is never copied to repair it. */
         if (gNdsNetDesyncBatch == 0u)
-            ndsNetUiLine(21, " The consoles' setups differ.");
+            ndsNetUiLine(NDS_NET_UI_MATCH_NOTICE, " The consoles' setups differ.");
         else
-            ndsNetUiLine(21, " Out of sync at tick %lu.",
+            ndsNetUiLine(NDS_NET_UI_MATCH_NOTICE, " Out of sync at tick %lu.",
                          (unsigned long)(2u * gNdsNetDesyncBatch + 1u));
         ndsNetLockstepAbort();
         return;
@@ -1311,10 +1313,10 @@ void ndsNetBattleEnd(void)
     if ((gNdsNetDesyncBatch != 0xFFFFFFFFu) || (pending != 0u))
     {
         if (gNdsNetDesyncBatch != 0xFFFFFFFFu)
-            ndsNetUiLine(21, " Out of sync at tick %lu.",
+            ndsNetUiLine(NDS_NET_UI_MATCH_NOTICE, " Out of sync at tick %lu.",
                          (unsigned long)(2u * gNdsNetDesyncBatch + 1u));
         else
-            ndsNetUiLine(21, " Connection lost.");
+            ndsNetUiLine(NDS_NET_UI_MATCH_NOTICE, " Connection lost.");
         ndsNetLockstepAbort();
         return;
     }
