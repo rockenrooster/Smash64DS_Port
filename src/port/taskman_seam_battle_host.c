@@ -986,7 +986,7 @@ void ndsFTCommonPrepareEntrances(void);
 static void ndsBattlePlayablePresentRealtimeFrame(void)
 {
     const u32 phase = ndsBattlePlayablePacingPhase();
-    const u32 vblanks = gNdsBattleFrameTicks;
+    const u32 vblanks = gNdsBattleFrameTicks + ndsNetBattleHold();
     u32 target;
     u32 start;
     u32 shown;

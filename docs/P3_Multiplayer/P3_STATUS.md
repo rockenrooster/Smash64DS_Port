@@ -75,6 +75,18 @@ one-minute matches each with items and CPUs: with nothing lost both stay at two
 ticks, 58.3-59.5 FPS; with 3% and 10% of the packets lost the delay goes to
 three and four, 57.6-58.6 FPS; 0 desyncs, 0 aborts.
 
+In step (since 2026-12-23). The console that loads faster is at the first tick
+first, waits there for the others' records, and used to stay as far ahead of them
+as their input delay let it: it found the next record missing at nearly every
+gate of the match and waited 7 ms for it, which left it half of a frame's time,
+and every lost packet cost it a wait. The packets say which tick their sender is
+at. A console that is two ticks or more ahead of the slowest at every one of
+twelve gates shows one picture a VBlank longer, and does so again while it still
+is (`ndsNetLeadNote`, `gNdsNetHolds`). That happens about twice at a match's
+start; after it both have a tick to spare. A smaller lead is left alone, so two
+consoles never take turns. `scripts/net/test_net_in_step.py` has the model with
+two to four consoles, lost packets and one that stumbles.
+
 How many ticks a console draws in one frame is its own affair, by its own
 clock (`docs/HOW_IT_WORKS.md`, Timing): one short of time shows 30 frames a
 second while the others show 60. For that a tick must compute the same whether
@@ -118,9 +130,13 @@ first tick ("Out of sync at tick N" or "The consoles' setups differ"). Thirty
 seconds without progress end it as "Connection lost"; whoever waits may leave
 sooner by holding START. When the battle ends, every console
 compares its terminal tick's digest with every peer's before Results publish a
-winner (plan 7.3); a difference, or a peer that never sends one within three
-seconds, ends it the same way. Each ending is the source's reset: Results
-shows NO CONTEST and everyone returns to the lobby.
+winner. One that has compared all of them says so in its packets and goes on
+sending its own until every peer has said the same, for two seconds at most, so a
+radio dropout at that moment costs no finished match (2026-12-23; until then it
+sent for 12 VBlanks and left: in the simulation of `scripts/net/test_net_battle_end.py`
+39 of 627 dropouts at the end were a NO CONTEST, now none). A difference, or a peer
+that stays away for three seconds, shows NO CONTEST and everyone returns to the
+lobby.
 
 START pauses for the host alone, with one exception the source makes itself:
 a fighter KO'd in a team Stock match takes a stock from a teammate with START
@@ -396,9 +412,12 @@ transfer first (`02f17b20f59`); a hardware retest decides. Channel 13 stays (own
 
 ## Testing
 
-- `melonDS-mp`: an export of the owner's melonDS-Accurate `master` (the build
-  the runner slots use) plus a frontend patch. `MELONDS_MP_INSTANCES=N` opens
-  N in-process instances of the ROM, which share emulated wifi.
+- `melonDS-mp`: the owner's melonDS-Accurate `master` (the build the runner
+  slots use) plus `scripts/tools/linkclock/melonds-linkclock.patch`.
+  `MELONDS_MP_INSTANCES=N` opens N in-process instances of the ROM, which share
+  emulated wifi and, since 2026-12-23, one clock. Before that each ran as fast as
+  the PC let it, so a stutter of the PC was a wait of seconds in the game: waits
+  and lost connections of older runs say nothing about the game (the digests do).
   `MELONDS_NO_ACTIVATE=1` keeps every window minimized and never activated.
 - Lab builds: `NDS_NET_LAB_PING=1` (radio exchange at boot),
   `NDS_NET_LAB_MATCH=1` (two consoles agree a fixed match at boot), and

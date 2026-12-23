@@ -41,6 +41,9 @@ void ndsNetBattleGate(void);                  /* blocks until the tick can run *
 void ndsNetBattleInstallTick(void);           /* its pads, before it runs */
 void ndsNetBattleTickDone(void);              /* it ran and the match goes on */
 void ndsNetBattleEnd(void);
+/* How many VBlanks more the next picture is shown, 0 or 1: this console is ahead
+ * of the others ("In step", nds_net_session.c). Asked once a picture. */
+uint32_t ndsNetBattleHold(void);
 
 
 #endif
