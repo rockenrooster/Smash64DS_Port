@@ -1255,6 +1255,16 @@ static u32 ndsFtrLeanPackPad(u32 header)
             (sNdsFtrLeanGxParams[header] == 0u)) ? 1u : 0u;
 }
 
+/* TRUE for a header of four corner commands (0x20-0x27) of one parameter each: any
+ * but VTX_16. Nearly every header of a list is one, and a walk over its words may
+ * step over it at once. */
+static inline u32 ndsFtrLeanFourCorners(u32 header)
+{
+    return (((header & 0xf8f8f8f8u) == 0x20202020u) &&
+            ((((header ^ 0x23232323u) + 0x7f7f7f7fu) & 0x80808080u) ==
+             0x80808080u)) ? TRUE : FALSE;
+}
+
 /* Copy whole blocks of packed commands (the packer's layout: a header of four
  * opcodes, their parameters, a dummy word where the last opcode takes none) and
  * add `delta` (mod 64) to the polygon ID of every POLYGON_ATTR in them. FALSE when

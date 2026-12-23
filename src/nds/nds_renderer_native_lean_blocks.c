@@ -492,6 +492,11 @@ ndsFtrLeanLookEach(const u32 *words, u32 count, const NDSFtrLeanLook *look,
         u32 params = 0u;
         u32 slot;
 
+        if (ndsFtrLeanFourCorners(header) != FALSE)
+        {
+            i += 4u;
+            continue;
+        }
         for (slot = 0u; slot < 4u; slot++)
         {
             const u32 op = (header >> (slot * 8u)) & 0xffu;

@@ -171,7 +171,8 @@ ndsRendererAdapterMvpKind48RowsQ(const NDSRendererAdapterMvpMod1Q *mod1,
  * identical; the efground actors share it too). The operands
  * are kept while the CObj's own inputs (eye, at, perspective) are
  * bit-identical, so every value it serves is the one the recalc would
- * compute. It claims the row memo (resets it as its owner)
+ * compute: the perspectives while the lens is, which a camera that only moves
+ * keeps (2026-12-23). It claims the row memo (resets it as its owner)
  * whenever the stage prepare's camera has claimed it since. */
 typedef struct NDSRendererAdapterSharedMvpCameraKey
 {
@@ -191,7 +192,9 @@ static NDSRendererMatrix20p12 sNdsSharedMvpPerspective;
 static NDSRendererAdapterMvpCamera *ndsRendererAdapterSharedMvpCamera(CObj *cobj)
 {
     NDSRendererAdapterSharedMvpCameraKey key;
+    const u32 place = (u32)offsetof(NDSRendererAdapterSharedMvpCameraKey, fovy);
     u16 norm;
+    sb32 lens;
 
     memset(&key, 0, sizeof(key));
     key.eye = cobj->vec.eye;
@@ -201,8 +204,10 @@ static NDSRendererAdapterMvpCamera *ndsRendererAdapterSharedMvpCamera(CObj *cobj
     key.near = cobj->projection.persp.near;
     key.far = cobj->projection.persp.far;
     key.scale = cobj->projection.persp.scale;
-    if ((sNdsSharedMvpCameraCobj != (const void *)cobj) ||
-        (memcmp(&key, &sNdsSharedMvpCameraKey, sizeof(key)) != 0))
+    lens = ((sNdsSharedMvpCameraCobj == (const void *)cobj) &&
+            (memcmp(&key.fovy, &sNdsSharedMvpCameraKey.fovy,
+                    sizeof(key) - place) == 0)) ? TRUE : FALSE;
+    if (lens == FALSE)
     {
         norm = cobj->projection.persp.norm;
         ndsRendererAdapterCameraPerspFast(&sNdsSharedMvpPerspective, &norm,
@@ -213,6 +218,9 @@ static NDSRendererAdapterMvpCamera *ndsRendererAdapterSharedMvpCamera(CObj *cobj
                                           cobj->projection.persp.scale);
         sNdsSharedMvpCamera.perspective = &sNdsSharedMvpPerspective;
         sNdsSharedMvpCamera.perspective_f_valid = FALSE;
+    }
+    if ((lens == FALSE) || (memcmp(&key, &sNdsSharedMvpCameraKey, place) != 0))
+    {
         sNdsSharedMvpCamera.mod1_valid = FALSE;
         sNdsSharedMvpCameraKey = key;
         sNdsSharedMvpCameraCobj = cobj;
