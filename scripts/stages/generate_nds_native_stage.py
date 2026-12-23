@@ -40,6 +40,7 @@ import _paths  # noqa: E402  -- puts every scripts/ area folder on sys.path
 import native_matrix_math as stage_matrix_math
 
 from native_stage_descriptors import get_descriptor as _get_stage_descriptor
+from nds_word_sum import word_sum, words as words_of
 
 
 def _resolve_stage(stage: str | object = "dreamland"):
@@ -4991,7 +4992,9 @@ NDS_STAGE_BLOB_MAGIC = b"NSB1"
 # NDSNativeStageBinding row: u32 x2, u16 x6, u8 x6, u16 pad = 28 bytes (the C
 # struct pads to 4); source_vertex_count and triangle_count are u16.
 BINDING_ROW_FORMAT = "<IIHHHHHHBBBBBBH"
-NDS_STAGE_BLOB_ABI = 2  # 2: 28-byte binding rows (u16 vertex and triangle counts)
+# 2: 28-byte binding rows (u16 vertex and triangle counts); 3: the body is whole
+# words, with their sum (nds_word_sum.py) in place of an FNV-1a.
+NDS_STAGE_BLOB_ABI = 3
 NDS_STAGE_BLOB_HEADER_LEN = 160
 NDS_STAGE_BLOB_ABSENT = 0xFFFFFFFF
 
@@ -5493,8 +5496,7 @@ def build_stage_blob(packet: Packet, stage: str | object = "dreamland") -> bytes
             body.append(0)
         offsets.append(len(body))
         body += raw
-    body_bytes = bytes(body)
-    fnv = fnv1a_bytes(body_bytes)
+    body_bytes = bytes(body) + bytes(-len(body) % 4)
     header = struct.pack(
         _BLOB_HEADER_STRUCT,
         NDS_STAGE_BLOB_MAGIC,
@@ -5502,7 +5504,7 @@ def build_stage_blob(packet: Packet, stage: str | object = "dreamland") -> bytes
         NDS_STAGE_BLOB_HEADER_LEN,
         packet.slab_bytes(),
         len(body_bytes),
-        fnv,
+        word_sum(words_of(body_bytes)),
         *(counts[key] for key in _BLOB_COUNT_KEYS),
         rigid,
         camera,
@@ -5520,12 +5522,12 @@ def build_stage_blob(packet: Packet, stage: str | object = "dreamland") -> bytes
 def parse_stage_blob(data: bytes) -> tuple[dict, Packet]:
     """Parse a blob back into its header scalars and Packet.
 
-    Raises Falsifier on any structural mismatch (magic, abi, lengths, hash).
+    Raises Falsifier on any structural mismatch (magic, abi, lengths, sum).
     """
     if len(data) < NDS_STAGE_BLOB_HEADER_LEN:
         raise falsify("stage blob is shorter than its header")
     fields = struct.unpack_from(_BLOB_HEADER_STRUCT, data, 0)
-    (magic, abi, header_len, slab_bytes, body_len, fnv,
+    (magic, abi, header_len, slab_bytes, body_len, body_sum,
      *rest) = fields
     counts = dict(zip(_BLOB_COUNT_KEYS, rest[:25]))
     rigid, camera, has_seg0, gkind, _reserved, dl_mask = rest[25:31]
@@ -5540,8 +5542,8 @@ def parse_stage_blob(data: bytes) -> tuple[dict, Packet]:
     if len(data) != NDS_STAGE_BLOB_HEADER_LEN + body_len:
         raise falsify("stage blob body length mismatch")
     body = data[NDS_STAGE_BLOB_HEADER_LEN:]
-    if fnv1a_bytes(body) != fnv:
-        raise falsify("stage blob FNV mismatch")
+    if len(body) % 4 or word_sum(words_of(body)) != body_sum:
+        raise falsify("stage blob sum mismatch")
 
     def table_len(index: int) -> int:
         key = _BLOB_TABLE_ORDER[index]
@@ -5613,7 +5615,7 @@ def parse_stage_blob(data: bytes) -> tuple[dict, Packet]:
     binding_dobjs = tuple(r[0] for r in rows(14, "<H"))
     binding_heads = tuple(table(15))
     header = {
-        "slab_bytes": slab_bytes, "body_bytes": body_len, "fnv": fnv,
+        "slab_bytes": slab_bytes, "body_bytes": body_len, "sum": body_sum,
         "counts": counts, "rigid_mask": rigid, "camera_mask": camera,
         "has_generated_segment0": has_seg0, "gkind": gkind,
         "dl_link_owner_mask": dl_mask, "packed_cache_bytes": packed_bytes,
@@ -5693,7 +5695,7 @@ def verify_blob_roundtrip(packet: Packet, stage: str | object = "dreamland"
     counts = _blob_counts(packet, desc)
     if header["counts"] != counts:
         raise require_blob("blob roundtrip: header counts differ")
-    return len(blob), header["fnv"]
+    return len(blob), header["sum"]
 
 
 def default_blob_output_for_stage(stage_name: str) -> Path:
@@ -6332,11 +6334,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             blob_output = repo_root / blob_output
         blob_output.parent.mkdir(parents=True, exist_ok=True)
         blob_output.write_bytes(blob)
-        blob_fnv = fnv1a_bytes(blob[NDS_STAGE_BLOB_HEADER_LEN:])
+        blob_sum = word_sum(words_of(blob[NDS_STAGE_BLOB_HEADER_LEN:]))
         print(
             "M3_NATIVE_STAGE_BLOB_OK "
             f"stage={desc.name} bytes={len(blob)} "
-            f"fnv=0x{blob_fnv:08x} path={blob_output}"
+            f"sum=0x{blob_sum:08x} path={blob_output}"
         )
     print(
         "M3_NATIVE_STAGE_GENERATION_OK "

@@ -59,6 +59,7 @@ $$(NDS_P4_GEN)/$(1)/preview.fpc: $$(NDS_P4_GEN)/$(1)/nds_p4_$(1).generated.c \
 		$$(PROJECT_ROOT)/scripts/p4/p4_preview_pack.py $$(PROJECT_ROOT)/scripts/p4/p4_native_owner.py \
 		$$(PROJECT_ROOT)/scripts/p4/p4_contents.py $$(PROJECT_ROOT)/scripts/p4/contents.json \
 		$$(PROJECT_ROOT)/scripts/p4/ft_layout.py $$(PROJECT_ROOT)/include/nds/nds_preview_pack.h \
+		$$(PROJECT_ROOT)/scripts/nds_word_sum.py \
 		$$(PROJECT_ROOT)/scripts/p4/owners/$(1).json
 	python "$$(PROJECT_ROOT)/scripts/p4/p4_preview_pack.py" --o2r "$$(NDS_P4_GEN)/$(1)/o2r" \
 		--content $(1) --export-root "$$(NDS_P4_EXPORT)" --out "$$@" \

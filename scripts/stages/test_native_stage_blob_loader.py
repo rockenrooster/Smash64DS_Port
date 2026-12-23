@@ -3,12 +3,13 @@
 Compiles the REAL loader TU on host against small shadows
 (scripts/stages/native_stage_blob_host/) of its DS-only imports and drives
 it with REAL generated blobs: cold load, same-scene reuse, heap-generation
-invalidation, FNV/hash, truncation, header/offset bounds, binding-table
+invalidation, the sum, truncation, header/offset bounds, binding-table
 initialization, and the caller-lifetime rules the resolver relies on
 (re-fetch per use, gkind match, NULL after rewind or failed load).
 
 No ROM build, no emulator. Failures are one short line per case.
 """
+import os
 import shutil
 import struct
 import subprocess
@@ -20,11 +21,12 @@ import generate_nds_native_stage as generator
 
 FIXTURE = Path(__file__).resolve().parent / "native_stage_blob_host"
 LOADER = Path(__file__).resolve().parents[2] / "src" / "nds" / "nds_native_stage_blob.c"
+SUMS = LOADER.with_name("nds_word_sum.c")
 INCLUDE = Path(__file__).resolve().parents[2] / "include"
 
 # Header field offsets (generate_nds_native_stage header comment).
 _OFF_MAGIC, _OFF_ABI, _OFF_HLEN = 0, 4, 6
-_OFF_SLAB, _OFF_BODY, _OFF_FNV = 8, 12, 16
+_OFF_SLAB, _OFF_BODY, _OFF_SUM = 8, 12, 16
 _OFF_COUNTS = 20
 _OFF_RIGID, _OFF_CAMERA = 70, 78
 _OFF_SEG0, _OFF_GKIND, _OFF_DLMASK = 86, 87, 90
@@ -58,16 +60,17 @@ class LoaderHarness:
             [compiler, "-std=c11", "-Wall", "-Wextra", "-O1",
              "-I", str(FIXTURE), "-I", str(INCLUDE),
              "-o", str(self.binary),
-             str(FIXTURE / "harness.c"), str(LOADER)],
+             str(FIXTURE / "harness.c"), str(LOADER), str(SUMS)],
             capture_output=True, text=True, timeout=120)
         if result.returncode != 0:
             raise AssertionError(
                 "harness compile failed: " + (result.stdout + result.stderr)[-2000:])
 
-    def run(self, root, command, gkind):
+    def run(self, root, command, gkind, wrong_reads=0):
         result = subprocess.run(
             [str(self.binary), str(root), command, str(gkind)],
-            capture_output=True, text=True, timeout=60)
+            capture_output=True, text=True, timeout=60,
+            env={**os.environ, "BLOB_WRONG_READS": str(wrong_reads)})
         if result.returncode != 0:
             raise AssertionError(
                 f"harness {command}/{gkind} exited {result.returncode}: "
@@ -241,6 +244,16 @@ class StageBlobLoaderTests(unittest.TestCase):
         root = self.stage_root({name: bytes(bad)})
         self.check_failed_block(
             self.harness.run(root, "once", self.gkinds[name])["a"],
+            self.gkinds[name], "hash")
+
+    def test_a_body_that_comes_wrong_is_read_once_more(self):
+        name = "sector"
+        root = self.stage_root({name: self.blobs[name]})
+        self.check_packet_block(
+            self.harness.run(root, "once", self.gkinds[name], wrong_reads=1)["a"],
+            name, self.blobs[name])
+        self.check_failed_block(
+            self.harness.run(root, "once", self.gkinds[name], wrong_reads=2)["a"],
             self.gkinds[name], "hash")
 
     def test_truncated_blob_fails_read(self):

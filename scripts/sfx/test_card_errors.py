@@ -190,6 +190,23 @@ int main(void) {
 ''')
 
 
+def test_a_file_that_is_not_what_was_built():
+    """A match goes on without it, and so does a load that can; any other load ends."""
+    run_c("#include <setjmp.h>\nstatic jmp_buf ends;\n" +
+          HARNESS.replace("slept++;", "if (++slept == 1000) longjmp(ends, 1);") + r'''
+int main(void) {
+    ndsCardPictureShown();
+    ndsCardWrong(); assert(line_shown() && !slept && !gNdsCardStops);
+    ndsCardSceneLoads(); gNdsCardOptional = 1;
+    ndsCardWrong(); assert(!slept && !gNdsCardStops);
+    gNdsCardOptional = 0;
+    if (setjmp(ends) == 0) { ndsCardWrong(); assert(0); }
+    assert(gNdsCardStops == 1 && slept == 1000 && lit == 1000 && beats == 1000 && line_shown());
+    return 0;
+}
+''')
+
+
 READER = HARNESS + r'''
 static uint32_t sRomBytes = sizeof(rom_data);
 static unsigned sStorageMutex;

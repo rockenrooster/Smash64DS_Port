@@ -136,11 +136,14 @@ def test_kirby_bex2_contains_private_source_yoshi_pixels(tmp_path):
     import struct
     battle.generate(tmp_path, ["kirby"])
     data = (tmp_path / "08.ext").read_bytes()
-    magic, version, externs, count, size, expected_hash, reserved = struct.unpack_from(
+    magic, version, externs, count, size, expected_sum, reserved = struct.unpack_from(
         battle.EXTERN_HEADER_FMT, data)
-    assert (magic, version, count, size, reserved) == (battle.EXTERN_MAGIC, 2, 2, 296, 0)
-    first = struct.calcsize(battle.EXTERN_HEADER_FMT) + externs * 6
-    assert battle.fpc.fnv1a32(data[first:]) == expected_hash
+    assert (magic, version, count, size, reserved) == (battle.EXTERN_MAGIC, 3, 2, 296, 0)
+    rows_at = struct.calcsize(battle.EXTERN_HEADER_FMT)
+    first = rows_at + externs * 6
+    words = battle.fpc.words_of
+    assert battle.fpc.word_sum(words(data[rows_at:first]), words(data[first:first + count * 16]),
+                               words(data[first + count * 16:], big=True)) == expected_sum
     records = [struct.unpack_from(battle.FOREIGN_ROW_FMT, data, first + i * 16)
                for i in range(count)]
     assert records == [(338, 0, 0x9EC8, 0, 32), (338, 0, 0x9EF0, 32, 264)]

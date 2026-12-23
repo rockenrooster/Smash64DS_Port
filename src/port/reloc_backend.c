@@ -8,6 +8,7 @@
 
 #include <ef/effect.h>
 #include <it/item.h>
+#include <nds/nds_card_errors.h>
 #include <nds/nds_f32_exact.h>
 #include <nds/nds_fcmp.h>
 #include <nds/nds_gbi_decode.h>
@@ -17,6 +18,7 @@
 #include <nds/nds_mp_topology.h>
 #include <nds/nds_renderer.h>
 #include <nds/nds_scene_harness.h>
+#include <nds/nds_word_sum.h>
 #include "nds_scene_harness_config.h"
 #include <sys/utils.h>
 #include <wp/weapon.h>

@@ -7,8 +7,8 @@
  * for the life of the ROM (~500 KB across 41 stages). A blob stage instead
  * links only its registry row: scripts/stages/generate_nds_native_stage.py
  * --emit-blob writes one relocatable binary per stage (header + every table
- * laid out exactly as the C structs are, little endian, FNV-1a-32 of the
- * body), staged at nitro:/stages/native_stage_<stage>.bin, and
+ * laid out exactly as the C structs are, little endian, the body's sum:
+ * nds_word_sum.h), staged at nitro:/stages/native_stage_<stage>.bin, and
  * ndsNativeStageBlobLoad reads it into the scene arena at stage start.
  * Dream Land stays linked and byte-identical and never takes this path.
  *
@@ -19,8 +19,9 @@
 
 #define NDS_NATIVE_STAGE_BLOB_MAGIC 0x3142534Eu /* 'NSB1' little endian */
 /* ABI 2 (2026-09-05): NDSNativeStageBinding rows are 28 bytes, with u16
- * source_vertex_count and triangle_count. */
-#define NDS_NATIVE_STAGE_BLOB_ABI 2u
+ * source_vertex_count and triangle_count. ABI 3 (2026-12-23): the body is whole
+ * words, and their sum took the place of an FNV-1a. */
+#define NDS_NATIVE_STAGE_BLOB_ABI 3u
 #define NDS_NATIVE_STAGE_BLOB_HEADER_BYTES 160u
 #define NDS_NATIVE_STAGE_BLOB_TABLE_COUNT 16u
 #define NDS_NATIVE_STAGE_BLOB_ABSENT 0xFFFFFFFFu

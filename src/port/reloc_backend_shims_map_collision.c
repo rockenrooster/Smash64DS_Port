@@ -386,15 +386,15 @@ NDS_COLD void mpCollisionInitGroundData(void)
             /* Blob-resident stage packets load here, beside the ground they
              * draw over: Dream Land's packet stays linked and skips the
              * load, every other kind reads its relocatable blob into the
-             * scene arena now, while load time is cheap. A missing or
-             * corrupt blob leaves the blob packet NULL and the stage
-             * declines through the existing unresolved-kind path; the
-             * player is told of a corrupt one. */
+             * scene arena now, while load time is cheap. A missing blob
+             * leaves the blob packet NULL and the stage declines through
+             * the existing unresolved-kind path; one that is not what was
+             * built ends the load: nobody plays on a stage he cannot see. */
             if ((i != NDS_NATIVE_STAGE_BLOB_GKIND_DREAMLAND) &&
                 (ndsNativeStageBlobLoad(i) == FALSE) &&
                 (gNdsNativeStageBlobHashMismatchCount != 0u))
             {
-                ndsCardNotice();
+                ndsCardStop();
             }
             /* And every asset that packet references (defined later in this
              * translation unit, renderer_adapter_matrix.c). */

@@ -45,7 +45,7 @@ DISPLAY = {
 
 SHARED_MANIFEST = ROOT / "docs" / "optimization" / "archive" / "NDS_BATTLE_CORE_PACKS.generated.json"
 EXTERN_MAGIC = 0x31584542  # "BEX1" little-endian
-EXTERN_VERSION = 2
+EXTERN_VERSION = 3
 EXTERN_HEADER_FMT = "<IHHIIII"
 EXTERN_ROW_FMT = "<HHH"
 FOREIGN_ROW_FMT = "<HHIII"
@@ -789,8 +789,8 @@ def _build_one(kind: str, meta: dict, types: est.TypeTable,
         fpc.HEADER_FMT, fpc.MAGIC, fpc.VERSION,
         64 + 32 * len(sections) + len(data) + len(fixup_bytes) + len(span_bytes),
         fkind, len(sections), len(fixups), len(spans_out), 0,
-        len(data), fpc.fnv1a32(bytes(data)), fpc.fnv1a32(fixup_bytes),
-        fpc.fnv1a32(span_bytes), main_id, model_id, len(model), 0)
+        len(data), *fpc.pack_sums(data, fixup_bytes, span_bytes),
+        main_id, model_id, len(model), 0)
     blob = (header +
             b"".join(struct.pack(fpc.SECTION_FMT, *row) for row in sections) +
             bytes(data) + fixup_bytes + span_bytes)
@@ -854,13 +854,14 @@ def generate(output_dir: pathlib.Path, kinds: list[str]):
                for row in patches for value in row):
             raise BattlePackError(
                 "%s external patch escaped u16 storage" % report["fighter"])
+        patch_map = b"".join(struct.pack(EXTERN_ROW_FMT, *row) for row in patches)
         foreign_map = b"".join(struct.pack(FOREIGN_ROW_FMT, *row) for row in foreign_rows)
-        foreign_hash = fpc.fnv1a32(foreign_map + foreign_data)
+        # ndsBattleExternRead: the rows, then the bank, whose images are big-endian.
+        ext_sum = fpc.word_sum(fpc.words_of(patch_map), fpc.words_of(foreign_map),
+                               fpc.words_of(foreign_data, big=True))
         ext = (struct.pack(EXTERN_HEADER_FMT, EXTERN_MAGIC, EXTERN_VERSION,
                            len(patches), len(foreign_rows), len(foreign_data),
-                           foreign_hash, 0) +
-               b"".join(struct.pack(EXTERN_ROW_FMT, *row) for row in patches) +
-               foreign_map + foreign_data)
+                           ext_sum, 0) + patch_map + foreign_map + foreign_data)
         (output_dir / ("%02d.ext" % report["fkind"])).write_bytes(ext)
         report["external_file_bytes"] = len(ext)
         reports.append(report)
