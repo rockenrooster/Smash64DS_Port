@@ -147,7 +147,7 @@ ndsFtrSteadyArm(u32 slot, const FTStruct *fp, const NDSFtrLeanInstance *inst,
     NDSFtrSteady *steady;
 
     if ((slot >= GMCOMMON_PLAYERS_MAX) || (sNdsFtrLeanMemoFromSlot == 0u) ||
-        (sNdsIntroTransientActive != FALSE) || (fp == sNdsFighterMagnifyFp) ||
+        (sNdsIntroTransientActive != FALSE) ||
         (sNdsFtrHeadMemo[slot].valid == 0u) || (fp->fighter_gobj == NULL) ||
         (inst->watch_count == NDS_FTR_LEAN_WATCH_ALL))
     {
@@ -187,14 +187,21 @@ ndsFtrSteadyArm(u32 slot, const FTStruct *fp, const NDSFtrLeanInstance *inst,
  * With `may_hold`, also TRUE when only the look has moved and its list should
  * wait (*held is then set). What a held draw reads is the armed list's own: the
  * instance's joints and roots, and the memo's preambles, which nothing fills
- * again before the submit. The materials may be gone: they are not looked at. */
-static sb32 __attribute__((noinline))
+ * again before the submit. The materials may be gone: they are not looked at.
+ *
+ * A fighter out of the picture is drawn in the magnifying glass, by the same list
+ * under the glass's projection (renderer_fighter_magnify.c): that draw comes here
+ * too. The draw before it only finds him out of the picture, and that is all of it:
+ * NDS_FTR_STEADY_AWAY. */
+#define NDS_FTR_STEADY_AWAY 2u
+static u32 __attribute__((noinline))
 ndsFtrSteadyReady(u32 slot, const NDSFtrSteady *steady, FTStruct *fp,
                   const GObj *fighter_gobj, u32 may_hold, u32 *held)
 {
     const NDSFtrLeanInstance *inst = &sNdsFtrLeanInstances[slot];
     const NDSFtrHeadMemo *head = &sNdsFtrHeadMemo[slot];
     const NDSRelocLoadedFile *file = inst->owner_file;
+    const u32 glass = (fp == sNdsFighterMagnifyFp) ? TRUE : FALSE;
     void *graphics_heap = gSYTaskmanGraphicsHeap.ptr;
     CObj *cobj;
     u32 inputs[NDS_FTR_HEAD_INPUT_WORDS];
@@ -212,22 +219,12 @@ ndsFtrSteadyReady(u32 slot, const NDSFtrSteady *steady, FTStruct *fp,
         NDS_FTR_STEADY_COUNT(1);
         return FALSE;
     }
-    if ((sNdsFtrDrawMemo[slot].valid == 0u) || (head->valid == 0u) ||
-        (inst->rebind != 0u) || (inst->reprove != 0u) ||
-        (inst->status_gen != sNdsFighterStatusGeneration[slot]) ||
-        (inst->texpart_serial != sNdsFtrLeanTexPartSerial[slot]))
-    {
-        if ((may_hold == FALSE) || (ndsFtrHoldLook(slot, fp) == FALSE))
-        {
-            NDS_FTR_STEADY_COUNT(1);
-            return FALSE;
-        }
-        *held = TRUE;
-    }
-    if ((sNdsFighterDisplayContractLastFrame[slot] ==
-         gNdsRendererProfileFrameCount) ||
+    if (((glass == FALSE) &&
+         ((sNdsFighterMagnifyFp != NULL) ||
+          (sNdsFighterDisplayContractLastFrame[slot] ==
+           gNdsRendererProfileFrameCount))) ||
         (gNdsFtrDrawMemoRoute.route == 0u) || (NDS_FTR_LEAN_SLOW_WORD() != 0u) ||
-        (sNdsIntroTransientActive != FALSE) || (sNdsFighterMagnifyFp != NULL) ||
+        (sNdsIntroTransientActive != FALSE) ||
         (gNdsFtrLeanAlphaPending != 0u) ||
         (gNdsRendererFastRunMode != steady->run_mode) ||
         (gGCCurrentCamera == NULL) || (gGMCameraGObj == NULL) ||
@@ -247,6 +244,40 @@ ndsFtrSteadyReady(u32 slot, const NDSFtrSteady *steady, FTStruct *fp,
     {
         NDS_FTR_STEADY_COUNT(3);
         return FALSE;
+    }
+    cobj = CObjGetStruct(gGMCameraGObj);
+    if (cobj == NULL)
+    {
+        return FALSE;
+    }
+    ndsFtrCameraRefresh(cobj);
+    gSYTaskmanGraphicsHeap.ptr = graphics_heap;
+    if ((glass == FALSE) && (fp->status_id != nFTCommonStatusDeadUpStar) &&
+        (fp->status_id != nFTCommonStatusDeadUpFall) &&
+        (ndsFtrHeadOnScreen(fp, cobj) == FALSE))
+    {
+        if ((fp->pkind != nFTPlayerKindMan) && (fp->pkind != nFTPlayerKindCom) &&
+            (fp->pkind != nFTPlayerKindGameKey))
+        {
+            NDS_FTR_STEADY_COUNT(6);    /* the source does not ask for him */
+            return FALSE;
+        }
+        if (ndsFtrHeadCull(fp, cobj) != FALSE)
+        {
+            return NDS_FTR_STEADY_AWAY;
+        }
+    }
+    if ((sNdsFtrDrawMemo[slot].valid == 0u) || (head->valid == 0u) ||
+        (inst->rebind != 0u) || (inst->reprove != 0u) ||
+        (inst->status_gen != sNdsFighterStatusGeneration[slot]) ||
+        (inst->texpart_serial != sNdsFtrLeanTexPartSerial[slot]))
+    {
+        if ((may_hold == FALSE) || (ndsFtrHoldLook(slot, fp) == FALSE))
+        {
+            NDS_FTR_STEADY_COUNT(1);
+            return FALSE;
+        }
+        *held = TRUE;
     }
     if (*held == FALSE)
     {
@@ -275,21 +306,7 @@ ndsFtrSteadyReady(u32 slot, const NDSFtrSteady *steady, FTStruct *fp,
         NDS_FTR_STEADY_COUNT(5);
         return FALSE;
     }
-    cobj = CObjGetStruct(gGMCameraGObj);
-    if (cobj == NULL)
-    {
-        return FALSE;
-    }
-    ndsFtrCameraRefresh(cobj);
-    gSYTaskmanGraphicsHeap.ptr = graphics_heap;
-    if ((fp->status_id != nFTCommonStatusDeadUpStar) &&
-        (fp->status_id != nFTCommonStatusDeadUpFall) &&
-        (ndsFtrHeadOnScreen(fp, cobj) == FALSE))
-    {
-        NDS_FTR_STEADY_COUNT(6);
-        return FALSE;
-    }
-    return ndsFtrLeanCameraReady();
+    return (ndsFtrLeanCameraReady() != FALSE) ? TRUE : FALSE;
 }
 
 /* The armed list with this draw's joints, camera, tint and reflections written
@@ -324,8 +341,9 @@ static sb32 ndsFtrSteadyPose(u32 slot, const NDSFtrSteady *steady,
     }
     return ndsFtrLeanPacketSteadyPatch(
         slot, &steady->list, steady->mv_sites, inst->root_count,
-        &sNdsFtrLeanProjection, sNdsFtrLeanWorlds, steady->owner_slot,
-        inst->detail);
+        (fp == sNdsFighterMagnifyFp) ? &sNdsFighterMagnifyProjection :
+                                       &sNdsFtrLeanProjection,
+        sNdsFtrLeanWorlds, steady->owner_slot, inst->detail);
 }
 
 /* TRUE when the fighter was drawn here. */
@@ -336,6 +354,7 @@ sb32 ndsFtrSteadyDraw(GObj *fighter_gobj)
     const NDSFtrSteady *steady;
     const NDSFtrHeadMemo *head;
     u32 held = FALSE;
+    u32 ready;
     u32 slot;
     u32 triangles;
 #if NDS_TICK_HUD
@@ -348,8 +367,21 @@ sb32 ndsFtrSteadyDraw(GObj *fighter_gobj)
     }
     slot = (u32)fp->nds_slot;
     steady = &sNdsFtrSteady[slot];
-    if ((ndsFtrSteadyReady(slot, steady, fp, fighter_gobj, TRUE, &held) ==
-         FALSE) || (ndsFtrSteadyPose(slot, steady, fp) == FALSE))
+    /* A new look is not put off in the glass: the draw before it, which finds the
+     * fighter away, does not know how long he has kept the old one. */
+    ready = ndsFtrSteadyReady(slot, steady, fp, fighter_gobj,
+                              (fp != sNdsFighterMagnifyFp) ? TRUE : FALSE,
+                              &held);
+    if (ready == NDS_FTR_STEADY_AWAY)
+    {
+        /* What his submit leaves. */
+        sNdsFighterDisplayContractLastFrame[slot] =
+            gNdsRendererProfileFrameCount;
+        gNdsFighterFacingLr = fp->lr;
+        gNdsFighterFacingSlot = slot;
+        return TRUE;
+    }
+    if ((ready == FALSE) || (ndsFtrSteadyPose(slot, steady, fp) == FALSE))
     {
         sNdsFtrHeld[slot] = 0u;
         return FALSE;
@@ -395,7 +427,7 @@ sb32 ndsFtrSteadyDraw(GObj *fighter_gobj)
     ndsRendererProfileSetOwner(NDS_RENDERER_PROFILE_OWNER_NONE);
     ndsFtrLeanAccountDraw(slot, fp, triangles);
     gNdsStageGCDrawAllLoopHardwareFighterSubmitCount++;
-    if (fp->afterimage.drawstatus >= 2)
+    if ((fp->afterimage.drawstatus >= 2) && (fp != sNdsFighterMagnifyFp))
     {
         /* The sword's trail after the fighter, as in the submit. */
         const u32 saved_no_oracle = ndsRendererHardwareNoOracleEnabled();
@@ -573,28 +605,57 @@ NDS_COLD void ndsFighterPrepareMatch(void)
 /* Lab (poke 1): every fighter drawn by the submit, after the steady draw wrote
  * the list it would have sent. The submit writes the same list, so its words
  * must come out the same: [0] draws compared, [1] that differ, [2] the last
- * one's slot, first differing word and count. */
+ * one's slot, first differing word and count. [5] fighters found away, [6] of whom
+ * the source noted something else. */
 volatile u32 gNdsFtrSteadyVerify;
-volatile u32 gNdsFtrSteadyVerified[5];
+volatile u32 gNdsFtrSteadyVerified[7];
 
 void ndsFtrSteadyVerifyDraw(GObj *fighter_gobj)
 {
     FTStruct *fp = ftGetStruct(fighter_gobj);
+    IFPlayerCommon interface;
+    Vec2f away;
+    u32 ready = FALSE;
     u32 armed = FALSE;
 
     if ((fp != NULL) && ((u32)fp->nds_slot < GMCOMMON_PLAYERS_MAX))
     {
         const NDSFtrSteady *steady = &sNdsFtrSteady[(u32)fp->nds_slot];
+        const Vec2f away_before = fp->magnify_pos;
+        const u32 show_before = fp->is_magnify_show;
         u32 held = FALSE;
 
-        if ((ndsFtrSteadyReady((u32)fp->nds_slot, steady, fp, fighter_gobj,
-                               FALSE, &held) != FALSE) &&
-            (ndsFtrSteadyPose((u32)fp->nds_slot, steady, fp) != FALSE))
+        interface = gIFCommonPlayerInterface;
+        ready = ndsFtrSteadyReady((u32)fp->nds_slot, steady, fp, fighter_gobj,
+                                  FALSE, &held);
+        if (ready == NDS_FTR_STEADY_AWAY)
+        {
+            const IFPlayerCommon noted = gIFCommonPlayerInterface;
+
+            away = fp->magnify_pos;
+            gIFCommonPlayerInterface = interface;
+            interface = noted;
+            fp->magnify_pos = away_before;
+            fp->is_magnify_show = show_before;
+        }
+        else if ((ready != FALSE) &&
+                 (ndsFtrSteadyPose((u32)fp->nds_slot, steady, fp) != FALSE))
         {
             armed = ndsFtrLeanPacketKeep((u32)fp->nds_slot);
         }
     }
     ndsFighterDisplayContractSubmit(fighter_gobj);
+    if (ready == NDS_FTR_STEADY_AWAY)
+    {
+        gNdsFtrSteadyVerified[5]++;
+        if ((fp->is_magnify_show == FALSE) ||
+            (memcmp(&away, &fp->magnify_pos, sizeof(away)) != 0) ||
+            (memcmp(&interface, &gIFCommonPlayerInterface,
+                    sizeof(interface)) != 0))
+        {
+            gNdsFtrSteadyVerified[6]++;
+        }
+    }
     if (armed != FALSE)
     {
         u32 first = 0u;
