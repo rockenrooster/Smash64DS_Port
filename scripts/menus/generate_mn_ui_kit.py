@@ -3237,8 +3237,10 @@ CSS_READY_PARTS = (
     Placement("MNPlayersCommon", "llMNPlayersCommonReadyBannerSprite",
               0, 71, False, (0xF4, 0x56, 0x7F),
               tile=(320, 17), period=(8, None)),
+    # Its texels are a ramp down the letters, dark at their edges: without the
+    # second colour one row of seven showed.
     Placement("MNPlayersCommon", "llMNPlayersCommonReadyToFightTextSprite",
-              50, 76, False, (0xFF, 0xFF, 0x9D)),
+              50, 76, False, (0xFF, 0xFF, 0x9D), env=(0xFF, 0xCA, 0x13)),
 )
 SURFACE_SOURCES.append(SurfaceSpec(
     "CSS_READY_ON",
