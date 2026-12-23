@@ -1128,6 +1128,7 @@ __attribute__((used)) volatile u32 gNdsAnimCacheElasticDrops;
 #define NDS_ANIM_CACHE_ELASTIC_MAX_BYTES (448u * 1024u)
 
 void ndsTaskmanElasticRegister(void *base, u8 *(*yield)(u8 *need_top));
+void *ndsTaskmanElasticTop(void);
 static void ndsAnimCacheEvictRawRange(u32 offset, u32 size);
 
 static u8 *ndsAnimCacheElasticYield(u8 *need_top)
@@ -1166,13 +1167,17 @@ static u8 *ndsAnimCacheElasticYield(u8 *need_top)
     return sNdsAnimCacheArena;
 }
 
-/* `available` is the true free space above the aligned cursor. */
+/* `available` is the true free space above the aligned cursor. What the load
+ * is read ahead into, at the heap's end, becomes the block's when the load is
+ * over (ndsAnimCacheArenaTopFree). */
 static sb32 ndsAnimCacheArenaCarveElastic(size_t available,
                                            u32 fighter_bytes)
 {
-    uintptr_t top = (uintptr_t)gSYTaskmanGeneralHeap.end & ~(uintptr_t)31u;
+    uintptr_t top = (uintptr_t)ndsTaskmanElasticTop() & ~(uintptr_t)31u;
+    const size_t lent = (uintptr_t)gSYTaskmanGeneralHeap.end - top;
     u32 bytes;
 
+    available = (available > lent) ? available - lent : 0u;
     if ((fighter_bytes > available) ||
         ((available - fighter_bytes) <=
          (NDS_ANIM_CACHE_ELASTIC_FLOOR + NDS_ANIM_CACHE_ELASTIC_MIN + 32u)))
@@ -1200,6 +1205,30 @@ static sb32 ndsAnimCacheArenaCarveElastic(size_t available,
     NDS_DIAG(gNdsAnimCacheElasticCarves++);
     ndsTaskmanElasticRegister(sNdsAnimCacheArena, ndsAnimCacheElasticYield);
     return TRUE;
+}
+
+/* The bytes above an elastic block are free: it ends where the heap does. */
+void ndsAnimCacheArenaTopFree(void)
+{
+    const uintptr_t top = (uintptr_t)gSYTaskmanGeneralHeap.end & ~(uintptr_t)31u;
+    u32 bytes;
+
+    if ((sNdsAnimCacheArena == NULL) || (sNdsAnimCacheArenaElastic == FALSE) ||
+        (sNdsAnimCacheArenaGeneration != gNdsTaskmanHeapGeneration) ||
+        (top <= (uintptr_t)sNdsAnimCacheArena))
+    {
+        return;
+    }
+    bytes = (u32)(top - (uintptr_t)sNdsAnimCacheArena);
+    if (bytes > NDS_ANIM_CACHE_ELASTIC_MAX_BYTES)
+    {
+        bytes = NDS_ANIM_CACHE_ELASTIC_MAX_BYTES;
+    }
+    if (bytes > sNdsAnimCacheArenaBytes)
+    {
+        sNdsAnimCacheArenaBytes = bytes;
+        gNdsAnimCacheArenaReservedBytes = bytes;
+    }
 }
 
 static sb32 ndsAnimCacheArenaEnsure(void)

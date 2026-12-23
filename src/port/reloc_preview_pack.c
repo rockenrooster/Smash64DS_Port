@@ -874,6 +874,7 @@ static void ndsPreviewPackLoadRead(NDSPreviewPackLoad *load, s32 fkind)
 
     if ((reason != 0u) && (fseek(load->file, data_at, SEEK_SET) == 0))
     {
+        ndsAudioStorageForget();
         reason = ndsPreviewPackLoadOnce(load);
     }
     if (reason != 0u)
@@ -1201,7 +1202,8 @@ NDS_COLD s32 ndsRelocPatchCompactBattleMainExterns(s32 fkind)
     }
     /* Once more when it is not right. */
     if (((ndsBattleExternRead(file, &header, rows, foreign_images) == FALSE) &&
-         ((fseek(file, (long)sizeof(header), SEEK_SET) != 0) ||
+         (ndsAudioStorageForget(),
+          (fseek(file, (long)sizeof(header), SEEK_SET) != 0) ||
           (ndsBattleExternRead(file, &header, rows, foreign_images) == FALSE))) ||
         !ndsBattleForeignImagesValid(foreign_images, header.foreign_count,
                                     header.foreign_bytes))

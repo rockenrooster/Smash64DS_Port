@@ -1311,8 +1311,14 @@ static s32 ndsRelocTurnFile(u32 asset_id, void *data, u32 bytes)
         gNdsRelocWrongFiles++;
         if ((again != 0u) ||
             ((asset_id >= NDS_RELOC_ASSET_NMARIO_MODEL) &&
-             (asset_id <= NDS_RELOC_ASSET_NNESS_MODEL)) ||
-            (ndsRelocAssetLoadData(asset_id, data, bytes, NULL) == FALSE))
+             (asset_id <= NDS_RELOC_ASSET_NNESS_MODEL)))
+        {
+            ndsCardWrong();
+            return FALSE;
+        }
+        /* From the card, not from what was read ahead. */
+        ndsAudioStorageForget();
+        if (ndsRelocAssetLoadData(asset_id, data, bytes, NULL) == FALSE)
         {
             ndsCardWrong();
             return FALSE;

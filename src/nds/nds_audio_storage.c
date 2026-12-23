@@ -16,6 +16,7 @@
 #include <dvm.h>
 #include <nds/nds_audio_storage.h>
 #include <nds/nds_card_errors.h>
+#include <nds/nds_load_ahead.h>
 
 _Static_assert(PxiChannel_User0 == NDS_AUDIO_STORAGE_CHANNEL,
                "A8 storage PXI channel changed");
@@ -257,7 +258,7 @@ static uint32_t ndsAudioStorageNextSequence(void)
 }
 
 /* The ARM7 has nothing to read: a request it has not answered was lost. */
-static int ndsAudioStorageIdles(void)
+int ndsAudioStorageIdles(void)
 {
     DC_InvalidateRange(&sStorageHealth, sizeof(sStorageHealth));
     return sStorageHealth.current == 0u;
@@ -279,8 +280,9 @@ static int ndsAudioStorageIdles(void)
  * service keeps the report counting, which tells the two apart.
  *
  * A read the card refuses is asked for `tries` times in all. */
-static int ndsAudioStorageReadSync(uint32_t offset, void *destination,
-                                   uint32_t bytes, uint32_t tries)
+static int ndsAudioStorageAsk(uint32_t operation, uint32_t offset,
+                              void *destination, uint32_t bytes,
+                              uint32_t tries)
 {
     uint32_t wait_start = (uint32_t)tickGetCount();
     uint32_t waited;
@@ -301,8 +303,7 @@ static int ndsAudioStorageReadSync(uint32_t offset, void *destination,
 
         sequence = ndsAudioStorageNextSequence();
         *line = (NdsAudioStorageRequest){
-            .abi = NDS_AUDIO_STORAGE_ABI,
-            .operation = NDS_AUDIO_STORAGE_READ_CARD_ASYNC,
+            .abi = NDS_AUDIO_STORAGE_ABI, .operation = operation,
             .sequence = sequence, .offset = offset,
             .destination = (uint32_t)(uintptr_t)destination, .bytes = bytes
         };
@@ -361,6 +362,13 @@ static int ndsAudioStorageReadSync(uint32_t offset, void *destination,
         return 0;
     }
     return 1;
+}
+
+static int ndsAudioStorageReadSync(uint32_t offset, void *destination,
+                                   uint32_t bytes, uint32_t tries)
+{
+    return ndsAudioStorageAsk(NDS_AUDIO_STORAGE_READ_CARD_ASYNC, offset,
+                              destination, bytes, tries);
 }
 
 /* A read whose bytes are wanted: nds_card_errors.c says how often it may ask,
@@ -529,9 +537,15 @@ static bool ndsAudioStorageReadCard(void *unused, uint32_t offset,
             memcpy((void *)out, sStorageKept + kept, part);
             gNdsAudioStorageBounceBytes += part;
         }
+        else if ((part = ndsLoadAheadTake(offset, (void *)out, left)) != 0u)
+        {
+            /* A loading scene's, read ahead (nds_load_ahead.c). */
+            gNdsAudioStorageBounceBytes += part;
+        }
         else
         {
             part = ndsAudioStorageDirectBytes(offset, out, begin, end);
+            if (part != 0u) part = ndsLoadAheadMissing(offset, part);
             if (part == 0u)
             {
                 /* Up to where the rest can go straight to its place, or else
@@ -708,6 +722,42 @@ int ndsAudioStorageReadAsync(NdsAudioStorageRequest *request,
 {
     return ndsAudioStorageReadQueue(request, NDS_AUDIO_STORAGE_READ_CARD_ASYNC,
                                     rom_offset, destination, bytes);
+}
+
+int ndsAudioStorageReadAhead(NdsAudioStorageRequest *request,
+                             uint32_t rom_offset, void *destination,
+                             uint32_t bytes)
+{
+    /* Nobody waits for these: not where the card has refused something. */
+    return (ndsCardSuspects(rom_offset, bytes) == 0u) &&
+           ndsAudioStorageReadQueue(request, NDS_AUDIO_STORAGE_READ_CARD_AHEAD,
+                                    rom_offset, destination, bytes);
+}
+
+int ndsAudioStorageAheadPoll(NdsAudioStorageRequest *request)
+{
+    uint32_t done;
+
+    DC_InvalidateRange(request, sizeof(*request));
+    done = ((volatile NdsAudioStorageRequest *)request)->reserved[1];
+    if ((done & NDS_AUDIO_STORAGE_ASYNC_DONE) == 0u) return 0;
+    if (done == (NDS_AUDIO_STORAGE_ASYNC_DONE |
+                 ndsAudioStorageReply(request->sequence, NDS_AUDIO_STORAGE_OK)))
+        return 1;
+    return (done == (NDS_AUDIO_STORAGE_ASYNC_DONE |
+                     ndsAudioStorageReply(request->sequence,
+                                          NDS_AUDIO_STORAGE_STOPPED))) ? 2 : -1;
+}
+
+void ndsAudioStorageStopAhead(void)
+{
+    (void)ndsAudioStorageAsk(NDS_AUDIO_STORAGE_STOP_AHEAD, 0u, NULL, 0u, 1u);
+}
+
+void ndsAudioStorageForget(void)
+{
+    ndsLoadAheadEnd();
+    sStorageKeptBytes = 0u;
 }
 
 /* ndsAudioStorageReadAsync, whose bytes may be used as they land. */

@@ -34,8 +34,18 @@ enum {
     NDS_AUDIO_STORAGE_READ_CARD_ASYNC = 5,
     /* READ_CARD_ASYNC whose bytes may be used as they land: after each part
      * the ARM7 adds its size to reserved[0] of the request line. */
-    NDS_AUDIO_STORAGE_READ_CARD_LANDING = 6
+    NDS_AUDIO_STORAGE_READ_CARD_LANDING = 6,
+    /* READ_CARD_ASYNC for what a loading scene will want (nds_load_ahead.c):
+     * read while nothing else is asked for, everything else between two of its
+     * parts. When the card refuses one, the ARM7 leaves the others too. */
+    NDS_AUDIO_STORAGE_READ_CARD_AHEAD = 7,
+    /* Leave them all. Answered, in reserved[1] as an asynchronous read is, when
+     * every one of them has its own answer and nothing of theirs is written any
+     * more. */
+    NDS_AUDIO_STORAGE_STOP_AHEAD = 8
 };
+/* As many of them at a time. */
+#define NDS_AUDIO_STORAGE_AHEAD_MAX 16u
 /* The parts of a read on an SD card that starts one quickly
  * (nds_audio_main.c). */
 #define NDS_AUDIO_STORAGE_PART 1024u
@@ -45,7 +55,8 @@ enum {
     NDS_AUDIO_STORAGE_OK = 0,
     NDS_AUDIO_STORAGE_BAD_REQUEST = 1,
     NDS_AUDIO_STORAGE_NOT_OPEN = 2,
-    NDS_AUDIO_STORAGE_IO_ERROR = 3
+    NDS_AUDIO_STORAGE_IO_ERROR = 3,
+    NDS_AUDIO_STORAGE_STOPPED = 4
 };
 
 typedef struct NdsAudioStorageRequest {
@@ -113,7 +124,8 @@ static inline int ndsAudioStorageValidate(
         return 0;
     if ((request->operation == NDS_AUDIO_STORAGE_READ_CARD) ||
         (request->operation == NDS_AUDIO_STORAGE_READ_CARD_ASYNC) ||
-        (request->operation == NDS_AUDIO_STORAGE_READ_CARD_LANDING))
+        (request->operation == NDS_AUDIO_STORAGE_READ_CARD_LANDING) ||
+        (request->operation == NDS_AUDIO_STORAGE_READ_CARD_AHEAD))
     {
         if ((request->bytes == 0u) ||
             (request->bytes > NDS_AUDIO_STORAGE_MAX_READ) ||
@@ -135,7 +147,8 @@ static inline int ndsAudioStorageValidate(
                ndsAudioStorageMainRange(request->destination, request->bytes) &&
                request->destination != request_address;
     return ((request->operation == NDS_AUDIO_STORAGE_OPEN_CARD) ||
-            (request->operation == NDS_AUDIO_STORAGE_CLOSE_CARD)) &&
+            (request->operation == NDS_AUDIO_STORAGE_CLOSE_CARD) ||
+            (request->operation == NDS_AUDIO_STORAGE_STOP_AHEAD)) &&
            (request->offset == 0u) && (request->destination == 0u) &&
            (request->bytes == 0u);
 }
@@ -161,6 +174,18 @@ int ndsAudioStorageReadLanding(NdsAudioStorageRequest *request,
                                uint32_t bytes);
 int32_t ndsAudioStorageLandingWait(NdsAudioStorageRequest *request,
                                    uint32_t need, uint32_t sent);
+/* For nds_load_ahead.c. Queued as ndsAudioStorageReadAsync, as
+ * NDS_AUDIO_STORAGE_READ_CARD_AHEAD. -> 0 not queued. */
+int ndsAudioStorageReadAhead(NdsAudioStorageRequest *request,
+                             uint32_t rom_offset, void *destination,
+                             uint32_t bytes);
+/* -> 0 under way, 1 here, 2 left by the ARM7, -1 refused. */
+int ndsAudioStorageAheadPoll(NdsAudioStorageRequest *request);
+/* When this returns, none of them is written any more, and all are answered. */
+void ndsAudioStorageStopAhead(void);
+/* The ARM7 has nothing to read. */
+int ndsAudioStorageIdles(void);
+extern volatile uint32_t gNdsAudioStorageWaitTicks64;
 #endif
 
 #ifdef ARM7

@@ -367,6 +367,7 @@ NDS_RENDERER_COLD u32 ndsStageGxLoad(u32 extra_bytes, void **extra)
         reason = 4u;
         /* Once more when it is not right. */
         if (!ndsStageGxReadBody(&stream, &h, tables, (u32 *)(void *)body, word_lo, word_hi, mask) &&
+            (ndsAudioStorageForget(), TRUE) &&
             !ndsStageGxReadBody(&stream, &h, tables, (u32 *)(void *)body, word_lo, word_hi, mask))
         {
             ndsCardNotice();

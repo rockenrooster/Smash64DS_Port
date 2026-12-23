@@ -26,6 +26,7 @@
 #include <string.h>
 #include <sys/taskman.h>
 
+#include <nds/nds_card_errors.h>
 #include <nds/nds_startup.h>
 #include <nds/nds_reloc_assets.h>
 #include <nds/nds_native_stage_blob.h>
@@ -281,6 +282,10 @@ s32 ndsNativeStageBlobLoad(u32 gkind)
     /* Once more when it is not what was built. */
     for (i = 0u; i < 2u; i++)
     {
+        if (i != 0u)
+        {
+            ndsAudioStorageForget();
+        }
         if (ndsRelocAssetStreamRead(&stream, NDS_NATIVE_STAGE_BLOB_HEADER_BYTES,
                                     slab, body_bytes) == FALSE)
         {

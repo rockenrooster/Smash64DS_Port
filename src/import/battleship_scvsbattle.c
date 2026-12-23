@@ -21,6 +21,8 @@
 #include <nds/nds_reloc_assets.h>
 #include <nds/nds_renderer.h>
 #include <nds/nds_kirby_hat_residency.h>
+#include <nds/nds_load_ahead.h>
+#include <nds/nds_p4.h>
 #include <nds/nds_startup.h>
 #include <nds/nds_net_session.h>
 #include <reloc_data.h>
@@ -121,6 +123,35 @@ static u32 sNdsSCVSBattleLastBattleFree = 0xffffffffu;
  * otherwise it announces itself by voice alone
  * (battleship_ifcommon.c ifCommonSuddenDeathMakeInterface) rather than run
  * the heap out. The bonus boards and the 1P game load their own list. */
+/* What this match reads from here on, ahead of it. */
+static void ndsSCVSBattleReadAhead(void)
+{
+    uint16_t keys[NDS_LOAD_AHEAD_KEYS];
+    u32 count = 0u;
+    s32 i;
+
+    keys[count++] = NDS_LOAD_AHEAD_SCENE(nSCKindVSBattle);
+    keys[count++] = NDS_LOAD_AHEAD_STAGE(gSCManagerBattleState->gkind);
+    for (i = 0; i < GMCOMMON_PLAYERS_MAX; i++)
+    {
+        const SCPlayerData *player = &gSCManagerBattleState->players[i];
+
+        if (player->pkind == nFTPlayerKindNot)
+        {
+            continue;
+        }
+#if NDS_P4
+        if (gNdsP4PlayerContent[i] != 0u)
+        {
+            keys[count++] = NDS_LOAD_AHEAD_CONTENT(gNdsP4PlayerContent[i]);
+            continue;
+        }
+#endif
+        keys[count++] = NDS_LOAD_AHEAD_KIND(player->fkind);
+    }
+    ndsLoadAheadBegin(keys, count);
+}
+
 static void ndsSCVSBattleLoadCommonFiles(void)
 {
     u32 count = ARRAY_COUNT(dGMCommonFileIDs);
@@ -139,6 +170,9 @@ static void ndsSCVSBattleLoadCommonFiles(void)
     }
     lbRelocLoadFilesExtern(dGMCommonFileIDs, count, gGMCommonFiles,
         syTaskmanMalloc(lbRelocGetAllocSize(dGMCommonFileIDs, count), 0x10));
+    /* Behind IFCommonGameStatus, which is taken apart in the heap's free bytes
+     * (ndsRelocLoadIfGameStatusCompact). */
+    ndsSCVSBattleReadAhead();
 }
 #pragma push_macro("lbRelocLoadFilesListed")
 #undef lbRelocLoadFilesListed
