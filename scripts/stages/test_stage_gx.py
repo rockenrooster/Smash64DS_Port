@@ -210,6 +210,15 @@ def test_program_draws_every_source_corner(name):
             gx.compile_packet(replace(packet, runs=tuple(bad)), name)
 
 
+def test_a_word_that_ends_without_a_parameter_is_refused():
+    """GBATEK, GXFIFO: "top-most packed command MUST have parameters"."""
+    ops = [op for op, _, _ in gx.commands([0x10 | 0x15 << 8 | 0x10 << 16, 0, 1])]
+    assert ops == [0x10, 0x15, 0x10, 0]
+    for words in ([0x10 | 0x15 << 8, 0], [0x15], [0x10 | 0x10 << 8 | 0x10 << 16 | 0x15 << 24, 0, 1, 0]):
+        with pytest.raises(ValueError, match='ends with a command without a parameter'):
+            list(gx.commands(words))
+
+
 def test_a_layer_that_draws_nothing_has_no_words():
     """The Remix stages have some; the others' words close up over it."""
     packet = gx.stage.generate(gx.stage._paths.REPO_ROOT, 'hyrule')

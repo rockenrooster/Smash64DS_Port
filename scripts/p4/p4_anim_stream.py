@@ -13,8 +13,8 @@ normalizers (2026-10-12 census, build-prof-banjo).
 This packs every content's (and Kirby's power) animation the same way, with
 the same generator code (read_clip, emit_stream_pack), into
 animation/ftanim_p4_stream.bin; nds_reloc_assets.c reads it as the cast's
-pack's sibling. An AObjEvent32 clip (bit 15 of the content's Anims row) or a
-spline clip stays a loose file and loads as before. The loose files stay in
+pack's sibling. An AObjEvent32 clip (bit 15 of the content's Anims row) stays a
+loose file and loads as before. The loose files stay in
 NitroFS either way: the menus and the event32 clips still name them.
 
 Usage:
@@ -86,14 +86,14 @@ def main() -> int:
             if clip is None:
                 skipped.append((path.name, "unreadable"))
                 continue
-            if clip["aobj32"] or clip["spline"]:
-                skipped.append((path.name, "spline" if clip["spline"] else "AObjEvent32"))
+            if clip["aobj32"]:
+                skipped.append((path.name, "AObjEvent32"))
                 continue
             if clip["asset_id"] != asset_id:
                 raise SystemExit(f"{path}: file id {clip['asset_id']:#06x} is not its name")
             directory.append(clip)
     directory.sort(key=lambda c: c["asset_id"])
-    blob, stats = B.emit_stream_pack(directory)
+    blob, stats = B.emit_stream_pack(directory, 8 * B.IMAGE_MAX)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     if (not args.out.exists()) or (args.out.read_bytes() != blob):
         args.out.write_bytes(blob)

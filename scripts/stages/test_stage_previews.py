@@ -22,6 +22,27 @@ from source_test_helpers import braced, function
 RUNTIME = (REPO / 'src/nds/nds_stage_preview.c').read_text(encoding='utf-8')
 BOB = 40.0  # mnMapsPreviewCameraThreadUpdate (mnmaps.c:1319)
 VISIT = 3   # a stage is seen at the height of the one the screen opened with: here this many rows on
+# Banks A and B while a picture is on the screen: the next one is drawn from line 214 on, by an emulator all at once, and a
+# bank that is away then is a frame without textures. Needs CHECK and the integer types.
+TEXTURE_MEMORY = '''
+static u8 vram[2u * 128u * 1024u];
+static u32 vcount, banks_away, on_screen;
+#define REG_VCOUNT vcount
+#define VRAM_A vram
+enum { VRAM_A_TEXTURE, VRAM_A_LCD, VRAM_B_TEXTURE = 0, VRAM_B_LCD };
+static void vramSetBankA(int lcd) { banks_away = (banks_away & ~1u) | (lcd ? 1u : 0u); }
+static void vramSetBankB(int lcd) { banks_away = (banks_away & ~2u) | (lcd ? 2u : 0u); }
+static void dmaCopyWords(int channel, const void *from, void *to, u32 bytes)
+{
+    CHECK((channel == 3) && (banks_away == 3u) && (bytes != 0u) && !((bytes | (uintptr_t)to) & 3u));
+    CHECK(((u8 *)to >= vram) && (((u8 *)to + bytes) <= (vram + sizeof(vram))));
+    CHECK(!on_screen || (vcount >= 192u));
+    memmove(to, from, bytes);
+    vcount += (bytes + 1599u) / 1600u;
+    CHECK(!on_screen || (vcount <= 214u));
+}
+''' + re.search(r'^#define NDS_TEXTURE_PLACE_FIRST_LINE.*?^}\n', (REPO / 'include/nds/nds_texture_place.h').read_text(encoding='utf-8'),
+                re.S | re.M)[0]
 
 
 @pytest.fixture(scope='module')
@@ -48,12 +69,20 @@ CAMERA = '''
 #include <stdio.h>
 #include <string.h>
 #include <nds/nds_hwmath_unit.h>
+#define ARM9
+#include <nds/nds_gx_stream.h>
 typedef uint32_t u32; typedef int32_t s32; typedef int16_t s16; typedef int64_t s64; typedef uint64_t u64;
-#define FIFO_COMMAND_PACK(a, b, c, d) (((d) << 24) | ((c) << 16) | ((b) << 8) | (a))
 #define GL_PROJECTION 0
 #define GL_POSITION 1
-static u32 sent[64], count;
-#define GFX_FIFO sent[count++]
+/* Recorded, as a queued frame's words are. */
+static u32 sent[64];
+NDSGxStream gNdsGxs = { sent, 4u, sent + 64 };
+void ndsGxsSpill(void) {}
+void ndsGxsWords(uint32_t command, const uint32_t *words, uint32_t count)
+{
+    ndsGxsPut(command);
+    while (count-- != 0u) ndsGxsPut(*words++);
+}
 /* libnds's: a circle is 32768, one is 4096. */
 static s16 sinLerp(s16 angle) { return (s16)lrint(sin((uint16_t)angle * (3.14159265358979323846 / 16384.0)) * 4096.0); }
 '''
@@ -85,9 +114,9 @@ int main(int argc, char **argv)
         sView.drop = rows[(row + VISIT) % head.header.rows].drop;
         for (sView.bob = 0; sView.bob < NDS_STAGE_PREVIEW_BOB_TICS; sView.bob++)
         {
-            count = 0;
+            gNdsGxs.at = sent;
             ndsStagePreviewSendCamera(&rows[row]);
-            for (i = 0; i < count; i++) printf("%u ", (unsigned)sent[i]);
+            for (i = 0; &sent[i] != gNdsGxs.at; i++) printf("%u ", (unsigned)sent[i]);
             printf("\\n");
         }
     }
@@ -214,6 +243,54 @@ int main(int argc, char **argv)
     assert all(bank in (0, 1) and bank not in banks for bank, banks in zip(taken, read)), (taken, read)
 
 
+def test_textures_go_in_behind_the_retrace(baked, tmp_path):
+    """From whatever line a part of a stage's textures is put in place: whole in
+    the end, and no bank away while a picture is drawn."""
+    program = compiled(tmp_path, 'place', '''
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+typedef uint8_t u8; typedef uint32_t u32; typedef int32_t s32;
+#define TRUE 1
+#define FALSE 0
+#define CHECK(x) do { if (!(x)) { printf("line %d: %s\\n", __LINE__, #x); exit(1); } } while (0)
+''' + TEXTURE_MEMORY + braced(RUNTIME, r'typedef struct NDSStagePreviewRow', True) + '''
+static struct { const NDSStagePreviewRow *rows; u8 *staging; u32 staged, staged_placed, placed[1]; u32 drawn; } sView;
+''' + function(RUNTIME, 'ndsStagePreviewPlaceTextures') + '''
+int main(void)
+{
+    static u8 staging[16384];
+    static NDSStagePreviewRow row = { .texture_place = 98304u };
+    u32 line, bytes, n;
+
+    for (n = 0u; n < sizeof(staging); n++) staging[n] = (u8)((n >> 7) ^ n ^ 1u);
+    sView.rows = &row; sView.staging = staging;
+    for (bytes = 32u; bytes <= sizeof(staging); bytes += 1168u)
+    {
+        for (line = 0u; line < 263u; line++)
+        {
+            const u32 in_time = (line >= 192u) && (line < 213u);
+
+            memset(vram, 0, sizeof(vram));
+            sView.staged = bytes; sView.staged_placed = sView.placed[0] = 0u;
+            on_screen = sView.drawn = TRUE;
+            for (n = 1u, vcount = line; !ndsStagePreviewPlaceTextures(0u) && (n < 20u); n++) vcount = line;
+            CHECK(in_time ? (n <= (1u + (bytes / ((213u - line) * 1024u)))) : (sView.placed[0] == 0u));
+            /* Behind the screen's entry nothing is drawn yet. */
+            on_screen = sView.drawn = FALSE;
+            CHECK(in_time || ndsStagePreviewPlaceTextures(0u));
+            CHECK((sView.placed[0] == bytes) && (banks_away == 0u));
+            CHECK(memcmp(vram + row.texture_place, staging, bytes) == 0 && (vram[row.texture_place + bytes] == 0u));
+        }
+    }
+    return 0;
+}
+''')
+    ran = subprocess.run([str(program)], capture_output=True, text=True)
+    assert ran.returncode == 0, ran.stdout[-2000:]
+
+
 def test_materials_stay_in_their_places(baked):
     """Every texture lies whole in its stage's bytes, every palette is in the file."""
     _, data = baked
@@ -247,8 +324,8 @@ def test_every_corner_is_on_its_pixel(baked, camera):
         assert len(listed) == len(source)
         for tic in (0, 45, 135):
             sent = camera(index, tic)
-            assert sent[0] == 0x10151060 and sent[1] == 0xBFFF0000 and sent[2:5] == [0, 1, 0x16] and len(sent) == 21
-            matrix = [signed(w, 32) / 4096 for w in sent[5:]]
+            assert sent[:9] == [0x60, 0xBFFF0000, 0x10, 0, 0x15, 0, 0x10, 1, 0x16] and len(sent) == 25
+            matrix = [signed(w, 32) / 4096 for w in sent[9:]]
             eye = preview.camera.eye
             (x, _), (_, y) = (bake.TARGETS[p.gkind if p.gkind < len(bake.TARGETS) else 0]
                               for p in (preview, previews[(index + VISIT) % len(previews)]))
@@ -324,28 +401,41 @@ READER = '''
 
 #define CARD (4u * 65536u)
 static unsigned char card[CARD];
-static struct { NdsAudioStorageRequest *line; uint32_t offset; void *to; uint32_t bytes; int polls; } flight;
-static int service = 1, broken, reads, sync_reads;
+/* The card's queue: what was asked for first is served first. */
+static struct { NdsAudioStorageRequest *line; uint32_t offset; void *to; uint32_t bytes; int polls; } flights[2];
+static int service = 1, broken, reads, sync_reads, most, ordinary;
 
 int ndsAudioStorageReadAsync(NdsAudioStorageRequest *request, uint32_t offset, void *destination, uint32_t bytes)
 {
-    /* One request in flight, whole lines, no more than the service takes, inside the card. */
+    const int n = (flights[0].line != NULL) + (flights[1].line != NULL);
+
+    /* Two requests in flight, each with a line of its own, whole lines, no more
+     * than the service takes, inside the card. */
+    ordinary++;
     if (!service) return 0;
-    if (flight.line || (bytes & 31u) || !bytes || (bytes > NDS_AUDIO_STORAGE_MAX_READ)) exit(10);
+    if ((n == 2) || (flights[0].line == request) || (bytes & 31u) || !bytes || (bytes > NDS_AUDIO_STORAGE_MAX_READ)) exit(10);
     if ((offset + bytes) > CARD) return 0;
-    flight.line = request; flight.offset = offset; flight.to = destination; flight.bytes = bytes; flight.polls = 3;
+    flights[n].line = request; flights[n].offset = offset; flights[n].to = destination; flights[n].bytes = bytes; flights[n].polls = 3;
+    most = (n + 1 > most) ? n + 1 : most;
     reads++;
     return 1;
 }
 
+/* The channel that goes first. */
+int ndsAudioStorageReadLanding(NdsAudioStorageRequest *request, uint32_t offset, void *destination, uint32_t bytes)
+{
+    ordinary--;
+    return ndsAudioStorageReadAsync(request, offset, destination, bytes);
+}
+
 int ndsAudioStorageReadAsyncPoll(NdsAudioStorageRequest *request)
 {
-    if (flight.line != request) exit(11);
-    if (--flight.polls) return 0;
-    flight.line = NULL;
-    if (broken) return -1;
-    memcpy(flight.to, card + flight.offset, flight.bytes);
-    return 1;
+    if (flights[0].line != request) exit(11);
+    if (--flights[0].polls) return 0;
+    if (!broken) memcpy(flights[0].to, card + flights[0].offset, flights[0].bytes);
+    flights[0] = flights[1];
+    flights[1].line = NULL;
+    return broken ? -1 : 1;
 }
 
 s32 ndsRelocAssetStreamRead(NdsRelocAssetStream *stream, u32 offset, void *dst, u32 bytes)
@@ -374,31 +464,35 @@ int main(void)
 
     for (i = 0; i < CARD; i++) card[i] = (unsigned char)((i * 7u) ^ (i >> 8));
     /* A span of three parts, whole lines. */
-    ndsCardReadStart(&read, &file, 4096u, to, 40000u);
-    if ((settle(&read) != 1) || memcmp(to, card + 131072u + 4096u, 40000u) || (reads != 3) || sync_reads) return 1;
+    ndsCardReadStart(&read, &file, 4096u, to, 40000u, 0u);
+    if ((settle(&read) != 1) || memcmp(to, card + 131072u + 4096u, 40000u) || (reads != 3) || (most != 2) || sync_reads || (ordinary != 3)) return 1;
+    /* An urgent one: the same bytes, by the channel that goes first. */
+    memset(to, 0, sizeof(to)); ordinary = 0;
+    ndsCardReadStart(&read, &file, 4096u, to, 10656u, 1u);
+    if ((settle(&read) != 1) || memcmp(to, card + 131072u + 4096u, 10656u) || (ordinary != 0)) return 7;
     /* A line past the span at most. */
     memset(to, 0xEE, sizeof(to));
-    ndsCardReadStart(&read, &file, 32u, to, 33u);
+    ndsCardReadStart(&read, &file, 32u, to, 33u, 0u);
     if ((settle(&read) != 1) || memcmp(to, card + 131072u + 32u, 33u) || (to[64] != 0xEE)) return 2;
-    /* Given up in flight: it lands first, and nothing after it is asked for. */
+    /* Given up in flight: both parts land first, and no third is asked for. */
     reads = 0;
-    ndsCardReadStart(&read, &file, 0u, to, 40000u);
+    ndsCardReadStart(&read, &file, 0u, to, 40000u, 0u);
     (void)ndsCardReadPoll(&read);
     ndsCardReadStop(&read);
-    if (flight.line || (reads != 1) || (ndsCardReadPoll(&read) != 1)) return 3;
+    if (flights[0].line || (reads != 2) || (ndsCardReadPoll(&read) != 1)) return 3;
     /* No service: the bytes that are there, by the plain read. */
     service = 0;
     memset(to, 0xEE, sizeof(to));
-    ndsCardReadStart(&read, &file, 60000u - 32u, to, 33u);
+    ndsCardReadStart(&read, &file, 60000u - 32u, to, 33u, 0u);
     if ((settle(&read) != 1) || !sync_reads || (flushed != 64u) || memcmp(to, card + 131072u + 59968u, 33u) || (to[33] != 0xEE)) return 4;
-    ndsCardReadStart(&read, &file, 70000u, to, 32u);
+    ndsCardReadStart(&read, &file, 70000u, to, 32u, 0u);
     if (settle(&read) != -1) return 5;
-    /* A card that fails says so once, and stays quiet. */
+    /* A card that fails says so once, nothing is left in flight, and it stays quiet. */
     service = 1; broken = 1;
-    ndsCardReadStart(&read, &file, 0u, to, 32u);
-    if (settle(&read) != -1) return 6;
+    ndsCardReadStart(&read, &file, 0u, to, 40000u, 0u);
+    if ((settle(&read) != -1) || flights[0].line) return 6;
     ndsCardReadStop(&read);
-    return flight.line != NULL;
+    return flights[0].line != NULL;
 }
 '''
 

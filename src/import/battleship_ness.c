@@ -9,6 +9,7 @@
 #include <common.h>
 #include <ef/effect.h>
 #include <ft/fighter.h>
+#include <nds/nds_ft_pose.h>
 #include <gm/gmsound.h>
 #include <gr/ground.h>
 #include <mp/map.h>
@@ -202,7 +203,21 @@ void ftNessAppearEndSetStatus(GObj *fighter_gobj)
 }
 
 #include "../../decomp/BattleShip-main/decomp/src/ft/ftchar/ftness/ftnessspecialn.c"
+
+/* The body turned to the way it flies, on top of its pose (nds_ft_pose.h). */
+static void ndsNessPitched(GObj *fighter_gobj);
+#define ftNessSpecialHiUpdateModelPitch(first) NDS_NESS_PITCH_##first)
+#define NDS_NESS_PITCH_GObj ndsBaseFtNessSpecialHiUpdateModelPitch(GObj
+#define NDS_NESS_PITCH_fighter_gobj ndsNessPitched(fighter_gobj
 #include "../../decomp/BattleShip-main/decomp/src/ft/ftchar/ftness/ftnessspecialhi.c"
+#undef ftNessSpecialHiUpdateModelPitch
+
+static void ndsNessPitched(GObj *fighter_gobj)
+{
+    ndsFtPoseKeep(fighter_gobj,
+                  &ftGetStruct(fighter_gobj)->joints[4]->rotate.vec.f.x);
+    ndsBaseFtNessSpecialHiUpdateModelPitch(fighter_gobj);
+}
 
 /* BattleShip's generated reloc symbols are linker symbols on N64: taking
  * `&ll...` yields the file-relative offset itself.  In this port the symbol is

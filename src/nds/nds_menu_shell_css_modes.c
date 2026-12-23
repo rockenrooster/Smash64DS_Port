@@ -1399,6 +1399,7 @@ static void ndsMenuShellCssInit(void)
     sCssStartWait = 0u;
     sCssReadyBlink = 0u;
     sCssReadyShown = 0xffffffffu; /* forces the first ShowReady to publish */
+    sCssReadyKept = 0u;
     sCssArrowsShown = TRUE;
     memset(sCssFlashShown, 0, sizeof(sCssFlashShown));
     /* P2-1N (4): seeded from the transfer state exactly as the source seeds
@@ -1477,6 +1478,7 @@ static void ndsMenuShellCssInit(void)
     /* The 1P card stands its fighter where the 1P select does (the bonus
      * selects' where theirs do). */
     ndsMNPlayersVSPreviewSetOnePlayerLayout((u32)sCssOneP);
+    sCssReadAheadCell = -1;
     /* P3: this console's own port is always a human in a room. */
     if ((sCssNet != 0u) &&
         (sCssPkind[NDS_CSS_CURSOR_SLOT] != (u8)nFTPlayerKindMan))
@@ -1525,6 +1527,7 @@ static void ndsMenuShellCssInit(void)
         ndsMenuShellCssUnderlayReserve();
     }
     ndsMenuShellCssVramUnderlayReset();
+    ndsMenuShellCssCardOpen();
 }
 
 #if NDS_MENU_WALK
@@ -1535,46 +1538,36 @@ static u32 ndsMenuShellCssWalkOneP(void)
 }
 #endif
 
-/* --- M03/M04 loader witnesses --------------------------------------------
- *
- * These counters are written in battleship_mnplayersvs.c and reloc_preview_pack.c
- * and read nowhere else, and `--gc-sections` discards a section nothing reads
- * even when the symbol is `used`: that is how four freshly added witnesses all
- * resolved to one stale word on 2026-09-21. The copy below comes from surviving
- * per-frame code, so the linker keeps their sections, and the array it lands in
- * is itself a single place a capture can read the whole transaction from.
- *
- * Row meaning:
- *   0 loader steps run          1 largest single step span, bytes
- *   2 largest one-update span   3 stale completions rejected
- *   4 warm commits              5 preparation stages run
- *   6 pack steps                7 largest pack step span, bytes
- *   8 pack publications         9 pack transactions cancelled */
-extern volatile u32 gNdsPlayersVSPreviewServiceStepCount;
-extern volatile u32 gNdsPlayersVSPreviewServiceByteMax;
-extern volatile u32 gNdsPlayersVSPreviewServiceUpdateByteMax;
-extern volatile u32 gNdsPlayersVSPreviewStaleCommitRejectCount;
-extern volatile u32 gNdsPlayersVSPreviewWarmCommitCount;
-extern volatile u32 gNdsPlayersVSPreviewPrepareStageCount;
-extern volatile u32 gNdsPreviewPackStepCount;
-extern volatile u32 gNdsPreviewPackStepByteMax;
-extern volatile u32 gNdsPreviewPackStageCommitCount;
-extern volatile u32 gNdsPreviewPackStageCancelCount;
-__attribute__((used)) volatile u32 gNdsMenuShellCssLoaderWitness[10];
-
-static void ndsMenuShellCssPublishLoaderWitness(void)
+/* The previews are read ahead of the hand: first the portrait its token is
+ * over, or would be, then the nearest to it (nds_fighter_preview.c). */
+static void ndsMenuShellCssReadAhead(void)
 {
-    gNdsMenuShellCssLoaderWitness[0] = gNdsPlayersVSPreviewServiceStepCount;
-    gNdsMenuShellCssLoaderWitness[1] = gNdsPlayersVSPreviewServiceByteMax;
-    gNdsMenuShellCssLoaderWitness[2] = gNdsPlayersVSPreviewServiceUpdateByteMax;
-    gNdsMenuShellCssLoaderWitness[3] =
-        gNdsPlayersVSPreviewStaleCommitRejectCount;
-    gNdsMenuShellCssLoaderWitness[4] = gNdsPlayersVSPreviewWarmCommitCount;
-    gNdsMenuShellCssLoaderWitness[5] = gNdsPlayersVSPreviewPrepareStageCount;
-    gNdsMenuShellCssLoaderWitness[6] = gNdsPreviewPackStepCount;
-    gNdsMenuShellCssLoaderWitness[7] = gNdsPreviewPackStepByteMax;
-    gNdsMenuShellCssLoaderWitness[8] = gNdsPreviewPackStageCommitCount;
-    gNdsMenuShellCssLoaderWitness[9] = gNdsPreviewPackStageCancelCount;
+    s32 column = (sCssCursorX + NDS_CSS_PUCK_CARRY_DX + NDS_CSS_P4_PUCK_CX -
+                  NDS_P4_CSS_X) / NDS_P4_CSS_PITCH;
+    s32 row = (sCssCursorY + NDS_CSS_PUCK_CARRY_DY + NDS_CSS_P4_PUCK_CY -
+               NDS_P4_CSS_Y) / NDS_P4_CSS_PITCH;
+    s32 cell;
+
+    column = (column < 0) ? 0 : (column >= NDS_P4_CSS_COLUMNS) ?
+        (NDS_P4_CSS_COLUMNS - 1) : column;
+    row = (row < 0) ? 0 : (row >= NDS_P4_CSS_ROWS) ? (NDS_P4_CSS_ROWS - 1) : row;
+    if (((row * NDS_P4_CSS_COLUMNS) + column) == sCssReadAheadCell)
+    {
+        return;
+    }
+    sCssReadAheadCell = (row * NDS_P4_CSS_COLUMNS) + column;
+    for (cell = 0; cell < (s32)NDS_P4_CSS_CELLS; cell++)
+    {
+        const s32 x = (cell % NDS_P4_CSS_COLUMNS) - column;
+        const s32 y = (cell / NDS_P4_CSS_COLUMNS) - row;
+
+        if (ndsMenuShellCssFighterLocked((u32)kNdsP4CssCellSel[cell]) == FALSE)
+        {
+            ndsFighterPreviewSetSteps(
+                (s32)kNdsP4CssCellSel[cell],
+                (u32)(((x < 0) ? -x : x) + ((y < 0) ? -y : y)));
+        }
+    }
 }
 
 /* The tics each slot's token has lain still, for its preview: this console's
@@ -1630,7 +1623,8 @@ static void ndsMenuShellCssSyncPreviews(void)
                   ndsMenuShellCssSelFkind((u32)sCssFkind[slot])),
             (sCssSelected[slot] != 0u) ? TRUE : FALSE);
     }
-    ndsMenuShellCssPublishLoaderWitness();
+    /* Behind what the slots wait for, at the entry above all. */
+    ndsMenuShellCssReadAhead();
 }
 
 /* Screen ENTRY, on a load frame: the only place all four panels are written at
@@ -1644,8 +1638,12 @@ static void ndsMenuShellPopulateCssScreen(void)
     sCssRuleShown = 0u;
     sCssOnePShown = 0u;
     ndsMenuShellCssSyncPanels((u32)NDS_CSS_SLOTS);
+    ndsFighterPreviewService();
     ndsMenuShellCssPopulate();
     ndsMenuShellCssSyncTeamSelectAll();
+    /* Both of the blink's states are read here, behind the loading cover. */
+    ndsMenuShellCssShowReady(TRUE);
+    ndsFighterPreviewService();
     ndsMenuShellCssShowReady(FALSE);
     /* After every surface that restores the unlocked base: the save's own
      * locked cells go on last, at entry, in one blit. */

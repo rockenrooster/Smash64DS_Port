@@ -120,6 +120,10 @@ void ndsAudioFgmLoadFenced(void);
 void ndsAudioFgmSoundEnable(void);
 void ndsAudioFgmUpdate(void);
 s32 ndsAudioFgmIdle(void);
+/* A battle's tick: from Begin to End a cue is only asked for, and starts in the
+ * frame's idle time. */
+void ndsAudioFgmTickBegin(void);
+void ndsAudioFgmTickEnd(void);
 /* Menu transitions: let requested cues start before a blocking load, and
  * read cues into the cache ahead of their first request (nds_audio_fgm.c). */
 void ndsAudioFgmSettle(u32 max_frames);

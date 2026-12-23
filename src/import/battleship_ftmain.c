@@ -13,6 +13,8 @@ typedef struct alSoundEffect {
 
 #include <ef/effect.h>
 #include <ft/fighter.h>
+#include <nds/nds_ft_pose.h>
+#include <nds/nds_ft_trail.h>
 #include <gm/gmsound.h>
 #include <nds/nds_reloc_assets.h>
 
@@ -107,6 +109,15 @@ static sb32 ndsFTMainCheckSetFighterColAnimID(GObj *fighter_gobj,
 #define lbRelocGetFileData(type, file, offset) \
     ((type)((uintptr_t)(file) + (intptr_t)(offset)))
 
+/* The setter has put the common joints back to their rest and binds the next
+ * clip: the pose of the last one is owed to nobody. */
+static void ndsSetterAddFigatree(DObj *root_dobj, void *figatree,
+                                 f32 anim_frame)
+{
+    ndsFtPoseForgo(root_dobj->parent_gobj);
+    lbCommonAddFighterPartsFigatree(root_dobj, figatree, anim_frame);
+}
+
 #if (defined(NDS_LAB_FOURCPU_SWEEP) && NDS_LAB_FOURCPU_SWEEP) && NDS_TICK_HUD
 /* LAB: price the parts of a status change, in columns the SRC split leaves
  * unused without it. SHDT = the motion fetch and SPRM = the figatree install,
@@ -200,7 +211,7 @@ static void ndsLabTimedAddFigatree(DObj *root_dobj, void *figatree,
 {
     u32 start = cpuGetTiming();
 
-    lbCommonAddFighterPartsFigatree(root_dobj, figatree, anim_frame);
+    ndsSetterAddFigatree(root_dobj, figatree, anim_frame);
     gNdsTickHudSrcParamsTicks += cpuGetTiming() - start;
 }
 #define lbRelocGetForceExternHeapFile ndsLabTimedForceExtern
@@ -209,6 +220,7 @@ static void ndsLabTimedAddFigatree(DObj *root_dobj, void *figatree,
 #define NDS_LAB_STATUS_PRICE 0
 /* The setter binds the clip it asks for: it may take one still landing. */
 #define lbRelocGetForceExternHeapFile ndsRelocGetMotionClip
+#define lbCommonAddFighterPartsFigatree ndsSetterAddFigatree
 #endif
 
 #define ftMainCheckGetUpdateDamage battleship_ftMainCheckGetUpdateDamage
@@ -445,7 +457,14 @@ void ndsP4FTMainUpdateAbsorbStatWeapon(WPStruct *wp, WPAttackColl *wp_attack_col
  * also answers for GObjs that hold no fighter, and none gets here; it was
  * called ~150 times a tick from this file and ftcomputer.c, four fighters. */
 #define ftGetStruct(fighter_gobj) ((FTStruct *)(fighter_gobj)->user_data.p)
+/* ftMainProcParams' last step, the sword trails: the one use of either here. */
+#define func_ovl2_800EDBA4 ndsFtTrailWalk
+#define func_ovl0_800C9A38 ndsFtTrailMatrix
+
 #include "../../decomp/BattleShip-main/decomp/src/ft/ftmain.c"
+
+#undef func_ovl2_800EDBA4
+#undef func_ovl0_800C9A38
 #undef gmCollisionGetFighterPartsWorldPosition
 #if NDS_P5
 #undef ftMainProcessHitCollisionStatsMain
@@ -571,8 +590,8 @@ void ndsP4FTMainUpdateAbsorbStatWeapon(WPStruct *wp, WPAttackColl *wp_attack_col
 #undef ftMainProcPhysicsMapDefault
 #undef ftMainProcPhysicsMapCapture
 #undef lbRelocGetForceExternHeapFile
-#if NDS_LAB_STATUS_PRICE
 #undef lbCommonAddFighterPartsFigatree
+#if NDS_LAB_STATUS_PRICE
 #undef ftParamUpdateAnimKeys
 #undef ftParamsUpdateFighterPartsTransform
 #undef ftParamSetModelPartDetailAll
@@ -795,6 +814,7 @@ void ftMainSetStatus(GObj *fighter_gobj, s32 status_id,
         }
 #endif
     }
+    ndsFtPoseLeave(fighter_gobj);
     battleship_ftMainSetStatus(fighter_gobj, nds_p4_status, frame_begin,
                                anim_speed, flags);
 #if NDS_MMARIO
@@ -853,6 +873,7 @@ void ftMainSetStatus(GObj *fighter_gobj, s32 status_id,
         ((nds_topology_word & ~0x1Fu) != 0u))
     {
         ndsFTParamsInvalidateFlatWalkCacheForFighter(fighter_gobj);
+        ndsFtPoseJointsChanged(fighter_gobj);
     }
     else
     {

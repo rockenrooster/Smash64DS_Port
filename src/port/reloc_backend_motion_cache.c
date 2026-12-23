@@ -362,7 +362,9 @@ static const u16 sNdsAnimWarmList[] = {
 
 typedef struct NDSAnimCacheEntry {
     u32 asset_id;
-    u32 size;
+    u32 size : 24;
+    u32 image_units : 8;                /* of the start image that lies before
+                                         * the payload */
     void *payload;
     NDSRelocAssetHeader header;
     /* R2-06 E13. TRUE when this payload's script region already carries the
@@ -435,11 +437,19 @@ static inline u32 ndsAnimExtentUnitCeil(const void *p)
     return (u32)((a - sNdsAnimCacheExtentOrigin + 15u) >> 4);
 }
 
-/* Entry `i`'s extent from its payload and size, mark cleared. */
+/* Where an entry's bytes begin: its start image's, if it has one. */
+static inline const u8 *ndsAnimCacheEntryFirst(const NDSAnimCacheEntry *entry)
+{
+    return (const u8 *)entry->payload -
+        (entry->image_units * NDS_FTANIM_STREAM_IMAGE_UNIT);
+}
+
+/* Entry `i`'s extent from its bytes, mark cleared. */
 static void ndsAnimCacheSetExtent(u32 i)
 {
     const u8 *s = (const u8 *)sNdsAnimCache[i].payload;
-    const u32 lo = ndsAnimExtentUnitFloor(s);
+    const u32 lo =
+        ndsAnimExtentUnitFloor(ndsAnimCacheEntryFirst(&sNdsAnimCache[i]));
     const u32 hi = ndsAnimExtentUnitCeil(s + sNdsAnimCache[i].size);
 
     if ((lo == NDS_ANIM_EXTENT_NONE) || (hi == NDS_ANIM_EXTENT_NONE))
@@ -463,9 +473,8 @@ static u32 sNdsAnimCacheArenaUsed;
  * landing in the ring, and nothing may take those bytes until it has. */
 void ndsAnimPrefetchDrain(void);
 static void ndsAnimPrefetchRetire(const u8 *lo, const u8 *hi);
-static const NDSAnimCacheEntry *ndsAnimLandingEntry(u32 asset_id, u8 *slot,
-                                                    u32 head, u32 size,
-                                                    u32 span);
+static const NDSAnimCacheEntry *
+ndsAnimLandingEntry(u32 asset_id, u8 *slot, const NDSFtAnimStreamSpan *clip);
 /* The fetch under way may be handed a clip that is still landing. */
 static sb32 sNdsAnimLandingWanted;
 /* Prefetched clips dropped before any fetch used them, and first uses. */
@@ -726,7 +735,10 @@ static void ndsAnimPinsRescueRange(const u8 *start, const u8 *end)
     {
         NDSAnimPin *pin = &sNdsAnimPins[i];
 
-        if ((pin->state != NDS_ANIM_PIN_FREE) && (pin->payload < end) &&
+        const u8 *first = (pin->image != NULL) ?
+            (const u8 *)pin->image : pin->payload;
+
+        if ((pin->state != NDS_ANIM_PIN_FREE) && (first < end) &&
             (start < pin->payload + pin->size))
         {
             ndsAnimPinRescue(pin);
@@ -833,6 +845,9 @@ static const u8 *ndsAnimPinTake(void *heap, const NDSAnimCacheEntry *cached,
                 pin->gobj = gobj;
                 pin->payload = (const u8 *)cached->payload;
                 pin->size = cached->size;
+                pin->image = (cached->image_units != 0u) ?
+                    (const u32 *)(const void *)ndsAnimCacheEntryFirst(cached) :
+                    NULL;
                 pin->asset_id = asset_id;
                 pin->generation = gNdsTaskmanHeapGeneration;
                 pin->header = cached->header;
@@ -1953,8 +1968,9 @@ static void ndsAnimCacheEvictRawRange(u32 offset, u32 size)
     }
     while (i < sNdsAnimCacheCount)
     {
-        const u8 *entry_start = sNdsAnimCache[i].payload;
-        const u8 *entry_end = entry_start + sNdsAnimCache[i].size;
+        const u8 *entry_start = ndsAnimCacheEntryFirst(&sNdsAnimCache[i]);
+        const u8 *entry_end = (const u8 *)sNdsAnimCache[i].payload +
+            sNdsAnimCache[i].size;
 
         if ((write_start < entry_end) && (entry_start < write_end))
         {
@@ -2055,8 +2071,8 @@ static void *ndsAnimCacheRawRingAllocAligned(u32 size, u32 align)
             else for (i = 0u; i < sNdsAnimCacheCount; i++)
             {
                 NDSAnimCacheEntry *e = &sNdsAnimCache[i];
-                const u8 *s = (const u8 *)e->payload;
-                const u8 *t = s + e->size;
+                const u8 *s = ndsAnimCacheEntryFirst(e);
+                const u8 *t = (const u8 *)e->payload + e->size;
 
                 if ((e->referenced != 0u) && (s < hi) && (lo < t))
                 {
@@ -2141,6 +2157,7 @@ static void ndsAnimCacheStore(u32 asset_id, const void *data, u32 size,
     entry->prefetched = 0u;
     ndsAnimCacheIndexInsert(asset_id, sNdsAnimCacheCount - 1u);
     entry->size = size;
+    entry->image_units = 0u;
     entry->payload = payload;
     ndsAnimCacheSetExtent(sNdsAnimCacheCount - 1u);
     entry->header = *header;
@@ -2190,9 +2207,11 @@ static void ndsAnimCacheStore(u32 asset_id, const void *data, u32 size,
 __attribute__((used)) volatile u32 gNdsAnimDirectReads;
 __attribute__((used)) volatile u32 gNdsAnimDirectRefusals;
 
-/* A READY_STREAM entry for `size` clip bytes at `payload` in the ring. */
+/* A READY_STREAM entry for `size` clip bytes at `payload` in the ring, with
+ * `image` bytes of start image before them. */
 static NDSAnimCacheEntry *ndsAnimCacheAddStreamEntry(u32 asset_id,
-                                                         u8 *payload, u32 size)
+                                                         u8 *payload, u32 size,
+                                                         u32 image)
 {
     NDSAnimCacheEntry *entry;
 
@@ -2207,6 +2226,7 @@ static NDSAnimCacheEntry *ndsAnimCacheAddStreamEntry(u32 asset_id,
     entry->prefetched = 0u;
     ndsAnimCacheIndexInsert(asset_id, sNdsAnimCacheCount - 1u);
     entry->size = size;
+    entry->image_units = image / NDS_FTANIM_STREAM_IMAGE_UNIT;
     entry->payload = payload;
     ndsAnimCacheSetExtent(sNdsAnimCacheCount - 1u);
     memset(&entry->header, 0, sizeof(entry->header));
@@ -2234,12 +2254,14 @@ static NDSAnimCacheEntry *ndsAnimCacheAddStreamEntry(u32 asset_id,
 /* A clip read as whole sectors to `slot` stays where its sector put it
  * (2026-12-21): sliding it down to the slot's start gave back ~250 of its 2-6
  * KB, and cost ~1.6 ticks a byte in the tick that changes the action. The
- * packs keep clips at 16-byte offsets, which is all the parser asks. */
-static u8 *ndsAnimClipInSectors(u8 *slot, u32 head, u32 size)
+ * packs keep clips at 16-byte offsets, which is all the parser asks; in one
+ * that did not, a clip would lose the start image before it. */
+static u8 *ndsAnimClipInSectors(u8 *slot, u32 head, u32 size, u32 *image)
 {
     if ((head & 15u) != 0u)
     {
         memmove(slot, slot + head, size);
+        *image = 0u;
         return slot;
     }
     return slot + head;
@@ -2247,24 +2269,21 @@ static u8 *ndsAnimClipInSectors(u8 *slot, u32 head, u32 size)
 
 static const NDSAnimCacheEntry *ndsAnimDirectReadEntry(u32 asset_id)
 {
+    NDSFtAnimStreamSpan clip;
     u8 *slot;
-    u32 head;
-    u32 size;
-    u32 span;
 
-    if ((ndsRelocAssetFighterStreamClipSpan(asset_id, &head, &size, &span,
-                                            NULL) == FALSE) ||
+    if ((ndsRelocAssetFighterStreamClipSpan(asset_id, &clip) == FALSE) ||
         (ndsAnimCacheArenaEnsure() == FALSE) ||
         (sNdsAnimCacheArenaRawOnly == FALSE))
     {
         NDS_DIAG(gNdsAnimDirectRefusals++);
         return NULL;
     }
-    slot = (u8 *)ndsAnimCacheRawRingAllocAligned(span, 32u);
+    slot = (u8 *)ndsAnimCacheRawRingAllocAligned(clip.span, 32u);
     if ((slot != NULL) && (sNdsAnimLandingWanted != FALSE))
     {
         const NDSAnimCacheEntry *landing =
-            ndsAnimLandingEntry(asset_id, slot, head, size, span);
+            ndsAnimLandingEntry(asset_id, slot, &clip);
 
         if (landing != NULL)
         {
@@ -2272,17 +2291,17 @@ static const NDSAnimCacheEntry *ndsAnimDirectReadEntry(u32 asset_id)
         }
     }
     if ((slot == NULL) ||
-        (ndsRelocAssetReadFighterStreamClipSpan(asset_id, slot, span) ==
+        (ndsRelocAssetReadFighterStreamClipSpan(asset_id, slot, clip.span) ==
          FALSE))
     {
         /* The slot's range was evicted and holds nothing: no entry names it. */
         NDS_DIAG(gNdsAnimDirectRefusals++);
         return NULL;
     }
-    slot = ndsAnimClipInSectors(slot, head, size);
-    sNdsAnimCacheArenaUsed = (u32)(slot - sNdsAnimCacheArena) + size;
+    slot = ndsAnimClipInSectors(slot, clip.head, clip.size, &clip.image);
+    sNdsAnimCacheArenaUsed = (u32)(slot - sNdsAnimCacheArena) + clip.size;
     gNdsAnimCacheArenaUsedBytes = sNdsAnimCacheArenaUsed;
-    return ndsAnimCacheAddStreamEntry(asset_id, slot, size);
+    return ndsAnimCacheAddStreamEntry(asset_id, slot, clip.size, clip.image);
 }
 
 /* THE MOTION PREFETCH (P2-2p8, 2026-09-30).
@@ -2319,7 +2338,8 @@ typedef struct NDSAnimPrefetch {
     NdsAudioStorageRequest request;
     u8 *slot;
     u32 asset_id;
-    u32 head;
+    u16 head;
+    u16 image;                          /* the start image's bytes, up to head */
     u32 size;
     u32 span;
     u32 generation;
@@ -2337,9 +2357,10 @@ static NDSAnimPrefetch sNdsAnimPrefetchSlots[NDS_ANIM_PREFETCH_SLOTS];
  * own to do: it resets the joints, binds the slot table, and parses the joints'
  * streams one after the other, in the order they lie in the clip. So
  * ftMainSetStatus gets the clip's address while it lands (ndsRelocGetMotionClip)
- * and the pose engine waits for the bytes it is about to read, no more: the slot
- * table at the bind, a joint's stream at its first parse, the whole clip at
- * anything later (nds_ft_pose.c). Every other reader waits for the whole clip:
+ * and the pose engine waits for the bytes it is about to read, no more, when the
+ * fighter's body is looked at: the slot table (at the bind, where the motion has
+ * a root joint), a joint's stream at its first parse, the whole clip at anything
+ * later (nds_ft_pose.c). Every other reader waits for the whole clip:
  * the generic bind, the copy to the fighter's heap, a caller of
  * lbRelocGetForceExternHeapFile, and whoever takes the bytes (Retire, Drain).
  *
@@ -2349,7 +2370,8 @@ static NDSAnimPrefetch sNdsAnimPrefetchSlots[NDS_ANIM_PREFETCH_SLOTS];
  *
  * A landing owns its whole sectors in the ring, the spare bytes of the last one
  * too, until the ARM7 has replied. */
-#define NDS_ANIM_LANDINGS 2u
+#define NDS_ANIM_LANDINGS 4u               /* a fighter each: nobody waits for
+                                             * one before his body is looked at */
 static NDSAnimPrefetch sNdsAnimLandings[NDS_ANIM_LANDINGS];
 static u32 sNdsAnimLandingNext;
 u32 gNdsAnimLandings;
@@ -2439,38 +2461,39 @@ const void *ndsAnimClipLandingEnd(const void *clip)
 
 /* Send for the clip's sectors, to `slot`, and enter the clip as if it were
  * there. NULL: nothing was sent. */
-static const NDSAnimCacheEntry *ndsAnimLandingEntry(u32 asset_id, u8 *slot,
-                                                    u32 head, u32 size,
-                                                    u32 span)
+static const NDSAnimCacheEntry *
+ndsAnimLandingEntry(u32 asset_id, u8 *slot, const NDSFtAnimStreamSpan *clip)
 {
     NDSAnimPrefetch *p = &sNdsAnimLandings[sNdsAnimLandingNext];
 
-    if ((head & 15u) != 0u)
+    if ((clip->head & 15u) != 0u)
     {
         /* It would have to be moved. */
         return NULL;
     }
     if (p->busy != 0u)
     {
-        /* The older of the two; the ARM7 reads them in turn. */
+        /* The oldest; the ARM7 reads them in turn. */
         ndsAnimLandingWait(p, p->span);
     }
     p->sent = (u32)tickGetCount();
-    if (ndsRelocAssetLandFighterStreamClipSpan(asset_id, &p->request, slot,
-                                               span) == FALSE)
+    if (ndsAudioStorageReadLanding(&p->request, clip->sector, slot,
+                                   clip->span) == 0)
     {
         return NULL;
     }
+    ndsRelocAssetNoteFighterStreamRead(clip->size);
     sNdsAnimLandingNext = (sNdsAnimLandingNext + 1u) % NDS_ANIM_LANDINGS;
     p->slot = slot;
     p->asset_id = asset_id;
-    p->head = head;
-    p->size = size;
-    p->span = span;
+    p->head = (u16)clip->head;
+    p->size = clip->size;
+    p->span = clip->span;
     p->generation = gNdsTaskmanHeapGeneration;
     p->busy = 1u;
     gNdsAnimLandings++;
-    return ndsAnimCacheAddStreamEntry(asset_id, slot + head, size);
+    return ndsAnimCacheAddStreamEntry(asset_id, slot + clip->head, clip->size,
+                                      clip->image);
 }
 __attribute__((used)) volatile u32 gNdsAnimPrefetchIssued;
 __attribute__((used)) volatile u32 gNdsAnimPrefetchLanded;
@@ -2559,6 +2582,7 @@ static void ndsAnimPrefetchPoll(u32 wanted)
     {
         NDSAnimPrefetch *p = &sNdsAnimPrefetchSlots[i];
         u8 *clip;
+        u32 image;
         s32 r;
 
         if (p->busy == 0u)
@@ -2586,7 +2610,8 @@ static void ndsAnimPrefetchPoll(u32 wanted)
             NDS_DIAG(gNdsAnimPrefetchRetired++);
             continue;
         }
-        clip = ndsAnimClipInSectors(p->slot, p->head, p->size);
+        image = p->image;
+        clip = ndsAnimClipInSectors(p->slot, p->head, p->size, &image);
         if (sNdsAnimCacheArenaUsed ==
             (u32)(p->slot - sNdsAnimCacheArena) + p->span)
         {
@@ -2595,7 +2620,7 @@ static void ndsAnimPrefetchPoll(u32 wanted)
                 (u32)(clip - sNdsAnimCacheArena) + p->size;
             gNdsAnimCacheArenaUsedBytes = sNdsAnimCacheArenaUsed;
         }
-        ndsAnimCacheAddStreamEntry(p->asset_id, clip, p->size)
+        ndsAnimCacheAddStreamEntry(p->asset_id, clip, p->size, image)
             ->prefetched = 1u;
         NDS_DIAG(gNdsAnimPrefetchLanded++);
     }
@@ -2779,10 +2804,7 @@ static u32 ndsAnimPrefetchNextCandidate(void)
 static sb32 ndsAnimPrefetchIssue(u32 next)
 {
     NDSAnimPrefetch *p = NULL;
-    u32 head;
-    u32 size;
-    u32 span;
-    u32 sector;
+    NDSFtAnimStreamSpan clip;
     u32 i;
     u8 *slot;
 
@@ -2798,8 +2820,7 @@ static sb32 ndsAnimPrefetchIssue(u32 next)
     {
         return FALSE;
     }
-    if (ndsRelocAssetFighterStreamClipSpan(next, &head, &size, &span,
-                                           &sector) == FALSE)
+    if (ndsRelocAssetFighterStreamClipSpan(next, &clip) == FALSE)
     {
         NDS_DIAG(gNdsAnimPrefetchRefused++);
         NDS_DIAG(gNdsAnimPrefetchRefusedWhy[0]++);
@@ -2812,14 +2833,15 @@ static sb32 ndsAnimPrefetchIssue(u32 next)
         NDS_DIAG(gNdsAnimPrefetchRefusedWhy[1]++);
         return FALSE;
     }
-    slot = (u8 *)ndsAnimCacheRawRingAllocAligned(span, 32u);
+    slot = (u8 *)ndsAnimCacheRawRingAllocAligned(clip.span, 32u);
     if (slot == NULL)
     {
         NDS_DIAG(gNdsAnimPrefetchRefused++);
         NDS_DIAG(gNdsAnimPrefetchRefusedWhy[2]++);
         return FALSE;
     }
-    if (ndsAudioStorageReadAsync(&p->request, sector, slot, span) == 0)
+    if (ndsAudioStorageReadAsync(&p->request, clip.sector, slot, clip.span) ==
+        0)
     {
         /* The reserved bytes hold nothing and no entry names them. */
         NDS_DIAG(gNdsAnimPrefetchRefused++);
@@ -2828,9 +2850,10 @@ static sb32 ndsAnimPrefetchIssue(u32 next)
     }
     p->slot = slot;
     p->asset_id = next;
-    p->head = head;
-    p->size = size;
-    p->span = span;
+    p->head = (u16)clip.head;
+    p->image = (u16)clip.image;
+    p->size = clip.size;
+    p->span = clip.span;
     p->generation = gNdsTaskmanHeapGeneration;
     p->busy = 1u;
     NDS_DIAG(gNdsAnimPrefetchIssued++);
@@ -3361,6 +3384,13 @@ static sb32 ndsAnimCachePreloadComplete(void)
 
 void ndsAnimCachePreloadStep(void)
 {
+    /* Every tick of a match comes here, and after the barrier there is nothing
+     * left to do. */
+    if ((sNdsAnimCacheSetupGeneration == gNdsTaskmanHeapGeneration) &&
+        (ndsAnimCachePreloadComplete() != FALSE))
+    {
+        return;
+    }
     /* Cycle 85 SWRM. The one asset load inside SRC, and therefore the honest
      * load signal the owner's loading-state exclusion actually wants -- the
      * banked rule thresholds on SRC itself, which is circular for SRC (board,

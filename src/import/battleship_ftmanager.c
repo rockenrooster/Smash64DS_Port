@@ -22,6 +22,7 @@
  */
 #include <nds/nds_ft_pose.h>
 #include <nds/nds_effects.h>
+#include <nds/nds_fighter_preview.h>
 #include <nds/nds_renderer.h>
 #include <nds/nds_preview_pack.h>
 #include <nds/nds_reloc_assets.h>
@@ -1226,6 +1227,12 @@ sb32 ndsFTManagerLowDetailOnly(s32 player)
 
 void ndsFTManagerEnsureOwnerImages(FTDesc *desc)
 {
+    /* A character select's fighters are drawn from finished lists
+     * (nds_fighter_preview.c). */
+    if (gNdsFighterPreviewClip != NULL)
+    {
+        return;
+    }
     /* Electric bodies share one image across HIGH/LOW; load at construction,
      * never when a hit first selects the alternate skeleton. Results
      * fighters cannot be hit, and that scene has no arena room to spare. */
@@ -1277,30 +1284,19 @@ void ndsFTManagerEnsureOwnerImages(FTDesc *desc)
                 first_detail = last_detail = 1u;
             }
 
-            /* The VS select's previews and the Results podium keep their
-             * detail too (the original cast HIGH, a content LOW in the
-             * select and in a three- or four-fighter match's Results:
+            /* The Results podium keeps its detail too (the original cast
+             * HIGH, a content LOW after a match of three or four:
              * ndsFTManagerSelectLowDetail), so only that image (S15). */
-            if (((gSCManagerSceneData.scene_curr == nSCKindPlayersVS) ||
-#if NDS_1P_GAME && NDS_MENU_SHELL
-                 /* The training select is the same native screen. */
-                 (gSCManagerSceneData.scene_curr == nSCKindPlayers1PTraining) ||
-#endif
-                 (gSCManagerSceneData.scene_curr == nSCKindVSResults)) &&
+            if ((gSCManagerSceneData.scene_curr == nSCKindVSResults) &&
                 (desc->pkind == nFTPlayerKindDemo))
             {
                 first_detail = last_detail =
                     (desc->detail == nFTPartsDetailLow) ? 1u : 0u;
             }
 #if NDS_1P_GAME
-            /* These source display scenes keep each actor's chosen detail.
-             * CSS uses HIGH; the intro explicitly chooses LOW for some team
-             * opponents. Neither update changes detail, so load only the
-             * requested image. */
-            if (((gSCManagerSceneData.scene_curr == nSCKind1PGamePlayers) ||
-                 (gSCManagerSceneData.scene_curr == nSCKind1PBonus1Players) ||
-                 (gSCManagerSceneData.scene_curr == nSCKind1PBonus2Players) ||
-                 (gSCManagerSceneData.scene_curr == nSCKind1PIntro)) &&
+            /* So does each actor of the 1P intro, whose source chooses LOW
+             * for some team opponents. */
+            if ((gSCManagerSceneData.scene_curr == nSCKind1PIntro) &&
                 (desc->pkind == nFTPlayerKindDemo))
             {
                 first_detail = last_detail =
@@ -1647,17 +1643,10 @@ GObj *ftManagerMakeFighter(FTDesc *desc)
      * after a battle or Results that loaded Kirby, gFTDataKirbyMainMotion
      * still points into that scene's rewound arena (no select reloads it --
      * the source's ftManagerSetupFilesKind did), so the constructor read
-     * joint 6's model part from freed memory and the preview drew 6 of its
-     * 7 roots into ndsPreviewPackLoadHalt(20). Owner r70: the CSS froze
-     * after a 4P match. */
-    /* The Training select is the native VS screen too (P7 C4): without the
-     * table its Kirby preview read the copy table through NULL. */
+     * joint 6's model part from freed memory. Owner r70: the CSS froze after
+     * a 4P match. */
     if ((desc != NULL) && (desc->fkind == nFTKindKirby) &&
-        ((gSCManagerSceneData.scene_curr == nSCKindPlayersVS) ||
-         (gSCManagerSceneData.scene_curr == nSCKindPlayers1PTraining) ||
-         (gSCManagerSceneData.scene_curr == nSCKind1PGamePlayers) ||
-         (gSCManagerSceneData.scene_curr == nSCKind1PBonus1Players) ||
-         (gSCManagerSceneData.scene_curr == nSCKind1PBonus2Players)) &&
+        (gNdsFighterPreviewClip != NULL) &&
         (gFTDataKirbyMainMotion != sNdsFTManagerKirbyPreviewCopyTable))
     {
         if (sNdsFTManagerKirbyPreviewMainMotionActive == FALSE)

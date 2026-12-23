@@ -98,8 +98,21 @@ static u32 ndsMenuShellCharactersPageForKind(s32 fkind)
 static void ndsMenuShellCharactersSyncPreview(void)
 {
     static const u8 teams[NDS_MENU_SHELL_PLAYERS] = { 0u, 0u, 0u, 0u };
+    u32 page;
     u32 slot;
 
+    /* The pages next to this one are read ahead; the last is the first's
+     * neighbour. */
+    for (page = 0u; page < NDS_MENU_CHARACTERS_PAGES; page++)
+    {
+        const u32 ahead = ((page + NDS_MENU_CHARACTERS_PAGES) -
+                           sMenuCharactersPage) % NDS_MENU_CHARACTERS_PAGES;
+
+        ndsFighterPreviewSetSteps(
+            kMenuCharactersKinds[page],
+            ((ahead * 2u) > NDS_MENU_CHARACTERS_PAGES) ?
+                (NDS_MENU_CHARACTERS_PAGES - ahead) : ahead);
+    }
     ndsMNPlayersVSPreviewSyncRules(FALSE, teams, NDS_MENU_SHELL_PLAYERS);
     ndsMNPlayersVSPreviewSync(0u, nFTPlayerKindMan,
                               ndsMenuShellCharactersKind(), TRUE);

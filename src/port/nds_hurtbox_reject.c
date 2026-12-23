@@ -23,9 +23,13 @@
  * turn into __aeabi_lmul calls. */
 
 #include <stddef.h>
+#include <string.h>
 
 #include <ft/fighter.h>
+#include <nds/nds_cold.h>
 #include <nds/nds_hurtbox_pair.h>
+#include <nds/nds_ft_pose.h>
+#include <nds/nds_ft_trail.h>
 #include <it/item.h>
 #include <wp/weapon.h>
 #include <macros.h>
@@ -45,16 +49,19 @@
 #define NDS_CFX_DIV64(numerator, denominator) \
     ndsHwMathCfxDiv64((int64_t)(numerator), (int64_t)(denominator))
 #define NDS_CFX_ISQRT64(value) ndsHwMathCfxIsqrt64(value)
+/* From here they run on the few pairs that are near (nds/nds_cold.h). */
+#define NDS_CFX_LONG __attribute__((optimize("Os")))
 #include <nds/nds_collision_fixed.h>
 #include <nds/nds_fixed_convert.h>
 
 #define NDS_HB_CHAIN_MAX 18
 /* Four world units, Q12. */
 #define NDS_HB_MARGIN_Q12 (INT32_C(4) << NDS_CFX_POS_BITS)
-/* 2026-10-05: four fighters bring ~100 joints to the hit-detection phase;
- * 64 direct-mapped slots evicted chain worlds the same tick recomposed. */
-#define NDS_HB_CACHE_SLOTS 128u
-#define NDS_HB_CACHE_SHIFT 25u
+/* The joints an attack hangs from and the few pairs the batch leaves over: two
+ * or three chains a tick. The victims' own joints are the batch's
+ * (sNdsHbVictim); while they went through here it took 128. */
+#define NDS_HB_CACHE_SLOTS 64u
+#define NDS_HB_CACHE_SHIFT 26u
 
 __attribute__((used)) volatile u32 gNdsHurtboxRejects;
 __attribute__((used)) volatile u32 gNdsHurtboxPasses;
@@ -90,7 +97,7 @@ static u32 sNdsHbWorldGen;
  * slot's world, with the lock walk's 1/nscale when the slot is a lock world.
  * Only the tests the reject cannot settle build one (a few a frame), so it
  * lives in its own small cache rather than in every world slot (2026-10-07:
- * it was 76 of each slot's 152 bytes, 9.7 KB of main RAM for the 128 slots).
+ * it was half of each world slot's bytes).
  * The key is the slot write it was built from, exactly as the per-slot flag
  * it replaces was cleared on every write.
  *
@@ -460,7 +467,7 @@ static int32_t ndsHbInvMinScaleOf(const int32_t nscale[3])
 }
 #endif
 
-static int ndsHbVec(int32_t out[3], const Vec3f *v)
+static int NDS_SMALL ndsHbVec(int32_t out[3], const Vec3f *v)
 {
     out[0] = ndsCollisionF32ToFixed(v->x, NDS_CFX_POS_BITS);
     out[1] = ndsCollisionF32ToFixed(v->y, NDS_CFX_POS_BITS);
@@ -647,6 +654,7 @@ static int ndsHbRejectLocal(const NDSCfxMtx *w, const int32_t off[3],
  * into its slot, and a slot's tag is cleared before its world is written, so a
  * failed build never leaves a tag on a stale world (P2-2p8, 2026-09-29: the
  * previous walk read FTParts first and copied every level three times). */
+NDS_SMALL
 static const NDSCfxMtx *ndsHbWorldOf(DObj *joint, NDSCfxMtx *scratch,
                                         NDSHbWorld **slot_out)
 {
@@ -766,7 +774,7 @@ static inline int32_t ndsHbLockInv(u32 axis, int32_t scale)
     return sNdsHbLockInvOut[axis];
 }
 
-static int ndsHbLocalLock(NDSCfxMtx *dst, int32_t nscale[3],
+static int NDS_SMALL ndsHbLocalLock(NDSCfxMtx *dst, int32_t nscale[3],
                             const DObj *dobj, const int32_t parent[3])
 {
     const f32 scale[3] = { dobj->scale.vec.f.x, dobj->scale.vec.f.y,
@@ -892,6 +900,7 @@ static int ndsHbLocalLock(NDSCfxMtx *dst, int32_t nscale[3],
  * scale cached beside it) or one the source latched (its vec_scale latched with
  * it), or to the root; then each child's lock local carried into its parent's
  * world. *nscale_out is the joint's accumulated scale at Q16. */
+NDS_SMALL
 static const NDSCfxMtx *ndsHbWorldOfLock(DObj *joint, NDSCfxMtx *scratch,
                                             NDSHbWorld **slot_out,
                                             int32_t nscale_out[3])
@@ -1015,6 +1024,7 @@ static const NDSCfxMtx *ndsHbWorldOfLock(DObj *joint, NDSCfxMtx *scratch,
 
 /* The attack's two points and radius, as ndsHbVec / the radius conversion
  * give them; NULL when any is out of range. */
+NDS_SMALL
 static const NDSHbAttackMemo *ndsHbAttackPoints(const Vec3f *pos_curr,
                                                      const Vec3f *pos_prev,
                                                      f32 attack_size)
@@ -1048,6 +1058,7 @@ static const NDSHbAttackMemo *ndsHbAttackPoints(const Vec3f *pos_curr,
 }
 
 /* The damage box's offset and size in Q12; NULL when either is out of range. */
+NDS_SMALL
 static NDSHbDamageMemo *ndsHbDamageBox(const FTDamageColl *damage)
 {
     NDSHbDamageMemo *m =
@@ -1092,8 +1103,15 @@ static NDSHbDamageMemo *ndsHbDamageBox(const FTDamageColl *damage)
  * The root's scale is uniform (a fighter's size) and is kept out of the
  * skeleton. The plain walk and the animation-lock walk give one world and one
  * radius divisor where the joints below it are unscaled, so a lock fighter gets
- * boxes there and nowhere else. A joint with a latched world, or any value
- * outside the guards, leaves the hurtboxes below it to the tests below. */
+ * boxes there and nowhere else. A joint the source's own walk has been over is
+ * composed from the local it left (on the lock walk it is not); any value
+ * outside the guards leaves the hurtboxes below it to the tests below.
+ *
+ * NONE OF THEM WHERE THE FIGHTER IS OUT OF REACH (2026-12-22). The source's own
+ * range is wide: four placings in five ended with every box 200 units and more
+ * from the attack. However the joints below the hip are turned, no hurtbox is
+ * farther from it than the bones between are long: their lengths are summed,
+ * which composes nothing, and an attack beyond that misses them all. */
 #define NDS_HB_VICTIM_NODES 26u
 #define NDS_HB_VICTIM_BOXES 11u
 #define NDS_HB_Q14_ONE (1 << 14)
@@ -1159,6 +1177,26 @@ NDS_HB_AT(FTDamageColl, offset, 0x14);
 NDS_HB_AT(FTDamageColl, size, 0x20);
 _Static_assert(NDS_HB_MARGIN_Q12 == (4 << 12), "the kernel's MARGIN");
 
+/* What a fighter's hurtboxes hang on, kept: the joints from the root to each of
+ * them, parents first, as the walk up from the hurtboxes finds them. It stands
+ * until the fighter's joints or hurtboxes change (ndsHbFighterChanged). `hip` is
+ * the last joint that every hurtbox hangs below; before it are its parents. */
+#define NDS_HB_PLAN_NONE 0xffu
+typedef struct NDSHbPlan
+{
+    const FTStruct *fp;                     /* NULL: to be made */
+    u8 nodes;                               /* 0: nothing can be placed */
+    u8 hip;
+    u8 box[NDS_HB_VICTIM_BOXES];            /* a hurtbox's joint, or NONE */
+    u8 parent[NDS_HB_VICTIM_NODES];
+    u8 whole;                               /* every hurtbox has its joint */
+    u16 corner[NDS_HB_VICTIM_NODES];        /* the farthest corner of a joint's
+                                             * hurtboxes from it, Q4 */
+    const DObj *dobj[NDS_HB_VICTIM_NODES];
+    const FTParts *parts[NDS_HB_VICTIM_NODES];
+} NDSHbPlan;
+static NDSHbPlan sNdsHbPlans[GMCOMMON_PLAYERS_MAX];
+
 typedef struct NDSHbVictim
 {
     const FTStruct *fp;
@@ -1167,7 +1205,16 @@ typedef struct NDSHbVictim
     u32 boxes;          /* bit i: box[i] is fp->damage_colls[i]'s */
     u32 scaled;         /* bit i: box[i]'s normals are still to be made */
     u32 attack;         /* the attack points `missed` is for (their gen) */
+    u32 known;          /* bit i: `missed` speaks of hurtbox i */
     u32 missed;         /* bit i: that attack certainly misses hurtbox i */
+    const NDSHbPlan *plan;
+    u32 placed;         /* the boxes are made, as far as they can be */
+    u32 wide;           /* their axes may be askew */
+    int32_t reach;      /* no hurtbox is farther from the hip (Q4, in the
+                         * world); -1: not known */
+    int32_t middle[3];  /* twice the hip's place, Q4 */
+    NDSHbNode hip;
+    NDSHbRoot root;
     NDSHbVictimBox box[NDS_HB_VICTIM_BOXES];
 } NDSHbVictim;
 static NDSHbVictim sNdsHbVictim;
@@ -1225,7 +1272,7 @@ int ndsHbNodeColumns(const NDSHbNode *node)
     return 1;
 }
 
-int ndsHbNodeScale(NDSHbNode *node, const DObj *dobj, sb32 lock)
+int NDS_SMALL ndsHbNodeScale(NDSHbNode *node, const DObj *dobj, sb32 lock)
 {
     u32 bad = 0u;
     u32 row;
@@ -1255,9 +1302,65 @@ int ndsHbNodeScale(NDSHbNode *node, const DObj *dobj, sb32 lock)
     return ndsHbNodeColumns(node);
 }
 
+/* ndsHbNodeMake for a root the source's own walk has been over this tick (a
+ * shield's test, a grab's): from the local it left, without the size. The DObj
+ * is asked for that alone, and a local that is of another has no node. */
+int NDS_SMALL
+ndsHbNodeRoot(NDSHbNode *node, const DObj *dobj, const FTParts *parts,
+                  NDSHbRoot *root)
+{
+    const f32 (*const local)[4] = parts->unk_dobjtrans_0x10;
+    u32 bad = 0u;
+    const int32_t scale =
+        ndsCfxAbs32(ndsHbQ(ndsHbBits(dobj->scale.vec.f.x), 14u, &bad));
+    int32_t inverse;
+    u32 row;
+    u32 c;
+
+    if ((bad != 0u) || (scale < (NDS_HB_Q14_ONE / 4)) ||
+        (scale >= (2 * NDS_HB_Q14_ONE)))
+    {
+        return 0;
+    }
+    inverse = NDS_CFX_DIV64((int64_t)1 << 28, scale);
+    for (row = 0u; row < 3u; row++)
+    {
+        int32_t square = 0;
+
+        for (c = 0u; c < 3u; c++)
+        {
+            const int32_t cell = (int32_t)
+                (((int64_t)ndsHbQ(ndsHbBits(local[row][c]), 14u, &bad) *
+                  inverse) >> 14);
+
+            if (ndsCfxAbs32(cell) > (NDS_HB_Q14_ONE + 64))
+            {
+                return 0;
+            }
+            node->r[row][c] = cell;
+            square += cell * cell;
+        }
+        if (ndsCfxAbs32(square - (NDS_HB_Q14_ONE * NDS_HB_Q14_ONE)) > (1 << 20))
+        {
+            return 0;
+        }
+    }
+    for (c = 0u; c < 3u; c++)
+    {
+        node->at[c] = 0;
+        root->at[c] = ndsHbQ(ndsHbBits(local[3][c]), NDS_CFX_POS_BITS, &bad);
+        if (ndsCfxAbs32(root->at[c]) >= (1 << 28))
+        {
+            return 0;
+        }
+    }
+    root->scale = scale;
+    return (bad == 0u) ? 1 : 0;
+}
+
 /* The rest of ndsHbBoxMake for rows that are scaled: the radius counts over the
  * shortest of them. 0 = no box. */
-static int __attribute__((noinline))
+static int NDS_SMALL
 ndsHbBoxScale(NDSHbVictimBox *box, const NDSHbNode *node)
 {
     int32_t least = INT32_MAX;
@@ -1300,7 +1403,7 @@ ndsHbBoxScale(NDSHbVictimBox *box, const NDSHbNode *node)
  * part along them (ndsHbRejectLocal's terms). The radius adds itself: a row's
  * length over itself, or less where they are sheared. The table's 1/|n| is up
  * to 1.56% over, which a distance may be and a normal may not. */
-static void __attribute__((noinline)) ndsHbBoxFaces(NDSHbVictimBox *box)
+static void NDS_SMALL ndsHbBoxFaces(NDSHbVictimBox *box)
 {
     static const u8 next[3] = { 1u, 2u, 0u };
     static const u8 prev[3] = { 2u, 0u, 1u };
@@ -1348,105 +1451,415 @@ static void __attribute__((noinline)) ndsHbBoxFaces(NDSHbVictimBox *box)
     }
 }
 
-/* Places the boxes of `fp`'s hurtboxes as they stand. */
-static void __attribute__((noinline, optimize("Os")))
-ndsHbVictimPlace(NDSHbVictim *v, const FTStruct *fp, u32 epoch)
+void ndsHbFighterChanged(const FTStruct *fp)
 {
-    NDSHbNode nodes[NDS_HB_VICTIM_NODES];
-    u8 node_of[(nFTPartsJointNumMax + 3) & ~3]; /* by joint id; 0: none yet,
-                                                 * else its node + 1 */
-    NDSHbRoot root;
-    const sb32 lock = fp->is_use_animlocks;
-    u32 node_count = 0u;
     u32 i;
 
-    v->fp = fp;
-    v->epoch = epoch;
-    v->lock = lock;
-    v->boxes = 0u;
-    v->scaled = 0u;
-    v->attack = 0u;
-    /* The table's DTCM half, filled at the fighters' first draw. */
-    if ((gNdsFtrLeanSinHalf == NULL) || (gNdsFtrLeanSinHalf[0x3ff] == 0u))
+    for (i = 0u; i < ARRAY_COUNT(sNdsHbPlans); i++)
     {
-        return;
+        if (sNdsHbPlans[i].fp == fp)
+        {
+            sNdsHbPlans[i].fp = NULL;
+        }
     }
-    for (i = 0u; i < (sizeof(node_of) / 4u); i++)
+}
+
+/* No shorter than (x, y, z) is, Q4: the longest part and half the others.
+ * 0xffff from 1,024 units on. */
+static u32 ndsHbLength(const Vec3f *v)
+{
+    const f32 *part = &v->x;
+    u32 sum = 0u;
+    u32 most = 0u;
+    u32 c;
+
+    for (c = 0u; c < 3u; c++)
     {
-        ((u32 *)(void *)node_of)[i] = 0u;
+        const u32 bits = ndsHbBits(part[c]) << 1;
+        const u32 shift = 154u - (bits >> 24);
+        u32 m;
+
+        if ((bits >> 24) > 136u)
+        {
+            return 0xffffu;
+        }
+        m = (shift < 32u) ?
+            ((((bits << 7) | 0x80000000u) >> shift) + 1u) : (bits != 0u);
+        sum += m;
+        most = (m > most) ? m : most;
     }
+    return (sum + most + 1u) >> 1;
+}
+
+static void __attribute__((noinline, cold, optimize("Os")))
+ndsHbPlanMake(NDSHbPlan *plan, const FTStruct *fp)
+{
+    u8 node_of[nFTPartsJointNumMax];    /* by joint id; 0: none yet, else its
+                                         * node + 1 */
+    u32 hip = NDS_HB_PLAN_NONE;
+    u32 i;
+
+    memset(plan, 0, sizeof(*plan));
+    memset(plan->box, NDS_HB_PLAN_NONE, sizeof(plan->box));
+    memset(node_of, 0, sizeof(node_of));
+    plan->fp = fp;
+    plan->whole = 1u;
     for (i = 0u; i < NDS_HB_VICTIM_BOXES; i++)
     {
         const FTDamageColl *coll = &fp->damage_colls[i];
         const DObj *chain[NDS_HB_CHAIN_MAX];
-        const FTParts *chain_parts[NDS_HB_CHAIN_MAX];
         const DObj *cursor = coll->joint;
-        const NDSHbNode *node = NULL;
+        u32 node = NDS_HB_PLAN_NONE;
         u32 depth = 0u;
+        u32 corner;
 
-        /* The searches stop at the first hurtbox without a status. */
+        /* The searches stop at the first hurtbox without a status, and none
+         * gets one back. */
         if (coll->hitstatus == nGMHitStatusNone)
         {
             break;
         }
-        if (cursor == NULL)
-        {
-            continue;
-        }
         for (;;)
         {
-            const FTParts *parts = ftGetParts(cursor);
-            u32 made;
+            const FTParts *parts = (cursor != NULL) ? ftGetParts(cursor) :
+                NULL;
 
             if ((parts == NULL) || (parts->joint_id >= nFTPartsJointNumMax))
             {
-                goto next_box;
+                goto unplaced;
             }
-            made = node_of[parts->joint_id];
-            if (made != 0u)
+            if (node_of[parts->joint_id] != 0u)
             {
-                node = &nodes[made - 1u];
-                if (node->dobj != cursor)
+                node = node_of[parts->joint_id] - 1u;
+                if (plan->dobj[node] != cursor)
                 {
-                    goto next_box;
+                    goto unplaced;
                 }
                 break;
             }
-            if ((parts->unk_dobjtrans_0x5 != 0) ||
-                (depth >= NDS_HB_CHAIN_MAX) ||
-                ((node_count + depth) >= NDS_HB_VICTIM_NODES))
+            if ((depth >= NDS_HB_CHAIN_MAX) ||
+                ((plan->nodes + depth) >= NDS_HB_VICTIM_NODES))
             {
-                goto next_box;
+                goto unplaced;
             }
-            chain[depth] = cursor;
-            chain_parts[depth++] = parts;
+            chain[depth++] = cursor;
             if (cursor->parent == DOBJ_PARENT_NULL)
             {
                 break;
             }
             cursor = cursor->parent;
         }
+        if ((node == NDS_HB_PLAN_NONE) && (plan->nodes != 0u))
+        {
+            /* Another root. */
+            goto unplaced;
+        }
         while (depth > 0u)
         {
-            NDSHbNode *made = &nodes[node_count];
+            const u32 made = plan->nodes++;
 
             depth--;
-            if (ndsHbNodeMake(made, node, chain[depth], chain_parts[depth],
-                              lock, &root) == 0)
-            {
-                if (node == NULL)
-                {
-                    return;
-                }
-                goto next_box;
-            }
-            node_of[chain_parts[depth]->joint_id] = (u8)++node_count;
+            plan->dobj[made] = chain[depth];
+            plan->parts[made] = ftGetParts(chain[depth]);
+            plan->parent[made] = (u8)node;
+            node_of[plan->parts[made]->joint_id] = (u8)(made + 1u);
             node = made;
         }
-        switch (ndsHbBoxMake(&v->box[i], node, coll, &root))
+        plan->box[i] = (u8)node;
+        corner = ndsHbLength(&coll->offset) + ndsHbLength(&coll->size);
+        if (corner > 0xffffu)
+        {
+            corner = 0xffffu;
+        }
+        if (corner > plan->corner[node])
+        {
+            plan->corner[node] = (u16)corner;
+        }
+        /* The last joint this one and the hip so far both hang below: a
+         * parent's number is the lower one. */
+        if (hip == NDS_HB_PLAN_NONE)
+        {
+            hip = node;
+        }
+        while (hip != node)
+        {
+            if (hip > node)
+            {
+                hip = plan->parent[hip];
+            }
+            else
+            {
+                node = plan->parent[node];
+            }
+        }
+        continue;
+unplaced:
+        plan->whole = 0u;
+    }
+    plan->hip = (u8)hip;
+}
+
+/* What a joint of the plan can add to the way to a hurtbox: *place from its
+ * parent, and by how much it lengthens what hangs below it, Q12, one at least.
+ * *wide is set by a scale, which may leave its children's axes askew. 0: not
+ * known. */
+static u32 ndsHbStretch(const DObj *dobj, const FTParts *parts, sb32 lock,
+                        const Vec3f **place, u32 *wide)
+{
+    u32 most = 0x3f800000u;
+    u32 bad = 0u;
+    u32 row;
+    u32 c;
+
+    if (parts->transform_update_mode != 0)
+    {
+        /* The local the source holds: a rotation, by its rows' lengths. */
+        const f32 (*const local)[4] = parts->unk_dobjtrans_0x10;
+
+        for (row = 0u; row < 3u; row++)
+        {
+            u32 square = 0u;
+
+            for (c = 0u; c < 3u; c++)
+            {
+                const int32_t cell = ndsHbQ(ndsHbBits(local[row][c]), 12u,
+                                            &bad);
+
+                if (ndsCfxAbs32(cell) > 4160)
+                {
+                    return 0u;
+                }
+                square += (u32)(cell * cell);
+            }
+            if (square > (4160u * 4160u))
+            {
+                return 0u;
+            }
+        }
+        *place = (const Vec3f *)(const void *)local[3];
+        return ((bad == 0u) && (lock == FALSE)) ? 4160u : 0u;
+    }
+    if (parts->unk_dobjtrans_0x5 != 0)
+    {
+        return 0u;
+    }
+    *place = &dobj->translate.vec.f;
+    for (c = 0u; c < 3u; c++)
+    {
+        const u32 bits =
+            ndsHbBits((&dobj->scale.vec.f.x)[c]) & 0x7fffffffu;
+
+        /* Within 2^-12 of one, as ndsHbNodeScale takes it. */
+        if ((bits - 0x3f7ff000u) <= 0x1800u)
+        {
+            continue;
+        }
+        /* From 1/16 to 4. */
+        if ((lock != FALSE) || (bits < 0x3d800000u) || (bits > 0x40800000u))
+        {
+            return 0u;
+        }
+        *wide = 1u;
+        most = (bits > most) ? bits : most;
+    }
+    return (u32)ndsHbQ(most, 12u, &bad) + 2u;
+}
+
+/* No hurtbox of the plan is farther from the hip, whatever its joints are turned
+ * to (Q4, in the skeleton's own measure); -1: not known. */
+static int32_t ndsHbPlanReach(const NDSHbPlan *plan, sb32 lock, u32 *wide)
+{
+    u32 reach[NDS_HB_VICTIM_NODES];
+    u32 n;
+
+    if (plan->whole == 0u)
+    {
+        return -1;
+    }
+    for (n = 0u; n < plan->nodes; n++)
+    {
+        reach[n] = plan->corner[n];
+    }
+    for (n = (u32)plan->nodes - 1u; n != 0u; n--)
+    {
+        const DObj *dobj = plan->dobj[n];
+        const u32 parent = plan->parent[n];
+        const Vec3f *place;
+        const u32 stretch =
+            ndsHbStretch(dobj, plan->parts[n], lock, &place, wide);
+        const u32 at = (n > plan->hip) ? n : plan->hip;
+        u32 far;
+
+        if ((stretch == 0u) || (reach[at] > 0xffffu) ||
+            (dobj->parent != plan->dobj[parent]))
+        {
+            return -1;
+        }
+        far = ((reach[at] * stretch) >> 12) + 1u;
+        if (n <= plan->hip)
+        {
+            /* The hip's place has these joints in it, and their scales. */
+            reach[at] = far;
+            continue;
+        }
+        far += ndsHbLength(place);
+        reach[parent] = (far > reach[parent]) ? far : reach[parent];
+    }
+    return (reach[plan->hip] < 0xffffu) ? (int32_t)reach[plan->hip] : -1;
+}
+
+/* Joint `n` of the plan from its parent's node. A world the source holds without
+ * a local is no node's. */
+static inline int ndsHbNodeOf(NDSHbNode *node, const NDSHbNode *parent,
+                              const NDSHbPlan *plan, u32 n, NDSHbVictim *v)
+{
+    const FTParts *parts = plan->parts[n];
+
+    return ((parts->transform_update_mode == 0) &&
+            (parts->unk_dobjtrans_0x5 != 0)) ? 0 :
+        ndsHbNodeMake(node, parent, plan->dobj[n], parts, v->lock, &v->root);
+}
+
+/* A new victim: its skeleton down to the hip, and how far the hurtboxes can be
+ * from there. The boxes wait for an attack within that. */
+static void ndsHbVictimTake(NDSHbVictim *v, const FTStruct *fp, u32 epoch)
+{
+    NDSHbPlan *plan = &sNdsHbPlans[(u32)fp->player &
+                                   (ARRAY_COUNT(sNdsHbPlans) - 1u)];
+    NDSHbNode path[2];
+    u32 n;
+    u32 c;
+
+    if (plan->fp != fp)
+    {
+        ndsHbPlanMake(plan, fp);
+    }
+    v->fp = fp;
+    v->epoch = epoch;
+    v->lock = fp->is_use_animlocks;
+    v->boxes = 0u;
+    v->scaled = 0u;
+    v->attack = 0u;
+    v->plan = plan;
+    v->reach = -1;
+    v->wide = 0u;
+    v->placed = 1u;
+    /* The table's DTCM half, filled at the fighters' first draw. */
+    if ((gNdsFtrLeanSinHalf == NULL) || (gNdsFtrLeanSinHalf[0x3ff] == 0u) ||
+        (plan->nodes == 0u))
+    {
+        return;
+    }
+    for (n = 0u; n <= plan->hip; n++)
+    {
+        if (ndsHbNodeOf(&path[n & 1u], (n != 0u) ? &path[~n & 1u] : NULL,
+                        plan, n, v) == 0)
+        {
+            /* Every hurtbox hangs below it. */
+            return;
+        }
+        if ((n == 0u) && (plan->parts[0]->transform_update_mode == 0))
+        {
+            /* A mirrored axis (Mr. Game & Watch turns so) has its row the
+             * other way round; the size is without the sign. */
+            for (c = 0u; c < 3u; c++)
+            {
+                if ((s32)ndsHbBits((&plan->dobj[0]->scale.vec.f.x)[c]) < 0)
+                {
+                    path[0].r[c][0] = -path[0].r[c][0];
+                    path[0].r[c][1] = -path[0].r[c][1];
+                    path[0].r[c][2] = -path[0].r[c][2];
+                }
+            }
+        }
+    }
+    v->placed = 0u;
+    v->hip = path[plan->hip & 1u];
+    v->reach = ndsHbPlanReach(plan, v->lock, &v->wide);
+    if (v->reach >= 0)
+    {
+        v->reach = ((v->reach * v->root.scale) >> 14) + 1;
+        for (c = 0u; c < 3u; c++)
+        {
+            v->middle[c] = (v->root.at[c] + (int32_t)
+                (((int64_t)v->hip.at[c] * v->root.scale) >> 14)) >> 7;
+        }
+    }
+}
+
+/* 1 = the attack `am` is farther from the hip than any hurtbox can be. The radius
+ * widens a box by itself along each of the joint's axes: by sqrt(3) of it at a
+ * corner, or by all three where they may be askew. */
+static int ndsHbVictimFar(const NDSHbVictim *v, const NDSHbAttackMemo *am)
+{
+    int64_t apart = 0;
+    int32_t span = 0;
+    int32_t most = 0;
+    int32_t near;
+    u32 c;
+
+    if ((v->reach < 0) || (am->radius < 0) || (am->radius > NDS_HB_BONE_MAX))
+    {
+        return 0;
+    }
+    for (c = 0u; c < 3u; c++)
+    {
+        const int32_t d = (am->p0[c] >> 8) + (am->p1[c] >> 8) - v->middle[c];
+        const int32_t s = ndsCfxAbs32((am->p0[c] >> 8) - (am->p1[c] >> 8)) + 1;
+
+        apart += (int64_t)d * d;
+        span += s;
+        most = (s > most) ? s : most;
+    }
+    /* All of it doubled: the reach, the radius, the margin, half the way the
+     * attack came, and what the shifts above dropped. */
+    near = (2 * v->reach) +
+        (((am->radius >> 8) * ((v->wide != 0u) ? 12 : 7)) >> 1) +
+        (2 * (NDS_HB_MARGIN_Q12 >> 8)) + ((span + most) >> 1) + 8;
+    return (apart > ((int64_t)near * near)) ? 1 : 0;
+}
+
+/* Places the boxes of the victim's hurtboxes, from the hip on. */
+static void __attribute__((noinline, optimize("Os")))
+ndsHbVictimPlace(NDSHbVictim *v)
+{
+    const NDSHbPlan *plan = v->plan;
+    const FTDamageColl *coll = v->fp->damage_colls;
+    NDSHbNode nodes[NDS_HB_VICTIM_NODES];
+    u32 made;                               /* bit n: nodes[n] is */
+    u32 n;
+    u32 i;
+
+    v->placed = 1u;
+    n = plan->hip;
+    nodes[n] = v->hip;
+    made = 1u << n;
+    while (++n < plan->nodes)
+    {
+        const u32 parent = plan->parent[n];
+
+        if ((((made >> parent) & 1u) != 0u) &&
+            (ndsHbNodeOf(&nodes[n], &nodes[parent], plan, n, v) != 0))
+        {
+            made |= 1u << n;
+        }
+    }
+    for (i = 0u; i < NDS_HB_VICTIM_BOXES; i++, coll++)
+    {
+        /* The searches stop at the first hurtbox without a status. */
+        if (coll->hitstatus == nGMHitStatusNone)
+        {
+            break;
+        }
+        n = plan->box[i];
+        if ((n == NDS_HB_PLAN_NONE) || (((made >> n) & 1u) == 0u))
+        {
+            continue;
+        }
+        switch (ndsHbBoxMake(&v->box[i], &nodes[n], coll, &v->root))
         {
         case 2:
-            if (ndsHbBoxScale(&v->box[i], node) == 0)
+            if (ndsHbBoxScale(&v->box[i], &nodes[n]) == 0)
             {
                 break;
             }
@@ -1458,8 +1871,6 @@ ndsHbVictimPlace(NDSHbVictim *v, const FTStruct *fp, u32 epoch)
         default:
             break;
         }
-next_box:
-        ;
     }
 }
 
@@ -1502,7 +1913,8 @@ static u32 ndsHbVictimMissed(NDSHbVictim *v, const NDSHbAttackMemo *am)
 
 /* Of `damage`, one of a fighter's hurtboxes: 1 = the attack certainly misses it,
  * 0 = it has a box the attack comes near, -1 = it has none. */
-static int ndsHbVictimMiss(const NDSHbAttackMemo *am, const Vec3f *attack,
+static int NDS_SMALL
+ndsHbVictimMiss(const NDSHbAttackMemo *am, const Vec3f *attack,
                            const FTDamageColl *damage)
 {
     NDSHbVictim *v = &sNdsHbVictim;
@@ -1528,18 +1940,32 @@ static int ndsHbVictimMiss(const NDSHbAttackMemo *am, const Vec3f *attack,
         {
             return -1;
         }
-        ndsHbVictimPlace(v, fp, epoch);
+        ndsFtPoseLook(damage->joint->parent_gobj);
+        ndsHbVictimTake(v, fp, epoch);
     }
     if (v->attack != am->gen)
     {
         v->attack = am->gen;
-        v->missed = ndsHbVictimMissed(v, am);
+        if (ndsHbVictimFar(v, am) != 0)
+        {
+            v->known = ~0u;
+            v->missed = ~0u;
+        }
+        else
+        {
+            if (v->placed == 0u)
+            {
+                ndsHbVictimPlace(v);
+            }
+            v->known = v->boxes;
+            v->missed = ndsHbVictimMissed(v, am);
+        }
     }
     gNdsHbPair.attack = attack;
     gNdsHbPair.colls = fp->damage_colls;
     gNdsHbPair.search = gNdsHbSearch;
     gNdsHbPair.missed = v->missed;
-    return (((v->boxes >> at) & 1u) == 0u) ? -1 :
+    return (((v->known >> at) & 1u) == 0u) ? -1 :
         (int)((v->missed >> at) & 1u);
 }
 
@@ -1601,7 +2027,8 @@ __attribute__((used)) volatile u32 gNdsHbBoxHits;
  *
  * The memos and the world are read in place: nothing between their lookup and
  * the last use below writes another memo entry or cache slot. */
-static int ndsHbRejectPoints(const Vec3f *pos_curr, const Vec3f *pos_prev,
+static int NDS_SMALL
+ndsHbRejectPoints(const Vec3f *pos_curr, const Vec3f *pos_prev,
                                f32 attack_size, const FTDamageColl *damage)
 {
     const u32 epoch = gNdsHurtboxLatchEpoch;
@@ -1800,7 +2227,7 @@ __attribute__((used)) volatile u32 gNdsHbNarrowDeclined;
 
 /* `boxed` is ndsHbVictimMiss's answer, not a miss. Out of line: nearly every
  * attack ends at that answer. */
-static int __attribute__((noinline))
+static int NDS_SMALL
 ndsHbDecideNear(const Vec3f *pos_curr, const Vec3f *pos_prev, f32 attack_size,
                 s32 attack_state, const FTDamageColl *damage, int boxed)
 {
@@ -1814,6 +2241,7 @@ ndsHbDecideNear(const Vec3f *pos_curr, const Vec3f *pos_prev, f32 attack_size,
     NDSCfxFrame frame;
     int result;
 
+    ndsFtPoseLookJoint(damage->joint);
     /* The reject is for a hurtbox the batch could not place. */
     if ((boxed < 0) &&
         (ndsHbRejectPoints(pos_curr, pos_prev, attack_size, damage) != 0))
@@ -1913,7 +2341,8 @@ ndsHbDecideNear(const Vec3f *pos_curr, const Vec3f *pos_prev, f32 attack_size,
     return result;
 }
 
-static int ndsHbDecidePoints(const Vec3f *pos_curr, const Vec3f *pos_prev,
+static int NDS_SMALL
+ndsHbDecidePoints(const Vec3f *pos_curr, const Vec3f *pos_prev,
                                f32 attack_size, s32 attack_state,
                                const FTDamageColl *damage)
 {
@@ -1980,11 +2409,193 @@ static const NDSCfxMtx *ndsJointWorldOf(DObj *joint, NDSCfxMtx *scratch)
     return ndsHbWorldOf(joint, scratch, &slot);
 }
 
+/* THE SWORD TRAILS' OWED WALKS (include/nds/nds_ft_trail.h): the joint, with those
+ * above it up to the root or to one the source has marked, as they stood. */
+#define NDS_FT_TRAIL_SLOTS 2u
+#define NDS_FT_TRAIL_JOINTS 14u
+typedef struct NDSFtTrail
+{
+    const GObj *gobj;
+    u32 generation;                     /* the heap the joints are in */
+    u32 worlds;                         /* sNdsHbWorldGen before it was owed */
+    u32 count;
+    struct
+    {
+        DObj *dobj;
+        Vec3f translate;
+        Vec3f rotate;
+        Vec3f scale;
+    } joint[NDS_FT_TRAIL_JOINTS];
+} NDSFtTrail;
+static NDSFtTrail sNdsFtTrails[NDS_FT_TRAIL_SLOTS];
+extern volatile u32 gNdsBattleBetweenTicks;
+extern volatile u32 gNdsTaskmanHeapGeneration;
+extern volatile u32 gNdsFtPartsLatchWrites;
+void func_ovl2_800EDBA4(DObj *main_dobj);
+void ndsLatchBaseFuncOvl2800EDBA4(DObj *main_dobj);
+
+static void NDS_SMALL ndsFtTrailSwap(NDSFtTrail *trail)
+{
+    u32 i;
+
+    for (i = 0u; i < trail->count; i++)
+    {
+        DObj *dobj = trail->joint[i].dobj;
+        const Vec3f translate = dobj->translate.vec.f;
+        const Vec3f rotate = { dobj->rotate.vec.f.x, dobj->rotate.vec.f.y,
+                               dobj->rotate.vec.f.z };
+        const Vec3f scale = dobj->scale.vec.f;
+
+        dobj->translate.vec.f = trail->joint[i].translate;
+        dobj->rotate.vec.f.x = trail->joint[i].rotate.x;
+        dobj->rotate.vec.f.y = trail->joint[i].rotate.y;
+        dobj->rotate.vec.f.z = trail->joint[i].rotate.z;
+        dobj->scale.vec.f = trail->joint[i].scale;
+        trail->joint[i].translate = translate;
+        trail->joint[i].rotate = rotate;
+        trail->joint[i].scale = scale;
+    }
+}
+
+void NDS_SMALL ndsFtTrailDrop(const GObj *gobj)
+{
+    u32 i;
+
+    for (i = 0u; i < NDS_FT_TRAIL_SLOTS; i++)
+    {
+        if (sNdsFtTrails[i].gobj == gobj)
+        {
+            sNdsFtTrails[i].gobj = NULL;
+            gNdsFtPoseOwed &= ~(1u << (NDS_FT_TRAIL_OWED + i));
+        }
+    }
+}
+
+/* The walks owed on this fighter, now. A draw does not ask for them: between two
+ * ticks the walk leaves no marks, and gives the same floats without them. */
+void NDS_SMALL ndsFtTrailSettle(const GObj *gobj)
+{
+    u32 i;
+
+    if (gNdsBattleBetweenTicks != 0u)
+    {
+        return;
+    }
+    for (i = 0u; i < NDS_FT_TRAIL_SLOTS; i++)
+    {
+        NDSFtTrail *trail = &sNdsFtTrails[i];
+        u32 k;
+
+        if (trail->gobj != gobj)
+        {
+            continue;
+        }
+        trail->gobj = NULL;
+        gNdsFtPoseOwed &= ~(1u << (NDS_FT_TRAIL_OWED + i));
+        if (trail->generation != gNdsTaskmanHeapGeneration)
+        {
+            continue;
+        }
+        /* Fixed worlds worked out since, the trail's own and a draw's, would
+         * not have been from the root. */
+        for (k = 0u; k < NDS_HB_CACHE_SLOTS; k++)
+        {
+            NDSHbWorld *slot = &sNdsHbCache[k];
+
+            if ((slot->dobj != NULL) && (slot->epoch == gNdsHurtboxLatchEpoch) &&
+                ((s32)(slot->gen - trail->worlds) > 0) &&
+                (slot->dobj->parent_gobj == gobj))
+            {
+                slot->dobj = NULL;
+            }
+        }
+        ndsFtTrailSwap(trail);
+        gNdsFtPartsLatchWrites++;
+        ndsLatchBaseFuncOvl2800EDBA4(trail->joint[0].dobj);
+        ndsFtTrailSwap(trail);
+    }
+}
+
+void NDS_SMALL ndsFtTrailClears(const DObj *joint, sb32 all)
+{
+    if ((all != FALSE) && (joint->parent == DOBJ_PARENT_NULL))
+    {
+        ndsFtTrailDrop(joint->parent_gobj);
+    }
+    else
+    {
+        ndsFtTrailSettle(joint->parent_gobj);
+    }
+}
+
+void NDS_SMALL ndsFtTrailWalk(DObj *joint)
+{
+    FTParts *parts = ftGetParts(joint);
+    NDSFtTrail *trail = NULL;
+    NDSCfxMtx scratch;
+    const NDSCfxMtx *world;
+    DObj *dobj = joint;
+    u32 slot;
+
+    ndsFtPoseLookJoint(joint);
+    if (parts->unk_dobjtrans_0x5 != 0)
+    {
+        return;
+    }
+    for (slot = 0u; slot < NDS_FT_TRAIL_SLOTS; slot++)
+    {
+        if (sNdsFtTrails[slot].gobj == NULL)
+        {
+            trail = &sNdsFtTrails[slot];
+            break;
+        }
+    }
+    if (trail != NULL)
+    {
+        trail->count = 0u;
+        for (;;)
+        {
+            if (trail->count == NDS_FT_TRAIL_JOINTS)
+            {
+                trail = NULL;
+                break;
+            }
+            trail->joint[trail->count].dobj = dobj;
+            trail->joint[trail->count].translate = dobj->translate.vec.f;
+            trail->joint[trail->count].rotate.x = dobj->rotate.vec.f.x;
+            trail->joint[trail->count].rotate.y = dobj->rotate.vec.f.y;
+            trail->joint[trail->count].rotate.z = dobj->rotate.vec.f.z;
+            trail->joint[trail->count].scale = dobj->scale.vec.f;
+            trail->count++;
+            if ((dobj->parent == DOBJ_PARENT_NULL) ||
+                (ftGetParts(dobj->parent)->unk_dobjtrans_0x5 != 0))
+            {
+                break;
+            }
+            dobj = dobj->parent;
+        }
+    }
+    if (trail != NULL)
+    {
+        trail->worlds = sNdsHbWorldGen;
+        world = ndsJointWorldOf(joint, &scratch);
+        if (world != NULL)
+        {
+            ndsCfxStoreF32(parts->mtx_translate, world);
+            trail->gobj = joint->parent_gobj;
+            trail->generation = gNdsTaskmanHeapGeneration;
+            gNdsFtPoseOwed |= 1u << (NDS_FT_TRAIL_OWED + slot);
+            return;
+        }
+    }
+    func_ovl2_800EDBA4(joint);
+}
+
 /* gmCollisionGetFighterPartsWorldPosition (gm/gmcollision.c:491): *vec carried
  * by the joint's world. The source carries it up the chain through each
  * joint's float local, latching the locals on the way. 1 = *vec written;
  * 0 = declined with *vec untouched (the caller runs the float body). */
-int ndsJointWorldPosition(DObj *joint, Vec3f *vec)
+int NDS_SMALL ndsJointWorldPosition(DObj *joint, Vec3f *vec)
 {
     NDSCfxMtx scratch;
     const NDSCfxMtx *w;
@@ -2028,7 +2639,8 @@ int ndsJointWorldPosition(DObj *joint, Vec3f *vec)
  * added to the translation. Written as the Q20.12 matrix the GX takes
  * (m[r][c]: rotation rows 0-2, translation row 3, column 3 = 0, 0, 0, 1).
  * 0 = decline, nothing written (the caller runs the float builder). */
-int ndsJointItemAttach(DObj *attach, const Vec2f *shuffle, s32 m[4][4])
+int NDS_SMALL
+ndsJointItemAttach(DObj *attach, const Vec2f *shuffle, s32 m[4][4])
 {
     NDSCfxMtx scratch;
     NDSCfxMtx local;
@@ -2046,6 +2658,7 @@ int ndsJointItemAttach(DObj *attach, const Vec2f *shuffle, s32 m[4][4])
     {
         return 0;
     }
+    ndsFtPoseLookJoint(attach);
     if (shuffle != NULL)
     {
         /* A few units (dFTDisplayMainShufflePositions); OVERFLOW is
@@ -2104,7 +2717,7 @@ int ndsJointItemAttach(DObj *attach, const Vec2f *shuffle, s32 m[4][4])
  * takes. `row0`, when wanted, is the length of its first row, the source's
  * gGCScaleX. 0 = decline, nothing written (the caller runs the float walk,
  * ~20K ticks for a hand). */
-int ndsJointWorldMatrix(DObj *joint, s32 m[4][4], f32 *row0)
+int NDS_SMALL ndsJointWorldMatrix(DObj *joint, s32 m[4][4], f32 *row0)
 {
     NDSCfxMtx scratch;
     const NDSCfxMtx *w;
@@ -2117,6 +2730,7 @@ int ndsJointWorldMatrix(DObj *joint, s32 m[4][4], f32 *row0)
     {
         return 0;
     }
+    ndsFtPoseLookJoint(joint);
     w = ndsJointWorldOf(joint, &scratch);
     if (w == NULL)
     {
@@ -2222,7 +2836,8 @@ ndsAttackRangeHitInt(const Vec3f *attack, const s32 obj[2], const s32 lo[2],
 }
 
 /* pos_prev is NULL when the previous position does not count. */
-static sb32 ndsAttackRangeTest(const Vec3f *pos_curr, const Vec3f *pos_prev,
+static sb32 NDS_SMALL
+ndsAttackRangeTest(const Vec3f *pos_curr, const Vec3f *pos_prev,
                                GObj *fighter_gobj, f32 size)
 {
     const FTStruct *fp = fighter_gobj->user_data.p;

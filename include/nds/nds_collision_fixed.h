@@ -164,6 +164,11 @@
  * header is static inline, so the unused half costs nothing. */
 #include <nds/nds_collision_mtx.h>
 
+/* On the long bodies: how a unit that calls them seldom wants them compiled. */
+#ifndef NDS_CFX_LONG
+#define NDS_CFX_LONG
+#endif
+
 #define NDS_CFX_ROT_BITS  26
 #define NDS_CFX_POS_BITS  12
 #define NDS_CFX_TRIG_BITS 15
@@ -687,7 +692,8 @@ static inline int ndsCfxCompose(NDSCfxMtx *dst, const NDSCfxMtx *lhs,
  * meant to save. Passing NULL skips the arithmetic, not just the store; the
  * arithmetic every non-NULL output receives is unchanged, so the falsifier's
  * existing rows still grade the same code. */
-static inline int ndsCfxRowScales(const NDSCfxMtx *src, int32_t s2_q26[3],
+static inline NDS_CFX_LONG int
+ndsCfxRowScales(const NDSCfxMtx *src, int32_t s2_q26[3],
                                     int32_t inv_s2_q26[3], int32_t s_q12[3],
                                     int32_t inv_s_q26[3])
 {
@@ -846,7 +852,8 @@ static inline int ndsCfxMakeFrameRowScaled(NDSCfxFrame *dst,
  * form's skew turns out to matter. The decomp spins forever on a singular
  * matrix (`while (TRUE) syDebugPrintf`), which is a give-up-by-hanging defect;
  * reproducing it would be reproducing the defect, so this returns 0 instead. */
-static inline int ndsCfxMakeFrameCofactor(NDSCfxFrame *dst,
+static inline NDS_CFX_LONG int
+ndsCfxMakeFrameCofactor(NDSCfxFrame *dst,
                                             const NDSCfxMtx *src)
 {
     const unsigned int rot_bits = NDS_CFX_ROT_BITS;
@@ -1039,7 +1046,8 @@ static inline uint32_t ndsCfxOutcodeZ(const int32_t p[3],
     return flags;
 }
 
-static inline int ndsCfxTestRectangle(const int32_t pos_curr[3],
+static inline NDS_CFX_LONG int
+ndsCfxTestRectangle(const int32_t pos_curr[3],
                                         const int32_t pos_prev[3],
                                         int32_t radius,
                                         int is_transfer,
@@ -1199,7 +1207,8 @@ static inline int ndsCfxTestRectangle(const int32_t pos_curr[3],
 /* Mtx44f -> NDSCfxMtx. Rows 0-2 at Q26, row 3 at Q12, declining on the same
  * guards the builders use so a joint the kernel cannot represent takes the
  * decomp float path instead of being clamped into a wrong answer. */
-static inline int ndsCfxLoadF32(NDSCfxMtx *dst, float src[4][4])
+static inline NDS_CFX_LONG int
+ndsCfxLoadF32(NDSCfxMtx *dst, float src[4][4])
 {
     NDSCfxMtx out;
     unsigned int row;
@@ -1236,7 +1245,8 @@ static inline int ndsCfxLoadF32(NDSCfxMtx *dst, float src[4][4])
  * 2^-24, and the consumer multiplies each cell by a world coordinate in the
  * hundreds, so rounding to 1/4096 on the way out would cost 0.05 world units
  * from the STORE alone -- two and a half times the whole bound. */
-static inline void ndsCfxStoreF32(float dst[4][4], const NDSCfxMtx *src)
+static inline NDS_CFX_LONG void
+ndsCfxStoreF32(float dst[4][4], const NDSCfxMtx *src)
 {
     unsigned int row;
     unsigned int col;

@@ -8,9 +8,12 @@
  */
 #include "nds_scene_harness_config.h"
 
+#include <stddef.h>
+
 #include <nds/nds_shield_pose.h>
 #include <nds/nds_ft_pose.h>
 
+#include <nds/nds_fcmp.h>
 #include <nds/nds_anim_fixed.h>
 #include <nds/nds_reloc_assets.h>
 #include <nds/nds_frontend_overlay.h>
@@ -43,6 +46,9 @@ __attribute__((used)) volatile u32 gNdsShieldPoseResidentBytes;
     __attribute__((noinline, optimize("O2"), target("arm")))
 #define NDS_SHIELD_POSE_HOT_INLINE \
     static inline __attribute__((always_inline, target("arm")))
+/* The same for a body too long to be unrolled into main RAM. */
+#define NDS_SHIELD_POSE_LONG_CODE \
+    __attribute__((noinline, optimize("Os"), target("arm")))
 
 typedef struct NDSShieldPoseBlobHeader
 {
@@ -198,6 +204,7 @@ extern DObj *lbCommonGetTreeDObjNextFromRoot(DObj *dobj, DObj *root);
 extern void ftMainPlayAnimEventsAll(GObj *fighter_gobj);
 extern void lbCommonPlayTranslateScaledDObjAnim(DObj *dobj, Vec3f *scale);
 extern volatile u32 gNdsAnimAttachCount;
+extern void ndsFtNoteAttach(const GObj *gobj);
 extern void ndsBaseGcAddDObjAnimJoint(DObj *dobj, AObjEvent32 *anim_joint,
                                       f32 anim_frame);
 
@@ -657,7 +664,7 @@ static s32 NDS_SHIELD_POSE_CODE ndsShieldPoseNativeSelected(
              (const void *)view->base)) ? TRUE : FALSE;
 }
 
-NDS_SHIELD_POSE_HOT_INLINE s32 ndsShieldPoseReadValue(
+static s32 NDS_SHIELD_POSE_HOT_CODE ndsShieldPoseReadValue(
     const NDSShieldPoseView *view, const u8 **cursor, const u8 *end, s32 *out)
 {
     u32 token;
@@ -728,7 +735,7 @@ NDS_SHIELD_POSE_HOT_INLINE f32 ndsShieldPoseQToF32(s32 value, u32 frac)
     return f;
 }
 
-static s32 NDS_SHIELD_POSE_HOT_CODE ndsShieldPoseUnpackScript(
+static s32 NDS_SHIELD_POSE_CODE ndsShieldPoseUnpackScript(
     const NDSShieldPoseView *view, u16 handle, AObjEvent32 *scratch)
 {
     const u8 *cursor;
@@ -934,6 +941,359 @@ static Vec3f *ndsShieldPoseJointScale(const FTStruct *fp, const DObj *dobj,
     return NULL;
 }
 
+/* A GUARD SCRIPT PLAYED WHERE IT LIES (2026-12-22). A joint's script was
+ * unpacked whole into source words, given to the source's parser with an AObj a
+ * track, played, and the AObjs returned: ~6.3K ticks a joint of Sonic's, 170K in
+ * the tick a shield went up or turned. This reads the commands up to the angle
+ * out of the package, keeps the tracks on the stack in the parser's Q form and
+ * evaluates them as ndsAnimEvalQ does, the basis shared by the tracks of one
+ * command: gcParseDObjAnimJoint's and gcPlayDObjAnimJoint's arithmetic, without
+ * the float words between. FALSE, with nothing written, for a command that guard
+ * scripts do not have: the source's path takes it. */
+typedef struct NDSShieldPoseTrack
+{
+    s32 value_base;
+    s32 value_target;
+    s32 rate_base;
+    s32 rate_target;
+    s32 length;
+    s32 invert;
+    u32 kind;
+} NDSShieldPoseTrack;
+
+/* 2^30/n to nearest, as the event32 parser has it (ndsOARecipQ). */
+NDS_SHIELD_POSE_HOT_INLINE s32 ndsShieldPoseRecipQ(u32 n)
+{
+    return (s32)(((1u << NDS_AQ_IF) + (n >> 1)) / n);
+}
+
+static const u8 sNdsShieldPoseTrackOffset[10] =
+{
+    (u8)offsetof(DObj, rotate.vec.f.x),
+    (u8)offsetof(DObj, rotate.vec.f.y),
+    (u8)offsetof(DObj, rotate.vec.f.z),
+    0u,
+    (u8)offsetof(DObj, translate.vec.f.x),
+    (u8)offsetof(DObj, translate.vec.f.y),
+    (u8)offsetof(DObj, translate.vec.f.z),
+    (u8)offsetof(DObj, scale.vec.f.x),
+    (u8)offsetof(DObj, scale.vec.f.y),
+    (u8)offsetof(DObj, scale.vec.f.z)
+};
+
+/* A time in the script's Q form. */
+static s32 NDS_SHIELD_POSE_LONG_CODE ndsShieldPoseTimeQ(f32 frames)
+{
+    return ndsAnimF32ToFixed(frames, NDS_AQ_LF);
+}
+
+static s32 NDS_SHIELD_POSE_LONG_CODE ndsShieldPosePlayScript(
+    const NDSShieldPoseView *view, DObj *dobj, u16 handle, f32 angle,
+    u32 *out_tracks, const Vec3f *scale)
+{
+    const NDSShieldPoseBlobHeader *h = view->h;
+    const u8 *cursor = view->script_data + handle;
+    const u8 *end = view->script_data + h->script_data_bytes;
+    const s32 speed_q = ndsShieldPoseTimeQ(dobj->anim_speed);
+    NDSShieldPoseTrack track[10];
+    f32 wait = -angle;
+    s32 play_q = speed_q;               /* since the last command */
+    u32 ended = 0u;
+    u32 template_id;
+    u32 command_at;
+    u32 used = 0u;
+    u32 still = 0u;                     /* at the start of their segment */
+    u32 tracks = 0u;
+    u32 left;
+    s32 basis_length = 0;
+    s32 basis_invert = 0;
+    s32 h_vb = 0;
+    s32 h_vt = 0;
+    s32 h_rb = 0;
+    s32 h_rt = 0;
+
+    if ((handle == NDS_SHIELD_POSE_NULL_HANDLE) ||
+        (handle >= h->script_data_bytes))
+    {
+        return FALSE;
+    }
+    template_id = *cursor++;
+    if (template_id == NDS_SHIELD_POSE_TEMPLATE_ESCAPE)
+    {
+        if ((size_t)(end - cursor) < 2u)
+        {
+            return FALSE;
+        }
+        template_id = (u32)cursor[0] | ((u32)cursor[1] << 8);
+        cursor += 2;
+    }
+    if (template_id >= h->template_count)
+    {
+        return FALSE;
+    }
+    command_at = view->template_first[template_id];
+    /* The commands, until one's wait runs past the angle. */
+    do
+    {
+        u32 key;
+        u32 opcode;
+        u32 flags;
+        u32 payload;
+        s32 length;
+        s32 invert = 0;
+        u32 bit;
+
+        if ((command_at >= h->template_token_count) ||
+            (view->template_tokens[command_at] >= h->command_count))
+        {
+            return FALSE;
+        }
+        key = view->command_keys[view->template_tokens[command_at++]];
+        if (((key & 0x0fu) >= h->op_count) ||
+            (((key >> 4) & 0x3fu) >= h->flag_count) ||
+            (((key >> 10) & 0x3fu) >= h->duration_count))
+        {
+            return FALSE;
+        }
+        opcode = view->command_ops[key & 0x0fu];
+        if (opcode == nGCAnimEvent32End)
+        {
+            /* The parser's tail: the rest of the wait too, and the clock at
+             * it. */
+            play_q += ndsShieldPoseTimeQ(wait);
+            ended = 1u;
+            break;
+        }
+        flags = view->command_flags[(key >> 4) & 0x3fu];
+        /* A source word's field. */
+        payload = view->command_durations[(key >> 10) & 0x3fu] & 0x7fffu;
+        if ((opcode < nGCAnimEvent32Wait) || (opcode > ANIM_CMD_12) ||
+            (opcode == nGCAnimEvent32SetTargetRate) || ((flags & 8u) != 0u) ||
+            (flags > 0x3ffu))
+        {
+            return FALSE;
+        }
+        if (opcode == ANIM_CMD_12)
+        {
+            /* So many frames of the tracks' segments are over. */
+            if ((flags & ~used) != 0u)
+            {
+                return FALSE;
+            }
+            for (; flags != 0u; flags &= flags - 1u)
+            {
+                track[__builtin_ctz(flags)].length +=
+                    (s32)(payload << NDS_AQ_LF);
+            }
+        }
+        else if (opcode != nGCAnimEvent32Wait)
+        {
+            const u32 reads = ((opcode == nGCAnimEvent32SetValRateBlock) ||
+                               (opcode == nGCAnimEvent32SetValRate)) ? 2u : 1u;
+
+            if (((ndsAnimFloatBits(wait) << 1) == 0u) && (payload != 0u) && ((opcode == nGCAnimEvent32SetValBlock) ||
+                                    (opcode == nGCAnimEvent32SetValRateBlock) ||
+                                    (opcode == nGCAnimEvent32SetVal0RateBlock)))
+            {
+                /* The last one, begun at this very frame: its tracks stand where
+                 * they were, and what they go to is not read. An upright shield
+                 * is this at every joint. */
+                for (; flags != 0u; flags &= flags - 1u)
+                {
+                    const u32 at = (u32)__builtin_ctz(flags);
+
+                    track[at].value_base = (((used >> at) & 1u) != 0u) ?
+                        track[at].value_target : 0;
+                    used |= 1u << at;
+                    still |= 1u << at;
+                }
+                wait += (f32)payload;
+                break;
+            }
+            length = -(ndsShieldPoseTimeQ(wait) + speed_q);
+            if ((payload != 0u) && (opcode >= nGCAnimEvent32SetValRateBlock) &&
+                (opcode < nGCAnimEvent32SetValAfterBlock))
+            {
+                invert = ndsShieldPoseRecipQ(payload);
+            }
+            for (bit = 0u; (flags >> bit) != 0u; bit++)
+            {
+                NDSShieldPoseTrack *t = &track[bit];
+                s32 read[2] = { 0, 0 };
+                s32 value;
+                s32 rate;
+                u32 i;
+
+                if (((flags >> bit) & 1u) == 0u)
+                {
+                    continue;
+                }
+                for (i = 0u; i < reads; i++)
+                {
+                    if (ndsShieldPoseReadValue(view, &cursor, end, &read[i]) ==
+                        FALSE)
+                    {
+                        return FALSE;
+                    }
+                }
+                value = read[0] *
+                    (1 << (NDS_AQ_VF - NDS_SHIELD_POSE_VALUE_FRAC));
+                rate = read[1] *
+                    (1 << (NDS_AQ_VF - NDS_SHIELD_POSE_RATE_FRAC));
+                if ((used & (1u << bit)) == 0u)
+                {
+                    used |= 1u << bit;
+                    t->value_target = 0;
+                    t->rate_base = 0;
+                    t->rate_target = 0;
+                    t->invert = 1 << NDS_AQ_IF;
+                    t->kind = 0u;
+                }
+                t->value_base = t->value_target;
+                t->value_target = value;
+                t->length = length;
+                if (opcode >= nGCAnimEvent32SetValAfterBlock)
+                {
+                    t->kind = NDS_AQ_KIND_STEP;
+                    t->invert = (s32)(payload << NDS_AQ_LF);
+                }
+                else if (opcode <= nGCAnimEvent32SetVal)
+                {
+                    if (payload != 0u)
+                    {
+                        const s32 d = (value - t->value_base) *
+                            (1 << (NDS_AQ_RF - NDS_AQ_VF));
+                        const u32 half = payload >> 1;
+
+                        t->rate_base = (d < 0) ?
+                            -(s32)(((u32)(-d) + half) / payload) :
+                            (s32)(((u32)d + half) / payload);
+                    }
+                    else if (t->kind != NDS_AQ_KIND_LINEAR)
+                    {
+                        t->rate_base *= 1 << (NDS_AQ_RF - NDS_AQ_VF);
+                    }
+                    t->kind = NDS_AQ_KIND_LINEAR;
+                }
+                else
+                {
+                    t->rate_base = t->rate_target;
+                    t->kind = NDS_AQ_KIND_CUBIC;
+                    if (payload != 0u)
+                    {
+                        t->invert = invert;
+                    }
+                }
+                t->rate_target = rate;
+            }
+        }
+        if ((opcode == nGCAnimEvent32Wait) ||
+            (opcode == nGCAnimEvent32SetValBlock) ||
+            (opcode == nGCAnimEvent32SetValRateBlock) ||
+            (opcode == nGCAnimEvent32SetVal0RateBlock) ||
+            (opcode == nGCAnimEvent32SetValAfterBlock))
+        {
+            wait += (f32)payload;
+        }
+    }
+    while (NDS_FCMP_LE0(wait));
+    if (out_tracks != NULL)
+    {
+        /* The whole script's (ndsShieldPoseScriptTracks). */
+        const u32 limit = h->template_token_count;
+        u32 at = view->template_first[template_id];
+
+        for (;; at++)
+        {
+            u32 key;
+            u32 opcode;
+
+            if ((at >= limit) ||
+                (view->template_tokens[at] >= h->command_count))
+            {
+                return FALSE;
+            }
+            key = view->command_keys[view->template_tokens[at]];
+            opcode = view->command_ops[key & 0x0fu];
+            if (opcode == nGCAnimEvent32End)
+            {
+                break;
+            }
+            if ((opcode != nGCAnimEvent32Wait) && (opcode != ANIM_CMD_12))
+            {
+                tracks |= view->command_flags[(key >> 4) & 0x3fu];
+            }
+        }
+        *out_tracks = tracks;
+    }
+    for (left = used; left != 0u; left &= left - 1u)
+    {
+        const u32 bit = (u32)__builtin_ctz(left);
+        const NDSShieldPoseTrack *t = &track[bit];
+        const s32 length =
+            (((still >> bit) & 1u) != 0u) ? 0 : (t->length + play_q);
+        f32 value;
+        s32 out;
+
+        /* ndsAnimEvalQ's three arms. */
+        if (((still >> bit) & 1u) != 0u)
+        {
+            out = t->value_base;
+        }
+        else if (t->kind == NDS_AQ_KIND_STEP)
+        {
+            out = (t->invert <= length) ? t->value_target : t->value_base;
+        }
+        else if (t->kind == NDS_AQ_KIND_LINEAR)
+        {
+            out = ndsAnimClamp64((s64)t->value_base +
+                ((((s64)length * t->rate_base) +
+                  (1 << (NDS_AQ_RF - 1))) >> NDS_AQ_RF));
+        }
+        else
+        {
+            s64 acc;
+
+            if ((length != basis_length) || (t->invert != basis_invert))
+            {
+                const s32 lenc = ndsAnimClamp(length, NDS_AQ_LEN_MAX);
+                const s32 x = ndsAnimClamp((s32)((((s64)length * t->invert) +
+                    ((s64)1 << (NDS_AQ_TSH - 1))) >> NDS_AQ_TSH), NDS_AQ_T_MAX);
+                const s32 x2 =
+                    (s32)((((s64)x * x) + (NDS_AQ_BONE / 2)) >> NDS_AQ_BF);
+                const s32 x3 =
+                    (s32)((((s64)x2 * x) + (NDS_AQ_BONE / 2)) >> NDS_AQ_BF);
+
+                h_vt = (3 * x2) - (2 * x3);
+                h_vb = NDS_AQ_BONE - h_vt;
+                h_rb = (s32)((((s64)lenc * ((x2 - (2 * x)) + NDS_AQ_BONE)) +
+                    (1 << (NDS_AQ_VF - 1))) >> NDS_AQ_VF);
+                h_rt = (s32)((((s64)lenc * (x2 - x)) +
+                    (1 << (NDS_AQ_VF - 1))) >> NDS_AQ_VF);
+                basis_length = length;
+                basis_invert = t->invert;
+            }
+            acc = (s64)t->value_base * h_vb;
+            acc += (s64)t->value_target * h_vt;
+            acc += (s64)t->rate_base * h_rb;
+            acc += (s64)t->rate_target * h_rt;
+            out = ndsAnimClamp64((acc + (NDS_AQ_BONE / 2)) >> NDS_AQ_BF);
+        }
+        value = ndsAnimFixedToF32(out, NDS_AQ_VF);
+        if ((scale != NULL) && (bit >= 4u) && (bit <= 6u))
+        {
+            value *= (&scale->x)[bit - 4u];
+        }
+        *(f32 *)(void *)((u8 *)dobj + sNdsShieldPoseTrackOffset[bit]) = value;
+    }
+    dobj->anim_frame = (ended != 0u) ? wait : angle;
+    if (ended != 0u)
+    {
+        dobj->parent_gobj->anim_frame = wait;
+    }
+    return TRUE;
+}
+
 static s32 NDS_SHIELD_POSE_CODE ndsShieldPoseApplyScript(
     const NDSShieldPoseView *view, DObj *dobj, u16 handle, f32 angle,
     u32 *out_tracks, Vec3f *scale)
@@ -941,8 +1301,27 @@ static s32 NDS_SHIELD_POSE_CODE ndsShieldPoseApplyScript(
     AObjEvent32 stack_scratch[NDS_SHIELD_POSE_MAX_SCRATCH_WORDS];
     AObjEvent32 *scratch = (view->scratch != NULL) ? view->scratch : stack_scratch;
 
-    if ((dobj == NULL) ||
-        (ndsShieldPoseUnpackScript(view, handle, scratch) == FALSE))
+    if (dobj == NULL)
+    {
+        return FALSE;
+    }
+    gNdsAnimAttachCount++;
+    ndsFtNoteAttach(dobj->parent_gobj);
+    ndsFtPoseNoteKinds(dobj);
+    if ((ndsShieldPoseReturnsAObjs(dobj) != FALSE) &&
+        ((dobj->parent_gobj->flags & GOBJ_FLAG_NOANIM) == 0u) &&
+        (ndsShieldPosePlayScript(view, dobj, handle, angle, out_tracks,
+                                 scale) != FALSE))
+    {
+        dobj->anim_joint.event32 = NULL;
+        if (dobj->aobj != NULL)
+        {
+            gcRemoveAObjFromDObj(dobj);
+        }
+        dobj->anim_wait = AOBJ_ANIM_NULL;
+        return TRUE;
+    }
+    if (ndsShieldPoseUnpackScript(view, handle, scratch) == FALSE)
     {
         return FALSE;
     }
@@ -951,8 +1330,6 @@ static s32 NDS_SHIELD_POSE_CODE ndsShieldPoseApplyScript(
         *out_tracks = ndsShieldPoseScriptTracks(scratch,
                                                 view->h->scratch_words);
     }
-    gNdsAnimAttachCount++;
-    ndsFtPoseNoteKinds(dobj);
     ndsBaseGcAddDObjAnimJoint(dobj, scratch, angle);
     gcParseDObjAnimJoint(dobj);
     /* A content on its own proportions (translate_scales, a P6 look) plays
@@ -1280,23 +1657,11 @@ static u32 ndsShieldPoseF32Bits(f32 value)
     return bits;
 }
 
-/* The DObj fields of the joint tracks, by track bit (TraI never: the decode
- * refuses it). */
-static f32 *ndsShieldPoseTrackField(DObj *dobj, u32 bit)
+/* The DObj field of a joint's track, by its bit (TraI never: the decode refuses
+ * it). */
+static inline u32 *ndsShieldPoseTrackField(DObj *dobj, u32 bit)
 {
-    switch (bit)
-    {
-    case 0u: return &dobj->rotate.vec.f.x;
-    case 1u: return &dobj->rotate.vec.f.y;
-    case 2u: return &dobj->rotate.vec.f.z;
-    case 4u: return &dobj->translate.vec.f.x;
-    case 5u: return &dobj->translate.vec.f.y;
-    case 6u: return &dobj->translate.vec.f.z;
-    case 7u: return &dobj->scale.vec.f.x;
-    case 8u: return &dobj->scale.vec.f.y;
-    case 9u: return &dobj->scale.vec.f.z;
-    default: return NULL;
-    }
+    return (u32 *)(void *)((u8 *)dobj + sNdsShieldPoseTrackOffset[bit]);
 }
 
 static sb32 ndsShieldPoseMemoMatches(const NDSShieldPoseMemo *memo,
@@ -1322,7 +1687,8 @@ static sb32 ndsShieldPoseMemoApply(const NDSShieldPoseMemo *memo,
         ((const u8 *)memo + NDS_SHIELD_POSE_MEMO_HEAD_BYTES);
     const f32 *frames = (const f32 *)(const void *)
         ((const u8 *)tracks + ((((u32)memo->rows * sizeof(u16)) + 3u) & ~3u));
-    const f32 *values;
+    const u32 *values;
+    DObj *dobjs[NDS_SHIELD_POSE_MEMO_ROWS];
     DObj *current;
     u32 rows = 0u;
     u32 posed = 0u;
@@ -1339,31 +1705,27 @@ static sb32 ndsShieldPoseMemoApply(const NDSShieldPoseMemo *memo,
         {
             posed++;
         }
-        rows++;
+        dobjs[rows++] = current;
     }
     if (rows != memo->rows)
     {
         return FALSE;
     }
-    values = frames + posed;
-    row = 0u;
-    for (current = root_dobj; current != NULL;
-         current = lbCommonGetTreeDObjNextFromRoot(current, root_dobj), row++)
+    values = (const u32 *)(const void *)(frames + posed);
+    for (row = 0u; row < rows; row++)
     {
         u32 mask = tracks[row];
-        u32 bit;
 
+        current = dobjs[row];
         if ((mask & NDS_SHIELD_POSE_MEMO_POSED) == 0u)
         {
             current->anim_wait = AOBJ_ANIM_NULL;
             continue;
         }
-        for (bit = 0u; bit < 10u; bit++)
+        for (mask &= 0x3ffu; mask != 0u; mask &= mask - 1u)
         {
-            if ((mask & (1u << bit)) != 0u)
-            {
-                *ndsShieldPoseTrackField(current, bit) = *values++;
-            }
+            *ndsShieldPoseTrackField(current, (u32)__builtin_ctz(mask)) =
+                *values++;
         }
         current->anim_frame = *frames++;
         current->anim_joint.event32 = NULL;
@@ -1385,8 +1747,8 @@ static void ndsShieldPoseMemoFill(NDSShieldPoseMemo *memo, DObj *root_dobj,
     u16 *tracks = (u16 *)(void *)((u8 *)memo + NDS_SHIELD_POSE_MEMO_HEAD_BYTES);
     f32 *frames = (f32 *)(void *)
         ((u8 *)tracks + (((rows * sizeof(u16)) + 3u) & ~3u));
-    f32 *values;
-    f32 *end = (f32 *)(void *)((u8 *)memo + NDS_SHIELD_POSE_MEMO_BYTES);
+    u32 *values;
+    u32 *end = (u32 *)(void *)((u8 *)memo + NDS_SHIELD_POSE_MEMO_BYTES);
     DObj *current;
     u32 posed = 0u;
     u32 row;
@@ -1409,7 +1771,7 @@ static void ndsShieldPoseMemoFill(NDSShieldPoseMemo *memo, DObj *root_dobj,
             posed++;
         }
     }
-    values = frames + posed;
+    values = (u32 *)(void *)(frames + posed);
     if (values > end)
     {
         return;
@@ -1419,22 +1781,19 @@ static void ndsShieldPoseMemoFill(NDSShieldPoseMemo *memo, DObj *root_dobj,
          current = lbCommonGetTreeDObjNextFromRoot(current, root_dobj), row++)
     {
         u32 mask = tracks[row];
-        u32 bit;
 
         if ((mask & NDS_SHIELD_POSE_MEMO_POSED) == 0u)
         {
             continue;
         }
-        for (bit = 0u; bit < 10u; bit++)
+        for (mask &= 0x3ffu; mask != 0u; mask &= mask - 1u)
         {
-            if ((mask & (1u << bit)) != 0u)
+            if (values >= end)
             {
-                if (values >= end)
-                {
-                    return;
-                }
-                *values++ = *ndsShieldPoseTrackField(current, bit);
+                return;
             }
+            *values++ = *ndsShieldPoseTrackField(current,
+                                                 (u32)__builtin_ctz(mask));
         }
         *frames++ = current->anim_frame;
     }

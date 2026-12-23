@@ -55,6 +55,7 @@ import hashlib
 import importlib.util
 import json
 import pathlib
+import re
 import struct
 import sys
 
@@ -168,10 +169,9 @@ def read_clip(probe, path):
     spline-bearing. Its s16 names the SYInterpDesc the way the runtime's own
     parsers do (`event16 + s/2`), so the walk also validates that the desc
     lands inside the interpolation block between the table and the first
-    script. BPS1/BPA2 rewrite the slot table and carry command runs only;
-    they cannot carry native pointer-bearing spline data, so a spline clip
-    must take the original O2R loader instead -- `build` routes it out by
-    name and refuses to pack it."""
+    script. BPA2 rewrites the slot table and carries command runs only, so
+    `build` routes a spline clip out of it by name. BPS1 carries the block
+    after the runs (`spline_block`)."""
     raw = path.read_bytes()
     f = probe.load(raw)
     if f is None:
@@ -250,13 +250,49 @@ def read_clip(probe, path):
             slot_entry.append(None)
         else:
             slot_entry.append(entries.index(target))
+    block = spline_block(f["data"], fx, spline_descs, table_bytes,
+                         script_start) if spline_descs else b""
     return {"asset_id": f["file_id"], "aobj32": False, "name": path.name,
+            "spline_block": block,
             "file_bytes": len(raw), "payload_bytes": f["size"],
             "table_bytes": table_bytes, "script_start": script_start,
             "entries": entries, "runs": runs,
             "n_slots": len(table_slots), "slot_entry": slot_entry,
             "slot_stray": slot_stray, "spline_descs": spline_descs,
             "spline": bool(spline_descs)}
+
+
+def spline_block(data, fx, descs, start, end):
+    """A spline clip's interpolation block as BPS1 carries it: the words are
+    native already but for each SYInterpDesc's first (kind, points_num;
+    ndsRelocSYInterpDescHeaderNative), and its three pointers are distances from
+    the descriptor itself, so the block may lie anywhere
+    (src/import/battleship_sys_interp.c)."""
+    block = bytearray(data[start:end])
+    for desc in descs:
+        at = desc - start
+        kind, pad, high, low = block[at:at + 4][::-1]
+        block[at:at + 4] = bytes((kind, pad, low, high))
+        for field in (8, 16, 20):                # points, keyframes, quartics
+            target = fx.get(desc + field)
+            if target is not None and not start <= target < end:
+                raise SystemExit("spline pointer 0x%x leaves its block" % target)
+            struct.pack_into("<i", block, at + field,
+                             0 if target is None else target - desc)
+    return bytes(block)
+
+
+def spline_run(clip, index, run_offset, block_offset):
+    """Run `index` with its SetTranslateInterp commands naming the descriptors in
+    the block at `block_offset` of the clip, the run itself at `run_offset`."""
+    probe = _load("ftanim_reloc_probe")
+    run = bytearray(clip["runs"][index])
+    for cmd in probe.decode_script(bytes(run), len(run), 0, native=True):
+        if cmd["op"] == probe.OP_INTERP:
+            desc = clip["entries"][index] + cmd["jump"] - clip["table_bytes"]
+            struct.pack_into("<h", run, cmd["pc"] + 2, block_offset + desc -
+                             (run_offset + cmd["pc"] + 2))
+    return bytes(run)
 
 
 def build(bank: pathlib.Path, dedup=True, exclude=(), fighter=None):
@@ -288,18 +324,16 @@ def build(bank: pathlib.Path, dedup=True, exclude=(), fighter=None):
             skipped.append((clip["name"], "AObjEvent32 (0x%x)" % clip["asset_id"]))
             continue
         if clip["spline"]:
-            # BPS1/BPA2 carry command runs and a rewritten slot table; the
-            # TraI command's SYInterpDesc and its f32 knot blocks are native
-            # pointer-bearing data no compact clip can hold. The runtime keeps
-            # the original O2R loader for these ids (its BPS1 directory row
-            # stays (0, 0), a named miss), so the source file must remain
-            # staged in NitroFS -- the Makefile's retention list, beside the
-            # AObj32 exceptions. Never silent: the id lands in `splines` and
-            # the report names it.
+            # BPA2 carries command runs and a rewritten slot table, not the TraI
+            # command's SYInterpDesc and its f32 knot blocks. BPS1 does carry
+            # them (main adds these clips to its directory); the source file
+            # stays staged in NitroFS all the same -- the Makefile's retention
+            # list, beside the AObj32 exceptions. Never silent: the id lands in
+            # `splines` and the report names it.
             splines.append({"id": clip["asset_id"], "name": clip["name"],
                             "descs": ["0x%x" % d for d in clip["spline_descs"]]})
             skipped.append((clip["name"],
-                            "spline TraI -> O2R loader (0x%x)" % clip["asset_id"]))
+                            "spline TraI: BPS1 only (0x%x)" % clip["asset_id"]))
             continue
         if clip["asset_id"] in exclude:
             skipped.append((clip["name"],
@@ -531,13 +565,307 @@ def verify_blob(bank: pathlib.Path, directory, blob):
 
 
 STREAM_MAGIC = b"BPS1"
-STREAM_VERSION = 1
+STREAM_VERSION = 2
 STREAM_HEADER = struct.Struct("<4sIIIIIII")
-STREAM_DIR = struct.Struct("<II")       # absolute file offset, clip bytes
+# Absolute file offset, clip bytes | the bytes of the start image before it << 16.
+STREAM_DIR = struct.Struct("<II")
 assert STREAM_HEADER.size == 32 and STREAM_DIR.size == 8
 
 
-def emit_stream_pack(directory):
+def late_rule():
+    """The pose engine's promise to itself: a clip of more than LATE_BYTES may
+    start before its streams are read, for no stream of it ends or loops within
+    LATE_TICKS of its start."""
+    text = (pathlib.Path(__file__).resolve().parents[1] /
+            "include/nds/nds_ft_pose_late.h").read_text(encoding="utf-8")
+    return tuple(int(re.search(r"#define NDS_FT_POSE_LATE_%s (\d+)" % name,
+                               text).group(1)) for name in ("BYTES", "TICKS"))
+
+
+def run_ticks(run):
+    """The tick at which a stream first ends or loops, from frame 0."""
+    # Values a track of the mask carries, by command (ftanim.c).
+    values = {2: 1, 3: 1, 4: 2, 5: 2, 6: 1, 7: 1, 8: 1, 9: 1, 10: 1}
+    waits = {1, 2, 4, 7, 9, 14}
+    at = ticks = 0
+    while True:
+        word, = struct.unpack_from("<H", run, at)
+        op, at = word & 31, at + 2
+        if op in (0, 13):
+            return ticks
+        if op == 12:                    # the spline it names
+            at += 2
+            continue
+        payload = 0
+        if word & 0x8000:
+            payload, = struct.unpack_from("<H", run, at)
+            at += 2
+        at += 2 * values.get(op, 0) * bin((word >> 5) & 0x3FF).count("1")
+        ticks += payload if op in waits else 0
+
+
+# ---- the start image --------------------------------------------------------
+#
+# What a clip's first commands leave behind, for the pose engine to copy in
+# (src/nds/nds_ft_pose.c, ndsFtPoseTake). On its first tick from frame 0 a
+# fighter's clip writes some 78 tracks, most of them twice, and parsing that was
+# the dearest part of a status change. The image lies right before the clip and
+# outside its size: whoever copies a clip into a fighter's heap copies what he
+# always did. The commands stay in the streams, for any other start and for the
+# generic player; the engine's parser goes on behind them.
+#
+#   u32  IMAGE_MAGIC << 26 | streams << 20 | IMAGE_PLAYED | tracks << 12 |
+#        words, this one included
+#   for each 32 tracks, a bit a track, the first the top one (NdsFtPoseSet)
+#     u32  the rotations that move, u32 the other tracks that can
+#   for each slot with a stream, in slot order
+#     u32  wait << 22 | halfwords of its commands << 15 |
+#          words of its groups << 8 | tracks
+#     for each group of tracks alike
+#       u32  mask, id 0 the top bit | frames << 14 | IMAGE_ALT |
+#            frames already played << 8 | IMAGE_FIXED | IMAGE_RECIPROCAL | kind
+#       IMAGE_FIXED: a halfword a track, padded: its target, which it has now
+#       and keeps; its base is the same, or with IMAGE_ALT 0
+#       else, for a track: u32 base | target << 16, u32 rate base |
+#       rate target << 16, or with IMAGE_ALT (Linear) its Q16 rate
+#
+# A track is as the engine's first evaluation leaves it, which for one that
+# moves gives its base (at the start of a segment), so the engine need not make
+# one; IMAGE_PLAYED marks a clip where a moving track is past its start.
+IMAGE_MAGIC = 0x2B
+IMAGE_PLAYED = 1 << 19
+IMAGE_ALT = 1 << 13
+IMAGE_FIXED = 1 << 7
+IMAGE_RECIPROCAL = 1 << 3
+IMAGE_UNIT = 128
+# The cast's rows lie resident, with three bits for these.
+IMAGE_MAX = 7 * IMAGE_UNIT
+KIND_STEP, KIND_LINEAR, KIND_CUBIC = 5, 6, 7
+# The value shifts into Q12 (sNdsFtPoseShiftVal), for a Linear track's rate.
+VALUE_SHIFTS = (3, 3, 3, 0, 10, 10, 10, 0, 0, 0)
+
+
+class NoImage(Exception):
+    """This clip starts by the parser."""
+
+
+def _s16(word):
+    return word - 0x10000 if word & 0x8000 else word
+
+
+def _start_tracks(run):
+    """ndsFtPoseParseWhole and ndsFtPoseKeys at wait 0: -> (tracks in the order
+    they are made, the wait after the last command, halfwords read)."""
+    words = struct.unpack("<%dH" % (len(run) // 2), run[:len(run) & ~1])
+    at = wait = 0
+    tracks = {}
+    while wait <= 0:
+        op, mask, toggle = words[at] & 31, (words[at] >> 5) & 0x3FF, words[at] >> 15
+        at += 1
+        if op in (0, 12, 13) or op > 13:
+            raise NoImage("ends, loops, names a spline or sets flags at once")
+        payload = 0
+        if toggle:
+            payload = words[at]
+            at += 1
+        for i in range(10) if op != 1 else ():
+            if not (mask >> i) & 1:
+                continue
+            if i == 3:
+                raise NoImage("a spline track")
+            t = tracks.setdefault(i, {"kind": 0, "base": 0, "target": 0,
+                                      "rates": [0, 0], "line": 0, "length": (1, 1),
+                                      "played": 0})
+            if op == 11:
+                t["played"] += payload
+                continue
+            if op != 6:
+                value = _s16(words[at])
+                at += 1
+                if t["kind"] == 0 and payload:
+                    raise NoImage("a first key that starts from the joint")
+                t["base"], t["target"], t["played"] = t["target"], value, 0
+            if op in (4, 5, 6):
+                rate = _s16(words[at])
+                at += 1
+                if i >= 7:              # Q13 to Q12, half away from zero
+                    rate = (1 if rate >= 0 else -1) * ((abs(rate) + 1) >> 1)
+            if op == 6:
+                t["rates"][1] = rate
+            elif op in (4, 5, 7, 8):
+                t["kind"] = KIND_CUBIC
+                t["rates"] = [t["rates"][1], rate if op in (4, 5) else 0]
+                if payload:
+                    t["length"] = (1, payload)
+            else:
+                t["rates"] = [0, 0]
+                t["kind"] = KIND_LINEAR if op in (2, 3) else KIND_STEP
+                if op in (9, 10):
+                    t["length"] = (0, payload)
+                elif payload:
+                    d = ((t["target"] - t["base"]) << VALUE_SHIFTS[i]) << 4
+                    half = payload >> 1
+                    t["line"] = (-((-d + half) // payload) if d < 0 else
+                                 (d + half) // payload)
+        if op in (1, 2, 4, 7, 9):
+            wait += payload
+    return tracks, wait, at
+
+
+def _start_group(i, t):
+    """One track -> (its group's word without the mask, its values)."""
+    kind, (reciprocal, frames), played = t["kind"], t["length"], t["played"]
+    if kind == 0 or (kind != KIND_LINEAR and t["line"]):
+        raise NoImage("a track half written")
+    third = (t["line"] & 0xFFFFFFFF if kind == KIND_LINEAR else
+             (t["rates"][0] & 0xFFFF) | (t["rates"][1] & 0xFFFF) << 16)
+    if frames > 255 or played > 31:
+        raise NoImage("a longer segment than the image counts")
+    group = (kind | (IMAGE_RECIPROCAL if reciprocal else 0) | frames << 14 |
+             played << 8)
+    # What the engine's first evaluation finds fixed (ndsFtPosePlay, .Lother).
+    taken = kind == KIND_STEP and frames <= played
+    if third or not (taken or (kind == KIND_LINEAR) or
+                     (kind == KIND_CUBIC and t["base"] == t["target"])):
+        return (group | (IMAGE_ALT if kind == KIND_LINEAR else 0),
+                ((t["base"] & 0xFFFF) | (t["target"] & 0xFFFF) << 16, third))
+    if t["base"] != t["target"]:
+        if t["base"] or not taken:
+            raise NoImage("a fixed track with two ends")
+        group |= IMAGE_ALT
+    return group | IMAGE_FIXED, (t["target"] & 0xFFFF,)
+
+
+def start_image(clip, slots, most=IMAGE_MAX):
+    """The start image of the clip image `clip`, padded; b"" for one without."""
+    body, sets, streams, count, flags = [], [], 0, 0, 0
+    late_ticks = late_rule()[1]
+    try:
+        for slot in range(slots):
+            offset, = struct.unpack_from("<I", clip, slot * 4)
+            if offset == 0:
+                continue
+            if run_ticks(clip[offset:]) <= late_ticks:
+                raise NoImage("a stream that is soon over")
+            tracks, wait, halfwords = _start_tracks(clip[offset:])
+            groups = {}
+            for i, t in sorted(tracks.items()):
+                word, values = _start_group(i, t)
+                groups.setdefault(word, []).append((i, values))
+            words = []
+            for word, members in groups.items():
+                words.append(word | sum(1 << (31 - i) for i, _ in members))
+                if word & IMAGE_FIXED:
+                    halves = [v for _, (v,) in members] + [0]
+                    words += [halves[k] | halves[k + 1] << 16
+                              for k in range(0, len(members), 2)]
+                    sets += [None] * len(members)
+                    continue
+                if (word >> 8) & 31:
+                    flags = IMAGE_PLAYED
+                for i, pair in members:
+                    words += pair
+                    sets.append((word & 7) != KIND_CUBIC or i > 2)
+            if len(words) > 63 or halfwords > 127 or wait > 1023:
+                raise NoImage("a joint past the image's fields")
+            body += [wait << 22 | halfwords << 15 | len(words) << 8 |
+                     len(tracks)] + words
+            streams += 1
+            count += len(tracks)
+        if count > 127 or streams > 63:
+            raise NoImage("more tracks than the image counts")
+    except NoImage:
+        return b""
+    out = []
+    for k in range(0, count, 32):
+        out += [sum(1 << (31 - n) for n, other in enumerate(sets[k:k + 32])
+                    if other is which) for which in (False, True)]
+    out += body
+    image = struct.pack("<%dI" % (len(out) + 1), IMAGE_MAGIC << 26 |
+                        streams << 20 | flags | count << 12 | (len(out) + 1), *out)
+    image += bytes(-len(image) % IMAGE_UNIT)
+    return image if len(image) <= most else b""
+
+
+def check_start_image(clip, slots, image):
+    """The image against the source parser's host model (ftanim_script_model),
+    which shares no code with start_image: -> [] or what differs."""
+    probe, model = _load("ftanim_reloc_probe"), _load("ftanim_script_model")
+    words = struct.unpack("<%dI" % (len(image) // 4), image)
+    count, streams, bad = (words[0] >> 12) & 127, 0, []
+    if words[0] >> 26 != IMAGE_MAGIC:
+        return ["header"]
+    at, track = 1 + 2 * ((count + 31) // 32), 0
+    for slot in range(slots):
+        offset, = struct.unpack_from("<I", clip, slot * 4)
+        if offset == 0:
+            continue
+        streams += 1
+        head, at = words[at], at + 1
+        end = at + ((head >> 8) & 63)
+        got = {}
+        while at < end:
+            group, at = words[at], at + 1
+            ids = [i for i in range(10) if (group >> (31 - i)) & 1]
+            for n, i in enumerate(ids):
+                third = 0
+                if group & IMAGE_FIXED:
+                    target = (words[at + n // 2] >> (16 * (n & 1))) & 0xFFFF
+                    base = 0 if group & IMAGE_ALT else target
+                    in_set = (0, 0)
+                else:
+                    base, target, third = words[at] & 0xFFFF, words[at] >> 16, words[at + 1]
+                    at += 2
+                    in_set = ((1, 0) if i < 3 and (group & 7) == KIND_CUBIC else (0, 1))
+                if in_set != tuple((words[1 + 2 * (track // 32) + k] >> (31 - track % 32))
+                                   & 1 for k in (0, 1)):
+                    bad.append((slot, i, "set"))
+                track += 1
+                got[i] = (group & 7, _s16(base), _s16(target), third,
+                          bool(group & IMAGE_RECIPROCAL), (group >> 14) & 255,
+                          (group >> 8) & 31, bool(group & IMAGE_FIXED))
+            if group & IMAGE_FIXED:
+                at += (len(ids) + 1) // 2
+        if at != end or len(got) != head & 15:
+            bad.append((slot, "words"))
+        cmds = probe.decode_script(clip, len(clip), offset, native=True)
+        run = model.run_commands(cmds)
+        step = next((k for k, w in enumerate(run.waits) if w > 0), None)
+        if step is None or run.waits[step] != head >> 22:
+            bad.append((slot, "wait"))
+            continue
+        if cmds[step + 1]["pc"] != offset + 2 * ((head >> 15) & 127):
+            bad.append((slot, "cursor"))
+        for i, s in enumerate(run.states[step][2]):
+            kind, base, target, rate_base, rate_target, length, invert, _ = s
+            if (i in got) != (kind != model.KIND_NONE):
+                bad.append((slot, i, "track"))
+            if i not in got or kind == model.KIND_NONE:
+                continue
+            g = got[i]
+            same = invert == (1.0 / g[5] if g[4] else float(g[5]))
+            still = base == target and rate_base == 0 and rate_target == 0
+            if kind == model.KIND_LINEAR:
+                scale = 1 << (VALUE_SHIFTS[i] + 4)
+                line = g[3] - (1 << 32) if g[3] >> 31 else g[3]
+                same = same and abs(line - rate_base * scale) <= 0.5
+            elif kind == model.KIND_CUBIC:
+                k = 0.5 if i >= 7 else 1.0
+                same = same and (abs(_s16(g[3] & 0xFFFF) - rate_base * k) <= 0.5 and
+                                 abs(_s16(g[3] >> 16) - rate_target * k) <= 0.5)
+            else:
+                same = same and g[3] == 0
+                still = invert <= length + 1.0
+            if not same or (g[0], g[1], g[2]) != (kind, base, target) or (
+                    length != -1.0 + g[6]) or g[7] != still or (
+                    g[6] and not still and not words[0] & IMAGE_PLAYED):
+                bad.append((slot, i, g, s))
+    if track != count or streams != (words[0] >> 20) & 63 or at != words[0] & 1023:
+        bad.append("counts")
+    return bad
+
+
+def emit_stream_pack(directory, image_max=IMAGE_MAX):
     """Every source-normalized clip as one independently readable ROM range.
 
     Unlike BPA2 this pack is never resident. A miss reads exactly one compact
@@ -559,21 +887,31 @@ def emit_stream_pack(directory):
     local_dedup_runs = local_dedup_bytes = 0
     payload_bytes = 0
     max_clip_bytes = 0
+    image_clips = image_bytes = 0
+    late_bytes, late_ticks = late_rule()
 
     for clip in directory:
-        if clip.get("spline"):
-            raise SystemExit(
-                "%s carries SetTranslateInterp; a compact clip cannot hold "
-                "its spline data (see read_clip)" % clip["name"])
-        while (len(blob) & 15) != 0:
-            blob.append(0)
-        clip_off = len(blob)
         table_bytes = len(clip["slot_entry"]) * 4
         stream = bytearray()
         pool = {}
         run_offsets = []
-        for run in clip["runs"]:
-            key = bytes(run)
+        if clip.get("spline"):
+            # Where the block lands: past runs that are not shared, for two that
+            # name the same descriptor do so from different places.
+            at = table_bytes
+            for run in clip["runs"]:
+                at = ((at + 3) & ~3) + len(run)
+            block_off = clip["stream_block_off"] = (at + 3) & ~3
+            runs = []
+            at = table_bytes
+            for index, run in enumerate(clip["runs"]):
+                at = (at + 3) & ~3
+                runs.append(spline_run(clip, index, at, block_off))
+                at += len(run)
+        else:
+            runs = clip["runs"]
+        for run_index, run in enumerate(runs):
+            key = (run_index if clip.get("spline") else 0, bytes(run))
             if key in pool:
                 run_offsets.append(pool[key])
                 local_dedup_runs += 1
@@ -586,18 +924,46 @@ def emit_stream_pack(directory):
             run_offsets.append(offset)
             stream += run
 
+        if clip.get("spline"):
+            while (len(stream) & 3) != 0:
+                stream.append(0)
+            if table_bytes + len(stream) != block_off:
+                raise SystemExit("%s: the spline block moved" % clip["name"])
+            stream += clip["spline_block"]
+
         table = bytearray()
         for index in clip["slot_entry"]:
             table += struct.pack("<I", 0 if index is None else
                                  run_offsets[index])
         clip_blob = table + stream
         clip_bytes = len(clip_blob)
+        # The resident directory rounds a size up to 16 (the cast's pack, whose
+        # payloads are whole 16 bytes).
+        whole_bytes = (clip_bytes + 15) & ~15
         if clip_bytes > clip["payload_bytes"]:
             raise SystemExit(
                 "%s compact stream grew beyond its source heap: %d > %d" %
                 (clip["name"], clip_bytes, clip["payload_bytes"]))
+        if whole_bytes > late_bytes and any(
+                run_ticks(bytes(run)) <= late_ticks for run in clip["runs"]):
+            raise SystemExit(
+                "%s has %d bytes and a stream that is over within %d ticks: "
+                "raise NDS_FT_POSE_LATE_BYTES (include/nds/nds_ft_pose_late.h)" %
+                (clip["name"], clip_bytes, late_ticks))
+        image = start_image(clip_blob, table_bytes // 4, image_max)
+        bad = check_start_image(clip_blob, table_bytes // 4, image) if image else []
+        if bad:
+            raise SystemExit("%s: the start image is not what the parser leaves: %r"
+                             % (clip["name"], bad[:4]))
+        image_clips += bool(image)
+        image_bytes += len(image)
+        blob += image
+        clip_off = len(blob)
         blob += clip_blob
-        dense[clip["asset_id"] - first_id] = (clip_off, clip_bytes)
+        while (len(blob) & 15) != 0:
+            blob.append(0)
+        dense[clip["asset_id"] - first_id] = (clip_off,
+                                              clip_bytes | len(image) << 16)
         clip["stream_clip_off"] = clip_off
         clip["stream_clip_bytes"] = clip_bytes
         payload_bytes += clip_bytes
@@ -619,6 +985,8 @@ def emit_stream_pack(directory):
         "stream_directory_bytes": dense_count * STREAM_DIR.size,
         "stream_payload_bytes": payload_bytes,
         "stream_max_clip_bytes": max_clip_bytes,
+        "stream_image_clips": image_clips,
+        "stream_image_bytes": image_bytes,
         "stream_local_dedup_runs": local_dedup_runs,
         "stream_local_dedup_bytes": local_dedup_bytes,
         "stream_sha256": hashlib.sha256(blob).hexdigest(),
@@ -641,6 +1009,7 @@ def verify_stream_pack(bank: pathlib.Path, directory, blob):
     for clip in directory:
         row = dir_off + (clip["asset_id"] - first_id) * STREAM_DIR.size
         clip_off, clip_bytes = STREAM_DIR.unpack_from(blob, row)
+        clip_bytes &= 0xFFFF
         if ((clip["asset_id"] > last_id) or
                 (clip_off != clip["stream_clip_off"]) or
                 (clip_bytes != clip["stream_clip_bytes"]) or
@@ -678,6 +1047,18 @@ def verify_stream_pack(bank: pathlib.Path, directory, blob):
                 mismatches.append((clip["name"], slot,
                                    "source run undecodable", str(exc)))
                 continue
+            if clip.get("spline"):
+                # A descriptor by its place in the block, on both sides.
+                block = clip_off + clip["stream_block_off"]
+                if (blob[block:block + len(clip["spline_block"])] !=
+                        clip["spline_block"]):
+                    mismatches.append((clip["name"], slot, "spline block", ""))
+                for cmds, shift in (
+                        (oracle, clip["entries"][index] - clip["table_bytes"] +
+                         oracle[0]["pc"]), (cand, cand[0]["pc"] - block)):
+                    for c in cmds:
+                        if c["op"] == probe.OP_INTERP:
+                            c["jump"] += shift
             o = [_cmd_key(c, oracle[0]["pc"]) for c in oracle]
             k = [_cmd_key(c, cand[0]["pc"]) for c in cand]
             checked["commands"] += len(o)
@@ -906,12 +1287,18 @@ def main() -> int:
         print("wrote %s (%d bytes)" % (args.blob_out, len(resident)))
 
     if args.stream_out:
+        probe = _load("ftanim_reloc_probe")
+        directory = sorted(
+            directory + [read_clip(probe, args.bank / row["name"])
+                         for row in stats.get("splines", [])],
+            key=lambda c: c["asset_id"])
         stream_blob, sstats = emit_stream_pack(directory)
         stats.update(sstats)
         print("\nDIRECT-ROM STREAM PACK (BPS1)")
         for key in ("stream_bytes", "stream_clips", "stream_dense_entries",
                     "stream_directory_bytes", "stream_payload_bytes",
-                    "stream_max_clip_bytes", "stream_local_dedup_runs",
+                    "stream_max_clip_bytes", "stream_image_clips",
+                    "stream_image_bytes", "stream_local_dedup_runs",
                     "stream_local_dedup_bytes"):
             print("  %-28s : %d" % (key, sstats[key]))
         print("  %-28s : 0x%x .. 0x%x" %

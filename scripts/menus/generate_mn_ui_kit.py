@@ -1759,6 +1759,12 @@ def emit_manifest(path: Path, glyphs: list[Glyph], images: list[Image],
     lines.append(f"#define NDS_MN_UI_KIT_CSS_GATE_MAX_BYTES "
                  f"{max((s.width * s.height * 2 for s in surfaces
                         if s.token.startswith('CSS_GATE')), default=0)}u")
+    # The buffer a card is read into while the menu runs on (sCssCard): the
+    # largest of the VS, 1P and bonus selects.
+    lines.append(f"#define NDS_MN_UI_KIT_CSS_CARD_MAX_BYTES "
+                 f"{max((s.width * s.height * 2 for s in surfaces
+                        if s.token.startswith(('CSS_GATE', 'ONEP_P4_GATE', 'BONUS_P4_GATE'))),
+                        default=0)}u")
     lines.append("")
     lines.append("/* Backdrop surfaces, DS BGR5551, drawn into the main BG2 "
                  "bitmap. */")

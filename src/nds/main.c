@@ -11,6 +11,7 @@
 #include <nds/nds_platform.h>
 #include <nds/nds_os.h>
 #include <nds/nds_arm9_wram.h>
+#include <nds/nds_audio_storage.h>
 #include <nds/nds_boot.h>
 #include <nds/nds_controller.h>
 #include <nds/nds_freeze_diagnostics.h>
@@ -92,6 +93,22 @@ static void ndsArm9WramInit(void)
     armMpuSetRegionDCacheEnable(3, true);
 }
 
+/* In DSi mode Calico's heap runs to the end of the DSi's 16 MB. Everything here
+ * is laid out for a DS's 4: the relocated scripts' keys and the display lists'
+ * and freeze report's checks end at 0x02400000, the ARM7's card reads at
+ * NDS_AUDIO_STORAGE_MAIN_END, and what lies above is refused -- animations that
+ * stand still, reads in 512-byte pieces. So the heap ends where a DS's does, and
+ * both modes run the one layout that is tested. */
+static void ndsHeapAsOnADs(void)
+{
+    extern void *fake_heap_end;
+
+    if ((uintptr_t)fake_heap_end > NDS_AUDIO_STORAGE_MAIN_END)
+    {
+        fake_heap_end = (void *)NDS_AUDIO_STORAGE_MAIN_END;
+    }
+}
+
 void syMainLoop(void);
 
 int main(void)
@@ -99,6 +116,7 @@ int main(void)
     char debug_message[64];
     int os_test;
 
+    ndsHeapAsOnADs();
     ndsArm9WramInit();
     ndsLabDisableDataCacheIfRequested();
     ndsLabUncacheSinTableIfRequested();

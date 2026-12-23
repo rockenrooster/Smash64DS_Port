@@ -533,6 +533,94 @@ static void ndsMenuShellCssUnderlayReserve(void)
     sCssUnderlayGeneration = gNdsTaskmanHeapGeneration;
 }
 
+/* THE CARDS ARE READ WHILE THE MENU RUNS ON. A slot's card has its fighter's
+ * emblem and name baked in, so it changes with every portrait the token
+ * crosses: 10 KB, and to wait for them took more than half of that frame. It is
+ * asked for right after the input (ndsMenuShellCssAskCard), the ARM7 reads it
+ * into this buffer ahead of the fighters that are on their way
+ * (nds_fighter_preview.c), and the next frame draws it as it always did. */
+#define NDS_CSS_CARD_BYTES ((NDS_MN_UI_KIT_CSS_CARD_MAX_BYTES + 31u) & ~31u)
+static struct
+{
+    NdsCardRead read;
+    NdsRelocAssetStream file;
+    u8 *buffer;         /* NULL: a card is read where it is drawn */
+    u32 surface;        /* the one in the buffer, or on its way there */
+    u32 reading;
+} sCssCard;
+
+static void ndsMenuShellCssCardOpen(void)
+{
+    memset(&sCssCard, 0, sizeof(sCssCard));
+    sCssCard.surface = NDS_MN_UI_KIT_SURFACE_COUNT;
+    if ((ndsSyMallocWouldFit(&gSYTaskmanGeneralHeap,
+                             NDS_CSS_CARD_BYTES + NDS_CSS_UNDERLAY_KEEP_FREE,
+                             32u) != FALSE) &&
+        (ndsRelocAssetStreamOpen(&sCssCard.file, NDS_UI_KIT_SURFACE_PATH) !=
+         FALSE))
+    {
+        sCssCard.buffer = syTaskmanMalloc(NDS_CSS_CARD_BYTES, 32u);
+    }
+}
+
+/* Before the select's heap goes: a read may be on its way into it. */
+static void ndsMenuShellCssCardClose(void)
+{
+    if (sCssCard.buffer != NULL)
+    {
+        ndsCardReadStop(&sCssCard.read);
+        ndsRelocAssetStreamClose(&sCssCard.file);
+        sCssCard.buffer = NULL;
+    }
+}
+
+static sb32 ndsMenuShellCssCardKept(u32 surface)
+{
+    return ((sCssCard.buffer != NULL) && (sCssCard.reading == FALSE) &&
+            (sCssCard.surface == surface)) ? TRUE : FALSE;
+}
+
+/* TRUE when the card is in the buffer; asks for it otherwise. */
+static sb32 ndsMenuShellCssCardThere(NdsUiKitSurfaceId surface)
+{
+    u32 offset = 0u;
+    const u32 bytes = ndsUiKitSurfaceSpan((u32)surface, &offset);
+
+    if (sCssCard.reading != FALSE)
+    {
+        const s32 landed = ndsCardReadPoll(&sCssCard.read);
+
+        if (landed == 0)
+        {
+            return FALSE;
+        }
+        sCssCard.reading = FALSE;
+        sCssCard.surface = (landed > 0) ? sCssCard.surface :
+            NDS_MN_UI_KIT_SURFACE_COUNT;
+    }
+    if (sCssCard.surface != (u32)surface)
+    {
+        sCssCard.surface = (u32)surface;
+        sCssCard.reading = TRUE;
+        ndsCardReadStart(&sCssCard.read, &sCssCard.file, offset,
+                         sCssCard.buffer, bytes, TRUE);
+        (void)ndsCardReadPoll(&sCssCard.read);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static sb32 ndsMenuShellCssDrawCard(NdsUiKitSurfaceId surface)
+{
+    if (sCssCard.buffer == NULL)
+    {
+        return ndsUiKitBlitSurfaces(&surface, 1u);
+    }
+    return ((ndsMenuShellCssCardThere(surface) != FALSE) &&
+            (ndsUiKitBlitSurfaceCopy((u32)surface, sCssCard.buffer, FALSE) !=
+             FALSE)) ? TRUE : FALSE;
+}
+
 static u8 *ndsMenuShellCssUnderlay(u32 slot, u32 surface)
 {
     u8 *buffer;
@@ -546,8 +634,13 @@ static u8 *ndsMenuShellCssUnderlay(u32 slot, u32 surface)
     if (sCssUnderlaySurface[slot] != surface)
     {
         sCssUnderlaySurface[slot] = 0xffffffffu;
-        if (ndsUiKitLoadSurfaceCopy(surface, buffer,
-                                    NDS_CSS_UNDERLAY_BYTES) == FALSE)
+        if (ndsMenuShellCssCardKept(surface) != FALSE)
+        {
+            memcpy(buffer, sCssCard.buffer, NDS_CSS_UNDERLAY_BYTES);
+            DC_FlushRange(buffer, NDS_CSS_UNDERLAY_BYTES);
+        }
+        else if (ndsUiKitLoadSurfaceCopy(surface, buffer,
+                                         NDS_CSS_UNDERLAY_BYTES) == FALSE)
         {
             NDS_DIAG(gNdsMenuShellCssUnderlayDeclineCount++);
             return NULL;
@@ -564,7 +657,7 @@ static u8 *ndsMenuShellCssUnderlay(u32 slot, u32 surface)
  * again: an open, a 10 KB read and a hash per sliding slot per tic, twenty
  * tics a slide, four slots at once at the entry and back from a match -- the
  * owner's "card door open/close is very slow" (BUGS.md 2026-10-12). BG2's
- * offscreen rows (ndsUiKitBackgroundSpare, 32 KB) take the copy instead: the
+ * offscreen rows (ndsUiKitSpareRows, 32 KB) take the copy instead: the
  * card's on-screen rectangle right after its first streamed blit, before the
  * halves draw over it, then VRAM to VRAM for the rest of the slide. Three P4
  * cards (10,370 B) or four original ones (7,844 B) fit; a slot without a
@@ -590,7 +683,7 @@ static void ndsMenuShellCssVramUnderlayReset(void)
 static u16 *ndsMenuShellCssVramLine(u32 line)
 {
     u32 bytes = 0u;
-    u16 *spare = ndsUiKitBackgroundSpare(&bytes);
+    u16 *spare = ndsUiKitSpareRows(FALSE, &bytes);
 
     if ((spare == NULL) || (((line + 1u) * NDS_CSS_UNDERLAY_BYTES) > bytes))
     {
@@ -626,7 +719,7 @@ static sb32 ndsMenuShellCssVramUnderlayRestore(u32 slot, u32 surface)
         }
         copy = ndsMenuShellCssVramLine(line);
         if ((sCssVramLineSurface[line] == (u16)surface) && (copy != NULL) &&
-            (ndsUiKitRestoreSurfaceRect(surface, copy) != FALSE))
+            (ndsUiKitRestoreSurfaceRect(surface, FALSE, copy) != FALSE))
         {
             gNdsMenuShellCssVramUnderlayBlitCount++;
             return TRUE;
@@ -655,8 +748,8 @@ static void ndsMenuShellCssVramUnderlaySave(u32 slot, u32 surface)
     }
     copy = (line < NDS_CSS_VRAM_LINES) ? ndsMenuShellCssVramLine(line) : NULL;
     if ((copy != NULL) &&
-        (ndsUiKitSaveSurfaceRect(surface, copy, NDS_CSS_UNDERLAY_BYTES) !=
-         FALSE))
+        (ndsUiKitSaveSurfaceRect(surface, FALSE, copy,
+                                 NDS_CSS_UNDERLAY_BYTES) != FALSE))
     {
         sCssVramLineSlot[line] = (u8)slot;
         sCssVramLineSurface[line] = (u16)surface;
@@ -705,8 +798,21 @@ static void ndsMenuShellCssStepDoors(void)
         blit_slot[blit_count] = i;
         if ((offset == 41u) || (offset == 0u))
         {
-            /* Terminal frame: the baked gate lands and the doors are done. */
-            blits[blit_count] = ndsMenuShellCssGateSurface(i);
+            /* Terminal frame: the baked gate lands and the doors are done. An
+             * opened one is the card that lay under them. */
+            const NdsUiKitSurfaceId gate = ndsMenuShellCssGateSurface(i);
+
+            if ((sCssUnderlayBlock != NULL) &&
+                (sCssUnderlaySurface[i] == (u32)gate) &&
+                (ndsUiKitBlitSurfaceCopy(
+                     (u32)gate, ndsMenuShellCssUnderlay(i, (u32)gate), FALSE) !=
+                 FALSE))
+            {
+                sCssPanelSurface[i] = gate;
+                ndsMenuShellCssVramUnderlayRelease(i);
+                continue;
+            }
+            blits[blit_count] = gate;
             blit_is_terminal[blit_count] = 1u;
             ndsMenuShellCssVramUnderlayRelease(i);
         }
@@ -795,13 +901,52 @@ static void ndsMenuShellCssStepDoors(void)
     }
 }
 
+/* The card a slot is to show. */
+static NdsUiKitSurfaceId ndsMenuShellCssWantedCard(u32 slot)
+{
+    if (sCssOneP != 0u)
+    {
+        return ndsMenuShellCssOnePGateSurface();
+    }
+    /* P2-1N (3): while a slot is closing (pkind Not, doors mid-slide),
+     * the card must stay visible UNDER the sliding halves — the shut NA
+     * bake lands only when the doors arrive (the animator blits it and
+     * cues the close). The open underlay for an emptying slot is its
+     * COM-lut card with no fighter, which is exactly the COM state. */
+    if ((sCssPkind[slot] == (u8)nFTPlayerKindNot) &&
+        (sCssDoorOffset[slot] < 41u))
+    {
+        return ndsMenuShellCssGateSurfaceForState(slot, NDS_CSS_GATE_COM);
+    }
+    return ndsMenuShellCssGateSurface(slot);
+}
+
+/* After the input: the card the next frame draws (ndsMenuShellCssSyncPanels)
+ * sets out now. */
+static void ndsMenuShellCssAskCard(void)
+{
+    const u32 slots = (sCssOneP != 0u) ? 1u : (u32)NDS_CSS_SLOTS;
+    u32 i;
+
+    for (i = 0u; (i < slots) && (sCssCard.buffer != NULL); i++)
+    {
+        const NdsUiKitSurfaceId card = ndsMenuShellCssWantedCard(i);
+
+        if (card != sCssPanelSurface[i])
+        {
+            (void)ndsMenuShellCssCardThere(card);
+            return;
+        }
+    }
+}
+
 /* Only the panels whose kind changed, at most `budget` of them, in one call.
  * The VS menu's rule, for the VS menu's measured reason: a panel is 7,738 B of
  * NitroFS and the character select's own worst frame already sits at 71% of
  * the 60 Hz budget before one is read, so the screen ENTRY (a load frame)
- * writes all four and everything after it writes one a frame. A kind change
- * only ever moves one slot anyway; the budget is what keeps that true when the
- * next row adds a reason for two. */
+ * writes all four and everything after it writes one a frame, once it is in
+ * memory. A kind change only ever moves one slot anyway; the budget is what
+ * keeps that true when the next row adds a reason for two. */
 static void ndsMenuShellCssSyncPanels(u32 budget)
 {
     NdsUiKitSurfaceId list[NDS_CSS_SLOTS];
@@ -812,14 +957,15 @@ static void ndsMenuShellCssSyncPanels(u32 budget)
 
     if (sCssOneP != 0u)
     {
-        NdsUiKitSurfaceId card = ndsMenuShellCssOnePGateSurface();
+        NdsUiKitSurfaceId card = ndsMenuShellCssWantedCard(0u);
 
         (void)list;
         (void)wanted;
         (void)index;
         (void)count;
         if ((budget != 0u) && (card != sCssPanelSurface[0]) &&
-            (ndsUiKitBlitSurfaces(&card, 1u) != FALSE))
+            (((budget == 1u) ? ndsMenuShellCssDrawCard(card) :
+                               ndsUiKitBlitSurfaces(&card, 1u)) != FALSE))
         {
             sCssPanelSurface[0] = card;
             gNdsMenuShellCssPanelBlitCount++;
@@ -836,18 +982,7 @@ static void ndsMenuShellCssSyncPanels(u32 budget)
     }
     for (i = 0u; i < (u32)NDS_CSS_SLOTS; i++)
     {
-        wanted[i] = ndsMenuShellCssGateSurface(i);
-        /* P2-1N (3): while a slot is closing (pkind Not, doors mid-slide),
-         * the card must stay visible UNDER the sliding halves — the shut NA
-         * bake lands only when the doors arrive (the animator blits it and
-         * cues the close). The open underlay for an emptying slot is its
-         * COM-lut card with no fighter, which is exactly the COM state. */
-        if ((sCssPkind[i] == (u8)nFTPlayerKindNot) &&
-            (sCssDoorOffset[i] < 41u))
-        {
-            wanted[i] = ndsMenuShellCssGateSurfaceForState(
-                i, NDS_CSS_GATE_COM);
-        }
+        wanted[i] = ndsMenuShellCssWantedCard(i);
         if ((wanted[i] != sCssPanelSurface[i]) && (count < budget))
         {
             list[count] = wanted[i];
@@ -859,7 +994,8 @@ static void ndsMenuShellCssSyncPanels(u32 budget)
     {
         return;
     }
-    if (ndsUiKitBlitSurfaces(list, count) == FALSE)
+    if (((budget == 1u) ? ndsMenuShellCssDrawCard(list[0]) :
+                          ndsUiKitBlitSurfaces(list, count)) == FALSE)
     {
         return;
     }

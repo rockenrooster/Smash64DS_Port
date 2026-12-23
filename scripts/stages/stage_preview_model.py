@@ -52,12 +52,12 @@ def new_track():
     return dict(kind=None, base=0.0, target=0.0, rate_base=0.0, rate_target=0.0, inverse=1.0, length=0.0)
 
 
-def first_frame(files, at, tracks_start):
+def first_frame(files, at, tracks_start, frame=0.0):
     """What an AObjEvent32 script sets on the tic it starts, as {track:
     value}, a colour's as its word: gcParseDObjAnimJoint or
-    gcParseMObjMatAnimJoint at frame 0 and speed 1, then gcPlayDObjAnimJoint
-    or gcPlayMObjMatAnim (sys/objanim.c)."""
-    tracks, wait, joint_flags = {}, 0.0, 0
+    gcParseMObjMatAnimJoint started at `frame` with speed 1, then
+    gcPlayDObjAnimJoint or gcPlayMObjMatAnim (sys/objanim.c)."""
+    tracks, wait, joint_flags = {}, -frame, 0
 
     def set_values(start, flags, payload, kind, rate):
         nonlocal at
@@ -160,11 +160,12 @@ def first_frame(files, at, tracks_start):
 
 class Material:
     """An MObj as gcAddMObjForDObj makes it from its MObjSub, after its
-    script's first frame; apply() is the commands the renderer takes from it
+    script's first frame (a fighter's costume script starts at the costume's
+    number); apply() is the commands the renderer takes from it
     (ndsRendererAdapterBuildNativeMaterialSnapshot, then
     ndsRendererNativeApplyMaterial)."""
 
-    def __init__(self, files, at, script):
+    def __init__(self, files, at, script, frame=0.0):
         self.files = files
         (_, self.fmt, self.siz) = files.unpack(at, 'HBB')
         self.sprites = files.pointer((at[0], at[1] + 4))
@@ -181,7 +182,8 @@ class Material:
         self.lfrac = prim_l / 255.0
         self.current = self.next = 0
         self.palette = 0.0
-        for track, value in (first_frame(files, script, MATERIAL_TRACKS) if script else {}).items():
+        self.tracks = first_frame(files, script, MATERIAL_TRACKS, frame) if script else {}
+        for track, value in self.tracks.items():
             name = {13: 'current', 14: 'trau', 15: 'trav', 16: 'scau', 17: 'scav', 18: 'next', 19: 'scrollu',
                     20: 'scrollv', 21: 'lfrac', 22: 'palette', 37: 'prim', 38: 'env', 39: 'blend'}.get(track)
             if name in ('current', 'next'):

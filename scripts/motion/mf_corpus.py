@@ -18,8 +18,7 @@ Clip -> kind comes from ID segments (generated header
 `include/nds/generated/nds_fighter_production.generated.h`), and clip ->
 motion membership from each kind's `dFT<Kind>MotionDescs` table
 (`decomp/BattleShip-main/decomp/src/ft/ftdata.c`), mapped through the generated
-ID rows (P2 kinds) and `sNdsRelocMarioBattleAnimFileIDs`
-(`src/port/reloc_backend_assets.c:3951-4275`, Mario/Fox).
+ID rows (P2 kinds) and `src/port/reloc_file_tokens.c` (Mario/Fox).
 
 Usage:
   python scripts/motion/mf_corpus.py [--json OUT] [--no-verify-pack]
@@ -45,13 +44,11 @@ PACK = ROOT / "assets" / "animation" / "ftanim_stream_pack.bin"
 BANK = ROOT / "decomp" / "BattleShip-main" / "BattleShip_o2r" / "reloc_animations"
 GEN_H = ROOT / "include" / "nds" / "generated" / "nds_fighter_production.generated.h"
 FTDATA = ROOT / "decomp" / "BattleShip-main" / "decomp" / "src" / "ft" / "ftdata.c"
-ASSETS_C = ROOT / "src" / "port" / "reloc_backend_assets.c"
-sys.path.insert(0, str(ROOT / "scripts" / "menus"))
-from source_test_helpers import source as read_source  # noqa: E402  (split files)
+TOKENS_C = ROOT / "src" / "port" / "reloc_file_tokens.c"
 CACHE = ROOT / "builds" / "mf_corpus_v2.pickle"
 
 BPS1_HEADER = struct.Struct("<4sIIIIIII")
-BPS1_DIR = struct.Struct("<II")
+BPS1_DIR = struct.Struct("<II")         # offset; clip bytes | start image bytes << 16
 
 KINDS = ("mario", "fox", "donkey", "samus", "luigi", "link", "yoshi",
          "captain", "kirby", "pikachu", "purin", "ness")
@@ -102,14 +99,15 @@ def load_pack(path=PACK):
     blob = path.read_bytes()
     (magic, version, blob_bytes, clip_count, first_id, last_id, dir_off,
      data_off) = BPS1_HEADER.unpack_from(blob, 0)
-    if magic != b"BPS1" or version != 1 or blob_bytes != len(blob):
-        raise SystemExit("not a BPS1 v1 pack of the right size: %r" % path)
+    if magic != b"BPS1" or version != 2 or blob_bytes != len(blob):
+        raise SystemExit("not a BPS1 v2 pack of the right size: %r" % path)
     dense = last_id - first_id + 1
     if dir_off + dense * BPS1_DIR.size > data_off:
         raise SystemExit("directory overlaps data")
     clips, spans = {}, []
     for row in range(dense):
         off, size = BPS1_DIR.unpack_from(blob, dir_off + row * BPS1_DIR.size)
+        size &= 0xFFFF
         if size == 0:
             if off != 0:
                 raise SystemExit("row %d: size 0 with offset %d" % (row, off))
@@ -131,6 +129,20 @@ def load_pack(path=PACK):
               "payload_bytes": sum(len(c) for c in clips.values()),
               "sha256": hashlib.sha256(blob).hexdigest()}
     return header, clips
+
+
+def names_spline(image):
+    """Whether a stream of the clip has a translate path (SetTranslateInterp),
+    which such a stream names first."""
+    slots, at = len(image) // 4, 0
+    while at < slots:
+        offset, = struct.unpack_from("<I", image, at * 4)
+        at += 1
+        if offset:
+            slots = min(slots, offset // 4)
+            if struct.unpack_from("<H", image, offset)[0] & 31 == 12:
+                return True
+    return False
 
 
 # ------------------------------------------------ BPS1 re-emitter (O2R clips)
@@ -174,8 +186,8 @@ def generated_rows():
         if m.group(3) is not None:
             path = "nitro:/reloc/reloc_%s/%s" % (m.group(3).lower(), path)
         rows.setdefault(sym, (aid, path))
-    text = read_source(ASSETS_C)
-    for m in re.finditer(r"&(llFT(?:Mario|Fox)Anim\w+FileID), /\* (\d+) \*/", text):
+    text = TOKENS_C.read_text()
+    for m in re.finditer(r"X\((llFT(?:Mario|Fox)Anim\w+FileID), (\d+)u\)", text):
         rows.setdefault(m.group(1), (int(m.group(2)), None))
     return rows
 
@@ -232,6 +244,8 @@ def build_corpus(verify_pack=True, log=print):
     clips = {}          # asset_id -> dict(kind, name, bytes, source)
     skipped = []
     for aid, data in pack.items():
+        if names_spline(data):
+            continue    # BPS1 carries it with its interpolation block, MF does not
         clips[aid] = {"id": aid, "bank": bank_of(aid), "bytes": data,
                       "source": "pack", "name": None}
 

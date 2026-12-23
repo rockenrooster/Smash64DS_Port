@@ -1,7 +1,7 @@
 /* The ARM7 program: Calico's services, the DLDI wrapper (nds_audio_dldi.c),
  * the music service (nds_audio_bgm_service.c), and the storage thread that
  * serves the ARM9's card reads through the FAT extent map: synchronous
- * reads, clips landing, the FGM cache fills and the motion prefetch, up to 24
+ * reads, clips landing, the FGM cache fills and the motion prefetch, up to 26
  * in flight, each answered in the request line it came on. */
 
 #include <calico.h>
@@ -16,13 +16,13 @@ _Static_assert(PxiChannel_User3 == NDS_AUDIO_STORAGE_GAME_CHANNEL,
 static Thread sStorageThread;
 static Mailbox sStorageMailbox;
 /* The most the ARM9 has in flight: a synchronous read and its three resends
- * (nds_audio_storage.c), two landings, the asynchronous FGM fills (two parts
- * for each of eight cache slots) and the motion prefetch's two reads -- 24.
+ * (nds_audio_storage.c), four landings, the asynchronous FGM fills (two parts
+ * for each of eight cache slots) and the motion prefetch's two reads -- 26.
  * Calico's PXI mailbox handler drops a message that finds the mailbox full, so
  * there is room to spare. */
 #define NDS_ARM7_STORAGE_MESSAGES 32u
 static uint32_t sStorageMessages[NDS_ARM7_STORAGE_MESSAGES];
-/* The game's own: a synchronous read, its three resends and two landings. */
+/* The game's own: a synchronous read, its three resends and four landings. */
 #define NDS_ARM7_STORAGE_GAME_MESSAGES 8u
 static Mailbox sGameMailbox;
 static uint32_t sGameMessages[NDS_ARM7_STORAGE_GAME_MESSAGES];

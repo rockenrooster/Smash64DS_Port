@@ -443,6 +443,13 @@ static u32 ndsRendererAdapterFighterColorModulate(const FTStruct *fp)
     return 0u;
 }
 
+/* The same for the character select, which draws its fighters itself
+ * (nds_fighter_preview.c). */
+NDS_COLD u32 ndsFighterColorModulate(const FTStruct *fp)
+{
+    return ndsRendererAdapterFighterColorModulate(fp);
+}
+
 static NDSRendererNativeMaterial
     sNdsRendererAdapterNativeOwnerMaterials[
         NDS_FIGHTER_DL_ALL_DRAW_MAX_SELECTED]

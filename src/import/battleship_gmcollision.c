@@ -1,6 +1,7 @@
 #include <ft/fighter.h>
 #include <it/item.h>
 #include <wp/weapon.h>
+#include <nds/nds_ft_pose.h>
 
 #ifndef DObjGetStruct
 #define DObjGetStruct(gobj) ((DObj *)(gobj)->obj)
@@ -320,8 +321,11 @@ static void ndsLatchlessFuncOvl2800EDBA4(DObj *main_dobj)
     }
 }
 
+/* Every walk below starts with a look at the fighter: his body may still be
+ * owed its pose (include/nds/nds_ft_pose.h). */
 void func_ovl2_800EDBA4(DObj *main_dobj)
 {
+    ndsFtPoseLookJoint(main_dobj);
     if (gNdsBattleBetweenTicks != 0u)
     {
         ndsLatchlessFuncOvl2800EDBA4(main_dobj);
@@ -333,6 +337,7 @@ void func_ovl2_800EDBA4(DObj *main_dobj)
 
 void func_ovl2_800EE018(DObj *main_dobj, Vec3f *vec)
 {
+    ndsFtPoseLookJoint(main_dobj);
     NDS_FTPARTS_LATCH_MARK();
     ndsLatchBaseFuncOvl2800EE018(main_dobj, vec);
 }
@@ -342,6 +347,7 @@ sb32 gmCollisionCheckWeaponAttackShieldCollide(WPAttackColl *attack_coll,
                                                GObj *fighter_gobj, DObj *dobj,
                                                f32 *p_angle, Vec3f *vec)
 {
+    ndsFtPoseLookJoint(dobj);
     NDS_FTPARTS_LATCH_MARK();
     return ndsLatchBaseWeaponAttackShieldCollide(attack_coll, attack_id,
                                                  fighter_gobj, dobj, p_angle,
@@ -352,6 +358,7 @@ sb32 gmCollisionCheckWeaponAttackSpecialCollide(WPAttackColl *attack_coll,
                                                 s32 attack_id, FTStruct *fp,
                                                 FTSpecialColl *special_coll)
 {
+    ndsFtPoseLook(fp->fighter_gobj);
     NDS_FTPARTS_LATCH_MARK();
     return ndsLatchBaseWeaponAttackSpecialCollide(attack_coll, attack_id, fp,
                                                   special_coll);
@@ -362,6 +369,7 @@ sb32 gmCollisionCheckItemAttackShieldCollide(ITAttackColl *attack_coll,
                                              GObj *fighter_gobj, DObj *dobj,
                                              f32 *p_angle, Vec3f *vec)
 {
+    ndsFtPoseLookJoint(dobj);
     NDS_FTPARTS_LATCH_MARK();
     return ndsLatchBaseItemAttackShieldCollide(attack_coll, attack_id,
                                                fighter_gobj, dobj, p_angle,
@@ -372,6 +380,7 @@ sb32 gmCollisionCheckItemAttackSpecialCollide(ITAttackColl *attack_coll,
                                               s32 attack_id, FTStruct *fp,
                                               FTSpecialColl *special_coll)
 {
+    ndsFtPoseLook(fp->fighter_gobj);
     NDS_FTPARTS_LATCH_MARK();
     return ndsLatchBaseItemAttackSpecialCollide(attack_coll, attack_id, fp,
                                                 special_coll);
@@ -395,6 +404,7 @@ void gmCollisionGetFighterPartsWorldPosition(DObj *main_dobj, Vec3f *vec)
         gNdsCollisionNullJointCount++;
         return;
     }
+    ndsFtPoseLookJoint(main_dobj);
     if (ndsJointWorldPosition(main_dobj, vec) != 0)
     {
         return;
@@ -446,6 +456,7 @@ sb32 gmCollisionCheckWeaponAttackFighterDamageCollide(
     {
         return hit;
     }
+    ndsFtPoseLookJoint(damage_coll->joint);
     NDS_FTPARTS_LATCH_MARK();
     return ndsBaseGmCollisionCheckWeaponAttackFighterDamageCollide(
         attack_coll, attack_id, damage_coll);
@@ -463,6 +474,7 @@ sb32 gmCollisionCheckItemAttackFighterDamageCollide(
     {
         return hit;
     }
+    ndsFtPoseLookJoint(damage_coll->joint);
     NDS_FTPARTS_LATCH_MARK();
     return ndsBaseGmCollisionCheckItemAttackFighterDamageCollide(
         attack_coll, attack_id, damage_coll);
@@ -507,6 +519,7 @@ sb32 gmCollisionCheckFighterAttackDamageCollide(FTAttackColl *attack_coll,
         NDS_DIAG(gNdsHurtboxPasses++);
     }
 
+    ndsFtPoseLookJoint(damage_coll->joint);
     NDS_FTPARTS_LATCH_MARK();
     hit = ndsBaseGmCollisionCheckFighterAttackDamageCollide(attack_coll,
                                                             damage_coll);
@@ -526,6 +539,7 @@ sb32 gmCollisionCheckFighterAttackShieldCollide(FTAttackColl *attack_coll,
 {
     sb32 hit;
 
+    ndsFtPoseLookJoint(dobj);
     NDS_FTPARTS_LATCH_MARK();
     hit = ndsBaseGmCollisionCheckFighterAttackShieldCollide(
         attack_coll, fighter_gobj, dobj, p_angle);

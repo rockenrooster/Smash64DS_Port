@@ -439,6 +439,8 @@ def compile_packet(packet, name='dreamland'):
         segment_rows[segment_id] = (first_word, len(out.words) - first_word, camera_word, depth_word,
                                     sum(len(corners[r]) for r in order) // 3, 0)
     words = out.words
+    for _ in commands(words):
+        pass
     if len(words) > 16384 or len(packet.vertices) >= PATCH_COLOR:
         raise ValueError('GX program exceeds the bounded runtime format')
     word_bytes = struct.pack(f'<{len(words)}I', *words)
@@ -480,10 +482,17 @@ def decode(blob):
 
 
 def commands(words):
-    """(opcode, index of its first parameter, parameters) of a packed stream."""
+    """(opcode, index of its first parameter, parameters) of a packed stream,
+    whose every word ends with a command that takes a parameter (GBATEK, GXFIFO:
+    "top-most packed command MUST have parameters"; an emulator does not care)."""
     cursor = 0
     while cursor < len(words):
         ops = words[cursor]
+        last = ops
+        while last > 255:
+            last >>= 8
+        if PARAMS.get(last, 0) == 0:
+            raise ValueError(f'GX word {cursor} ({ops:08x}) ends with a command without a parameter')
         cursor += 1
         for lane in range(4):
             op = (ops >> (8 * lane)) & 255

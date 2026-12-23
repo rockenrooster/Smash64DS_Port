@@ -4,6 +4,8 @@
  * the source adapter that generates each content's data from the user's ROM.
  */
 #include <nds/nds_p4.h>
+#include <nds/nds_ft_pose.h>
+#include <nds/nds_ft_trail.h>
 #if NDS_P5
 #include "nds_p5_native_stages.generated.h"
 #endif
@@ -38,7 +40,6 @@
 #endif
 
 DObj *gcGetTreeDObjNext(DObj *dobj);
-void func_ovl2_800EDBA4(DObj *main_dobj);
 void ftComputerSetCommandWaitShort(FTStruct *fp, s32 index);
 void ftComputerSetCommandImmediate(FTStruct *fp, s32 index);
 void ftComputerSetControlPKThunder(FTStruct *fp);
@@ -1438,7 +1439,7 @@ void ndsP4UpdateSwordTrail(FTStruct *fp)
         return;
     }
     parts = joint->user_data.p;
-    func_ovl2_800EDBA4(joint);
+    ndsFtTrailWalk(joint);
     desc = &fp->afterimage.desc[fp->afterimage.desc_id];
     desc->translate_x = parts->mtx_translate[3][0];
     desc->translate_y = parts->mtx_translate[3][1];
@@ -3160,6 +3161,7 @@ static void ndsP4AnimLocksRest(FTStruct *fp)
     else if ((fp->attr != NULL) && (fp->attr->animlock != NULL) &&
              (fp->attr->commonparts_container != NULL))
     {
+        ndsFtPoseLook(fp->fighter_gobj);
         part = &fp->attr->commonparts_container->commonparts[0];
         animlock = fp->attr->animlock;
         flags0 = animlock[0];
@@ -3471,6 +3473,8 @@ static u32 ndsP4FindAnimIn(const u16 *anims, u32 count, u32 asset_id)
  * the joints of one clip ask about one id. */
 static u32 sNdsP4FindAnimLastId = 0xFFFFFFFFu;
 static u32 sNdsP4FindAnimLast;
+static u8 sNdsP4FindAnimRecent[4];     /* contents that had the clip */
+static u32 sNdsP4FindAnimNext;
 
 static u32 ndsP4FindAnim(u32 asset_id)
 {
@@ -3485,6 +3489,18 @@ static u32 ndsP4FindAnim(u32 asset_id)
     {
         return sNdsP4FindAnimLast;
     }
+    /* A match asks for its own contents' clips, at most four; the walk past
+     * the others was 1.6K ticks a fetch. A clip in two lists has the same row
+     * in both. */
+    for (c = 0u; (c < ARRAY_COUNT(sNdsP4FindAnimRecent)) && (found == 0u); c++)
+    {
+        const NDSP4Fighter *f = ndsP4Fighter(sNdsP4FindAnimRecent[c]);
+
+        if (f != NULL)
+        {
+            found = ndsP4FindAnimIn(f->anims, *f->anim_count, asset_id);
+        }
+    }
     for (c = 1u; (c < NDS_P4_CONTENT_LIMIT) && (found == 0u); c++)
     {
         const NDSP4Fighter *f = ndsP4Fighter(c);
@@ -3492,6 +3508,12 @@ static u32 ndsP4FindAnim(u32 asset_id)
         if (f != NULL)
         {
             found = ndsP4FindAnimIn(f->anims, *f->anim_count, asset_id);
+            if (found != 0u)
+            {
+                sNdsP4FindAnimRecent[sNdsP4FindAnimNext] = (u8)c;
+                sNdsP4FindAnimNext = (sNdsP4FindAnimNext + 1u) %
+                    ARRAY_COUNT(sNdsP4FindAnimRecent);
+            }
         }
     }
     /* Past the contents: Kirby's power animations (S8), ascending too

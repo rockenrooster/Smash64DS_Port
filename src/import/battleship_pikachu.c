@@ -6,6 +6,7 @@
  * spawn/self-hit interplay and every transition remain source code. */
 #include <ef/effect.h>
 #include <ft/fighter.h>
+#include <nds/nds_ft_pose.h>
 #include <gm/gmsound.h>
 #include <gr/ground.h>
 #include <mp/map.h>
@@ -166,5 +167,18 @@ void gcPlayAnimAll(GObj *gobj);
 void ftPhysicsApplyGroundVelTransferAir(GObj *fighter_gobj);
 
 #include "../../decomp/BattleShip-main/decomp/src/ft/ftchar/ftpikachu/ftpikachuspecialn.c"
+
+/* The body turned to the way it flies, on top of its pose (nds_ft_pose.h). */
+static void ndsPikachuPitched(GObj *fighter_gobj);
+#define ftPikachuSpecialHiUpdateModelPitchScale(first) NDS_PIKACHU_PITCH_##first)
+#define NDS_PIKACHU_PITCH_GObj ndsBaseFtPikachuSpecialHiUpdateModelPitchScale(GObj
+#define NDS_PIKACHU_PITCH_fighter_gobj ndsPikachuPitched(fighter_gobj
 #include "../../decomp/BattleShip-main/decomp/src/ft/ftchar/ftpikachu/ftpikachuspecialhi.c"
+#undef ftPikachuSpecialHiUpdateModelPitchScale
+
+static void ndsPikachuPitched(GObj *fighter_gobj)
+{
+    ndsFtPoseLook(fighter_gobj);
+    ndsBaseFtPikachuSpecialHiUpdateModelPitchScale(fighter_gobj);
+}
 #include "../../decomp/BattleShip-main/decomp/src/ft/ftchar/ftpikachu/ftpikachuspeciallw.c"

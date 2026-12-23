@@ -440,29 +440,17 @@ static s32 ndsRelocIsMarioFoxAnimID(u32 asset_id)
  * why every fighter stood in his row-0 pose (Mario `Wait`, Kirby and nine
  * others `EggLay`).
  *
- * These rows are separate from `sNdsFighterAnimTokens` for two reasons, both
- * load-bearing. Mario and Fox are the always-compiled base pair and have no
- * `NDS_<KIND>` flag, yet three of their demo files are needed (Mario's Claps
- * serves Luigi's DemoLose too); and their base-pair bridges are contiguous
- * index banks -- `asset_id = BASE + i` -- which cannot carry a sparse id in
- * the 357..498 submotion space. Keeping the demo rows in their own table also
- * keeps `sNdsFighterAnimTokens`'s measured numeric early-out bound at its
- * current 0x320 floor instead of dropping it to 0x165, so no range-missing
- * numeric id starts paying a ~1,300-row scan it does not pay today. */
-typedef struct NDSRelocDemoAnimTokenRow
+ * Three of these files belong to Mario and Fox, the always-compiled pair without
+ * an `NDS_<KIND>` flag (Mario's Claps serves Luigi's DemoLose too), and their
+ * numbers lie apart from every battle bank's, so they have a list of their
+ * own. */
+/* No row's number is less (the build stops at one that is). */
+#define NDS_RELOC_DEMO_ANIM_FIRST 357u
+#define NDS_RELOC_DEMO_ANIM_TOKEN_ROW(symbol_, id_, path_)               \
+    (u16)((id_) + (0u * sizeof(char[((id_) >= NDS_RELOC_DEMO_ANIM_FIRST) \
+                                        ? 1 : -1]))),
+static const u16 sNdsRelocDemoAnimTokens[] =
 {
-    const void *token;
-    u16 asset_id;
-} NDSRelocDemoAnimTokenRow;
-
-static u16 sNdsRelocDemoAnimIdMin;
-static u16 sNdsRelocDemoAnimIdMax;
-static sb32 sNdsRelocDemoAnimBoundsReady;
-
-static const NDSRelocDemoAnimTokenRow sNdsRelocDemoAnimTokens[] =
-{
-#define NDS_RELOC_DEMO_ANIM_TOKEN_ROW(symbol_, id_, path_) \
-    { &symbol_, (u16)(id_) },
     NDS_MARIOFOX_DEMO_ANIM_ASSET_ROWS(NDS_RELOC_DEMO_ANIM_TOKEN_ROW)
 #if NDS_LUIGI
     NDS_LUIGI_DEMO_ANIM_ASSET_ROWS(NDS_RELOC_DEMO_ANIM_TOKEN_ROW)
@@ -495,51 +483,21 @@ static const NDSRelocDemoAnimTokenRow sNdsRelocDemoAnimTokens[] =
 #define NDS_RELOC_DEMO_ANIM_TOKEN_COUNT \
     (sizeof(sNdsRelocDemoAnimTokens) / sizeof(sNdsRelocDemoAnimTokens[0]))
 
-/* Answers both token shapes, like the P2 animation table: the `&ll...FileID`
- * symbol address BattleShip's call sites actually pass, and the numeric O2R id
- * an extern table carries. The symbol's VALUE is never read -- these `ll*`
- * symbols are linker-absolute in BattleShip and are plain stubbed globals here,
- * so the registry keys on `&sym` and a `0u` stub resolves exactly as well as a
- * pinned one. */
+/* A row's number, which is also what its symbol's token holds
+ * (nds/nds_file_token.h). */
 static u32 ndsRelocDemoAnimAssetIDForToken(u32 token)
 {
     u32 i;
 
-    if (token <= 0xffffu)
+    if (token < NDS_RELOC_DEMO_ANIM_FIRST)
     {
-        if (sNdsRelocDemoAnimBoundsReady == FALSE)
-        {
-            u32 j;
-
-            sNdsRelocDemoAnimIdMin = 0xffffu;
-            sNdsRelocDemoAnimIdMax = 0u;
-            for (j = 0u; j < NDS_RELOC_DEMO_ANIM_TOKEN_COUNT; j++)
-            {
-                u16 id = sNdsRelocDemoAnimTokens[j].asset_id;
-
-                if (id < sNdsRelocDemoAnimIdMin)
-                {
-                    sNdsRelocDemoAnimIdMin = id;
-                }
-                if (id > sNdsRelocDemoAnimIdMax)
-                {
-                    sNdsRelocDemoAnimIdMax = id;
-                }
-            }
-            sNdsRelocDemoAnimBoundsReady = TRUE;
-        }
-        if ((token < (u32)sNdsRelocDemoAnimIdMin) ||
-            (token > (u32)sNdsRelocDemoAnimIdMax))
-        {
-            return NDS_RELOC_ASSET_INVALID;
-        }
+        return NDS_RELOC_ASSET_INVALID;
     }
     for (i = 0u; i < NDS_RELOC_DEMO_ANIM_TOKEN_COUNT; i++)
     {
-        if ((token == (u32)sNdsRelocDemoAnimTokens[i].asset_id) ||
-            (token == ndsRelocFileID(sNdsRelocDemoAnimTokens[i].token)))
+        if (token == (u32)sNdsRelocDemoAnimTokens[i])
         {
-            return (u32)sNdsRelocDemoAnimTokens[i].asset_id;
+            return token;
         }
     }
     return NDS_RELOC_ASSET_INVALID;
@@ -563,600 +521,21 @@ static s32 ndsRelocIsDemoAnimID(u32 asset_id)
 static u32 ndsRelocFighterAnimAssetIDForToken(u32 token);
 static s32 ndsRelocIsFighterAnimID(u32 asset_id)
 {
-    if (ndsRelocIsMarioFoxAnimID(asset_id) != FALSE)
-    {
-        return TRUE;
-    }
-#if NDS_LUIGI
-    if ((asset_id >= NDS_LUIGI_ANIM_FIRST) &&
-        (asset_id <= NDS_LUIGI_ANIM_LAST))
-    {
-        return TRUE;
-    }
-#endif
-#if NDS_DONKEY
-    if ((asset_id >= NDS_DONKEY_ANIM_FIRST) &&
-        (asset_id <= NDS_DONKEY_ANIM_LAST))
-    {
-        return TRUE;
-    }
-#endif
-#if NDS_CAPTAIN
-    if ((asset_id >= NDS_CAPTAIN_ANIM_FIRST) &&
-        (asset_id <= NDS_CAPTAIN_ANIM_LAST))
-    {
-        return TRUE;
-    }
-#endif
-    if ((asset_id >= NDS_SAMUS_ANIM_FIRST) &&
-        (asset_id <= NDS_SAMUS_ANIM_LAST))
-    {
-        return TRUE;
-    }
-#if NDS_LINK
-    if ((asset_id >= NDS_LINK_ANIM_FIRST) &&
-        (asset_id <= NDS_LINK_ANIM_LAST))
-    {
-        return TRUE;
-    }
-#endif
-    if ((asset_id >= NDS_PIKACHU_ANIM_FIRST) &&
-        (asset_id <= NDS_PIKACHU_ANIM_LAST))
-    {
-        return TRUE;
-    }
-    if ((asset_id >= NDS_YOSHI_ANIM_FIRST) &&
-        (asset_id <= NDS_YOSHI_ANIM_LAST))
-    {
-        return TRUE;
-    }
-    if ((asset_id >= NDS_NESS_ANIM_FIRST) &&
-        (asset_id <= NDS_NESS_ANIM_LAST))
-    {
-        return TRUE;
-    }
-    if ((asset_id >= NDS_PURIN_ANIM_FIRST) &&
-        (asset_id <= NDS_PURIN_ANIM_LAST))
-    {
-        return TRUE;
-    }
-    if ((asset_id >= NDS_KIRBY_ANIM_FIRST) &&
-        (asset_id <= NDS_KIRBY_ANIM_LAST))
-    {
-        return TRUE;
-    }
-    /* Borrowed animation ids live outside the borrower's own FIRST..LAST
-     * range (Purin's 77 Kirby files, Kirby's 2 Purin files), so no range arm
-     * above can own them when the lender's flag is off. The generated token
-     * table is the exact per-build reference set: an id the resolver would
-     * answer is a fighter animation. Reached only on range miss, so every
-     * admitted fighter's own files still return above at zero added cost. */
-    if (ndsRelocFighterAnimAssetIDForToken(asset_id) != NDS_RELOC_ASSET_INVALID)
-    {
-        return TRUE;
-    }
-    if (ndsP4IsFighterAnim(asset_id) != FALSE)
-    {
-        return TRUE;
-    }
-    /* Last, not first (2026-10-02): the demo table is a linear scan with a
-     * token resolve per row, and a battle clip's id usually falls inside its
-     * id bounds, so every status change of a fighter other than Mario or Fox
-     * paid the whole scan before the range arms above answered. The
-     * predicate is an OR of pure tests; their order changes no answer. */
-    if (ndsRelocIsDemoAnimID(asset_id) != FALSE)
-    {
-        return TRUE;
-    }
-    return FALSE;
+    return ((ndsRelocIsMarioFoxAnimID(asset_id) != FALSE) ||
+            (ndsRelocFighterAnimAssetIDForToken(asset_id) !=
+             NDS_RELOC_ASSET_INVALID) ||
+            (ndsP4IsFighterAnim(asset_id) != FALSE) ||
+            (ndsRelocIsDemoAnimID(asset_id) != FALSE)) ? TRUE : FALSE;
 }
 
-/* BattleShip's Mario battle animation files are one contiguous reloc bank.
- * The imported motion descriptors retain the addresses of the original
- * llFTMarioAnim*FileID symbols, so bridge each symbol to its exact source file
- * number instead of leaving unproven motions with a null figatree. */
-static const uintptr_t *const sNdsRelocMarioBattleAnimFileIDs[] =
-{
-    &llFTMarioAnimWaitFileID, /* 499 */
-    &llFTMarioAnimWalk1FileID, /* 500 */
-    &llFTMarioAnimWalk2FileID, /* 501 */
-    &llFTMarioAnimWalk3FileID, /* 502 */
-    &llFTMarioAnimWalkEndFileID, /* 503 */
-    &llFTMarioAnimDashFileID, /* 504 */
-    &llFTMarioAnimRunFileID, /* 505 */
-    &llFTMarioAnimRunBrakeFileID, /* 506 */
-    &llFTMarioAnimTurnFileID, /* 507 */
-    &llFTMarioAnimTurnRunFileID, /* 508 */
-    &llFTMarioAnimJumpFFileID, /* 509 */
-    &llFTMarioAnimJumpBFileID, /* 510 */
-    &llFTMarioAnimJumpAerialFFileID, /* 511 */
-    &llFTMarioAnimJumpAerialBFileID, /* 512 */
-    &llFTMarioAnimFallFileID, /* 513 */
-    &llFTMarioAnimFallAerialFileID, /* 514 */
-    &llFTMarioAnimCrouchFileID, /* 515 */
-    &llFTMarioAnimCrouchIdleFileID, /* 516 */
-    &llFTMarioAnimCrouchEndFileID, /* 517 */
-    &llFTMarioAnimLandingAirXFileID, /* 518 */
-    &llFTMarioAnimShieldDropFileID, /* 519 */
-    &llFTMarioAnimTeeterFileID, /* 520 */
-    &llFTMarioAnimTeeterstartFileID, /* 521 */
-    &llFTMarioAnimSleepFileID, /* 522 */
-    &llFTMarioAnimDamaged1FileID, /* 523 */
-    &llFTMarioAnimDamaged2FileID, /* 524 */
-    &llFTMarioAnimFalconDivePulledFileID, /* 525 */
-    &llFTMarioAnimDamageX1FileID, /* 526 */
-    &llFTMarioAnimDamageX2FileID, /* 527 */
-    &llFTMarioAnimDamageX3FileID, /* 528 */
-    &llFTMarioAnimDamaged3FileID, /* 529 */
-    &llFTMarioAnimDamaged4FileID, /* 530 */
-    &llFTMarioAnimDamaged5FileID, /* 531 */
-    &llFTMarioAnimDamaged6FileID, /* 532 */
-    &llFTMarioAnimDamageAirFileID, /* 533 */
-    &llFTMarioAnimDamaged7FileID, /* 534 */
-    &llFTMarioAnimDamageFlyX1FileID, /* 535 */
-    &llFTMarioAnimDamageFlyX2FileID, /* 536 */
-    &llFTMarioAnimDamage2FileID, /* 537 */
-    &llFTMarioAnimShieldBreakFileID, /* 538 */
-    &llFTMarioAnimDamageFlyTopFileID, /* 539 */
-    &llFTMarioAnimDamagedFileID, /* 540 */
-    &llFTMarioAnimFallSpecialFileID, /* 541 */
-    &llFTMarioAnimCeilingBonkFileID, /* 542 */
-    &llFTMarioAnimDownBounceDFileID, /* 543 */
-    &llFTMarioAnimStunLandUFileID, /* 544 */
-    &llFTMarioAnimDownStandDFileID, /* 545 */
-    &llFTMarioAnimStunStartUFileID, /* 546 */
-    &llFTMarioAnimTechFFileID, /* 547 */
-    &llFTMarioAnimTechBFileID, /* 548 */
-    &llFTMarioAnimDownForwardDFileID, /* 549 */
-    &llFTMarioAnimDownForwardUFileID, /* 550 */
-    &llFTMarioAnimDownBackDFileID, /* 551 */
-    &llFTMarioAnimDownBackUFileID, /* 552 */
-    &llFTMarioAnimDownAttackDFileID, /* 553 */
-    &llFTMarioAnimDownAttackUFileID, /* 554 */
-    &llFTMarioAnimTechFileID, /* 555 */
-    &llFTMarioAnimClangRecoilFileID, /* 556 */
-    &llFTMarioAnimShieldOnFileID, /* 557 */
-    &llFTMarioAnimShieldOffFileID, /* 558 */
-    &llFTMarioAnimRollFFileID, /* 559 */
-    &llFTMarioAnimRollBFileID, /* 560 */
-    &llFTMarioAnimCatchFileID, /* 561 */
-    &llFTMarioAnimCatchPullFileID, /* 562 */
-    &llFTMarioAnimThrowFFileID, /* 563 */
-    &llFTMarioAnimThrowBFileID, /* 564 */
-    &llFTMarioAnimEggLayPulledFileID, /* 565 */
-    &llFTMarioAnimThrownDKPulledFileID, /* 566 */
-    &llFTMarioAnimThrownMarioBrosFileID, /* 567 */
-    &llFTMarioAnimThrownDKFileID, /* 568 */
-    &llFTMarioAnimThrown2FileID, /* 569 */
-    &llFTMarioAnimThrown1FileID, /* 570 */
-    &llFTMarioAnimTauntFileID, /* 571 */
-    &llFTMarioAnimCliffCatchFileID, /* 572 */
-    &llFTMarioAnimCliffWaitFileID, /* 573 */
-    &llFTMarioAnimCliffQuickFileID, /* 574 */
-    &llFTMarioAnimCliffClimbQuick1FileID, /* 575 */
-    &llFTMarioAnimCliffClimbQuick2FileID, /* 576 */
-    &llFTMarioAnimCliffSlowFileID, /* 577 */
-    &llFTMarioAnimCliffClimbSlow1FileID, /* 578 */
-    &llFTMarioAnimCliffClimbSlow2FileID, /* 579 */
-    &llFTMarioAnimCliffAttackQuick1FileID, /* 580 */
-    &llFTMarioAnimCliffAttackQuick2FileID, /* 581 */
-    &llFTMarioAnimCliffAttackSlow1FileID, /* 582 */
-    &llFTMarioAnimCliffAttackSlow2FileID, /* 583 */
-    &llFTMarioAnimCliffEscapeQuick1FileID, /* 584 */
-    &llFTMarioAnimCliffEscapeQuick2FileID, /* 585 */
-    &llFTMarioAnimCliffEscapeSlow1FileID, /* 586 */
-    &llFTMarioAnimCliffEscapeSlow2FileID, /* 587 */
-    &llFTMarioAnimLightItemPickupFileID, /* 588 */
-    &llFTMarioAnimItemThrowSmashBFileID, /* 589 */
-    &llFTMarioAnimItemThrowSmashUFileID, /* 590 */
-    &llFTMarioAnimItemThrowSmashDFileID, /* 591 */
-    &llFTMarioAnimItemThrowDashFileID, /* 592 */
-    &llFTMarioAnimItemDropFileID, /* 593 */
-    &llFTMarioAnimItemThrowAirSmashBFileID, /* 594 */
-    &llFTMarioAnimItemThrowAirSmashUFileID, /* 595 */
-    &llFTMarioAnimItemThrowAirSmashFFileID, /* 596 */
-    &llFTMarioAnimHeavyItemPickupFileID, /* 597 */
-    &llFTMarioAnimHeavyItemThrowSmashBFileID, /* 598 */
-    &llFTMarioAnimStarRodNeutralFileID, /* 599 */
-    &llFTMarioAnimStarRodTiltFileID, /* 600 */
-    &llFTMarioAnimStarRodSmashFileID, /* 601 */
-    &llFTMarioAnimStarRodDashFileID, /* 602 */
-    &llFTMarioAnimHammerIdleFileID, /* 603 */
-    &llFTMarioAnimHammerLandingFileID, /* 604 */
-    &llFTMarioAnimFireFlowerShootFileID, /* 605 */
-    &llFTMarioAnimJab1FileID, /* 606 */
-    &llFTMarioAnimJab2FileID, /* 607 */
-    &llFTMarioAnimJab3FileID, /* 608 */
-    &llFTMarioAnimDashAttackFileID, /* 609 */
-    &llFTMarioAnimFTiltHighFileID, /* 610 */
-    &llFTMarioAnimFTiltFileID, /* 611 */
-    &llFTMarioAnimFTiltLowFileID, /* 612 */
-    &llFTMarioAnimUTiltFileID, /* 613 */
-    &llFTMarioAnimDTiltFileID, /* 614 */
-    &llFTMarioAnimFSmashHighFileID, /* 615 */
-    &llFTMarioAnimFSmashMidHighFileID, /* 616 */
-    &llFTMarioAnimFSmashFileID, /* 617 */
-    &llFTMarioAnimFSmashMidLowFileID, /* 618 */
-    &llFTMarioAnimFSmashLowFileID, /* 619 */
-    &llFTMarioAnimUSmashFileID, /* 620 */
-    &llFTMarioAnimDSmashFileID, /* 621 */
-    &llFTMarioAnimAttackAirNFileID, /* 622 */
-    &llFTMarioAnimAttackAirFFileID, /* 623 */
-    &llFTMarioAnimAttackAirBFileID, /* 624 */
-    &llFTMarioAnimAttackAirUFileID, /* 625 */
-    &llFTMarioAnimAttackAirDFileID, /* 626 */
-    &llFTMarioAnimLandingAirFFileID, /* 627 */
-    &llFTMarioAnimLandingAirBFileID, /* 628 */
-    &llFTMarioAnimLandingAirUFileID, /* 629 */
-    &llFTMarioAnimEnterPipeFileID, /* 630 */
-    &llFTMarioAnimExitPipeFileID, /* 631 */
-    &llFTMarioAnimExitPipeWalkFileID, /* 632 */
-    &llFTMarioAnimAppear1FileID, /* 633 */
-    &llFTMarioAnimAppear2FileID, /* 634 */
-    &llFTMarioAnimFireballGroundFileID, /* 635 */
-    &llFTMarioAnimFireballAirFileID, /* 636 */
-    &llFTMarioAnimSuperJumpPunchAirFileID, /* 637 */
-    &llFTMarioAnimMarioTornadoGroundFileID, /* 638 */
-    &llFTMarioAnimMarioTornadoAirFileID, /* 639 */
-    &llFTMarioAnimDamageFileID, /* 640 */
-    &llFTMarioAnimFireFlowerShootAirFileID, /* 641 */
-};
-
-static u32 ndsRelocMarioBattleAnimAssetIDForToken(u32 token)
-{
-    u32 i;
-
-    for (i = 0u;
-         i < (sizeof(sNdsRelocMarioBattleAnimFileIDs) /
-              sizeof(sNdsRelocMarioBattleAnimFileIDs[0]));
-         i++)
-    {
-        if (token == ndsRelocFileID(sNdsRelocMarioBattleAnimFileIDs[i]))
-        {
-            return NDS_RELOC_ASSET_MARIO_ANIM_WAIT + i;
-        }
-    }
-    return NDS_RELOC_ASSET_INVALID;
-}
-
-/* BattleShip files 642..799 are Fox's complete contiguous animation bank. */
-static const uintptr_t *const sNdsRelocFoxAnimFileIDs[] =
-{
-    &llFTFoxAnimEggLayFileID, /* 642 */
-    &llFTFoxAnimWalk1FileID, /* 643 */
-    &llFTFoxAnimWalk2FileID, /* 644 */
-    &llFTFoxAnimWalk3FileID, /* 645 */
-    &llFTFoxAnimWalkEndFileID, /* 646 */
-    &llFTFoxAnimDashFileID, /* 647 */
-    &llFTFoxAnimRunFileID, /* 648 */
-    &llFTFoxAnimRunBrakeFileID, /* 649 */
-    &llFTFoxAnimTurnFileID, /* 650 */
-    &llFTFoxAnimTurnRunFileID, /* 651 */
-    &llFTFoxAnimJumpFFileID, /* 652 */
-    &llFTFoxAnimJumpBFileID, /* 653 */
-    &llFTFoxAnimJumpAerialFFileID, /* 654 */
-    &llFTFoxAnimJumpAerialBFileID, /* 655 */
-    &llFTFoxAnimFallFileID, /* 656 */
-    &llFTFoxAnimFallAerialFileID, /* 657 */
-    &llFTFoxAnimCrouchFileID, /* 658 */
-    &llFTFoxAnimCrouchIdleFileID, /* 659 */
-    &llFTFoxAnimCrouchEndFileID, /* 660 */
-    &llFTFoxAnimLandingAirXFileID, /* 661 */
-    &llFTFoxAnimShieldDropFileID, /* 662 */
-    &llFTFoxAnimTeeterFileID, /* 663 */
-    &llFTFoxAnimTeeterstartFileID, /* 664 */
-    &llFTFoxAnimSleepFileID, /* 665 */
-    &llFTFoxAnimDamaged1FileID, /* 666 */
-    &llFTFoxAnimDamaged2FileID, /* 667 */
-    &llFTFoxAnimFalconDivePulledFileID, /* 668 */
-    &llFTFoxAnimDamageX1FileID, /* 669 */
-    &llFTFoxAnimDamageX2FileID, /* 670 */
-    &llFTFoxAnimDamageX3FileID, /* 671 */
-    &llFTFoxAnimDamaged3FileID, /* 672 */
-    &llFTFoxAnimDamaged4FileID, /* 673 */
-    &llFTFoxAnimDamaged5FileID, /* 674 */
-    &llFTFoxAnimDamaged6FileID, /* 675 */
-    &llFTFoxAnimDamageAirFileID, /* 676 */
-    &llFTFoxAnimDamaged7FileID, /* 677 */
-    &llFTFoxAnimDamageFlyX1FileID, /* 678 */
-    &llFTFoxAnimDamageFlyX2FileID, /* 679 */
-    &llFTFoxAnimDamage2FileID, /* 680 */
-    &llFTFoxAnimShieldBreakFileID, /* 681 */
-    &llFTFoxAnimDamageFlyTopFileID, /* 682 */
-    &llFTFoxAnimDamagedFileID, /* 683 */
-    &llFTFoxAnimFallSpecialFileID, /* 684 */
-    &llFTFoxAnimCeilingBonkFileID, /* 685 */
-    &llFTFoxAnimStunLandDFileID, /* 686 */
-    &llFTFoxAnimStunLandUFileID, /* 687 */
-    &llFTFoxAnimStunStartDFileID, /* 688 */
-    &llFTFoxAnimStunStartUFileID, /* 689 */
-    &llFTFoxAnimTechFFileID, /* 690 */
-    &llFTFoxAnimTechBFileID, /* 691 */
-    &llFTFoxAnimDownForwardDFileID, /* 692 */
-    &llFTFoxAnimDownForwardUFileID, /* 693 */
-    &llFTFoxAnimDownBackDFileID, /* 694 */
-    &llFTFoxAnimDownBackUFileID, /* 695 */
-    &llFTFoxAnimDownAttackDFileID, /* 696 */
-    &llFTFoxAnimDownAttackUFileID, /* 697 */
-    &llFTFoxAnimTechFileID, /* 698 */
-    &llFTFoxAnimClangRecoilFileID, /* 699 */
-    &llFTFoxAnimShieldOnFileID, /* 700 */
-    &llFTFoxAnimShieldOffFileID, /* 701 */
-    &llFTFoxAnimRollFFileID, /* 702 */
-    &llFTFoxAnimRollBFileID, /* 703 */
-    &llFTFoxAnimCatchFileID, /* 704 */
-    &llFTFoxAnimCatchPullFileID, /* 705 */
-    &llFTFoxAnimThrowFFileID, /* 706 */
-    &llFTFoxAnimThrowBFileID, /* 707 */
-    &llFTFoxAnimEggLayPulledFileID, /* 708 */
-    &llFTFoxAnimThrownDKPulledFileID, /* 709 */
-    &llFTFoxAnimThrownMarioBrosFileID, /* 710 */
-    &llFTFoxAnimThrownDKFileID, /* 711 */
-    &llFTFoxAnimThrown2FileID, /* 712 */
-    &llFTFoxAnimThrown1FileID, /* 713 */
-    &llFTFoxAnimThrown3FileID, /* 714 */
-    &llFTFoxAnimThrownFoxBFileID, /* 715 */
-    &llFTFoxAnimTauntFileID, /* 716 */
-    &llFTFoxAnimCliffCatchFileID, /* 717 */
-    &llFTFoxAnimCliffWaitFileID, /* 718 */
-    &llFTFoxAnimCliffQuickFileID, /* 719 */
-    &llFTFoxAnimCliffClimbQuick1FileID, /* 720 */
-    &llFTFoxAnimCliffClimbQuick2FileID, /* 721 */
-    &llFTFoxAnimCliffSlowFileID, /* 722 */
-    &llFTFoxAnimCliffClimbSlow1FileID, /* 723 */
-    &llFTFoxAnimCliffClimbSlow2FileID, /* 724 */
-    &llFTFoxAnimCliffAttackQuick1FileID, /* 725 */
-    &llFTFoxAnimCliffAttackQuick2FileID, /* 726 */
-    &llFTFoxAnimCliffAttackSlow1FileID, /* 727 */
-    &llFTFoxAnimCliffAttackSlow2FileID, /* 728 */
-    &llFTFoxAnimCliffEscapeQuick1FileID, /* 729 */
-    &llFTFoxAnimCliffEscapeQuick2FileID, /* 730 */
-    &llFTFoxAnimCliffEscapeSlow1FileID, /* 731 */
-    &llFTFoxAnimCliffEscapeSlow2FileID, /* 732 */
-    &llFTFoxAnimLightItemPickupFileID, /* 733 */
-    &llFTFoxAnimItemThrowSmashBFileID, /* 734 */
-    &llFTFoxAnimItemThrowSmashUFileID, /* 735 */
-    &llFTFoxAnimItemThrowSmashDFileID, /* 736 */
-    &llFTFoxAnimItemThrowDashFileID, /* 737 */
-    &llFTFoxAnimItemDropFileID, /* 738 */
-    &llFTFoxAnimItemThrowAirSmashBFileID, /* 739 */
-    &llFTFoxAnimItemThrowAirSmashUFileID, /* 740 */
-    &llFTFoxAnimItemThrowAirSmashFFileID, /* 741 */
-    &llFTFoxAnimHeavyItemPickupFileID, /* 742 */
-    &llFTFoxAnimHeavyItemThrowSmashBFileID, /* 743 */
-    &llFTFoxAnimStarRodNeutralFileID, /* 744 */
-    &llFTFoxAnimStarRodTiltFileID, /* 745 */
-    &llFTFoxAnimStarRodSmashFileID, /* 746 */
-    &llFTFoxAnimStarRodDashFileID, /* 747 */
-    &llFTFoxAnimHammerIdleFileID, /* 748 */
-    &llFTFoxAnimHammerLandingFileID, /* 749 */
-    &llFTFoxAnimFireFlowerShootFileID, /* 750 */
-    &llFTFoxAnimJab1FileID, /* 751 */
-    &llFTFoxAnimJab2FileID, /* 752 */
-    &llFTFoxAnimJabLoopStartFileID, /* 753 */
-    &llFTFoxAnimJabLoopFileID, /* 754 */
-    &llFTFoxAnimJabLoopEndFileID, /* 755 */
-    &llFTFoxAnimDashAttackFileID, /* 756 */
-    &llFTFoxAnimFTiltHighFileID, /* 757 */
-    &llFTFoxAnimFTiltMidHighFileID, /* 758 */
-    &llFTFoxAnimFTiltFileID, /* 759 */
-    &llFTFoxAnimFTiltMidLowFileID, /* 760 */
-    &llFTFoxAnimFTiltLowFileID, /* 761 */
-    &llFTFoxAnimUTiltFileID, /* 762 */
-    &llFTFoxAnimDTiltFileID, /* 763 */
-    &llFTFoxAnimFSmashFileID, /* 764 */
-    &llFTFoxAnimUSmashFileID, /* 765 */
-    &llFTFoxAnimDSmashFileID, /* 766 */
-    &llFTFoxAnimAttackAirNFileID, /* 767 */
-    &llFTFoxAnimAttackAirFFileID, /* 768 */
-    &llFTFoxAnimAttackAirBFileID, /* 769 */
-    &llFTFoxAnimAttackAirUFileID, /* 770 */
-    &llFTFoxAnimAttackAirDFileID, /* 771 */
-    &llFTFoxAnimLandingAirFFileID, /* 772 */
-    &llFTFoxAnimLandingAirBFileID, /* 773 */
-    &llFTFoxAnimEnterPipeFileID, /* 774 */
-    &llFTFoxAnimExitPipeFileID, /* 775 */
-    &llFTFoxAnimExitPipeWalkFileID, /* 776 */
-    &llFTFoxAnimAppearFileID, /* 777 */
-    &llFTFoxAnimArwingFileID, /* 778 */
-    &llFTFoxAnimLaserFileID, /* 779 */
-    &llFTFoxAnimLaserAerialFileID, /* 780 */
-    &llFTFoxAnimFireFoxStartGroundFileID, /* 781 */
-    &llFTFoxAnimReadyingFireFoxGroundFileID, /* 782 */
-    &llFTFoxAnimFireFoxGroundFileID, /* 783 */
-    &llFTFoxAnimFireFoxEndGroundFileID, /* 784 */
-    &llFTFoxAnimFireFoxStartAerialFileID, /* 785 */
-    &llFTFoxAnimReadyingFireFoxAirFileID, /* 786 */
-    &llFTFoxAnimFireFoxAirFileID, /* 787 */
-    &llFTFoxAnimFireFoxEndAirFileID, /* 788 */
-    &llFTFoxAnimLandingWhileFireFoxAirFileID, /* 789 */
-    &llFTFoxAnimShineStartFileID, /* 790 */
-    &llFTFoxAnimSwitchDirectionShineFileID, /* 791 */
-    &llFTFoxAnimReflectingFileID, /* 792 */
-    &llFTFoxAnimShineFileID, /* 793 */
-    &llFTFoxAnimShireStartAirFileID, /* 794 */
-    &llFTFoxAnimSwitchDirectionShineAirFileID, /* 795 */
-    &llFTFoxAnimUnknownFileID, /* 796 */
-    &llFTFoxAnimShineAirEndFileID, /* 797 */
-    &llFTFoxAnimDamageFileID, /* 798 */
-    &llFTFoxAnimFireFlowerShootAirFileID, /* 799 */
-};
-
-static u32 ndsRelocFoxAnimAssetIDForToken(u32 token)
-{
-    u32 i;
-
-    for (i = 0u;
-         i < (sizeof(sNdsRelocFoxAnimFileIDs) /
-              sizeof(sNdsRelocFoxAnimFileIDs[0]));
-         i++)
-    {
-        if (token == ndsRelocFileID(sNdsRelocFoxAnimFileIDs[i]))
-        {
-            return NDS_RELOC_ASSET_FOX_ANIM_FIRST + i;
-        }
-    }
-    return NDS_RELOC_ASSET_INVALID;
-}
-
-/* Task 74 tried memoizing this. ndsRelocFileID returns (u32)(uintptr_t)file_id,
- * the address of the file-id global rather than a value read from it, so every
- * token below is a link-time constant and the chain is a pure function of its
- * argument -- a direct-mapped cache in front of it was provably safe, and Task
- * 71 had priced the chain at 9,306 ticks/frame on a load frame.
- *
- * It measured worse. SRC, the bucket it targets, rose 1,920 at P95 and WORK-H
- * rose 11,584 at P50, while STG -- which a token lookup cannot touch -- moved
- * 8,128. The 512 bytes of cache arrays shift layout, and this ROM's placement
- * sensitivity puts the noise floor above the effect being chased. A hundred
- * compares against link-time immediates are branch-predictable and already
- * resident; three lookup arrays in .main.bss are not.
- *
- * Do not re-attempt without an instrument that resolves below ~8,000 ticks.
- *
- * R2-06 E10 built that instrument -- per-frame profiler regions split by a
- * marker symbol, ~1 tick resolution -- and R2-06 E11 then used it to REFUTE the
- * whole line, including a fix that added no data at all. What it measured here:
- *
- *   - 630 calls on the 16 load frames of window 796..923, ZERO on all 112 clean
- *     frames, 39,475 ticks per load frame, 1,003 cycles / 550 instructions each.
- *   - Task 71's 9,306 was 4.2x low, because ndsRelocMarioBattleAnimAssetIDForToken,
- *     ndsRelocFoxAnimAssetIDForToken and ndsRelocIsMarioFoxAnimID all inline into
- *     this function; it priced the compare chain and not the scans behind it.
- *   - The chain is NOT the cost. 74.3% of calls resolve inside it. The two
- *     inlined pointer scans are 51.6% of the function on 14.3% of calls, because
- *     a full miss walks all 143 + 158 entries. So hoisting the scans, the
- *     obvious-looking fix, would have made 74.3% of calls pay 301 iterations.
- *   - The Mario/Fox pointer arrays cannot become index arithmetic: their targets
- *     span 1.7 MB non-monotonically (density 0.0%).
- *
- * E11 hoisted the ndsRelocIsMarioFoxAnimID range check above both scans and
- * deleted the five dead WAIT/WALK compares it subsumed -- provably identical,
- * NEGATIVE bytes added, and it worked: the function fell to 31,808 (-7,667,
- * -5,103 instructions) with the load-frame set bit-identical. It still lost.
- * Against a matched control (r206-e11-{control,tokenfirst}-128) the body improved
- * at every percentile below P90 and the tail did not: WORK-H P95 +15,744, P99
- * +59,200, over-gate 9 -> 11, and the two added frames were load frames 828 and
- * 847. Control-to-control noise on this ROM is P95 +5,376 and +/-1 over-gate.
- *
- * The lesson is about size, not about this function: a load-frame-only saving of
- * ~8,000 ticks cannot be banked through P95 here, because relinking moves the
- * tail by more than the saving. Do not bring another small load-frame cut. Either
- * remove this work in one change large enough to clear ~16,000 of tail movement,
- * or move it off the gameplay frame entirely, which changes WHEN the work happens
- * instead of shuffling where the code sits. */
-typedef struct NDSFighterAnimTokenRow
-{
-    const void *token;
-    u16 asset_id;
-} NDSFighterAnimTokenRow;
-
-/* BattleShip's reloc ABI passes &llFT*Anim*FileID. P2-3 aliases that were not
- * named in the historical port symbol table are zero-valued, so their ADDRESS
- * is the identity we must preserve. A giant generated if-chain made DK alone
- * add ~5.9 KiB of executable code. Store the exact generated address->u16 id
- * relation instead: O2R file ids are u16, the table is cold load-time data, and
- * numeric external-dependency ids take the O(1) range path below. */
-/* Numeric bounds over the table below, measured once on first use. See the
- * early-out in ndsRelocFighterAnimAssetIDForToken. */
-static u16 sNdsFighterAnimTokenIdMin;
-static u16 sNdsFighterAnimTokenIdMax;
-static sb32 sNdsFighterAnimTokenBoundsReady;
-
-static const NDSFighterAnimTokenRow sNdsFighterAnimTokens[] =
-{
-#define NDS_FIGHTER_ANIM_TOKEN_ROW(symbol_, id_, path_) \
-    { &symbol_, (u16)(id_) },
-#if NDS_LUIGI
-    NDS_LUIGI_ANIM_ASSET_ROWS(NDS_FIGHTER_ANIM_TOKEN_ROW)
-#endif
-#if NDS_DONKEY
-    NDS_DONKEY_ANIM_ASSET_ROWS(NDS_FIGHTER_ANIM_TOKEN_ROW)
-#endif
-#if NDS_CAPTAIN
-    NDS_CAPTAIN_ANIM_ASSET_ROWS(NDS_FIGHTER_ANIM_TOKEN_ROW)
-#endif
-    NDS_SAMUS_ANIM_ASSET_ROWS(NDS_FIGHTER_ANIM_TOKEN_ROW)
-#if NDS_LINK
-    NDS_LINK_ANIM_ASSET_ROWS(NDS_FIGHTER_ANIM_TOKEN_ROW)
-#endif
-    NDS_PIKACHU_ANIM_ASSET_ROWS(NDS_FIGHTER_ANIM_TOKEN_ROW)
-    NDS_YOSHI_ANIM_ASSET_ROWS(NDS_FIGHTER_ANIM_TOKEN_ROW)
-    NDS_NESS_ANIM_ASSET_ROWS(NDS_FIGHTER_ANIM_TOKEN_ROW)
-    NDS_PURIN_ANIM_ASSET_ROWS(NDS_FIGHTER_ANIM_TOKEN_ROW)
-    NDS_KIRBY_ANIM_ASSET_ROWS(NDS_FIGHTER_ANIM_TOKEN_ROW)
-#undef NDS_FIGHTER_ANIM_TOKEN_ROW
-};
-
-#define NDS_FIGHTER_ANIM_TOKEN_COUNT \
-    ((u32)(sizeof(sNdsFighterAnimTokens) / sizeof(sNdsFighterAnimTokens[0])))
-_Static_assert(sizeof(sNdsFighterAnimTokens) / sizeof(sNdsFighterAnimTokens[0]) <= 0xffffu,
-               "token index rows are u16");
-/* Row indices ordered by (asset id, row) and by (symbol address, row): the
- * row component keeps the first row in table order first among equal keys. */
-static u16 sNdsFighterAnimTokenById[NDS_FIGHTER_ANIM_TOKEN_COUNT];
-static u16 sNdsFighterAnimTokenByAddress[NDS_FIGHTER_ANIM_TOKEN_COUNT];
-static sb32 sNdsFighterAnimTokenIndexReady;
-
-static sb32 ndsRelocFighterAnimTokenBefore(u32 a, u32 b, sb32 by_address)
-{
-    u32 ka = by_address ?
-        ndsRelocFileID(sNdsFighterAnimTokens[a].token) :
-        (u32)sNdsFighterAnimTokens[a].asset_id;
-    u32 kb = by_address ?
-        ndsRelocFileID(sNdsFighterAnimTokens[b].token) :
-        (u32)sNdsFighterAnimTokens[b].asset_id;
-
-    return ((ka < kb) || ((ka == kb) && (a < b))) ? TRUE : FALSE;
-}
-
-/* Once, at the first lookup: a shell sort of two u16 index arrays (no
- * allocation; the keys are unique with the row index, so the order is fixed). */
-NDS_COLD static void __attribute__((noinline, cold))
-ndsRelocFighterAnimTokenIndexSort(u16 *order, sb32 by_address)
-{
-    static const u16 gaps[] = { 701u, 301u, 132u, 57u, 23u, 10u, 4u, 1u };
-    u32 g;
-    u32 i;
-
-    for (i = 0u; i < NDS_FIGHTER_ANIM_TOKEN_COUNT; i++)
-    {
-        order[i] = (u16)i;
-    }
-    for (g = 0u; g < (u32)(sizeof(gaps) / sizeof(gaps[0])); g++)
-    {
-        u32 gap = gaps[g];
-
-        for (i = gap; i < NDS_FIGHTER_ANIM_TOKEN_COUNT; i++)
-        {
-            u16 value = order[i];
-            u32 j = i;
-
-            while ((j >= gap) &&
-                   ndsRelocFighterAnimTokenBefore(value, order[j - gap],
-                                                    by_address))
-            {
-                order[j] = order[j - gap];
-                j -= gap;
-            }
-            order[j] = value;
-        }
-    }
-}
-
-static inline void ndsRelocFighterAnimTokenIndexBuild(void)
-{
-    if (sNdsFighterAnimTokenIndexReady == FALSE)
-    {
-        ndsRelocFighterAnimTokenIndexSort(sNdsFighterAnimTokenById, FALSE);
-        ndsRelocFighterAnimTokenIndexSort(sNdsFighterAnimTokenByAddress,
-                                            TRUE);
-        sNdsFighterAnimTokenIndexReady = TRUE;
-    }
-}
-
+/* The clips of the fighters that have a bank of their own: a number in one is
+ * its own answer. */
 static u32 ndsRelocFighterAnimAssetIDForToken(u32 token)
 {
+    if (NDS_FILE_TOKEN_HOLDS(token))
+    {
+        token = NDS_FILE_TOKEN_NUMBER(token);
+    }
 #if NDS_LUIGI
     if ((token >= NDS_LUIGI_ANIM_FIRST) &&
         (token <= NDS_LUIGI_ANIM_LAST))
@@ -1215,785 +594,97 @@ static u32 ndsRelocFighterAnimAssetIDForToken(u32 token)
     {
         return token;
     }
-    /* Borrowed animation files are answered here, not by the range arms
-     * above: a borrowed id lies outside the borrowing fighter's own
-     * FIRST..LAST span, so no per-owner range can claim it, and no numeric
-     * early-out may fire before this table is reached. The table holds every
-     * motion-referenced file of every admitted fighter -- local or borrowed
-     * -- and each row answers both token shapes: the symbol address for
-     * BattleShip's &ll...FileID tokens and the numeric id for extern-table
-     * ids. Cost: the range arms above are untouched and still answer every
-     * admitted fighter's own numeric ids without reaching this loop, and
-     * pointer tokens take the same single pass as before with one added u16
-     * compare per row; only a range-missing numeric pays the full pass, and
-     * those already fall through to the longer core/dependency chains below.
-     * The numeric arm leads so numeric tokens never pay an address load.
-     *
-     * THE NUMERIC EARLY-OUT IS RESTORED, CORRECTLY. Deleting it outright made
-     * every range-missing numeric id scan all ~690 rows, and startup resolves
-     * a lot of those -- core and dependency ids like LinkModel 0x144 -- long
-     * before the core table below. That is what the deleted comment was
-     * protecting, and removing it cost the one-minute battle arm its budget
-     * outright: 3,600 seconds to reach presented frame 224. The bound below
-     * keeps the rejection O(1) while still admitting borrowed ids, because it
-     * is measured from the table itself rather than from one fighter's own
-     * FIRST..LAST span. One pass, once. */
-    if (token <= 0xffffu)
-    {
-        if (sNdsFighterAnimTokenBoundsReady == FALSE)
-        {
-            u32 j;
-
-            sNdsFighterAnimTokenIdMin = 0xffffu;
-            sNdsFighterAnimTokenIdMax = 0u;
-            for (j = 0u;
-                 j < (sizeof(sNdsFighterAnimTokens) /
-                      sizeof(sNdsFighterAnimTokens[0]));
-                 j++)
-            {
-                u16 id = sNdsFighterAnimTokens[j].asset_id;
-
-                if (id < sNdsFighterAnimTokenIdMin)
-                {
-                    sNdsFighterAnimTokenIdMin = id;
-                }
-                if (id > sNdsFighterAnimTokenIdMax)
-                {
-                    sNdsFighterAnimTokenIdMax = id;
-                }
-            }
-            sNdsFighterAnimTokenBoundsReady = TRUE;
-        }
-        if ((token < (u32)sNdsFighterAnimTokenIdMin) ||
-            (token > (u32)sNdsFighterAnimTokenIdMax))
-        {
-            return NDS_RELOC_ASSET_INVALID;
-        }
-    }
-    /* A numeric token can only equal an asset id and an address token only a
-     * row's symbol address (addresses are above 0xffff), so the table scan this
-     * replaces answered "some row has this id" for the first and "the first row
-     * in table order with this address" for the second. Both are binary
-     * searches over the index below: ~10 probes instead of a ~690-row walk,
-     * which several lookups per status change paid on a four-kind roster. */
-    ndsRelocFighterAnimTokenIndexBuild();
-    if (token <= 0xffffu)
-    {
-        u32 lo = 0u;
-        u32 hi = NDS_FIGHTER_ANIM_TOKEN_COUNT;
-
-        while (lo < hi)
-        {
-            u32 mid = (lo + hi) >> 1;
-
-            if ((u32)sNdsFighterAnimTokens[
-                    sNdsFighterAnimTokenById[mid]].asset_id < token)
-            {
-                lo = mid + 1u;
-            }
-            else
-            {
-                hi = mid;
-            }
-        }
-        if ((lo < NDS_FIGHTER_ANIM_TOKEN_COUNT) &&
-            ((u32)sNdsFighterAnimTokens[
-                 sNdsFighterAnimTokenById[lo]].asset_id == token))
-        {
-            return token;
-        }
-    }
-    else
-    {
-        u32 lo = 0u;
-        u32 hi = NDS_FIGHTER_ANIM_TOKEN_COUNT;
-
-        while (lo < hi)
-        {
-            u32 mid = (lo + hi) >> 1;
-
-            if (ndsRelocFileID(sNdsFighterAnimTokens[
-                    sNdsFighterAnimTokenByAddress[mid]].token) < token)
-            {
-                lo = mid + 1u;
-            }
-            else
-            {
-                hi = mid;
-            }
-        }
-        if ((lo < NDS_FIGHTER_ANIM_TOKEN_COUNT) &&
-            (ndsRelocFileID(sNdsFighterAnimTokens[
-                 sNdsFighterAnimTokenByAddress[lo]].token) == token))
-        {
-            return (u32)sNdsFighterAnimTokens[
-                sNdsFighterAnimTokenByAddress[lo]].asset_id;
-        }
-    }
+    /* The files a fighter borrows are another's own (Purin's 77 are Kirby's,
+     * Kirby's 2 are Purin's, and those two are always built in). */
     return NDS_RELOC_ASSET_INVALID;
 }
 
+/* An asset's id in 16 bits. The stages' wallpapers are their file's number and
+ * 0x10000 (nds/nds_reloc_assets.h); every other id is the number itself. */
+#define NDS_RELOC_FILE_PACK(id_) \
+    (u16)(((id_) & 0x7fffu) | ((((id_) >> 16) != 0u) ? 0x8000u : 0u))
+#define NDS_RELOC_FILE_ID(packed_) \
+    (((packed_) & 0x7fffu) | ((((packed_) & 0x8000u) != 0u) ? 0x10000u : 0u))
+
+#define NDS_RELOC_FILE_SYMBOL(symbol_, id_) &symbol_,
+#define NDS_RELOC_FILE_NUMBER(id_)
+#define NDS_RELOC_FILE_BOTH(symbol_, id_) &symbol_,
+static const uintptr_t *const sNdsRelocFileSymbols[] =
+{
+#include "reloc_backend_file_rows.inc"
+};
+#undef NDS_RELOC_FILE_SYMBOL
+#undef NDS_RELOC_FILE_BOTH
+#define NDS_RELOC_FILE_SYMBOL(symbol_, id_) NDS_RELOC_FILE_PACK(id_),
+#define NDS_RELOC_FILE_BOTH(symbol_, id_) NDS_RELOC_FILE_PACK(id_),
+static const u16 sNdsRelocFileSymbolIDs[] =
+{
+#include "reloc_backend_file_rows.inc"
+};
+#undef NDS_RELOC_FILE_SYMBOL
+#undef NDS_RELOC_FILE_NUMBER
+#define NDS_RELOC_FILE_SYMBOL(symbol_, id_)
+#define NDS_RELOC_FILE_NUMBER(id_) NDS_RELOC_FILE_PACK(id_),
+static const u16 sNdsRelocFileNumbers[] =
+{
+#include "reloc_backend_file_rows.inc"
+};
+#undef NDS_RELOC_FILE_SYMBOL
+#undef NDS_RELOC_FILE_NUMBER
+#undef NDS_RELOC_FILE_BOTH
+
 static u32 ndsRelocAssetIDForTokenChain(u32 token)
 {
-    /* A P4 numeric donor id lies past every row below -- the source's own
-     * ids end at 0x853, and the rows compare those or link addresses -- so
-     * the last row's answer is given first rather than after several hundred
-     * compares (perf, 2026-10-18: a P4 clip fetch whose token the memo had
-     * lost walked the whole chain, 14.5K cycles). */
+    u32 i;
+
+    if (NDS_FILE_TOKEN_HOLDS(token))
+    {
+        token = NDS_FILE_TOKEN_NUMBER(token);
+    }
+    /* A P4 numeric donor id lies past the source's own, which end at 0x853
+     * (include/nds/nds_p4.h). A clip is one of its content's files; the search
+     * for it is kept for the fetch, which asks it again, and the one for the
+     * path was 2-10K ticks of the tick that changes the action (2026-12-22). */
     if ((token >= 0x854u) && (token < 0x10000u))
     {
-        /* A clip is one of its content's files; the search for it is kept for
-         * the fetch, which asks it again, and the one for the path was 2-10K
-         * ticks of the tick that changes the action (2026-12-22). */
         return ((ndsP4IsFighterAnim(token) != FALSE) ||
                 (ndsP4RelocAssetPath(token) != NULL)) ?
             token : NDS_RELOC_ASSET_INVALID;
     }
-    u32 fighter_anim_asset_id = ndsRelocFighterAnimAssetIDForToken(token);
-
-    if (fighter_anim_asset_id != NDS_RELOC_ASSET_INVALID)
+    if (token >= 0x10000u)
     {
-        return fighter_anim_asset_id;
-    }
-    /* Core P2-3 symbols have real source IDs in the decomp-derived port table,
-     * but keep this generated bridge beside the animation table so the
-     * admission catalog remains the authority. */
-#define NDS_FIGHTER_TOKEN_ROW(symbol_, id_, path_) \
-    if ((token == ndsRelocFileID(&symbol_)) || (token == (id_))) return (id_);
-#define NDS_FIGHTER_DEPENDENCY_TOKEN_ROW(id_, path_) \
-    if (token == (id_)) return (id_);
-#if NDS_LUIGI
-    NDS_LUIGI_CORE_ASSET_ROWS(NDS_FIGHTER_TOKEN_ROW)
-    NDS_LUIGI_DEPENDENCY_ASSET_ROWS(NDS_FIGHTER_DEPENDENCY_TOKEN_ROW)
-#endif
-#if NDS_DONKEY
-    NDS_DONKEY_CORE_ASSET_ROWS(NDS_FIGHTER_TOKEN_ROW)
-    NDS_DONKEY_DEPENDENCY_ASSET_ROWS(NDS_FIGHTER_DEPENDENCY_TOKEN_ROW)
-#endif
-#if NDS_CAPTAIN
-    NDS_CAPTAIN_CORE_ASSET_ROWS(NDS_FIGHTER_TOKEN_ROW)
-    NDS_CAPTAIN_DEPENDENCY_ASSET_ROWS(NDS_FIGHTER_DEPENDENCY_TOKEN_ROW)
-#endif
-    NDS_SAMUS_CORE_ASSET_ROWS(NDS_FIGHTER_TOKEN_ROW)
-    NDS_SAMUS_DEPENDENCY_ASSET_ROWS(NDS_FIGHTER_DEPENDENCY_TOKEN_ROW)
-#if NDS_LINK
-    NDS_LINK_CORE_ASSET_ROWS(NDS_FIGHTER_TOKEN_ROW)
-    NDS_LINK_DEPENDENCY_ASSET_ROWS(NDS_FIGHTER_DEPENDENCY_TOKEN_ROW)
-#endif
-    NDS_PIKACHU_CORE_ASSET_ROWS(NDS_FIGHTER_TOKEN_ROW)
-    NDS_PIKACHU_DEPENDENCY_ASSET_ROWS(NDS_FIGHTER_DEPENDENCY_TOKEN_ROW)
-    NDS_YOSHI_CORE_ASSET_ROWS(NDS_FIGHTER_TOKEN_ROW)
-    NDS_YOSHI_DEPENDENCY_ASSET_ROWS(NDS_FIGHTER_DEPENDENCY_TOKEN_ROW)
-    NDS_NESS_CORE_ASSET_ROWS(NDS_FIGHTER_TOKEN_ROW)
-    NDS_NESS_DEPENDENCY_ASSET_ROWS(NDS_FIGHTER_DEPENDENCY_TOKEN_ROW)
-    NDS_PURIN_CORE_ASSET_ROWS(NDS_FIGHTER_TOKEN_ROW)
-    NDS_PURIN_DEPENDENCY_ASSET_ROWS(NDS_FIGHTER_DEPENDENCY_TOKEN_ROW)
-    NDS_KIRBY_CORE_ASSET_ROWS(NDS_FIGHTER_TOKEN_ROW)
-    NDS_KIRBY_DEPENDENCY_ASSET_ROWS(NDS_FIGHTER_DEPENDENCY_TOKEN_ROW)
-#undef NDS_FIGHTER_DEPENDENCY_TOKEN_ROW
-#undef NDS_FIGHTER_TOKEN_ROW
-    if (token == ndsRelocFileID(&llN64LogoFileID)) return NDS_RELOC_ASSET_N64_LOGO;
-    if (token == ndsRelocFileID(&llIFCommonPlayerFileID)) return NDS_RELOC_ASSET_IF_COMMON_PLAYER;
-    if (token == ndsRelocFileID(&llIFCommonGameStatusFileID)) return NDS_RELOC_ASSET_IF_COMMON_GAME_STATUS;
-    if (token == ndsRelocFileID(&llIFCommonItemFileID)) return NDS_RELOC_ASSET_IF_COMMON_ITEM;
-    if (token == ndsRelocFileID(&llIFCommonPlayerDamageFileID)) return NDS_RELOC_ASSET_IF_COMMON_PLAYER_DAMAGE;
-    if (token == ndsRelocFileID(&llIFCommonTimerFileID)) return NDS_RELOC_ASSET_IF_COMMON_TIMER;
-    if (token == ndsRelocFileID(&llIFCommonDigitsFileID)) return NDS_RELOC_ASSET_IF_COMMON_DIGITS;
-    if (token == ndsRelocFileID(&llIFCommonBattlePauseFileID)) return NDS_RELOC_ASSET_IF_COMMON_BATTLE_PAUSE;
-    if (token == ndsRelocFileID(&llIFCommonPlayerTagsFileID)) return NDS_RELOC_ASSET_IF_COMMON_PLAYER_TAGS;
-    if (token == ndsRelocFileID(&llIFCommonAnnounceCommonFileID)) return NDS_RELOC_ASSET_IF_COMMON_ANNOUNCE;
-    if (token == ndsRelocFileID(&llMNVSResultsFileID)) return NDS_RELOC_ASSET_MN_VS_RESULTS;
-    if (token == ndsRelocFileID(&ll_29_FileID)) return NDS_RELOC_ASSET_SC1P_TRAINING_SPRITES;
-    /* Its raw id too: SC1PTrainingMode's 118 sprite pointers are externs
-     * into it (P7 C4), and an extern list carries file ids. */
-    if (token == NDS_RELOC_ASSET_SC1P_TRAINING_SPRITES) return NDS_RELOC_ASSET_SC1P_TRAINING_SPRITES;
-    if (token == ndsRelocFileID(&llNNessModelFileID)) return NDS_RELOC_ASSET_NNESS_MODEL;
-    if (token == ndsRelocFileID(&llNNessMainFileID)) return NDS_RELOC_ASSET_NNESS_MAIN;
-    if (token == ndsRelocFileID(&llNPurinModelFileID)) return NDS_RELOC_ASSET_NPURIN_MODEL;
-    if (token == ndsRelocFileID(&llNPurinMainFileID)) return NDS_RELOC_ASSET_NPURIN_MAIN;
-    if (token == ndsRelocFileID(&llNPikachuModelFileID)) return NDS_RELOC_ASSET_NPIKACHU_MODEL;
-    if (token == ndsRelocFileID(&llNPikachuMainFileID)) return NDS_RELOC_ASSET_NPIKACHU_MAIN;
-    if (token == ndsRelocFileID(&llNKirbyModelFileID)) return NDS_RELOC_ASSET_NKIRBY_MODEL;
-    if (token == ndsRelocFileID(&llNKirbyMainFileID)) return NDS_RELOC_ASSET_NKIRBY_MAIN;
-    if (token == ndsRelocFileID(&llNCaptainModelFileID)) return NDS_RELOC_ASSET_NCAPTAIN_MODEL;
-    if (token == ndsRelocFileID(&llNCaptainMainFileID)) return NDS_RELOC_ASSET_NCAPTAIN_MAIN;
-    if (token == ndsRelocFileID(&llNYoshiModelFileID)) return NDS_RELOC_ASSET_NYOSHI_MODEL;
-    if (token == ndsRelocFileID(&llNYoshiMainFileID)) return NDS_RELOC_ASSET_NYOSHI_MAIN;
-    if (token == ndsRelocFileID(&llNLinkModelFileID)) return NDS_RELOC_ASSET_NLINK_MODEL;
-    if (token == ndsRelocFileID(&llNLinkMainFileID)) return NDS_RELOC_ASSET_NLINK_MAIN;
-    if (token == ndsRelocFileID(&llNLuigiMainFileID)) return NDS_RELOC_ASSET_NLUIGI_MAIN;
-    if (token == ndsRelocFileID(&llNSamusModelFileID)) return NDS_RELOC_ASSET_NSAMUS_MODEL;
-    if (token == ndsRelocFileID(&llNSamusMainFileID)) return NDS_RELOC_ASSET_NSAMUS_MAIN;
-    if (token == ndsRelocFileID(&llNDonkeyModelFileID)) return NDS_RELOC_ASSET_NDONKEY_MODEL;
-    if (token == ndsRelocFileID(&llNDonkeyMainFileID)) return NDS_RELOC_ASSET_NDONKEY_MAIN;
-    if (token == ndsRelocFileID(&llNFoxModelFileID)) return NDS_RELOC_ASSET_NFOX_MODEL;
-    if (token == ndsRelocFileID(&llNFoxMainFileID)) return NDS_RELOC_ASSET_NFOX_MAIN;
-    if (token == ndsRelocFileID(&llNMarioModelFileID)) return NDS_RELOC_ASSET_NMARIO_MODEL;
-    if (token == ndsRelocFileID(&llNMarioMainFileID)) return NDS_RELOC_ASSET_NMARIO_MAIN;
-    /* The same files named by file id, as extern dependencies: a polygon
-     * main names its model and MasterHandIcon, each model the shared polygon
-     * texture, Master Hand's main its motion and model. Without these the
-     * extern tree refused every polygon main and its pointers stayed raw.
-     */
-    switch (token)
-    {
-    case NDS_RELOC_ASSET_NNESS_MODEL:
-    case NDS_RELOC_ASSET_NPURIN_MODEL:
-    case NDS_RELOC_ASSET_NPIKACHU_MODEL:
-    case NDS_RELOC_ASSET_NKIRBY_MODEL:
-    case NDS_RELOC_ASSET_NCAPTAIN_MODEL:
-    case NDS_RELOC_ASSET_NYOSHI_MODEL:
-    case NDS_RELOC_ASSET_NLINK_MODEL:
-    case NDS_RELOC_ASSET_NSAMUS_MODEL:
-    case NDS_RELOC_ASSET_NDONKEY_MODEL:
-    case NDS_RELOC_ASSET_NFOX_MODEL:
-    case NDS_RELOC_ASSET_NMARIO_MODEL:
-    case NDS_RELOC_ASSET_BOSS_MODEL:
-    case NDS_RELOC_ASSET_BOSS_MAIN_MOTION:
-    case NDS_RELOC_ASSET_NCOMMON_TEXTURE:
-    case NDS_RELOC_ASSET_MASTER_HAND_ICON:
-        return token;
-    default:
-        break;
-    }
-#if NDS_GDONKEY
-    /* Giant DK's own file is his main; model, motion, specials and icon are
-     * Donkey Kong's (GDonkeyMain's extern table), rowed with Donkey. */
-    if (token == ndsRelocFileID(&llGDonkeyMainFileID)) return NDS_RELOC_ASSET_GDONKEY_MAIN;
-#endif
-#if NDS_MMARIO
-    if (token == ndsRelocFileID(&llMMarioMainFileID)) return NDS_RELOC_ASSET_MMARIO_MAIN;
-    if (token == ndsRelocFileID(&llMMarioMainMotionFileID)) return NDS_RELOC_ASSET_MMARIO_MAIN_MOTION;
-    if (token == ndsRelocFileID(&llMMarioModelFileID)) return NDS_RELOC_ASSET_MMARIO_MODEL;
-    if (token == NDS_RELOC_ASSET_MMARIO_MAIN_MOTION) return NDS_RELOC_ASSET_MMARIO_MAIN_MOTION;
-    if (token == NDS_RELOC_ASSET_MMARIO_MODEL) return NDS_RELOC_ASSET_MMARIO_MODEL;
-#endif
-    if (token == ndsRelocFileID(&llBossModelFileID)) return NDS_RELOC_ASSET_BOSS_MODEL;
-    if (token == ndsRelocFileID(&llBossMainMotionFileID)) return NDS_RELOC_ASSET_BOSS_MAIN_MOTION;
-    if (token == ndsRelocFileID(&llBossMainFileID)) return NDS_RELOC_ASSET_BOSS_MAIN;
-    if (token == ndsRelocFileID(&llMNScreenAdjustFileID)) return NDS_RELOC_ASSET_MN_SCREEN_ADJUST;
-    if (token == ndsRelocFileID(&llBonus2CommonFileID)) return NDS_RELOC_ASSET_BONUS2_COMMON;
-    if (token == ndsRelocFileID(&llBonusPicturePlatformFileID)) return NDS_RELOC_ASSET_BONUS_PICTURE_PLATFORM;
-    if (token == ndsRelocFileID(&llBonusPictureFileID)) return NDS_RELOC_ASSET_BONUS_PICTURE;
-    if (token == ndsRelocFileID(&llCharacterNamesFileID)) return NDS_RELOC_ASSET_CHARACTER_NAMES;
-    if (token == ndsRelocFileID(&llMNPlayersDifficultyFileID)) return NDS_RELOC_ASSET_MN_PLAYERS_DIFFICULTY;
-    if (token == ndsRelocFileID(&llSCExplainMainFileID)) return NDS_RELOC_ASSET_SC_EXPLAIN_MAIN;
-    if (token == ndsRelocFileID(&llSCExplainGraphicsFileID)) return NDS_RELOC_ASSET_SC_EXPLAIN_GRAPHICS;
-    if (token == ndsRelocFileID(&llGRWallpaperTrainingYellowFileID)) return NDS_RELOC_ASSET_GR_WALLPAPER_TRAINING_YELLOW;
-    if (token == ndsRelocFileID(&llGRWallpaperTrainingBlueFileID)) return NDS_RELOC_ASSET_GR_WALLPAPER_TRAINING_BLUE;
-    if (token == ndsRelocFileID(&llSC1PTrainingModeFileID)) return NDS_RELOC_ASSET_SC1P_TRAINING_MODE;
-    if (token == ndsRelocFileID(&llMNSoundTestFileID)) return NDS_RELOC_ASSET_MN_SOUND_TEST;
-    if (token == ndsRelocFileID(&llMNBackupClearHeaderOptionFileID)) return NDS_RELOC_ASSET_MN_BACKUP_CLEAR_HEADER_OPTION;
-    if (token == ndsRelocFileID(&llMNBackupClearFileID)) return NDS_RELOC_ASSET_MN_BACKUP_CLEAR;
-    if (token == ndsRelocFileID(&llMNOptionFileID)) return NDS_RELOC_ASSET_MN_OPTION;
-    if (token == ndsRelocFileID(&llMNCharactersFileID)) return NDS_RELOC_ASSET_MN_CHARACTERS;
-    if (token == ndsRelocFileID(&llMNVSRecordMainFileID)) return NDS_RELOC_ASSET_MNVS_RECORD_MAIN;
-    if (token == ndsRelocFileID(&llMNDataCommonFileID)) return NDS_RELOC_ASSET_MN_DATA_COMMON;
-    if (token == ndsRelocFileID(&llMNDataFileID)) return NDS_RELOC_ASSET_MN_DATA;
-    if (token == ndsRelocFileID(&llMNCongraYoshiTopFileID)) return NDS_RELOC_ASSET_MN_CONGRA_YOSHI_TOP;
-    if (token == ndsRelocFileID(&llMNCongraYoshiBottomFileID)) return NDS_RELOC_ASSET_MN_CONGRA_YOSHI_BOTTOM;
-    if (token == ndsRelocFileID(&llMNCongraSamusTopFileID)) return NDS_RELOC_ASSET_MN_CONGRA_SAMUS_TOP;
-    if (token == ndsRelocFileID(&llMNCongraSamusBottomFileID)) return NDS_RELOC_ASSET_MN_CONGRA_SAMUS_BOTTOM;
-    if (token == ndsRelocFileID(&llMNCongraPurinTopFileID)) return NDS_RELOC_ASSET_MN_CONGRA_PURIN_TOP;
-    if (token == ndsRelocFileID(&llMNCongraPurinBottomFileID)) return NDS_RELOC_ASSET_MN_CONGRA_PURIN_BOTTOM;
-    if (token == ndsRelocFileID(&llMNCongraPikachuTopFileID)) return NDS_RELOC_ASSET_MN_CONGRA_PIKACHU_TOP;
-    if (token == ndsRelocFileID(&llMNCongraPikachuBottomFileID)) return NDS_RELOC_ASSET_MN_CONGRA_PIKACHU_BOTTOM;
-    if (token == ndsRelocFileID(&llMNCongraNessTopFileID)) return NDS_RELOC_ASSET_MN_CONGRA_NESS_TOP;
-    if (token == ndsRelocFileID(&llMNCongraNessBottomFileID)) return NDS_RELOC_ASSET_MN_CONGRA_NESS_BOTTOM;
-    if (token == ndsRelocFileID(&llMNCongraMarioTopFileID)) return NDS_RELOC_ASSET_MN_CONGRA_MARIO_TOP;
-    if (token == ndsRelocFileID(&llMNCongraMarioBottomFileID)) return NDS_RELOC_ASSET_MN_CONGRA_MARIO_BOTTOM;
-    if (token == ndsRelocFileID(&llMNCongraLuigiTopFileID)) return NDS_RELOC_ASSET_MN_CONGRA_LUIGI_TOP;
-    if (token == ndsRelocFileID(&llMNCongraLuigiBottomFileID)) return NDS_RELOC_ASSET_MN_CONGRA_LUIGI_BOTTOM;
-    if (token == ndsRelocFileID(&llMNCongraLinkTopFileID)) return NDS_RELOC_ASSET_MN_CONGRA_LINK_TOP;
-    if (token == ndsRelocFileID(&llMNCongraLinkBottomFileID)) return NDS_RELOC_ASSET_MN_CONGRA_LINK_BOTTOM;
-    if (token == ndsRelocFileID(&llMNCongraKirbyTopFileID)) return NDS_RELOC_ASSET_MN_CONGRA_KIRBY_TOP;
-    if (token == ndsRelocFileID(&llMNCongraKirbyBottomFileID)) return NDS_RELOC_ASSET_MN_CONGRA_KIRBY_BOTTOM;
-    if (token == ndsRelocFileID(&llMNCongraFoxTopFileID)) return NDS_RELOC_ASSET_MN_CONGRA_FOX_TOP;
-    if (token == ndsRelocFileID(&llMNCongraFoxBottomFileID)) return NDS_RELOC_ASSET_MN_CONGRA_FOX_BOTTOM;
-    if (token == ndsRelocFileID(&llMNCongraDonkeyTopFileID)) return NDS_RELOC_ASSET_MN_CONGRA_DONKEY_TOP;
-    if (token == ndsRelocFileID(&llMNCongraDonkeyBottomFileID)) return NDS_RELOC_ASSET_MN_CONGRA_DONKEY_BOTTOM;
-    if (token == ndsRelocFileID(&llMNCongraCaptainTopFileID)) return NDS_RELOC_ASSET_MN_CONGRA_CAPTAIN_TOP;
-    if (token == ndsRelocFileID(&llMNCongraCaptainBottomFileID)) return NDS_RELOC_ASSET_MN_CONGRA_CAPTAIN_BOTTOM;
-    if (token == ndsRelocFileID(&llMVEndingFileID)) return NDS_RELOC_ASSET_MV_ENDING;
-    if (token == ndsRelocFileID(&llSCStaffrollFileID)) return NDS_RELOC_ASSET_SC_STAFFROLL;
-    if (token == ndsRelocFileID(&llMNMessageFileID)) return NDS_RELOC_ASSET_MN_MESSAGE;
-    if (token == ndsRelocFileID(&llMNPlayers1PModeFileID)) return NDS_RELOC_ASSET_MN_PLAYERS1P_MODE;
-    if (token == ndsRelocFileID(&llMN1PContinueFileID)) return NDS_RELOC_ASSET_MN1P_CONTINUE;
-    if (token == ndsRelocFileID(&llMN1PFileID)) return NDS_RELOC_ASSET_MN1P;
-    if (token == ndsRelocFileID(&llSC1PIntroFileID)) return NDS_RELOC_ASSET_SC1P_INTRO;
-    if (token == ndsRelocFileID(&llSC1PChallengerFileID)) return NDS_RELOC_ASSET_SC1P_CHALLENGER;
-    if (token == ndsRelocFileID(&llSC1PStageClear3FileID)) return NDS_RELOC_ASSET_SC1P_STAGE_CLEAR3;
-    if (token == ndsRelocFileID(&llSC1PStageClear2FileID)) return NDS_RELOC_ASSET_SC1P_STAGE_CLEAR2;
-    if (token == ndsRelocFileID(&llSC1PStageClear1FileID)) return NDS_RELOC_ASSET_SC1P_STAGE_CLEAR1;
-    if (token == ndsRelocFileID(&llFTEmblemModelsFileID)) return NDS_RELOC_ASSET_FT_EMBLEM_MODELS;
-    if (token == ndsRelocFileID(&llFTStocksZakoFileID)) return NDS_RELOC_ASSET_FT_STOCKS_ZAKO;
-    if (token == ndsRelocFileID(&llLBTransitionAeroplaneFileID)) return NDS_RELOC_ASSET_TRANSITION_AEROPLANE;
-    if (token == ndsRelocFileID(&llLBTransitionCheckFileID)) return NDS_RELOC_ASSET_TRANSITION_CHECK;
-    if (token == ndsRelocFileID(&llLBTransitionGakubuthiFileID)) return NDS_RELOC_ASSET_TRANSITION_GAKUBUTHI;
-    if (token == ndsRelocFileID(&llLBTransitionKannonFileID)) return NDS_RELOC_ASSET_TRANSITION_KANNON;
-    if (token == ndsRelocFileID(&llLBTransitionStarFileID)) return NDS_RELOC_ASSET_TRANSITION_STAR;
-    if (token == ndsRelocFileID(&llLBTransitionSudare1FileID)) return NDS_RELOC_ASSET_TRANSITION_SUDARE1;
-    if (token == ndsRelocFileID(&llLBTransitionSudare2FileID)) return NDS_RELOC_ASSET_TRANSITION_SUDARE2;
-    if (token == ndsRelocFileID(&llLBTransitionBlockFileID)) return NDS_RELOC_ASSET_TRANSITION_BLOCK;
-    if (token == ndsRelocFileID(&llLBTransitionRotScaleFileID)) return NDS_RELOC_ASSET_TRANSITION_ROTSCALE;
-    if (token == ndsRelocFileID(&llLBTransitionCurtainFileID)) return NDS_RELOC_ASSET_TRANSITION_CURTAIN;
-    if (token == ndsRelocFileID(&llLBTransitionCameraFileID)) return NDS_RELOC_ASSET_TRANSITION_CAMERA;
-    if (token == ndsRelocFileID(&llSYKseg1ValidateFileID)) return NDS_RELOC_ASSET_SY_KSEG1_VALIDATE;
-    if (token == ndsRelocFileID(&llMVCommonFileID)) return NDS_RELOC_ASSET_MV_COMMON;
-    if (token == ndsRelocFileID(&llMVOpeningCommonFileID)) return NDS_RELOC_ASSET_OPENING_COMMON;
-    if (token == ndsRelocFileID(&llMVOpeningRoomTransitionFileID)) return NDS_RELOC_ASSET_OPENING_ROOM_TRANSITION;
-    if (token == ndsRelocFileID(&llMVOpeningRoomScene1FileID)) return NDS_RELOC_ASSET_OPENING_ROOM_SCENE1;
-    if (token == ndsRelocFileID(&llMVOpeningRoomScene2FileID)) return NDS_RELOC_ASSET_OPENING_ROOM_SCENE2;
-    if (token == ndsRelocFileID(&llMVOpeningRoomScene3FileID)) return NDS_RELOC_ASSET_OPENING_ROOM_SCENE3;
-    if (token == ndsRelocFileID(&llMVOpeningRoomScene4FileID)) return NDS_RELOC_ASSET_OPENING_ROOM_SCENE4;
-    if (token == ndsRelocFileID(&llMVOpeningRunFileID)) return NDS_RELOC_ASSET_OPENING_RUN;
-    if (token == ndsRelocFileID(&llMVOpeningYamabukiFileID)) return NDS_RELOC_ASSET_OPENING_YAMABUKI;
-    if (token == ndsRelocFileID(&llMVOpeningSectorFileID)) return NDS_RELOC_ASSET_OPENING_SECTOR;
-    if (token == ndsRelocFileID(&llMVOpeningRunCrashFileID)) return NDS_RELOC_ASSET_OPENING_RUN_CRASH;
-    if (token == ndsRelocFileID(&llMVOpeningRoomWallpaperFileID)) return NDS_RELOC_ASSET_OPENING_ROOM_WALLPAPER;
-    if (token == ndsRelocFileID(&llMVOpeningPortraitsSet1FileID)) return NDS_RELOC_ASSET_OPENING_PORTRAITS_SET1;
-    if (token == ndsRelocFileID(&llMVOpeningPortraitsSet2FileID)) return NDS_RELOC_ASSET_OPENING_PORTRAITS_SET2;
-    if (token == ndsRelocFileID(&llMNTitleFileID)) return NDS_RELOC_ASSET_MN_TITLE;
-    if (token == ndsRelocFileID(&llMNTitleFireAnimFileID)) return NDS_RELOC_ASSET_MN_TITLE_FIRE_ANIM;
-    if (token == ndsRelocFileID(&llMNCommonFileID)) return NDS_RELOC_ASSET_MN_COMMON;
-    if (token == ndsRelocFileID(&llMNVSModeFileID)) return NDS_RELOC_ASSET_MN_VS_MODE;
-    if (token == ndsRelocFileID(&llMNPlayersCommonFileID)) return NDS_RELOC_ASSET_MN_PLAYERS_COMMON;
-    if (token == ndsRelocFileID(&llMNPlayersGameModesFileID)) return NDS_RELOC_ASSET_MN_PLAYERS_GAME_MODES;
-    if (token == ndsRelocFileID(&llMNPlayersPortraitsFileID)) return NDS_RELOC_ASSET_MN_PLAYERS_PORTRAITS;
-    if (token == ndsRelocFileID(&llFTEmblemSpritesFileID)) return NDS_RELOC_ASSET_FT_EMBLEM_SPRITES;
-    if (token == ndsRelocFileID(&llMNSelectCommonFileID)) return NDS_RELOC_ASSET_MN_SELECT_COMMON;
-    if (token == ndsRelocFileID(&llMNPlayersSpotlightFileID)) return NDS_RELOC_ASSET_MN_PLAYERS_SPOTLIGHT;
-    if (token == ndsRelocFileID(&llGRWallpaperTrainingBlackFileID)) return NDS_RELOC_ASSET_GR_WALLPAPER_TRAINING_BLACK;
-    if (token == ndsRelocFileID(&llMNMapsFileID)) return NDS_RELOC_ASSET_MN_MAPS;
-    if (token == ndsRelocFileID(&llMNCommonFontsFileID)) return NDS_RELOC_ASSET_MN_COMMON_FONTS;
-    if (token == ndsRelocFileID(&llStageDreamLandFileID)) return NDS_RELOC_ASSET_STAGE_DREAM_LAND;
-    if (token == ndsRelocFileID(&llStageCastleFileID)) return NDS_RELOC_ASSET_STAGE_CASTLE;
-    if (token == ndsRelocFileID(&ll_113_FileID)) return NDS_RELOC_ASSET_EXTERN_DATA_BANK_113;
-    if (token == ndsRelocFileID(&llGRPupupuMapFileID)) return NDS_RELOC_ASSET_GR_PUPUPU_MAP;
-    if (token == ndsRelocFileID(&llGRInishieMapFileID)) return NDS_RELOC_ASSET_GR_INISHIE_MAP;
-    if (token == ndsRelocFileID(&llGRHyruleMapFileID)) return NDS_RELOC_ASSET_GR_HYRULE_MAP;
-    /* P2-4s1 Yoster: &ll...FileID symbol arms for BattleShip tokens plus
-     * numeric arms for extern-table ids, mirroring the Dream Land rows. */
-#if NDS_STAGE_YOSTER
-    if ((token == ndsRelocFileID(&llGRYosterMapFileID)) ||
-        (token == NDS_RELOC_ASSET_GR_YOSTER_MAP))
-    {
-        return NDS_RELOC_ASSET_GR_YOSTER_MAP;
-    }
-    if ((token == ndsRelocFileID(&llStageYoshiFileID)) ||
-        (token == 0x5du))
-    {
-        return NDS_RELOC_ASSET_STAGE_YOSHI;
-    }
-    if (token == NDS_RELOC_ASSET_EXTERN_DATA_BANK_110) return NDS_RELOC_ASSET_EXTERN_DATA_BANK_110;
-    if (token == NDS_RELOC_ASSET_EXTERN_DATA_BANK_111) return NDS_RELOC_ASSET_EXTERN_DATA_BANK_111;
-    if (token == NDS_RELOC_ASSET_MISC_DATA_BANK_154) return NDS_RELOC_ASSET_MISC_DATA_BANK_154;
-#endif
-#if NDS_STAGE_CASTLE
-    /* P2-4s2 Castle: same two shapes. The wallpaper it borrows from the
-     * opening movie is already rowed unconditionally (asset 90), so only the
-     * map and its two banks are new here. */
-    if ((token == ndsRelocFileID(&llGRCastleMapFileID)) ||
-        (token == NDS_RELOC_ASSET_GR_CASTLE_MAP))
-    {
-        return NDS_RELOC_ASSET_GR_CASTLE_MAP;
-    }
-    if (token == NDS_RELOC_ASSET_EXTERN_DATA_BANK_106) return NDS_RELOC_ASSET_EXTERN_DATA_BANK_106;
-    if (token == NDS_RELOC_ASSET_MISC_DATA_BANK_156) return NDS_RELOC_ASSET_MISC_DATA_BANK_156;
-    /* The wallpaper Castle borrows from the opening movie. It was already
-     * rowed in nds_reloc_assets.c and staged, which is exactly why its
-     * absence HERE was invisible: the path table and the token resolver are
-     * two different tables, and a dependency the resolver cannot name comes
-     * back as NDS_RELOC_ASSET_INVALID and takes the silent NULL return in
-     * ndsRelocLoadExternTreeAsset. That is what aborted the first boot of
-     * this stage. */
-    if (token == NDS_RELOC_ASSET_MV_OPENING_ROOM_WALLPAPER)
-    {
-        return NDS_RELOC_ASSET_MV_OPENING_ROOM_WALLPAPER;
-    }
-#endif
-#if NDS_STAGE_JUNGLE
-    /* P2-4s3 Congo Jungle: both shapes for the map, numeric for the three
-     * files it declares. StageJungle has no ll...FileID symbol in the port
-     * header, so it is numeric only -- the same shape the Yoster banks use. */
-    if ((token == ndsRelocFileID(&llGRJungleMapFileID)) ||
-        (token == NDS_RELOC_ASSET_GR_JUNGLE_MAP))
-    {
-        return NDS_RELOC_ASSET_GR_JUNGLE_MAP;
-    }
-    if (token == 0x5cu) return NDS_RELOC_ASSET_STAGE_JUNGLE;
-    if (token == NDS_RELOC_ASSET_EXTERN_DATA_BANK_108) return NDS_RELOC_ASSET_EXTERN_DATA_BANK_108;
-    if (token == NDS_RELOC_ASSET_MISC_DATA_BANK_158) return NDS_RELOC_ASSET_MISC_DATA_BANK_158;
-#endif
-#if NDS_STAGE_ZEBES
-    if ((token == ndsRelocFileID(&llGRZebesMapFileID)) ||
-        (token == NDS_RELOC_ASSET_GR_ZEBES_MAP))
-    {
-        return NDS_RELOC_ASSET_GR_ZEBES_MAP;
-    }
-    if (token == 0x59u) return NDS_RELOC_ASSET_STAGE_ZEBES;
-    if (token == NDS_RELOC_ASSET_EXTERN_DATA_BANK_105) return NDS_RELOC_ASSET_EXTERN_DATA_BANK_105;
-    if (token == NDS_RELOC_ASSET_MISC_DATA_BANK_157) return NDS_RELOC_ASSET_MISC_DATA_BANK_157;
-#endif
-#if NDS_STAGE_YAMABUKI
-    if ((token == ndsRelocFileID(&llGRYamabukiMapFileID)) ||
-        (token == NDS_RELOC_ASSET_GR_YAMABUKI_MAP))
-    {
-        return NDS_RELOC_ASSET_GR_YAMABUKI_MAP;
-    }
-    if (token == 0x5eu) return NDS_RELOC_ASSET_STAGE_POKEMON;
-    if (token == NDS_RELOC_ASSET_EXTERN_DATA_BANK_112) return NDS_RELOC_ASSET_EXTERN_DATA_BANK_112;
-    if (token == NDS_RELOC_ASSET_MISC_DATA_BANK_159) return NDS_RELOC_ASSET_MISC_DATA_BANK_159;
-    if (token == NDS_RELOC_ASSET_MISC_DATA_BANK_160) return NDS_RELOC_ASSET_MISC_DATA_BANK_160;
-#endif
-#if NDS_STAGE_INISHIE
-    if (token == 0x5bu) return NDS_RELOC_ASSET_STAGE_HYRULE_WALLPAPER;
-    if (token == NDS_RELOC_ASSET_EXTERN_DATA_BANK_107) return NDS_RELOC_ASSET_EXTERN_DATA_BANK_107;
-    if (token == NDS_RELOC_ASSET_MISC_DATA_BANK_155) return NDS_RELOC_ASSET_MISC_DATA_BANK_155;
-#endif
-#if NDS_STAGE_SECTOR
-    if ((token == ndsRelocFileID(&llGRSectorMapFileID)) ||
-        (token == NDS_RELOC_ASSET_GR_SECTOR_MAP))
-    {
-        return NDS_RELOC_ASSET_GR_SECTOR_MAP;
-    }
-    if (token == 0x63u) return NDS_RELOC_ASSET_STAGE_SECTOR;
-    if (token == NDS_RELOC_ASSET_EXTERN_DATA_BANK_109_STAGE) return NDS_RELOC_ASSET_EXTERN_DATA_BANK_109_STAGE;
-    if (token == NDS_RELOC_ASSET_MISC_DATA_BANK_153) return NDS_RELOC_ASSET_MISC_DATA_BANK_153;
-#endif
-#if NDS_1P_GAME
-    /* P2-6 step 7 (boss). Both shapes for the map -- the symbol address the
-     * boss TU passes plus the numeric id the map's own extern table carries
-     * -- numeric for the geometry bank and for the wallpaper container (96),
-     * the Castle shape; the wallpaper is rowed only because the map's extern
-     * table names it and the tree loader refuses an unrowed dependency. */
-    if ((token == ndsRelocFileID(&llGRLastMapFileID)) ||
-        (token == NDS_RELOC_ASSET_GR_LAST_MAP))
-    {
-        return NDS_RELOC_ASSET_GR_LAST_MAP;
-    }
-    if (token == NDS_RELOC_ASSET_EXTERN_DATA_BANK_114) return NDS_RELOC_ASSET_EXTERN_DATA_BANK_114;
-    if (token == 0x60u) return NDS_RELOC_ASSET_STAGE_LAST_WALLPAPER;
-    /* The other 1P arenas: both shapes for each map, numeric for the banks
-     * and wallpaper containers (the Castle shape). */
-    if ((token == ndsRelocFileID(&llGRMetalMapFileID)) ||
-        (token == NDS_RELOC_ASSET_GR_METAL_MAP))
-    {
-        return NDS_RELOC_ASSET_GR_METAL_MAP;
-    }
-    if (token == NDS_RELOC_ASSET_EXTERN_DATA_BANK_117) return NDS_RELOC_ASSET_EXTERN_DATA_BANK_117;
-    if (token == 0x62u) return NDS_RELOC_ASSET_STAGE_METAL_WALLPAPER;
-    if ((token == ndsRelocFileID(&llGRYosterSmallMapFileID)) ||
-        (token == NDS_RELOC_ASSET_GR_YOSTER_SMALL_MAP))
-    {
-        return NDS_RELOC_ASSET_GR_YOSTER_SMALL_MAP;
-    }
-    if (token == NDS_RELOC_ASSET_EXTERN_DATA_BANK_118) return NDS_RELOC_ASSET_EXTERN_DATA_BANK_118;
-    if ((token == ndsRelocFileID(&llGRPupupuSmallMapFileID)) ||
-        (token == NDS_RELOC_ASSET_GR_PUPUPU_SMALL_MAP))
-    {
-        return NDS_RELOC_ASSET_GR_PUPUPU_SMALL_MAP;
-    }
-    if (token == NDS_RELOC_ASSET_EXTERN_DATA_BANK_101) return NDS_RELOC_ASSET_EXTERN_DATA_BANK_101;
-    if (token == NDS_RELOC_ASSET_EXTERN_DATA_BANK_100) return NDS_RELOC_ASSET_EXTERN_DATA_BANK_100;
-    if ((token == ndsRelocFileID(&llGRZakoMapFileID)) ||
-        (token == NDS_RELOC_ASSET_GR_ZAKO_MAP))
-    {
-        return NDS_RELOC_ASSET_GR_ZAKO_MAP;
-    }
-    if (token == NDS_RELOC_ASSET_EXTERN_DATA_BANK_116) return NDS_RELOC_ASSET_EXTERN_DATA_BANK_116;
-    if (token == 0x61u) return NDS_RELOC_ASSET_STAGE_ZAKO_WALLPAPER;
-    /* The bonus boards: both shapes for each map, numeric for banks, images,
-     * the wallpaper, the target-object file and Kirby's copy table. */
-    if (token == 0x77u) return NDS_RELOC_ASSET_STAGE_BONUS_WALLPAPER;
-    if (token == NDS_RELOC_ASSET_EXTERN_DATA_BANK_120) return NDS_RELOC_ASSET_EXTERN_DATA_BANK_120;
-    if (token == NDS_RELOC_ASSET_EXTERN_DATA_BANK_121) return NDS_RELOC_ASSET_EXTERN_DATA_BANK_121;
-    if (token == NDS_RELOC_ASSET_EXTERN_DATA_BANK_122) return NDS_RELOC_ASSET_EXTERN_DATA_BANK_122;
-    if (token == NDS_RELOC_ASSET_EXTERN_DATA_BANK_123) return NDS_RELOC_ASSET_EXTERN_DATA_BANK_123;
-    if ((token == ndsRelocFileID(&llGRBonus1MarioMapFileID)) ||
-        (token == NDS_RELOC_ASSET_GR_BONUS1_MARIO_MAP))
-    {
-        return NDS_RELOC_ASSET_GR_BONUS1_MARIO_MAP;
-    }
-    if (token == NDS_RELOC_ASSET_EXTERN_DATA_BANK_124) return NDS_RELOC_ASSET_EXTERN_DATA_BANK_124;
-    if ((token == ndsRelocFileID(&llGRBonus1FoxMapFileID)) ||
-        (token == NDS_RELOC_ASSET_GR_BONUS1_FOX_MAP))
-    {
-        return NDS_RELOC_ASSET_GR_BONUS1_FOX_MAP;
-    }
-    if (token == NDS_RELOC_ASSET_EXTERN_DATA_BANK_125) return NDS_RELOC_ASSET_EXTERN_DATA_BANK_125;
-    if ((token == ndsRelocFileID(&llGRBonus1DonkeyMapFileID)) ||
-        (token == NDS_RELOC_ASSET_GR_BONUS1_DONKEY_MAP))
-    {
-        return NDS_RELOC_ASSET_GR_BONUS1_DONKEY_MAP;
-    }
-    if (token == NDS_RELOC_ASSET_EXTERN_DATA_BANK_126) return NDS_RELOC_ASSET_EXTERN_DATA_BANK_126;
-    if ((token == ndsRelocFileID(&llGRBonus1SamusMapFileID)) ||
-        (token == NDS_RELOC_ASSET_GR_BONUS1_SAMUS_MAP))
-    {
-        return NDS_RELOC_ASSET_GR_BONUS1_SAMUS_MAP;
-    }
-    if (token == NDS_RELOC_ASSET_EXTERN_DATA_BANK_127) return NDS_RELOC_ASSET_EXTERN_DATA_BANK_127;
-    if ((token == ndsRelocFileID(&llGRBonus1LuigiMapFileID)) ||
-        (token == NDS_RELOC_ASSET_GR_BONUS1_LUIGI_MAP))
-    {
-        return NDS_RELOC_ASSET_GR_BONUS1_LUIGI_MAP;
-    }
-    if (token == NDS_RELOC_ASSET_EXTERN_DATA_BANK_128) return NDS_RELOC_ASSET_EXTERN_DATA_BANK_128;
-    if ((token == ndsRelocFileID(&llGRBonus1LinkMapFileID)) ||
-        (token == NDS_RELOC_ASSET_GR_BONUS1_LINK_MAP))
-    {
-        return NDS_RELOC_ASSET_GR_BONUS1_LINK_MAP;
-    }
-    if (token == NDS_RELOC_ASSET_EXTERN_DATA_BANK_129) return NDS_RELOC_ASSET_EXTERN_DATA_BANK_129;
-    if ((token == ndsRelocFileID(&llGRBonus1YoshiMapFileID)) ||
-        (token == NDS_RELOC_ASSET_GR_BONUS1_YOSHI_MAP))
-    {
-        return NDS_RELOC_ASSET_GR_BONUS1_YOSHI_MAP;
-    }
-    if (token == NDS_RELOC_ASSET_EXTERN_DATA_BANK_130) return NDS_RELOC_ASSET_EXTERN_DATA_BANK_130;
-    if ((token == ndsRelocFileID(&llGRBonus1CaptainMapFileID)) ||
-        (token == NDS_RELOC_ASSET_GR_BONUS1_CAPTAIN_MAP))
-    {
-        return NDS_RELOC_ASSET_GR_BONUS1_CAPTAIN_MAP;
-    }
-    if (token == NDS_RELOC_ASSET_EXTERN_DATA_BANK_131) return NDS_RELOC_ASSET_EXTERN_DATA_BANK_131;
-    if ((token == ndsRelocFileID(&llGRBonus1KirbyMapFileID)) ||
-        (token == NDS_RELOC_ASSET_GR_BONUS1_KIRBY_MAP))
-    {
-        return NDS_RELOC_ASSET_GR_BONUS1_KIRBY_MAP;
-    }
-    if (token == NDS_RELOC_ASSET_EXTERN_DATA_BANK_132) return NDS_RELOC_ASSET_EXTERN_DATA_BANK_132;
-    if ((token == ndsRelocFileID(&llGRBonus1PikachuMapFileID)) ||
-        (token == NDS_RELOC_ASSET_GR_BONUS1_PIKACHU_MAP))
-    {
-        return NDS_RELOC_ASSET_GR_BONUS1_PIKACHU_MAP;
-    }
-    if (token == NDS_RELOC_ASSET_EXTERN_DATA_BANK_133) return NDS_RELOC_ASSET_EXTERN_DATA_BANK_133;
-    if ((token == ndsRelocFileID(&llGRBonus1PurinMapFileID)) ||
-        (token == NDS_RELOC_ASSET_GR_BONUS1_PURIN_MAP))
-    {
-        return NDS_RELOC_ASSET_GR_BONUS1_PURIN_MAP;
-    }
-    if (token == NDS_RELOC_ASSET_EXTERN_DATA_BANK_134) return NDS_RELOC_ASSET_EXTERN_DATA_BANK_134;
-    if ((token == ndsRelocFileID(&llGRBonus1NessMapFileID)) ||
-        (token == NDS_RELOC_ASSET_GR_BONUS1_NESS_MAP))
-    {
-        return NDS_RELOC_ASSET_GR_BONUS1_NESS_MAP;
-    }
-    if (token == NDS_RELOC_ASSET_EXTERN_DATA_BANK_135) return NDS_RELOC_ASSET_EXTERN_DATA_BANK_135;
-    if ((token == ndsRelocFileID(&llGRBonus2MarioMapFileID)) ||
-        (token == NDS_RELOC_ASSET_GR_BONUS2_MARIO_MAP))
-    {
-        return NDS_RELOC_ASSET_GR_BONUS2_MARIO_MAP;
-    }
-    if (token == NDS_RELOC_ASSET_BONUS_DATA_BANK_137) return NDS_RELOC_ASSET_BONUS_DATA_BANK_137;
-    if ((token == ndsRelocFileID(&llGRBonus2FoxMapFileID)) ||
-        (token == NDS_RELOC_ASSET_GR_BONUS2_FOX_MAP))
-    {
-        return NDS_RELOC_ASSET_GR_BONUS2_FOX_MAP;
-    }
-    if (token == NDS_RELOC_ASSET_BONUS_DATA_BANK_138) return NDS_RELOC_ASSET_BONUS_DATA_BANK_138;
-    if ((token == ndsRelocFileID(&llGRBonus2DonkeyMapFileID)) ||
-        (token == NDS_RELOC_ASSET_GR_BONUS2_DONKEY_MAP))
-    {
-        return NDS_RELOC_ASSET_GR_BONUS2_DONKEY_MAP;
-    }
-    if (token == NDS_RELOC_ASSET_BONUS_DATA_BANK_139) return NDS_RELOC_ASSET_BONUS_DATA_BANK_139;
-    if ((token == ndsRelocFileID(&llGRBonus2SamusMapFileID)) ||
-        (token == NDS_RELOC_ASSET_GR_BONUS2_SAMUS_MAP))
-    {
-        return NDS_RELOC_ASSET_GR_BONUS2_SAMUS_MAP;
-    }
-    if (token == NDS_RELOC_ASSET_BONUS_DATA_BANK_140) return NDS_RELOC_ASSET_BONUS_DATA_BANK_140;
-    if ((token == ndsRelocFileID(&llGRBonus2LuigiMapFileID)) ||
-        (token == NDS_RELOC_ASSET_GR_BONUS2_LUIGI_MAP))
-    {
-        return NDS_RELOC_ASSET_GR_BONUS2_LUIGI_MAP;
-    }
-    if (token == NDS_RELOC_ASSET_BONUS_DATA_BANK_141) return NDS_RELOC_ASSET_BONUS_DATA_BANK_141;
-    if ((token == ndsRelocFileID(&llGRBonus2LinkMapFileID)) ||
-        (token == NDS_RELOC_ASSET_GR_BONUS2_LINK_MAP))
-    {
-        return NDS_RELOC_ASSET_GR_BONUS2_LINK_MAP;
-    }
-    if (token == NDS_RELOC_ASSET_BONUS_DATA_BANK_142) return NDS_RELOC_ASSET_BONUS_DATA_BANK_142;
-    if ((token == ndsRelocFileID(&llGRBonus2YoshiMapFileID)) ||
-        (token == NDS_RELOC_ASSET_GR_BONUS2_YOSHI_MAP))
-    {
-        return NDS_RELOC_ASSET_GR_BONUS2_YOSHI_MAP;
-    }
-    if (token == NDS_RELOC_ASSET_BONUS_DATA_BANK_143) return NDS_RELOC_ASSET_BONUS_DATA_BANK_143;
-    if ((token == ndsRelocFileID(&llGRBonus2CaptainMapFileID)) ||
-        (token == NDS_RELOC_ASSET_GR_BONUS2_CAPTAIN_MAP))
-    {
-        return NDS_RELOC_ASSET_GR_BONUS2_CAPTAIN_MAP;
-    }
-    if (token == NDS_RELOC_ASSET_BONUS_DATA_BANK_144) return NDS_RELOC_ASSET_BONUS_DATA_BANK_144;
-    if ((token == ndsRelocFileID(&llGRBonus2KirbyMapFileID)) ||
-        (token == NDS_RELOC_ASSET_GR_BONUS2_KIRBY_MAP))
-    {
-        return NDS_RELOC_ASSET_GR_BONUS2_KIRBY_MAP;
-    }
-    if (token == NDS_RELOC_ASSET_BONUS_DATA_BANK_145) return NDS_RELOC_ASSET_BONUS_DATA_BANK_145;
-    if ((token == ndsRelocFileID(&llGRBonus2PikachuMapFileID)) ||
-        (token == NDS_RELOC_ASSET_GR_BONUS2_PIKACHU_MAP))
-    {
-        return NDS_RELOC_ASSET_GR_BONUS2_PIKACHU_MAP;
-    }
-    if (token == NDS_RELOC_ASSET_BONUS_DATA_BANK_146) return NDS_RELOC_ASSET_BONUS_DATA_BANK_146;
-    if ((token == ndsRelocFileID(&llGRBonus2PurinMapFileID)) ||
-        (token == NDS_RELOC_ASSET_GR_BONUS2_PURIN_MAP))
-    {
-        return NDS_RELOC_ASSET_GR_BONUS2_PURIN_MAP;
-    }
-    if (token == NDS_RELOC_ASSET_BONUS_DATA_BANK_147) return NDS_RELOC_ASSET_BONUS_DATA_BANK_147;
-    if ((token == ndsRelocFileID(&llGRBonus2NessMapFileID)) ||
-        (token == NDS_RELOC_ASSET_GR_BONUS2_NESS_MAP))
-    {
-        return NDS_RELOC_ASSET_GR_BONUS2_NESS_MAP;
-    }
-    if (token == NDS_RELOC_ASSET_BONUS_DATA_BANK_148) return NDS_RELOC_ASSET_BONUS_DATA_BANK_148;
-    if ((token == ndsRelocFileID(&llGRBonus3MapFileID)) ||
-        (token == NDS_RELOC_ASSET_GR_BONUS3_MAP))
-    {
-        return NDS_RELOC_ASSET_GR_BONUS3_MAP;
-    }
-    if (token == NDS_RELOC_ASSET_BONUS_DATA_BANK_149) return NDS_RELOC_ASSET_BONUS_DATA_BANK_149;
-    if (token == NDS_RELOC_ASSET_MISC_DATA_162) return NDS_RELOC_ASSET_MISC_DATA_162;
-    if (token == NDS_RELOC_ASSET_IT_BONUS1_OBJECT) return NDS_RELOC_ASSET_IT_BONUS1_OBJECT;
-    /* The source loads both of these by row address (sc1pbonusstage.c:430,
-     * sc1pgame.c:2081), not only as an extern dependency by id; an id-only
-     * row left the target attributes and Kirby Team's PK Fire file unloaded
-     * (the load returns the caller's heap untouched). */
-    if ((token == ndsRelocFileID(&llITBonus1ObjectHeaderFileID)) ||
-        (token == NDS_RELOC_ASSET_IT_BONUS1_OBJECT_HEADER))
-    {
-        return NDS_RELOC_ASSET_IT_BONUS1_OBJECT_HEADER;
-    }
-    if ((token == ndsRelocFileID(&llKirbySpecial1FileID)) ||
-        (token == NDS_RELOC_ASSET_KIRBY_SPECIAL1))
-    {
-        return NDS_RELOC_ASSET_KIRBY_SPECIAL1;
-    }
-#endif
-    if (token == 0x58u) return NDS_RELOC_ASSET_STAGE_DREAM_LAND;
-    if (token == 0x5fu) return NDS_RELOC_ASSET_STAGE_CASTLE;
-    if (token == NDS_RELOC_ASSET_EXTERN_DATA_BANK_113) return NDS_RELOC_ASSET_EXTERN_DATA_BANK_113;
-    if (token == NDS_RELOC_ASSET_EXTERN_DATA_BANK_103) return NDS_RELOC_ASSET_EXTERN_DATA_BANK_103;
-    if (token == NDS_RELOC_ASSET_EXTERN_DATA_BANK_104) return NDS_RELOC_ASSET_EXTERN_DATA_BANK_104;
-    if (token == NDS_RELOC_ASSET_MISC_DATA_BANK_152) return NDS_RELOC_ASSET_MISC_DATA_BANK_152;
-    if (token == ndsRelocFileID(&llFTManagerCommonFileID)) return NDS_RELOC_ASSET_FT_MANAGER_COMMON;
-    if (token == ndsRelocFileID(&llMarioMainMotionFileID)) return NDS_RELOC_ASSET_MARIO_MAIN_MOTION;
-    if (token == ndsRelocFileID(&llMarioMainFileID)) return NDS_RELOC_ASSET_MARIO_MAIN;
-    if (token == ndsRelocFileID(&llMarioSpecial1FileID)) return NDS_RELOC_ASSET_MARIO_SPECIAL1;
-    if (token == ndsRelocFileID(&llMarioModelFileID)) return NDS_RELOC_ASSET_MARIO_MODEL;
-    if (token == ndsRelocFileID(&llMarioSpecial3FileID)) return NDS_RELOC_ASSET_MARIO_SPECIAL3;
-    if (token == ndsRelocFileID(&llMarioShieldPoseFileID)) return NDS_RELOC_ASSET_MARIO_SHIELD_POSE;
-    if (token == ndsRelocFileID(&llMarioSpecial2FileID)) return NDS_RELOC_ASSET_MARIO_SPECIAL2;
-    if (token == ndsRelocFileID(&llFoxSpecial3FileID)) return NDS_RELOC_ASSET_FOX_SPECIAL3;
-    if (token == ndsRelocFileID(&llFoxMainMotionFileID)) return NDS_RELOC_ASSET_FOX_MAIN_MOTION;
-    if (token == ndsRelocFileID(&llFoxMainFileID)) return NDS_RELOC_ASSET_FOX_MAIN;
-    if (token == ndsRelocFileID(&llFoxSpecial1FileID)) return NDS_RELOC_ASSET_FOX_SPECIAL1;
-    if (token == ndsRelocFileID(&llFoxModelFileID)) return NDS_RELOC_ASSET_FOX_MODEL;
-    if (token == ndsRelocFileID(&llFoxShieldPoseFileID)) return NDS_RELOC_ASSET_FOX_SHIELD_POSE;
-    if (token == ndsRelocFileID(&llFoxSpecial4FileID)) return NDS_RELOC_ASSET_FOX_SPECIAL4;
-    if (token == ndsRelocFileID(&llFoxSpecial2FileID)) return NDS_RELOC_ASSET_FOX_SPECIAL2;
-    if (token == ndsRelocFileID(&llEFCommonEffects1FileID)) return NDS_RELOC_ASSET_EF_COMMON_EFFECTS1;
-    if (token == ndsRelocFileID(&llEFCommonEffects2FileID)) return NDS_RELOC_ASSET_EF_COMMON_EFFECTS2;
-    if (token == ndsRelocFileID(&llEFCommonEffects3FileID)) return NDS_RELOC_ASSET_EF_COMMON_EFFECTS3;
-    if (token == ndsRelocFileID(&llFTCommonMovesetFileID)) return NDS_RELOC_ASSET_MISC_DATA_201;
-    if (token == NDS_RELOC_ASSET_FT_MANAGER_COMMON) return NDS_RELOC_ASSET_FT_MANAGER_COMMON;
-    if (token == NDS_RELOC_ASSET_MARIO_MAIN_MOTION) return NDS_RELOC_ASSET_MARIO_MAIN_MOTION;
-    if (token == NDS_RELOC_ASSET_MARIO_MAIN) return NDS_RELOC_ASSET_MARIO_MAIN;
-    if (token == NDS_RELOC_ASSET_MARIO_SPECIAL1) return NDS_RELOC_ASSET_MARIO_SPECIAL1;
-    if (token == NDS_RELOC_ASSET_MARIO_MODEL) return NDS_RELOC_ASSET_MARIO_MODEL;
-    if (token == NDS_RELOC_ASSET_MARIO_SPECIAL3) return NDS_RELOC_ASSET_MARIO_SPECIAL3;
-    if (token == NDS_RELOC_ASSET_MARIO_SHIELD_POSE) return NDS_RELOC_ASSET_MARIO_SHIELD_POSE;
-    if (token == NDS_RELOC_ASSET_MARIO_SPECIAL2) return NDS_RELOC_ASSET_MARIO_SPECIAL2;
-    if (token == NDS_RELOC_ASSET_FOX_SPECIAL3) return NDS_RELOC_ASSET_FOX_SPECIAL3;
-    if (token == NDS_RELOC_ASSET_FOX_MAIN_MOTION) return NDS_RELOC_ASSET_FOX_MAIN_MOTION;
-    if (token == NDS_RELOC_ASSET_FOX_MAIN) return NDS_RELOC_ASSET_FOX_MAIN;
-    if (token == NDS_RELOC_ASSET_FOX_SPECIAL1) return NDS_RELOC_ASSET_FOX_SPECIAL1;
-    if (token == NDS_RELOC_ASSET_FOX_MODEL) return NDS_RELOC_ASSET_FOX_MODEL;
-    if (token == NDS_RELOC_ASSET_FOX_SHIELD_POSE) return NDS_RELOC_ASSET_FOX_SHIELD_POSE;
-    if (token == NDS_RELOC_ASSET_FOX_SPECIAL4) return NDS_RELOC_ASSET_FOX_SPECIAL4;
-    if (token == NDS_RELOC_ASSET_FOX_SPECIAL2) return NDS_RELOC_ASSET_FOX_SPECIAL2;
-    if (token == NDS_RELOC_ASSET_EF_COMMON_EFFECTS1) return NDS_RELOC_ASSET_EF_COMMON_EFFECTS1;
-    if (token == NDS_RELOC_ASSET_EF_COMMON_EFFECTS2) return NDS_RELOC_ASSET_EF_COMMON_EFFECTS2;
-    if (token == NDS_RELOC_ASSET_EF_COMMON_EFFECTS3) return NDS_RELOC_ASSET_EF_COMMON_EFFECTS3;
-    if (token == NDS_RELOC_ASSET_MISC_DATA_201) return NDS_RELOC_ASSET_MISC_DATA_201;
-    if (token == NDS_RELOC_ASSET_MISC_DATA_299) return NDS_RELOC_ASSET_MISC_DATA_299;
-    if (token == NDS_RELOC_ASSET_MISC_DATA_315) return NDS_RELOC_ASSET_MISC_DATA_315;
-    if (token == NDS_RELOC_ASSET_EXTERN_DATA_BANK_109) return NDS_RELOC_ASSET_EXTERN_DATA_BANK_109;
-    /* P2-3f48. Two token SHAPES, not one, and this is the trap: ndsRelocFileID
-     * does not dereference -- the token IS the address of BattleShip's
-     * &ll...FileID symbol, which is why the generated fighter rows above test
-     * `token == ndsRelocFileID(&symbol_) || token == id_`. A numeric-only row
-     * here matched nothing, lbRelocGetFileSize fell through to its
-     * sizeof(Sprite) fallback, and the item file was allocated 68 bytes.
-     *
-     * The item subsystem passes the symbol address (decomp it/itmanager.c:148);
-     * the external fixup pass resolves ITCommonData's 68 pointers by the
-     * numeric dependency id instead. Both arms are needed.
-     *
-     * MiscData086 is listed unconditionally even though Yoshi's generated
-     * dependency rows above already claim it -- those rows only exist when his
-     * flag is on, and the item file needs it either way. Whichever arm answers
-     * first returns the same id. */
-    if ((token == ndsRelocFileID(&llITCommonDataFileID)) ||
-        (token == NDS_RELOC_ASSET_IT_COMMON_DATA))
-    {
-        return NDS_RELOC_ASSET_IT_COMMON_DATA;
-    }
-    if (token == NDS_RELOC_ASSET_MISC_DATA_086) return NDS_RELOC_ASSET_MISC_DATA_086;
-    {
-        u32 mario_anim_asset_id =
-            ndsRelocMarioBattleAnimAssetIDForToken(token);
-
-        if (mario_anim_asset_id != NDS_RELOC_ASSET_INVALID)
+        for (i = 0u; i < ARRAY_COUNT(sNdsRelocFileSymbols); i++)
         {
-            return mario_anim_asset_id;
+            if (token == ndsRelocFileID(sNdsRelocFileSymbols[i]))
+            {
+                return NDS_RELOC_FILE_ID((u32)sNdsRelocFileSymbolIDs[i]);
+            }
         }
+        return NDS_RELOC_ASSET_INVALID;
     }
-    {
-        u32 fox_anim_asset_id = ndsRelocFoxAnimAssetIDForToken(token);
-
-        if (fox_anim_asset_id != NDS_RELOC_ASSET_INVALID)
-        {
-            return fox_anim_asset_id;
-        }
-    }
-    /* VS Results demo poses. Kept beside the two battle-animation resolvers
-     * because it answers the same `&ll...FileID` token ABI; its ids are the
-     * 357..498 `reloc_submotions/` space, disjoint from both banks above and
-     * from every generated animation id, so no arm can shadow another. */
-    {
-        u32 demo_anim_asset_id = ndsRelocDemoAnimAssetIDForToken(token);
-
-        if (demo_anim_asset_id != NDS_RELOC_ASSET_INVALID)
-        {
-            return demo_anim_asset_id;
-        }
-    }
-    if (token == NDS_RELOC_ASSET_MARIO_ANIM_WAIT) return NDS_RELOC_ASSET_MARIO_ANIM_WAIT;
-    if (token == NDS_RELOC_ASSET_MARIO_ANIM_WALK1) return NDS_RELOC_ASSET_MARIO_ANIM_WALK1;
-    if (token == NDS_RELOC_ASSET_MARIO_ANIM_WALK2) return NDS_RELOC_ASSET_MARIO_ANIM_WALK2;
-    if (token == NDS_RELOC_ASSET_MARIO_ANIM_WALK3) return NDS_RELOC_ASSET_MARIO_ANIM_WALK3;
-    if (token == NDS_RELOC_ASSET_MARIO_ANIM_WALK_END) return NDS_RELOC_ASSET_MARIO_ANIM_WALK_END;
-    if (ndsRelocIsMarioFoxAnimID(token) != FALSE) return token;
-    /* P4 descriptors carry plain numeric donor IDs (include/nds/nds_p4.h). */
-    if ((token >= 0x854u) && (token < 0x10000u) &&
-        (ndsP4RelocAssetPath(token) != NULL))
+    if ((ndsRelocFighterAnimAssetIDForToken(token) !=
+         NDS_RELOC_ASSET_INVALID) ||
+        (ndsRelocIsMarioFoxAnimID(token) != FALSE))
     {
         return token;
     }
-    return NDS_RELOC_ASSET_INVALID;
+    for (i = 0u; i < ARRAY_COUNT(sNdsRelocFileNumbers); i++)
+    {
+        const u32 packed = sNdsRelocFileNumbers[i];
+
+        if (token == (packed & 0x7fffu))
+        {
+            return NDS_RELOC_FILE_ID(packed);
+        }
+    }
+    /* VS Results demo poses: their ids are the `reloc_submotions/` space,
+     * disjoint from Mario's and Fox's banks and from every generated animation
+     * id, so no row can shadow another. */
+    return ndsRelocDemoAnimAssetIDForToken(token);
 }
 
-/* The chain above is a pure function of the token (link-time symbol
- * addresses and constants) and walks several hundred compares before it
- * answers a late row. Effect makers ask it on every effect they create
+/* The answer above depends on the token alone, and a late row costs several
+ * hundred compares. Effect makers ask it on every effect they create
  * (ndsRelocGetLoadedFileSize under the mapped-desc resolve): in four-Pikachu
  * Thunder frames it was ~27K cycles of the heavy frames' excess. A direct-
  * mapped memo answers a repeat token at once; a miss only refills its line.

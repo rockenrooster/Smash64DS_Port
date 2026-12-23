@@ -882,8 +882,7 @@ class BossPlan:
                 f"/* {self.dir}/{self.name}, admit_fighter.py {self.staged_by} */\n")
 
     def token_line(self) -> str:
-        return (f"    if (token == ndsRelocFileID(&ll{self.name}FileID)) "
-                f"return {self.asset};\n")
+        return f"NDS_RELOC_FILE_SYMBOL(ll{self.name}FileID, {self.asset})\n"
 
     def known_line(self) -> str:
         # Symbol-less files own no X rows, so there is no macro to expand:
@@ -965,6 +964,7 @@ def admit_boss(root: Path, dry: bool) -> None:
         for rel, fn in ((stage.HEADER, edit_header_boss),
                         (stage.DIAG, edit_diag_boss),
                         (stage.BACKEND, stage.edit_backend),
+                        (stage.BACKEND_ROWS, stage.edit_rows),
                         (stage.ASSETS, stage.edit_assets)):
             original = stage.read(root, rel)
             pending.append((rel, original, fn(original, plan)))
@@ -1107,6 +1107,7 @@ def admit_polygons(root: Path, dry: bool) -> None:
         for rel, fn in ((stage.HEADER, edit_header_polygon),
                         (stage.DIAG, edit_diag_polygon),
                         (stage.BACKEND, stage.edit_backend),
+                        (stage.BACKEND_ROWS, stage.edit_rows),
                         (stage.ASSETS, stage.edit_assets)):
             original = stage.read(root, rel)
             pending.append((rel, original, fn(original, plan)))
@@ -1237,10 +1238,7 @@ def admit(root: Path, key: str, dry: bool) -> None:
         (f"attr_offset = NDS_RELOC_SYMBOL_{PU}_MAIN_ATTRIBUTES;", f"#if {F}\n    else if (loaded->asset_id == NDS_RELOC_ASSET_{U}_MAIN)\n    {{\n        attr_offset = NDS_RELOC_SYMBOL_{U}_MAIN_ATTRIBUTES;\n    }}\n#endif\n"),
     )
     full_asset_rows = (
-        (f"(asset_id >= NDS_{PU}_ANIM_FIRST) &&", f"#if {F}\n    if ((asset_id >= NDS_{U}_ANIM_FIRST) &&\n        (asset_id <= NDS_{U}_ANIM_LAST))\n    {{\n        return TRUE;\n    }}\n#endif\n"),
-        (f"NDS_{PU}_ANIM_ASSET_ROWS(NDS_FIGHTER_ANIM_TOKEN_ROW)", f"#if {F}\n    NDS_{U}_ANIM_ASSET_ROWS(NDS_FIGHTER_ANIM_TOKEN_ROW)\n#endif\n"),
         (f"(token >= NDS_{PU}_ANIM_FIRST)", f"#if {F}\n    if ((token >= NDS_{U}_ANIM_FIRST) &&\n        (token <= NDS_{U}_ANIM_LAST))\n    {{\n        return token;\n    }}\n#endif\n"),
-        (f"NDS_{PU}_CORE_ASSET_ROWS(NDS_FIGHTER_TOKEN_ROW)", f"#if {F}\n    NDS_{U}_CORE_ASSET_ROWS(NDS_FIGHTER_TOKEN_ROW)\n    NDS_{U}_DEPENDENCY_ASSET_ROWS(NDS_FIGHTER_DEPENDENCY_TOKEN_ROW)\n#endif\n"),
         (f"NDS_{PU}_CORE_ASSET_ROWS(NDS_FIGHTER_ASSET_TEST)", f"#if {F}\n    NDS_{U}_CORE_ASSET_ROWS(NDS_FIGHTER_ASSET_TEST)\n    NDS_{U}_DEPENDENCY_ASSET_ROWS(NDS_FIGHTER_DEPENDENCY_TEST)\n#endif\n"),
         (f"NDS_{PU}_AOBJ32_ASSET_ROWS(NDS_FIGHTER_AOBJ32_TEST)", f"#if {F}\n    NDS_{U}_AOBJ32_ASSET_ROWS(NDS_FIGHTER_AOBJ32_TEST)\n#endif\n"),
         (f"attr_offset = NDS_RELOC_SYMBOL_{PU}_MAIN_ATTRIBUTES;", f"#if {F}\n    else if (loaded->asset_id == NDS_RELOC_ASSET_{U}_MAIN)\n    {{\n        attr_offset = NDS_RELOC_SYMBOL_{U}_MAIN_ATTRIBUTES;\n    }}\n#endif\n"),
@@ -1251,6 +1249,15 @@ def admit(root: Path, key: str, dry: bool) -> None:
     )
     for hint, block in (variant_asset_rows if is_variant else full_asset_rows):
         T.insert_after_block(rb, PF, hint, block)
+    if not is_variant:
+        # Its files' names, and its clips' (their tokens hold their numbers).
+        T.insert_after_block(
+            "src/port/reloc_backend_file_rows.inc", PF,
+            f"NDS_{PU}_CORE_ASSET_ROWS(NDS_FIGHTER_TOKEN_ROW)",
+            f"#if {F}\nNDS_{U}_CORE_ASSET_ROWS(NDS_FIGHTER_TOKEN_ROW)\nNDS_{U}_DEPENDENCY_ASSET_ROWS(NDS_FIGHTER_DEPENDENCY_TOKEN_ROW)\n#endif\n")
+        rows = f"    NDS_{PU}_ANIM_ASSET_ROWS(NDS_FILE_TOKEN_ROW)\n"
+        T.replace("src/port/reloc_file_tokens.c", rows,
+                  rows + f"    NDS_{U}_ANIM_ASSET_ROWS(NDS_FILE_TOKEN_ROW)\n", 1)
     a = attr_pin_values(root, N, ords)
     T.insert_after_block(rb, PF, f"if (asset_id == NDS_RELOC_ASSET_{PU}_MAIN)", f"""#if {F}
     if (asset_id == NDS_RELOC_ASSET_{U}_MAIN)
@@ -1434,31 +1441,6 @@ FTStatusDesc dFT{N}SpecialStatusDescs[] = {{
         /* {S['entry_note']} */
         status_id = (entry_id == 0) ? {r_} : {l_};
 {eff}    }}
-#endif
-""")
-
-    # ---- mnplayersvs --------------------------------------------------------
-    # Variants are never on the CSS: stage only the loader arm. Preview and
-    # image arms belong to selectable fighters.
-    mv = "src/import/battleship_mnplayersvs.c"
-    T.insert_after_block(mv, PF, f"ftManagerSetupFilesAllKind(nFTKind{PN});", f"#if {F}\n    ftManagerSetupFilesAllKind(nFTKind{N});\n#endif\n")
-    if not is_variant:
-        T.insert_after_block(mv, PF, f"&& (fkind != nFTKind{PN})", f"#if {F}\n        && (fkind != nFTKind{N})\n#endif\n")
-        T.insert_after_block(mv, PF, f"ndsMNPlayersVSPreviewPrepareResidentKind(nFTKind{PN});", f"#if {F}\n    (void)ndsMNPlayersVSPreviewPrepareResidentKind(nFTKind{N});\n#endif\n")
-        T.insert_after_block(mv, PF, f"NDS_NATIVE_IMAGE_SLOT_{PU}, 1u) == FALSE))", f"""#if {F}
-    if (fkind == nFTKind{N})
-    {{
-        if ((ndsRendererNativeEnsureOwnerImage(
-                 NDS_NATIVE_IMAGE_SLOT_{U}, 0u) == FALSE) ||
-            (ndsRendererNativeEnsureOwnerImage(
-                 NDS_NATIVE_IMAGE_SLOT_{U}, 1u) == FALSE))
-        {{
-            gNdsPlayersVSPreviewResidentOwnerFailMask |= kind_bit;
-            return FALSE;
-        }}
-        gNdsPlayersVSPreviewResidentReadyMask |= kind_bit;
-        return TRUE;
-    }}
 #endif
 """)
 

@@ -8,8 +8,8 @@
  * static:
  *
  *   BASE ..        the fighter FTStruct pool (ftManagerAllocFighter)
- *   POSE_BASE ..   one pose slot's joints + tracks per pose fighter
- *                  (nds_ft_pose.c)
+ *   POSE_BASE ..   the pose fighters' tracks, then their joints
+ *                  (nds_ft_pose.c); the tracks want it at a multiple of 256
  *   OBJ_BASE ..    one GObj + one DObj per battle fighter
  *                  (ndsGcDonateFighterObjs)
  */
@@ -32,6 +32,8 @@
      NDS_ARM9_WRAM_OBJ_SLOTS *                                                  \
          (NDS_ARM9_WRAM_GOBJ_BYTES + NDS_ARM9_WRAM_DOBJ_BYTES))
 
+_Static_assert((NDS_ARM9_WRAM_POSE_BASE % 256u) == 0u,
+               "NDS_FT_POSE_TRACKS_ALIGN");
 _Static_assert(NDS_ARM9_WRAM_POSE_BASE +
                    NDS_ARM9_WRAM_POSE_SLOTS * NDS_ARM9_WRAM_POSE_SLOT_BYTES <=
                    NDS_ARM9_WRAM_OBJ_BASE,

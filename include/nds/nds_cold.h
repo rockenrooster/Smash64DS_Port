@@ -15,4 +15,8 @@
 #define NDS_COLD __attribute__((cold, noinline, optimize("Os")))
 #endif
 
+/* Code that runs a few times a tick: it starts from an empty instruction cache
+ * each time, so what it costs is its length, and the short body is no slower. */
+#define NDS_SMALL __attribute__((noinline, optimize("Os")))
+
 #endif /* NDS_COLD_H */

@@ -300,6 +300,8 @@ SECTIONS {
     .ovl.frontend.select . : {
         __nds_frontend_select_start = .;
         :nds_card_read.o (.text .text.* .rodata .rodata.*)
+        :nds_fighter_preview.o (.text .text.* .gnu.linkonce.t.* .glue_7t .glue_7 .vfp11_veneer .v4_bx
+            .rodata .rodata1 .rodata.* .gnu.linkonce.r.*)
         :nds_ui_kit.o (.text .text.* .gnu.linkonce.t.* .glue_7t .glue_7 .vfp11_veneer .v4_bx
             .rodata .rodata1 .rodata.* .gnu.linkonce.r.*)
         :nds_menu_shell.o (.text .text.* .gnu.linkonce.t.* .glue_7t .glue_7 .vfp11_veneer .v4_bx
@@ -372,10 +374,14 @@ SECTIONS {
         :battleship_mnvsmode.o (.bss.sMNVSModeStatusBuffer)
         :battleship_mnplayersvs.o (.bss.sMNPlayersVSStatusBuffer)
         :battleship_mnplayersvs.o (.bss.sMNPlayersVSForceStatusBuffer)
+        /* The previews' state, of one visit. */
+        :battleship_mnplayersvs.o (.bss.sNdsPlayersVSPreview*)
         :battleship_mnmaps.o (.bss.sMNMapsForceStatusBuffer)
         :battleship_mnmaps.o (.bss.sMNMapsStatusBuffer)
         /* The select's entry sets it up. */
         :nds_stage_preview.o (.bss.sView)
+        :nds_fighter_preview.o (.bss.sPreviews)
+        :nds_menu_shell.o (.bss.sCssCard)
         :battleship_mnscreenadjust.o (.bss.sMNScreenAdjustStatusBuffer)
         :battleship_mnscreenadjust.o (.bss.sMNScreenAdjustForceStatusBuffer)
         :battleship_sc1pstageclear.o (.bss.sSC1PStageClearForceStatusBuffer)
