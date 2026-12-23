@@ -865,6 +865,12 @@ const NDSP4Overrides *ndsP4Overrides(const FTStruct *fp);
 #define NDS_P4_ENTRY_DEFER_CACHE_FLOOR (48u * 1024u)
 sb32 ndsP4DefersEntryDependency(u32 content, u32 dep_asset);
 void ndsP4EntryFileEnsure(FTStruct *fp);
+/* The same at the match's load, ahead of the lists built there, when the heap
+ * can spare it beside what those and the stage still take. */
+void ndsP4PrepareEntrance(FTStruct *fp);
+/* TRUE while his entry-only file is out: it will take what the heap has left
+ * (NDS_P4_ENTRY_DEFER_KEEP_FREE), or the entry runs without its effect. */
+sb32 ndsP4EntryFileWaits(const FTStruct *fp);
 /* battleship_ftmanager.c: lend the loaded content files' dead article
  * geometry to a VS battle (each file once a heap generation). */
 void ndsP4LendArticleDeadSpans(void);

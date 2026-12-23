@@ -1737,30 +1737,65 @@ sb32 ndsP4DefersEntryDependency(u32 content, u32 dep_asset)
  * entry-only corners. */
 void ndsRendererEntryP4RetireEntries(void **storage) __attribute__((weak));
 
-void ndsP4EntryFileEnsure(FTStruct *fp)
+/* The slot of a content's entry-only file, or NULL. */
+static void **ndsP4EntryFileSlot(const FTStruct *fp)
 {
     const NDSP4Fighter *f = ndsP4Fighter(fp->nds_p4_content);
-    void **slot;
-    void *data;
     u32 file_id;
-    u32 cache;
 
-    if ((f == NULL) || (f->overrides == NULL) ||
-        (f->overrides->entry_deferred_special == 0u))
+    return ((f == NULL) || (f->overrides == NULL) ||
+            (f->overrides->entry_deferred_special == 0u)) ? NULL :
+        ndsP4SpecialFileSlot(f, f->overrides->entry_deferred_special, &file_id);
+}
+
+sb32 ndsP4EntryFileWaits(const FTStruct *fp)
+{
+    void **const slot = ndsP4EntryFileSlot(fp);
+
+    return ((slot != NULL) && (*slot == NULL)) ? TRUE : FALSE;
+}
+
+/* The waiting file into its slot, if `later` bytes stay free besides. */
+static NDS_COLD sb32 ndsP4EntryFileLoad(const FTStruct *fp, void **slot, u32 later)
+{
+    const u32 cache = ndsAnimCacheElasticBytes();
+
+    *slot = ndsRelocLoadDeferredEntryFile(
+        fp->nds_p4_content,
+        NDS_P4_ENTRY_DEFER_KEEP_FREE + later +
+            ((cache < NDS_P4_ENTRY_DEFER_CACHE_FLOOR) ?
+                 cache : NDS_P4_ENTRY_DEFER_CACHE_FLOOR));
+    if (*slot == NULL)
     {
-        return;
+        return FALSE;
     }
-    slot = ndsP4SpecialFileSlot(f, f->overrides->entry_deferred_special, &file_id);
-    if ((slot == NULL) || (*slot != NULL))
+    gNdsP4EntryDeferLoads++;
+    /* Sonic's Tails plane draws from the entry-effect packet: its lists
+     * and vertices go back to the battle the moment the file is in. */
+    ndsP4LendArticleDeadSpans();
+    return TRUE;
+}
+
+/* What the match takes between its load and an entrance: the fighter lists'
+ * blocks and texture memory, 30 KB, and a stage's program, 16 KB as a rule
+ * (Hyrule Temple's 37 KB still find their room: they go deeper). */
+#define NDS_P4_ENTRY_LOAD_LATER (46u * 1024u)
+
+NDS_COLD void ndsP4PrepareEntrance(FTStruct *fp)
+{
+    if (ndsP4EntryFileWaits(fp) != FALSE)
     {
-        return;
+        (void)ndsP4EntryFileLoad(fp, ndsP4EntryFileSlot(fp),
+                                 NDS_P4_ENTRY_LOAD_LATER);
     }
-    cache = ndsAnimCacheElasticBytes();
-    data = ndsRelocLoadDeferredEntryFile(fp->nds_p4_content,
-                                         NDS_P4_ENTRY_DEFER_KEEP_FREE +
-                                         ((cache < NDS_P4_ENTRY_DEFER_CACHE_FLOOR) ?
-                                              cache : NDS_P4_ENTRY_DEFER_CACHE_FLOOR));
-    if (data == NULL)
+}
+
+void ndsP4EntryFileEnsure(FTStruct *fp)
+{
+    void **const slot = ndsP4EntryFileSlot(fp);
+
+    if ((slot != NULL) && (*slot == NULL) &&
+        (ndsP4EntryFileLoad(fp, slot, 0u) == FALSE))
     {
         gNdsP4EntryDeferDeclines++;
         /* The file's roots cannot draw this battle: when they are all of the
@@ -1770,13 +1805,7 @@ void ndsP4EntryFileEnsure(FTStruct *fp)
         {
             ndsRendererEntryP4RetireEntries(slot);
         }
-        return;
     }
-    *slot = data;
-    gNdsP4EntryDeferLoads++;
-    /* Sonic's Tails plane draws from the entry-effect packet: its lists
-     * and vertices go back to the battle the moment the file is in. */
-    ndsP4LendArticleDeadSpans();
 }
 
 void ndsP4AfterProcMapSlow(GObj *fighter_gobj)
