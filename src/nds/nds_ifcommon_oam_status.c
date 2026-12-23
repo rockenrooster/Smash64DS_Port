@@ -102,11 +102,16 @@ static s32 ndsIFCommonLayTiles(u32 asset_index, u32 vram_base)
 }
 
 /* A bank as the build packed it: a run of zeros by its length, others with bit
- * 15 and their halfwords. TRUE when it filled the bank exactly. */
-static s32 ndsIFCommonUnpack(const u16 *stream, u32 words, u32 vram_base,
-                             u32 bank_bytes)
+ * 15 and their halfwords. TRUE when it filled the bank exactly.
+ *
+ * Halfword stores (VRAM drops byte stores): volatile keeps the compiler from
+ * turning the loops into memset and memcpy, which left a pixel of the picture
+ * before at either end of a run that begins or ends at an odd halfword.
+ * scripts/check_vram_stores.py looks at the linked function, by its name. */
+static s32 __attribute__((noinline))
+ndsIFCommonUnpack(const u16 *stream, u32 words, u32 vram_base, u32 bank_bytes)
 {
-    u16 *out = (u16 *)((u8 *)SPRITE_GFX + vram_base);
+    volatile u16 *const out = (volatile u16 *)((u8 *)SPRITE_GFX + vram_base);
     const u32 out_words = bank_bytes / sizeof(u16);
     u32 at = 0u;
     u32 i = 0u;
