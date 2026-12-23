@@ -66,11 +66,15 @@ import _paths  # noqa: E402
 import check_model_part_mutation_coverage as census  # noqa: E402
 from makefile_parts import makefile_text  # noqa: E402
 
+sys.path.insert(0, str(_paths.REPO_ROOT / "scripts" / "menus"))
+from source_test_helpers import source as read_split  # noqa: E402
+
 REPO = _paths.REPO_ROOT
 SCSUBSYS = REPO / "decomp/BattleShip-main/decomp/src/sc/scsubsys"
 MANIFEST = REPO / "scripts/fighters/fighter_production_manifest.json"
 SCSUBSYS_IMPORT = REPO / "src/import/battleship_scsubsysdata_ft.c"
 RELOC_BACKEND = REPO / "src/port/reloc_backend_assets.c"
+FILE_TOKENS = REPO / "src/port/reloc_file_tokens.c"
 RELOC_ASSET_PATHS = REPO / "src/nds/nds_reloc_assets.c"
 MAKEFILE = REPO / "Makefile"
 PRODUCTION_HEADER = (
@@ -132,22 +136,27 @@ def loadable_anim_symbols() -> dict[str, str]:
     for symbol in ANIM_SYMBOL.findall(text[loader:]):
         routes.setdefault(symbol, "compiled-in clip (battleship_scsubsysdata_ft.c)")
 
-    backend = RELOC_BACKEND.read_text(encoding="utf-8", errors="replace")
+    backend = read_split(RELOC_BACKEND)
     # `sNdsRelocDemoAnimTokens` is the VS Results demo table. It contributes no
     # symbol text of its own -- it expands the generated `*_DEMO_ANIM_ASSET_ROWS`
     # macros read below -- but it is the only thing that turns those rows into a
     # runtime route, so requiring it here is what stops a build that still emits
     # the macros while nothing consumes them from reading as closed.
-    for array in ("sNdsRelocMarioBattleAnimFileIDs", "sNdsRelocFoxAnimFileIDs",
-                  "sNdsRelocDemoAnimTokens"):
-        start = backend.find("%s[] =" % array)
+    if "sNdsRelocDemoAnimTokens[] =" not in backend:
+        raise SystemExit(
+            "reloc_backend_asset_ids.c no longer defines "
+            "sNdsRelocDemoAnimTokens; the demo token route moved and this "
+            "checker must follow it")
+    tokens = FILE_TOKENS.read_text(encoding="utf-8", errors="replace")
+    for bank in ("NDS_MARIO_BATTLE_ANIM_TOKENS", "NDS_FOX_BATTLE_ANIM_TOKENS"):
+        start = tokens.find("#define %s(X)" % bank)
         if start < 0:
             raise SystemExit(
-                "reloc_backend_assets.c no longer defines %s; the base-pair "
-                "animation bridge moved and this checker must follow it" % array)
-        end = backend.find("\n};", start)
-        for symbol in ANIM_SYMBOL.findall(backend[start:end]):
-            routes.setdefault(symbol, "base-pair bridge (%s)" % array)
+                "reloc_file_tokens.c no longer defines %s; the base pair's "
+                "banks moved and this checker must follow them" % bank)
+        end = tokens.find("\n\n", start)
+        for symbol in ANIM_SYMBOL.findall(tokens[start:end]):
+            routes.setdefault(symbol, "base pair's bank (%s)" % bank)
 
     if PRODUCTION_HEADER.is_file():
         header = PRODUCTION_HEADER.read_text(encoding="utf-8", errors="replace")
@@ -169,8 +178,8 @@ def demo_path_route_failures() -> list[str]:
 
     THE FAILURE THIS CATCHES, and it cost the Results rows an entire cycle.
     `NDS_*_DEMO_ANIM_ASSET_ROWS` carries three fields -- symbol, asset id, path.
-    `sNdsRelocDemoAnimTokens` in reloc_backend_assets.c expands the first two, so
-    the token resolved, `ndsRelocIsFighterAnimID` answered TRUE and the loader ran.
+    `sNdsRelocDemoAnimTokens` in reloc_backend_asset_ids.c expands the second
+    (the first two, then), so the token resolved, `ndsRelocIsFighterAnimID` answered TRUE and the loader ran.
     Nothing expanded the third. `ndsRelocForceLoadFighterAObj16File` then hit its
     `ndsRelocAssetGetPath(asset_id) == NULL` guard, returned NULL, and
     `ftMainSetStatus` bound the stale figatree heap -- no decline, no reject, and
@@ -180,7 +189,7 @@ def demo_path_route_failures() -> list[str]:
     expand it, so require the two arm-for-arm.
     """
     macro = re.compile(r"(NDS_\w+_DEMO_ANIM_ASSET_ROWS)\s*\(")
-    backend = RELOC_BACKEND.read_text(encoding="utf-8", errors="replace")
+    backend = read_split(RELOC_BACKEND)
     start = backend.find("sNdsRelocDemoAnimTokens[] =")
     if start < 0:
         raise SystemExit(

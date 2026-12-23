@@ -308,13 +308,15 @@ static void ndsEntryPacketCounters(const NDSRendererStats *stats, u32 *out)
 
 /* One packed command: a header word carries four opcodes and their parameters
  * follow in order. Every command recorded here takes a parameter, so no header
- * needs the zero-parameter dummy word (ndsFtrLeanPack). */
+ * needs the dummy word of one that ends without (ndsFtrLeanPack); a command
+ * that takes none is refused, and its list with it. */
 static void ndsEntryPacketCmd(NDSEntryEffectPacketRecorder *rec, u32 opcode,
                               u32 param_count, u32 p0, u32 p1)
 {
     NDSEntryEffectPacket *packet = rec->packet;
 
-    if (packet->count + param_count + 1u > packet->capacity)
+    if ((param_count == 0u) ||
+        (packet->count + param_count + 1u > packet->capacity))
     {
         rec->fault = 1u;
         return;

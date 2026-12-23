@@ -132,7 +132,9 @@ $(NDS_P4_ANIM_STREAM): \
 		$(NDS_P4_KIRBY_GEN)/nds_p4_kirby.generated.c \
 		$(PROJECT_ROOT)/scripts/p4/p4_anim_stream.py \
 		$(PROJECT_ROOT)/scripts/generate_battlepack_anim.py \
-		$(PROJECT_ROOT)/scripts/ftanim_reloc_probe.py
+		$(PROJECT_ROOT)/scripts/ftanim_reloc_probe.py \
+		$(PROJECT_ROOT)/scripts/ftanim_script_model.py \
+		$(PROJECT_ROOT)/include/nds/nds_ft_pose_late.h
 	python "$(PROJECT_ROOT)/scripts/p4/p4_anim_stream.py" --gen "$(NDS_P4_GEN)" \
 		--contents "$(NDS_P4_ENABLED)" --out "$@"
 $(OUTPUT).nds: $(NDS_P4_ANIM_STREAM)

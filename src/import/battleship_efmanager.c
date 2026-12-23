@@ -1954,6 +1954,95 @@ static void ndsEFManagerEndMappedDesc(EFDesc *desc,
     desc->o_matanim_joint = saved->matanim_joint;
 }
 
+/* AN EFFECT'S SCRIPTS ARE MADE NATIVE AT THE BATTLE'S LOAD (2026-12-22). An
+ * event32 script is put into the DS's bit order when an object first attaches
+ * it, 4-8K ticks a script: the first slash of a match cost its tick 24K, the
+ * first quake 30K, in the ticks with the hits. The load does it for every
+ * effect whose file this match has, by the tables the maker reads. */
+void ndsAObjEvent32Prepare(AObjEvent32 *script, sb32 of_material);
+
+static void ndsEFManagerPrepareTree(const u8 *base, const EFDesc *mapped)
+{
+    const DObjDesc *dobjdesc =
+        (const DObjDesc *)(const void *)(base + mapped->o_dobjsetup);
+    AObjEvent32 *const *anim_joint = (mapped->o_anim_joint != 0) ?
+        (AObjEvent32 *const *)(const void *)(base + mapped->o_anim_joint) :
+        NULL;
+    AObjEvent32 *const *const *matanim_joint = (mapped->o_matanim_joint != 0) ?
+        (AObjEvent32 *const *const *)(const void *)
+            (base + mapped->o_matanim_joint) : NULL;
+    MObjSub *const *const *mobjsub = (mapped->o_mobjsub != 0) ?
+        (MObjSub *const *const *)(const void *)(base + mapped->o_mobjsub) :
+        NULL;
+    u32 i;
+
+    /* A joint a row, or the one a display list gets. */
+    for (i = 0u; i < DOBJ_ARRAY_MAX; i++)
+    {
+        if (((mapped->flags & 0x4u) != 0u) ? (dobjdesc[i].id == DOBJ_ARRAY_MAX) :
+                                             (i != 0u))
+        {
+            break;
+        }
+        if (anim_joint != NULL)
+        {
+            ndsAObjEvent32Prepare(anim_joint[i], FALSE);
+        }
+        if ((matanim_joint != NULL) && (matanim_joint[i] != NULL) &&
+            (mobjsub != NULL) && (mobjsub[i] != NULL))
+        {
+            u32 k;
+
+            for (k = 0u; mobjsub[i][k] != NULL; k++)
+            {
+                ndsAObjEvent32Prepare(matanim_joint[i][k], TRUE);
+            }
+        }
+    }
+}
+
+NDS_COLD void ndsEFManagerPrepareScripts(void)
+{
+#define NDS_EF_DESC_ADDRESS(name) &name,
+    static EFDesc *const descs[] =
+    {
+        NDS_EF_MANAGER_DESCS(NDS_EF_DESC_ADDRESS)
+        NDS_EF_ROSTER_DESCS(NDS_EF_DESC_ADDRESS)
+    };
+#undef NDS_EF_DESC_ADDRESS
+    static const uintptr_t *const quakes[] =
+    {
+        &llEFCommonEffects1QuakeMag0AnimJoint,
+        &llEFCommonEffects1QuakeMag1AnimJoint,
+        &llEFCommonEffects1QuakeMag2AnimJoint,
+        &llEFCommonEffects1QuakeMag3AnimJoint
+    };
+    u32 i;
+
+    for (i = 0u; i < ARRAY_COUNT(descs); i++)
+    {
+        EFDesc mapped;
+
+        /* The thrown ball's offsets are another file's than its initializer
+         * names (ndsEFManagerResolveDescOffsets). */
+        if ((descs[i] != &dEFManagerMBallThrownEffectDesc) &&
+            (ndsEFManagerMapDescOffsets(descs[i], &mapped) != FALSE))
+        {
+            ndsEFManagerPrepareTree((const u8 *)*descs[i]->file_head, &mapped);
+        }
+    }
+    for (i = 0u; (gEFManagerFiles[0] != NULL) && (i < ARRAY_COUNT(quakes)); i++)
+    {
+        AObjEvent32 **anim_joint =
+            lbRelocGetFileData(AObjEvent32 **, gEFManagerFiles[0], quakes[i]);
+
+        if (anim_joint != NULL)
+        {
+            ndsAObjEvent32Prepare(*anim_joint, FALSE);
+        }
+    }
+}
+
 GObj *efManagerPikachuThunderTrailMakeEffect(Vec3f *pos, s32 lifetime, s32 texture_index)
 {
     NDSMappedEFDescOffsets saved;

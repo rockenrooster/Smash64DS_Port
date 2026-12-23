@@ -13,6 +13,8 @@
 #include <nds/nds_itcm_placement.h>
 #include <nds/nds_ftanim_track.h>
 #include <nds/nds_ft_pose.h>
+#include <nds/nds_ft_trail.h>
+#include <nds/nds_hurtbox_pair.h>
 #include <nds/nds_kirby_hat_residency.h>
 #include <nds/nds_native_stage_blob.h>
 #include <nds/nds_scene_manager.h>
@@ -2047,6 +2049,7 @@ void ftParamResetFighterDamageCollsAll(GObj *fighter_gobj)
     {
         return;
     }
+    ndsHbFighterChanged(fp);
     damage_coll = &fp->damage_colls[0];
     damage_coll_desc = &fp->attr->damage_coll_descs[0];
     for (i = 0;
@@ -2080,6 +2083,7 @@ void ftParamModifyDamageCollID(GObj *fighter_gobj, s32 joint_id,
     {
         return;
     }
+    ndsHbFighterChanged(fp);
     for (i = 0; i < ARRAY_COUNT(fp->damage_colls); i++)
     {
         FTDamageColl *damage_coll = &fp->damage_colls[i];
@@ -2223,13 +2227,36 @@ static sb32 ndsFTParamApplyModelPartCurrent(GObj *fighter_gobj, FTStruct *fp,
     return TRUE;
 }
 
+/* The renderer hears of a fighter's changed parts once, at the end of the tick
+ * (2026-12-22): it clears its whole table of materials each time, 2.7K ticks, and
+ * a grab sets eight parts in one tick. Nothing draws in between. */
+static u32 sNdsFtPartsChanged;
+
+void ndsFtPartsTellRenderer(void)
+{
+    for (; sNdsFtPartsChanged != 0u;
+         sNdsFtPartsChanged &= sNdsFtPartsChanged - 1u)
+    {
+        ndsFighterRendererInvalidateMaterialCachesForSlot(
+            (u32)__builtin_ctz(sNdsFtPartsChanged));
+    }
+}
+
 static void ndsFTParamInvalidateModelPartRenderer(GObj *fighter_gobj,
                                                    FTStruct *fp)
 {
     ndsFighterRendererInvalidateDObjStateCaches(fighter_gobj);
     if (fp != NULL)
     {
-        ndsFighterRendererInvalidateMaterialCachesForSlot((u32)fp->player);
+        /* Inside a battle's tick (scVSBattleFuncUpdate). */
+        if ((gNdsFtPoseMayOwe != 0u) && ((u32)fp->player < GMCOMMON_PLAYERS_MAX))
+        {
+            sNdsFtPartsChanged |= 1u << (u32)fp->player;
+        }
+        else
+        {
+            ndsFighterRendererInvalidateMaterialCachesForSlot((u32)fp->player);
+        }
     }
 }
 
@@ -2628,6 +2655,7 @@ void ndsFTParamsInvalidateFlatWalkCacheForFighter(GObj *fighter_gobj)
     {
         return;
     }
+    ndsHbFighterChanged(ftGetStruct(fighter_gobj));
     for (i = 0u; i < NDS_FTPARTS_FLAT_SLOTS; i++)
     {
         const DObj **root = &sNdsFtPartsFlatKeys.root[i];
@@ -2901,6 +2929,7 @@ ftParamsUpdateFighterPartsTransform(DObj *joint)
         fp = ftGetStruct(fighter_gobj);
         if ((fp != NULL) && (!fp->anim_desc.flags.is_anim_joint))
         {
+            ndsFtTrailMoves(joint, FALSE);
             for (joint_id = 0u;
                  joint_id < (u32)nFTPartsJointCommonStart;
                  joint_id++)
@@ -2911,6 +2940,7 @@ ftParamsUpdateFighterPartsTransform(DObj *joint)
             return;
         }
     }
+    ndsFtTrailMoves(joint, TRUE);
     ndsFTParamsInvalidateRootParts(joint, TRUE);
     ndsFTParamsInvalidateSubtree(joint, TRUE);
 }
@@ -2920,6 +2950,7 @@ void ftParamsUpdateFighterPartsTransformAll(DObj *joint)
     NDS_HURTBOX_LATCH_EPOCH_BUMP();
     if (joint != NULL)
     {
+        ndsFtTrailMoves(joint, FALSE);
         ndsFTParamsInvalidateRootParts(joint, TRUE);
         ndsFTParamsInvalidateSubtree(joint, FALSE);
     }
@@ -3073,12 +3104,27 @@ static void ndsFtStepJointSource(FTStruct *fp, DObj *joint,
  * Nearly always there is neither -- 106 of the heavy roster's 107 materials
  * stand still -- and finding that out read every joint and every MObj of the
  * fighter, ~70 cache lines, 1.7K ticks a tick. A still joint or material starts
- * only when a script is attached (gNdsAnimAttachCount), and one that moves goes
- * still by itself, so the joints one walk finds moving are all there are until
- * the count or the motion's own joints change. The joints are read from
- * fp->joints each tick: one ejected or replaced since brings nothing that
- * moves without an attach. */
-extern volatile u32 gNdsAnimAttachCount;
+ * only when a script is attached to it, which every attach to a fighter tells
+ * (ndsFtNoteAttach), and one that moves goes still by itself, so the joints one
+ * walk finds moving are all there are until the count or the motion's own joints
+ * change. The joints are read from fp->joints each tick: one ejected or replaced
+ * since brings nothing that moves without an attach. (The count was one for
+ * every object of the game until 2026-12-22: each effect of a hit had all four
+ * fighters walked again.) */
+static u32 sNdsFtAttachCount[4];
+
+void ndsFtNoteAttach(const GObj *gobj)
+{
+    const FTStruct *fp =
+        ((gobj != NULL) && (gobj->id == nGCCommonKindFighter)) ?
+            ftGetStruct((GObj *)(uintptr_t)gobj) : NULL;
+
+    if (fp != NULL)
+    {
+        sNdsFtAttachCount[(u32)fp->player & 3u]++;
+    }
+}
+
 typedef struct NDSFtMovingJoints
 {
     const FTStruct *fp;
@@ -3111,9 +3157,10 @@ static void ndsFtStepMovingJoints(FTStruct *fp, Vec3f *translate_scales,
                                   const u32 pose_joints[2], u32 mobj_mul)
 {
     NDSFtMovingJoints *held = &sNdsFtMovingJoints[(u32)fp->player & 3u];
+    const u32 attach_count = sNdsFtAttachCount[(u32)fp->player & 3u];
     u32 word;
 
-    if ((held->fp != fp) || (held->attach_count != gNdsAnimAttachCount) ||
+    if ((held->fp != fp) || (held->attach_count != attach_count) ||
         (held->pose_joints[0] != pose_joints[0]) ||
         (held->pose_joints[1] != pose_joints[1]))
     {
@@ -3121,7 +3168,7 @@ static void ndsFtStepMovingJoints(FTStruct *fp, Vec3f *translate_scales,
         u32 i;
 
         held->fp = fp;
-        held->attach_count = gNdsAnimAttachCount;
+        held->attach_count = attach_count;
         held->moving[0] = 0u;
         held->moving[1] = 0u;
         for (word = 0u; word < 2u; word++)

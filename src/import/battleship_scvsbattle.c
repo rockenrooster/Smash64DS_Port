@@ -12,8 +12,10 @@
 #include <mn/menu.h>
 #include <nds/nds_audio_assets.h>
 #include <nds/nds_audio_bgm.h>
+#include <nds/nds_audio_fgm.h>
 #include <nds/nds_battle.h>
 #include <nds/nds_effects.h>
+#include <nds/nds_ft_pose.h>
 #include <nds/nds_ifcommon_oam.h>
 #include <nds/nds_platform.h>
 #include <nds/nds_reloc_assets.h>
@@ -326,9 +328,12 @@ static void ndsSCVSBattlePrepareBeforeTimer(void)
     ndsSCVSBattleBeginScenePlacement();
 }
 
+void ndsEFManagerPrepareScripts(void);
+
 static void ndsSCVSBattleStartPlayBGM(void)
 {
     ndsKirbyHatPrepareMatch();
+    ndsEFManagerPrepareScripts();
     ndsAnimCachePreloadMatch();
     (void)ndsAnimCachePreloadFinish();
     mpCollisionSetPlayBGM();
@@ -504,9 +509,18 @@ static void ndsSCVSBattleEntryRetireStep(void)
     }
 }
 
+void ndsFtPartsTellRenderer(void);
+
 void scVSBattleFuncUpdate(void)
 {
+    /* A fighter's body is posed when something looks at it, or here; a cue
+     * starts when the frame's work is done. */
+    ndsFtPoseTickBegin();
+    ndsAudioFgmTickBegin();
     ndsBaseSCVSBattleFuncUpdate();
+    ndsAudioFgmTickEnd();
+    ndsFtPoseTickEnd();
+    ndsFtPartsTellRenderer();
 
     /* VSBattle cannot request the fighter-specific match-entry props again
      * after the source transitions to GO; stock loss uses the separate rebirth

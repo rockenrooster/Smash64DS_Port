@@ -123,6 +123,7 @@ class Container(kit.RelocFile):
 HEADER = "include/reloc_data.h"
 DIAG = "src/port/diagnostics_mp_taskman_state.c"
 BACKEND = "src/port/reloc_backend_assets.c"
+BACKEND_ROWS = "src/port/reloc_backend_file_rows.inc"
 ASSETS = "src/nds/nds_reloc_assets.c"
 MAKEFILE = "Makefile"
 
@@ -131,8 +132,8 @@ MAKEFILE = "Makefile"
 HEADER_ANCHOR = "#undef NDS_DECLARE_TRANSITION_RELOC_SYMBOL\n"
 DIAG_ANCHOR = "#undef NDS_DEFINE_TRANSITION_RELOC_SYMBOL\n"
 BACKEND_DEFINE_ANCHOR = "#define NDS_RELOC_ASSET_MN_VS_RESULTS 0x22u\n"
-BACKEND_TOKEN_ANCHOR = ("    if (token == ndsRelocFileID(&llMNVSResultsFileID)) "
-                        "return NDS_RELOC_ASSET_MN_VS_RESULTS;\n")
+BACKEND_ROWS_ANCHOR = ("NDS_RELOC_FILE_SYMBOL(llMNVSResultsFileID, "
+                       "NDS_RELOC_ASSET_MN_VS_RESULTS)\n")
 BACKEND_KNOWN_ANCHOR = "    NDS_VS_RESULTS_RELOC_SYMBOLS(NDS_KNOWN_ASSET_SYMBOL)\n"
 BACKEND_TABLE_START = "sNdsBattleInterfaceSpriteDescs[] = {"
 ASSETS_ANCHOR = '    { 0x22, 0x22, NDS_NITRO_RELOC_MENUS "MNVSResults" },\n'
@@ -329,8 +330,7 @@ class Plan:
                 f"/* {self.dir}/{self.cname}, stage_reloc_file.py */\n")
 
     def token_line(self) -> str:
-        return (f"    if (token == ndsRelocFileID(&ll{self.name}FileID)) "
-                f"return {self.asset};\n")
+        return f"NDS_RELOC_FILE_SYMBOL(ll{self.name}FileID, {self.asset})\n"
 
     def known_line(self) -> str:
         return f"    {self.macro}(NDS_KNOWN_ASSET_SYMBOL)\n"
@@ -396,8 +396,6 @@ def edit_backend(text: str, plan: Plan) -> str:
                 raise StageError(f"{BACKEND}: file id 0x{plan.file_id:x} already has "
                                  f"an NDS_RELOC_ASSET_ define (hand-staged); use --extend")
             text = insert_after(text, BACKEND_DEFINE_ANCHOR, plan.define_line(), BACKEND)
-        if plan.token_line() not in text:
-            text = insert_after(text, BACKEND_TOKEN_ANCHOR, plan.token_line(), BACKEND)
     if plan.known_line() not in text:
         text = insert_after(text, BACKEND_KNOWN_ANCHOR, plan.known_line(), BACKEND)
     if plan.rows and plan.geometry_rows()[0] not in text:
@@ -417,6 +415,12 @@ def edit_backend(text: str, plan: Plan) -> str:
                   f"    switch (asset_id)\n    {{\n")
         text = insert_after(text, anchor, plan.case_line(), BACKEND)
     return text
+
+
+def edit_rows(text: str, plan: Plan) -> str:
+    if plan.extend or plan.token_line() in text:
+        return text
+    return insert_after(text, BACKEND_ROWS_ANCHOR, plan.token_line(), BACKEND_ROWS)
 
 
 def edit_assets(text: str, plan: Plan) -> str:
@@ -483,10 +487,11 @@ def check(root: Path, plan: Plan, list_name: str | None) -> list[str]:
     if f"uintptr_t ll{plan.name}FileID" not in diag:
         missing.append(f"{DIAG}: FileID global")
     for what, needle in (("asset define", f"#define {plan.asset} 0x{plan.file_id:x}u"),
-                         ("token line", plan.token_line()),
                          ("ledger case", plan.case_line())):
         if needle not in backend:
             missing.append(f"{BACKEND}: {what}")
+    if plan.token_line() not in read(root, BACKEND_ROWS):
+        missing.append(f"{BACKEND_ROWS}: token row")
     assets = read(root, ASSETS)
     if plan.assets_line() not in assets:
         missing.append(f"{ASSETS}: path row")
@@ -553,7 +558,7 @@ def main(argv: list[str] | None = None) -> int:
         if not args.list and not args.extend:
             raise StageError("--list <MAKEFILE_LIST> is required to apply")
         edits = ((HEADER, edit_header), (DIAG, edit_diag), (BACKEND, edit_backend),
-                 (ASSETS, edit_assets))
+                 (BACKEND_ROWS, edit_rows), (ASSETS, edit_assets))
         pending = []
         for rel, fn in edits:
             original = read(root, rel)

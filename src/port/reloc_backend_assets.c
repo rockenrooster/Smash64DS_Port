@@ -1079,6 +1079,8 @@ typedef struct NDSAnimPin
     u32 asset_id;
     u32 generation;
     u32 state;
+    const u32 *image;                   /* the clip's start image, up to
+                                         * `payload`, or NULL */
     NDSRelocAssetHeader header;
 } NDSAnimPin;
 static NDSAnimPin sNdsAnimPins[NDS_ANIM_PIN_SLOTS];

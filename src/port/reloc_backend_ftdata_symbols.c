@@ -1,6 +1,10 @@
 /* Auto-generated for the BattleShip ftdata/submotion import; do not edit by hand. */
 #include <reloc_data_ftdata_symbols.h>
 
+/* Weak: where src/port/reloc_file_tokens.c gives a clip's symbol its token, the
+ * symbol is that, and the variable here is not linked. */
+#define uintptr_t __attribute__((weak)) uintptr_t
+
 uintptr_t llBossMainFileID = 0xfau;
 uintptr_t llBossMainMotionFileID = 0xf9u;
 uintptr_t llBossModelFileID = 0x158u;

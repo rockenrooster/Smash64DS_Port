@@ -87,8 +87,14 @@ void ndsCompatFTDonkeyThrowFDamageSetStatus(GObj *fighter_gobj);
     ndsBaseFTCommonDamageCommonProcInterrupt
 #define ftCommonDamageAirCommonProcInterrupt \
     ndsBaseFTCommonDamageAirCommonProcInterrupt
-#define ftCommonDamageFlyRollUpdateModelPitch \
-    ndsBaseFTCommonDamageFlyRollUpdateModelPitch
+/* The definition (first token GObj) is the base; the calls go through the
+ * port's, which tells the pose engine (reloc_backend_shims_fighter_parts.c). */
+#define ftCommonDamageFlyRollUpdateModelPitch(first) NDS_FLY_ROLL_##first)
+#define NDS_FLY_ROLL_GObj ndsBaseFTCommonDamageFlyRollUpdateModelPitch(GObj
+#define NDS_FLY_ROLL_fighter_gobj \
+    (ftCommonDamageFlyRollUpdateModelPitch)(fighter_gobj
+#define NDS_FLY_ROLL_this_gobj \
+    (ftCommonDamageFlyRollUpdateModelPitch)(this_gobj
 #define ftCommonDamageCommonProcPhysics \
     ndsBaseFTCommonDamageCommonProcPhysics
 #define ftCommonDamageCommonProcLagUpdate \
@@ -191,6 +197,9 @@ f32 ndsP5HitStunTake(f32 hitstun_tics);
 #undef ftCommonDamageCommonProcInterrupt
 #undef ftCommonDamageAirCommonProcInterrupt
 #undef ftCommonDamageFlyRollUpdateModelPitch
+#undef NDS_FLY_ROLL_GObj
+#undef NDS_FLY_ROLL_fighter_gobj
+#undef NDS_FLY_ROLL_this_gobj
 #undef ftCommonDamageCommonProcPhysics
 #undef ftCommonDamageCommonProcLagUpdate
 #undef func_ovl3_80140934

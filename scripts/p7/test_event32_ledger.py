@@ -64,6 +64,9 @@ static volatile u32 gNdsAObjEvent32RecentFolds, gNdsAObjEvent32ForgetHoleRemoval
 static void *sNdsEvent32InterpDescFixed[NDS_AOBJ_EVENT32_INTERP_DESC_FIXED_MAX];
 static u32 sNdsEvent32InterpDescFixedWord[NDS_AOBJ_EVENT32_INTERP_DESC_FIXED_MAX];
 static u32 sNdsEvent32InterpDescFixedCount;
+/* The table of scripts lately found hears of every loss of a command. */
+static u32 known_forgets;
+static void ndsAObjEvent32KnownForget(void) { known_forgets++; }
 ''' + functions + r'''
 #define WORDS 20000u
 #define LIMIT 3000u
@@ -134,10 +137,12 @@ int main(int argc, char **argv)
         } else if (kind < 70u) {
             /* A retired buffer: every key inside it goes. */
             u32 start = next() % WORDS, len = 1u + next() % 600u, w;
+            u32 known = known_forgets, before = refcount;
             ndsAObjEvent32ForgetRange(at(start), len * 4u);
             for (w = start; (w < start + len) && (w < WORDS); w++) {
                 if (ref[w]) { ref[w] = 0; refcount--; }
             }
+            CHECK((known_forgets != known) == (refcount != before));
             forgets++;
         } else {
             u32 i;

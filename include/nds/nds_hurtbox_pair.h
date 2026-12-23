@@ -22,6 +22,10 @@ typedef struct NDSHbPair
 extern NDSHbPair gNdsHbPair;
 extern u32 gNdsHbSearch;
 
+/* A joint of this fighter was made, taken off or hung elsewhere, or a hurtbox of
+ * its was given another joint, offset or size. */
+void ndsHbFighterChanged(const FTStruct *fp);
+
 static inline sb32 ndsHbPairMisses(const Vec3f *attack,
                                    const FTDamageColl *damage)
 {

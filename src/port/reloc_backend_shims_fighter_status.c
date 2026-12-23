@@ -125,6 +125,7 @@ void lbCommonAddTreeDObjsAnimAll(DObj *root_dobj,
      * remain source-owned; the DS adaptation is only that the reloc layer has
      * already converted their pointers before this source-shaped walk. */
     root_dobj->parent_gobj->anim_frame = anim_frame;
+    ndsFtNoteAttach(root_dobj->parent_gobj);
 
     while (current_dobj != NULL)
     {
@@ -2018,6 +2019,14 @@ void func_ovl0_800C9A38(Mtx44f mtx, DObj *dobj)
     {
         gmCollisionCopyMatrix(mtx, parts->mtx_translate);
     }
+}
+
+/* The same for the trail of a swung sword (ftmain.c, ftMainProcParams' last
+ * step), its walk owed (include/nds/nds_ft_trail.h). */
+void ndsFtTrailMatrix(Mtx44f mtx, DObj *dobj)
+{
+    ndsFtTrailWalk(dobj);
+    gmCollisionCopyMatrix(mtx, ftGetParts(dobj)->mtx_translate);
 }
 
 /* BUGS.md "Fox's pistol model is missing": Fox's gun is not an object or an

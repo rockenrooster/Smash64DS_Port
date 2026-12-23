@@ -109,13 +109,13 @@ $relocBackendAssets = (@('reloc_backend_assets.c', 'reloc_backend_symbol_tables.
     'reloc_backend_extern_trees.c', 'reloc_backend_motion_cache.c', 'reloc_backend_force_load.c') |
     ForEach-Object { Get-Content (Join-Path (Split-Path $relocBackendAssetsPath) $_) -Raw }) -join "`n"
 $foxTableMatch = [regex]::Match(
-    $relocBackendAssets,
-    '(?s)sNdsRelocFoxAnimFileIDs\[\]\s*=\s*\{(?<body>.*?)\};')
+    (Get-Content (Join-Path $root 'src/port/reloc_file_tokens.c') -Raw),
+    '(?s)#define NDS_FOX_BATTLE_ANIM_TOKENS\(X\)(?<body>.*?)\r?\n\r?\n')
 Assert-True $foxTableMatch.Success `
     'The complete Fox animation token table is missing.'
 $foxTableSymbols = @([regex]::Matches(
     $foxTableMatch.Groups['body'].Value,
-    '&(?<symbol>llFTFoxAnim[A-Za-z0-9]+FileID)') |
+    'X\((?<symbol>llFTFoxAnim[A-Za-z0-9]+FileID),') |
     ForEach-Object { $_.Groups['symbol'].Value })
 Assert-True ($foxTableSymbols.Count -eq $foxRows.Count) `
     'The Fox token table does not cover files 642..799 exactly.'
@@ -160,9 +160,11 @@ Assert-True ($relocBackendAssets.Contains(
 Assert-True ($relocBackendAssets.Contains(
         '#define NDS_RELOC_ASSET_FOX_ANIM_LAST 0x31fu')) `
     'Fox animation-bank end is no longer exact file 799.'
-Assert-True ($relocBackendAssets.Contains(
-        'return NDS_RELOC_ASSET_FOX_ANIM_FIRST + i;')) `
-    'Fox token-table order is not translated from its exact base.'
+$foxTableNumbers = @([regex]::Matches(
+    $foxTableMatch.Groups['body'].Value, 'FileID,\s*(?<number>\d+)u\)') |
+    ForEach-Object { [int]$_.Groups['number'].Value })
+Assert-True (($foxTableNumbers -join ',') -ceq ((642..799) -join ',')) `
+    'A Fox file token does not hold the number of its file.'
 Assert-True ([regex]::IsMatch(
         $relocBackendAssets,
         '(?s)asset_id >= NDS_RELOC_ASSET_FOX_ANIM_FIRST\).*?asset_id <= NDS_RELOC_ASSET_FOX_ANIM_LAST')) `

@@ -2934,7 +2934,6 @@ NDS_RENDERER_COLD void __attribute__((noinline, cold)) ndsFtrLeanPacketSetAlpha(
     while (i < count)
     {
         u32 header = words[i++];
-        u32 params = 0u;
         u32 s;
 
         for (s = 0u; s < 4u; s++)
@@ -2960,12 +2959,8 @@ NDS_RENDERER_COLD void __attribute__((noinline, cold)) ndsFtrLeanPacketSetAlpha(
                 }
             }
             i += n;
-            params += n;
         }
-        if (params == 0u)
-        {
-            i++;    /* the packer's pad after a parameterless header */
-        }
+        i += ndsFtrLeanPackPad(header);
     }
     sNdsFtrLeanAlphaWords = words;
     sNdsFtrLeanAlphaBytes = count * sizeof(u32);

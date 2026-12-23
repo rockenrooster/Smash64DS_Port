@@ -668,7 +668,8 @@ static NDSRelocLoadedFile *ndsRelocFindRelativeFile(const void *file_base)
 /* The bytes a file's slot words are offsets into, 0 of them when its words
  * are not (ndsRelocResolvePointerFromFileBase answers for each then): a clip
  * pinned in the cache, or a loaded file whose words are by construction. */
-static u32 ndsRelocFileOffsetRange(const void *file_base, const u8 **data)
+static u32 ndsRelocFileOffsetRange(const void *file_base, const u8 **data,
+                                   const u32 **image)
 {
     const NDSAnimPin *pin = ndsAnimPinForPayload(file_base);
     const NDSRelocLoadedFile *loaded;
@@ -676,8 +677,10 @@ static u32 ndsRelocFileOffsetRange(const void *file_base, const u8 **data)
     if (pin != NULL)
     {
         *data = pin->payload;
+        *image = pin->image;
         return pin->size;
     }
+    *image = NULL;
     loaded = ndsRelocFindRelativeFile(file_base);
     if (loaded != NULL)
     {

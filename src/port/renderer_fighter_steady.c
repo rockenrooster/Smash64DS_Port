@@ -238,7 +238,6 @@ ndsFtrSteadyReady(u32 slot, const NDSFtrSteady *steady, FTStruct *fp,
     }
     if (((s32)fp->pkind != steady->pkind) || (fp->is_invisible != FALSE) ||
         (fp->camera_mode == nFTCameraModeEntry) || (fp->dl_link == 19u) ||
-        (fp->afterimage.drawstatus >= 2) ||
         (fp->nds_p4_content != steady->content) ||
         (ndsP4EnvAlpha(fp) != 0xFFu) ||
         (file == NULL) || (file->data != inst->file_data) ||
@@ -404,6 +403,15 @@ sb32 ndsFtrSteadyDraw(GObj *fighter_gobj)
     ndsRendererProfileSetOwner(NDS_RENDERER_PROFILE_OWNER_NONE);
     ndsFtrLeanAccountDraw(slot, fp, triangles);
     gNdsStageGCDrawAllLoopHardwareFighterSubmitCount++;
+    if (fp->afterimage.drawstatus >= 2)
+    {
+        /* The sword's trail after the fighter, as in the submit. */
+        const u32 saved_no_oracle = ndsRendererHardwareNoOracleEnabled();
+
+        ndsRendererHardwareSetNoOracle(TRUE);
+        ndsFighterDrawAfterImage(fp);
+        ndsRendererHardwareSetNoOracle(saved_no_oracle);
+    }
     NDS_FTR_STEADY_COUNT(0);
 #if NDS_TICK_HUD
     gNdsTickHudFighterTicks += NDS_TICK_HUD_SPAN_CLOCK() - start;
