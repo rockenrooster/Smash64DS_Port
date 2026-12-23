@@ -2217,6 +2217,9 @@ const NdsAudioStorageHealth *ndsAudioStorageHealth(void);
  *                              memory ended, the latest: from 214 on the engine draws,
  *                              and what it finds no texture for is black
  *   VB>5S 198 AT 912 LATE 0
+ *   LOAD 78VB 1471KB 896 AHEAD  a versus match: the VBlanks from its first file to its
+ *                              first picture, what it read, and how much of that the
+ *                              ARM7 had read ahead of it (nds_load_ahead.c)
  *   SWAP 198 WAIT 222 WAIT 100 WAIT   whether the engine waited for the next retrace
  *                              with a swap it got on that line, asked at the start; ONCE:
  *                              it changed over there and then
@@ -2286,6 +2289,24 @@ static u32 ndsBattlePlaytestQueueSwitch(u32 paused)
     return pressed;
 }
 
+static void ndsBattlePlaytestLoad(void)
+{
+    extern u32 gNdsPlaytestLoadBegan;
+    extern u32 gNdsPlaytestLoadBytes;
+    extern volatile uint32_t gNdsAudioStorageBytes;
+    extern volatile uint32_t gNdsLoadAheadTaken;
+
+    if (gNdsPlaytestLoadBegan == 0u)
+    {
+        return;
+    }
+    ndsNetUiLine(4u, "LOAD %luVB %luKB %lu AHEAD",
+                 (unsigned long)(ndsPlatformVBlankCount() - gNdsPlaytestLoadBegan),
+                 (unsigned long)((gNdsAudioStorageBytes - gNdsPlaytestLoadBytes) >> 10),
+                 (unsigned long)(gNdsLoadAheadTaken >> 10));
+    gNdsPlaytestLoadBegan = 0u;
+}
+
 static void ndsBattlePlaytestLines(void)
 {
     extern volatile u32 gNdsNetSessionState;
@@ -2322,6 +2343,7 @@ static void ndsBattlePlaytestLines(void)
     }
     if (frames < 3u)
     {
+        ndsBattlePlaytestLoad();
         /* (The first retrace still tells of the picture before the match.) */
         ndsPlatformPlaytestRetraces(&s.retraces[0]);
         ndsPlatformPlaytestRetraces(&s.retraces[0]);

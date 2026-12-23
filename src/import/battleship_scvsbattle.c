@@ -168,6 +168,11 @@ static u32 ndsSCVSBattleReadAheadKind(uint16_t *keys, s32 i, sb32 pair)
     return count;
 }
 
+#if NDS_PLAYTEST_LINES
+/* Where the load began, for the lower screen's LOAD row (ndsBattlePlaytestLoad). */
+u32 gNdsPlaytestLoadBegan;
+u32 gNdsPlaytestLoadBytes;
+#endif
 /* What this match reads from here on, ahead of it. */
 static void ndsSCVSBattleReadAhead(void)
 {
@@ -178,6 +183,14 @@ static void ndsSCVSBattleReadAhead(void)
 
 #if defined(NDS_LAB_FOURCPU_WORDS) && NDS_LAB_FOURCPU_WORDS
     if (gNdsLabLoadMusic != 0u) syAudioPlayBGM(0, (s32)gNdsLabLoadMusic - 1);
+#endif
+#if NDS_PLAYTEST_LINES
+    {
+        extern volatile uint32_t gNdsAudioStorageBytes;
+
+        gNdsPlaytestLoadBegan = ndsPlatformVBlankCount();
+        gNdsPlaytestLoadBytes = gNdsAudioStorageBytes;
+    }
 #endif
     keys[count++] = NDS_LOAD_AHEAD_SCENE(nSCKindVSBattle);
     keys[count++] = NDS_LOAD_AHEAD_STAGE(gSCManagerBattleState->gkind);
