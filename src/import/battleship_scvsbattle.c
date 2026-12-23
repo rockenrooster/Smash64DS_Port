@@ -368,8 +368,9 @@ static void ndsSCVSBattleStartPlayBGM(void)
 {
     ndsKirbyHatPrepareMatch();
     ndsEFManagerPrepareScripts();
+    /* The clips themselves come behind the match's last large allocations
+     * (ndsHostBattlePrepare), which pushed most of them out again. */
     ndsAnimCachePreloadMatch();
-    (void)ndsAnimCachePreloadFinish();
     mpCollisionSetPlayBGM();
 }
 

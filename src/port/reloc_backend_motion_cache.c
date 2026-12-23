@@ -2843,6 +2843,14 @@ static sb32 ndsAnimWarmAssetMatchesRoster(u32 asset_id)
         {
             continue;
         }
+        /* A content's kind is its parent's, its clips are its own: of the 106
+         * here, read for Crash, Sonic, Mr. Game & Watch and Palutena, 3,600
+         * pictures asked for 5 (2026-12-23). */
+        if (ndsP4MatchContent(i) != 0u)
+        {
+            distinct++;
+            continue;
+        }
         fkind = (u32)gSCManagerBattleState->players[i].fkind;
         if (fkind <= (u32)nFTKindPlayableEnd)
         {

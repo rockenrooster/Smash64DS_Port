@@ -1427,6 +1427,7 @@ NDS_COLD void ndsHostBattlePrepare(void)
     ndsBattleUploadsPrepare();
     ndsFighterPrepareMatch();
     ndsFTCommonPrepareEntrances();
+    (void)ndsAnimCachePreloadFinish();
 }
 
 void ndsHostBattleIterationBegin(void)

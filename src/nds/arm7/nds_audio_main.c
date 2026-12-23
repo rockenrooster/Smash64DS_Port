@@ -277,7 +277,9 @@ static void ndsAudioStorageServeAhead(void)
     uint32_t bytes = request->bytes - sAheadDone;
 
     if (sHealth != NULL) sHealth->current = sAhead[0];
-    if (bytes > 8192u) bytes = 8192u;
+    /* Small ones on a card that starts quickly: they come by way of this CPU's
+     * own memory (ndsAudioStorageReadMap), and the ARM9 is at work meanwhile. */
+    if (bytes > ndsAudioStoragePart()) bytes = ndsAudioStoragePart();
     if (!ndsAudioStorageReadRomParts(request->offset + sAheadDone,
             (void *)(uintptr_t)(request->destination + sAheadDone), bytes,
             8192u, NULL, NULL))
