@@ -300,6 +300,7 @@ static u16 *ndsIFCommonBakeCommonLetter(const Sprite *sprite)
         /* The end bank is about to hold these letters: TIME UP / GAME SET
          * must be laid out again before either shows, and the pause cells
          * baked again. */
+        ndsIFCommonTakeEndBank();
         sNdsIFCommonAnnounceActive = FALSE;
         ndsIFCommonResetPause();
     }
@@ -507,10 +508,18 @@ static void ndsIFCommonPauseTakeBank(void)
 {
     if (sNdsIFCommonPauseOwnsBank == FALSE)
     {
+        ndsIFCommonTakeEndBank();
         ndsIFCommonResetCommonLetters();
         sNdsIFCommonAnnounceActive = FALSE;
         sNdsIFCommonPauseOwnsBank = TRUE;
     }
+}
+
+/* Neither the pause display nor a common letter lies in the end bank. */
+static u32 ndsIFCommonEndBankIdle(void)
+{
+    return ((sNdsIFCommonPauseOwnsBank == FALSE) &&
+            (sNdsIFCommonCommonLetterCount == 0u)) ? TRUE : FALSE;
 }
 
 /* The end bank from its base, 128-byte granules (SpriteMapping_Bmp_1D_128). */

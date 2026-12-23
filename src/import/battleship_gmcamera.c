@@ -249,8 +249,7 @@ void gmCameraMakeBattleCamera(void)
  * Do not "optimize" this by inlining without re-measuring the pair. */
 #define NDS_CAM_LEAF NDS_CAM_ARM static
 
-/* ITCM (2026-09-27 census: ~1.3K ticks/frame non-memory stall at 68 B). */
-NDS_CAM_ARM static s32 __attribute__((section(".itcm")))
+NDS_CAM_ARM static s32
 ndsCamDiv64(s64 numerator, s32 denominator)
 {
     NDS_CAM_DIVCNT = NDS_CAM_DIV_64_32;

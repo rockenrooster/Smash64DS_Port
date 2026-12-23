@@ -267,8 +267,8 @@ def host_run(code, name, data=None, args=()):
 
 def test_material_words_and_the_segment_queue():
     """A run's three material words; a segment's painter depth against the
-    renderer's own counter; and the queue: neighbours leave as one transfer,
-    a stranger or a FIFO writer sends what waits first."""
+    renderer's own counter; and the queue: neighbours leave as one list,
+    a stranger or whatever writes commands next names what waits first."""
     sys.path.insert(0, str(gx.stage._paths.REPO_ROOT / 'scripts/menus'))
     from source_test_helpers import function
     source = (gx.stage._paths.REPO_ROOT / 'src/nds/nds_stage_gx.exec.inc').read_text()
@@ -300,8 +300,6 @@ static struct { u32 gkind; } packet = {6}, *sNdsNativeStagePacketActive = &packe
 #define GL_TEXTURE_2D 1
 #define GL_ALPHA_TEST 4
 #define GL_FOG 0x80
-#define DMA_FIFO 0x80000000u
-#define DMA_BUSY 0x40000000u
 typedef struct { void **data; u32 cur_size; } DynamicArray;
 typedef struct { u32 texFormat; int palIndex; } gl_texture_data;
 typedef struct { uint16_t addr; } gl_palette_data;
@@ -315,12 +313,13 @@ static u32 sNdsRendererHardwareBoundTextureName, sNdsRendererHardwareMatrixLoade
 static void *sNdsRendererHardwareActiveTextureEntry, *sNdsGxLastProjection;
 static s32 sNdsRendererHardwareProjectedDepth;
 static u32 sNdsRendererHardwareProjectedBackground;
-static u32 source_, dest_, count_, GFX_FIFO, GFX_CONTROL = GL_ALPHA_TEST | GL_FOG | 0x40, GFX_ALPHA_TEST, waits, drains, ended;
-#define DMA_SRC(i) source_
-#define DMA_DEST(i) dest_
-#define DMA_CR(i) count_
-static void ndsGxDma0WaitSlow(u32 site) { (void)site; waits++; count_ = 0; }
-static void armDrainWriteBuffer(void) { drains++; }
+/* The stream (nds_gx_stream.c): the list named last, and the two registers. */
+static const u32 *source_;
+static u32 count_, calls, GFX_CONTROL = GL_ALPHA_TEST | GL_FOG | 0x40, GFX_ALPHA_TEST, ended;
+static void ndsGxsCall(const u32 *list, u32 count) { source_ = list; count_ = count; calls++; }
+static u32 ndsGxsControl(void) { return GFX_CONTROL; }
+static void ndsGxsSetControl(u32 value) { GFX_CONTROL = value; }
+static void ndsGxsSetAlphaRef(u32 value) { GFX_ALPHA_TEST = value; }
 static void ndsRendererHardwareInvalidateGXState(u32 mask) { assert(mask==7); }
 static void ndsRendererHardwareEndBatch(void) { ended++; }
 u32 gNdsStageHookBits;
@@ -328,7 +327,6 @@ static u32 words[400];
 ''' + '\n'.join([function(depth, 'ndsRendererHardwareNextProjectedDepth'),
                   function(depth, 'ndsRendererHardwareEnterProjectedForeground')] +
                  [function(source, name) for name in ('ndsStageGxMaterial', 'ndsStageGxKick', 'ndsStageGxCommit')]) + r'''
-static u32 sent(void) { u32 n = count_ & 0xffffu; assert((count_ & DMA_FIFO) != 0u); return n; }
 static void counter(s32 depth, u32 background) {
     sNdsRendererHardwareProjectedDepth = depth; sNdsRendererHardwareProjectedBackground = background;
 }
@@ -360,8 +358,8 @@ int main(void) {
     glGlobalData.activeTexture = glGlobalData.activePalette = 5;
     counter(NDS_RENDERER_HW_PROJECTED_DEPTH_BACKGROUND_START, TRUE);
     ndsStageGxCommit(0);
-    /* Queued, not sent; every FIFO writer now has to drain first. */
-    assert(gNdsStageGxQueuedWords==100 && gNdsStageProgDmas==0 && sNdsFighterPacketDmaPending==1);
+    /* Queued, not named; whatever writes commands now has to name it first. */
+    assert(gNdsStageGxQueuedWords==100 && gNdsStageProgDmas==0 && calls==0 && sNdsFighterPacketDmaPending==1);
     assert(gNdsStageHookBits==~0u);     /* whatever draws next sends it */
     assert(GFX_CONTROL==(GL_TEXTURE_2D|GL_ALPHA_TEST|0x40) && GFX_ALPHA_TEST==7 && ended==1);
     assert(glGlobalData.activeTexture==0 && glGlobalData.activePalette==0 && sNdsRendererHardwareSubmitted);
@@ -369,11 +367,11 @@ int main(void) {
     assert(gNdsStageGxQueuedWords==150 && gNdsStageProgDmas==0 && GFX_CONTROL==(GL_TEXTURE_2D|0x40));
     assert(ended==1);                   /* the trackers are dropped once a queue */
     ndsStageGxCommit(2);                /* a stranger sends it */
-    assert(gNdsStageProgDmas==1 && sent()==150 && source_==(u32)(uintptr_t)&words[0] && waits==0);
-    assert(gNdsStageGxQueuedWords==30 && drains==1);
-    count_ |= DMA_BUSY; ndsStageGxKick();       /* after the running transfer */
-    assert(waits==1 && gNdsStageProgDmas==2 && sent()==30 && source_==(u32)(uintptr_t)&words[200]);
-    ndsStageGxKick(); assert(gNdsStageProgDmas==2);
+    assert(gNdsStageProgDmas==1 && calls==1 && count_==150 && source_==&words[0]);
+    assert(gNdsStageGxQueuedWords==30);
+    ndsStageGxKick();                   /* the end of the stage's frame */
+    assert(gNdsStageProgDmas==2 && calls==2 && count_==30 && source_==&words[200]);
+    ndsStageGxKick(); assert(gNdsStageProgDmas==2 && calls==2);
     glGlobalData.activeTexture = 5; ndsStageGxCommit(0);
     assert(ended==2 && glGlobalData.activeTexture==0); ndsStageGxKick();
 

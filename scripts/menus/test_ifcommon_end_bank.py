@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 def test_actual_end_bank_preserves_go_sparks_and_tags_and_retries(tmp_path):
     source = read_split(ROOT / 'src/nds/nds_ifcommon_oam.c')
     # A define may continue over backslashed lines (the Training bank's does).
-    defines = '\n'.join(re.findall(r'^#define NDS_IFCOMMON_(?:ASSET_COUNT|MAX_TILES|OBJ_VRAM_BYTES|GAME_STATUS_SIZE|END_FIRST|\w+_BANK_\w+|ANNOUNCE_\w+|USED_BYTES)\b(?:[^\n]*\\\n)*[^\n]*', source, re.M))
+    defines = '\n'.join(re.findall(r'^#define NDS_IFCOMMON_(?:ASSET_COUNT|MAX_TILES|OBJ_VRAM_BYTES|GAME_STATUS_SIZE|END_FIRST|\w+_BANK_\w+|ANNOUNCE_\w+|USED_BYTES|GO_REST_VBLANKS)\b(?:[^\n]*\\\n)*[^\n]*', source, re.M))
     # Keep full macro names: the noncapturing expression above returns lines.
     types = '\n'.join(re.search(r'typedef struct '+n+r'\b.*?\} '+n+r';', source, re.S)[0]
                       for n in ('NDSIFCommonTileSpec','NDSIFCommonAssetSpec','NDSIFCommonNativeTile','NDSIFCommonNativeAsset','NDSIFCommonEndSlot'))
@@ -59,11 +59,21 @@ static u32 sNdsIFCommonCompact;
 static const u16 *sNdsIFCommonEndBaked[2];
 static u32 sNdsIFCommonEndBakedWords[2];
 static void ndsIFCommonResetCommonLetters(void) {}
+/* The banks lent to the frame queue (nds_platform.c): what it was told, and
+ * how many tiles had been written by then. */
+static u32 sNdsIFCommonGoShownAt,sNdsIFCommonGoLent,sNdsIFCommonEndLent;
+static u32 sNdsIFCommonPauseOwnsBank,sNdsIFCommonCommonLetterCount,vblank=1000;
+static u32 shrinks,shrunk_to,written_before;
+static u32 ndsPlatformVBlankCount(void) { return vblank; }
+static void ndsPlatformQueueShrink(u32 words) { ++shrinks;shrunk_to=words;written_before=writes; }
 #define NDS_DIAG(...) do { __VA_ARGS__; } while (0)
 static u32 gNdsIFCommonEndBakedFailCount, gNdsIFCommonEndBakedDecodeCount;
-''' + function(source,'ndsIFCommonBakeDirectAssetTo') + '\n' + function(source,'ndsIFCommonBakeDirectAsset') + '\n' + function(source,'ndsIFCommonEndAssetActive') + '\n' + function(source,'ndsIFCommonNativeOamPrepareAnnouncement') + r'''
+''' + function(source,'ndsIFCommonBakeDirectAssetTo') + '\n' + function(source,'ndsIFCommonBakeDirectAsset') + '\n' + function(source,'ndsIFCommonEndAssetActive') + '\n' + '\n'.join(function(source, n) for n in (
+        'ndsIFCommonEndBankIdle', 'ndsIFCommonNativeOamLendBanks', 'ndsIFCommonTakeEndBank',
+        'ndsIFCommonNativeOamPrepareAnnouncement')) + r'''
 int main(void) {
  unsigned i,before;
+ u32 bytes=0;
  assert(!ndsIFCommonNativeOamPrepareAnnouncement(0));
  assert(!ndsIFCommonNativeOamPrepareAnnouncement(2));
  for(i=0;i<NDS_IFCOMMON_ASSET_COUNT;i++) {
@@ -91,6 +101,24 @@ int main(void) {
  assert(!memcmp(vram,preserved,NDS_IFCOMMON_GO_BANK_BYTES));
  assert(!memcmp((u8*)vram+NDS_IFCOMMON_SPARK_BANK_BASE,(u8*)preserved+NDS_IFCOMMON_SPARK_BANK_BASE,
                 sizeof(vram)-NDS_IFCOMMON_SPARK_BANK_BASE));
+ /* Nothing is lent before GO has been drawn, nor while its last frame may
+  * still be waiting: the count it is kept by is odd, so it can be one ahead. */
+ assert(shrinks==0 && ndsIFCommonNativeOamLendBanks(&bytes)==NULL);
+ sNdsIFCommonAnnounceActive=0;
+ sNdsIFCommonGoShownAt=vblank|1u;assert(ndsIFCommonNativeOamLendBanks(&bytes)==NULL);
+ vblank+=NDS_IFCOMMON_GO_REST_VBLANKS;assert(ndsIFCommonNativeOamLendBanks(&bytes)==NULL);
+ ++vblank;assert(ndsIFCommonNativeOamLendBanks(&bytes)==(u32*)vram);
+ assert(bytes==NDS_IFCOMMON_GO_BANK_BYTES+NDS_IFCOMMON_END_BANK_BYTES && bytes==NDS_IFCOMMON_SPARK_BANK_BASE);
+ assert(ndsIFCommonNativeOamLendBanks(&bytes)==NULL);       /* once a scene */
+ /* TIME UP takes the end bank back before its first tile, and only once. */
+ before=writes;assert(ndsIFCommonNativeOamPrepareAnnouncement(0));
+ assert(shrinks==1 && written_before==before && writes>before);
+ assert(shrunk_to*sizeof(u32)==NDS_IFCOMMON_GO_BANK_BYTES);
+ assert(ndsIFCommonNativeOamPrepareAnnouncement(1) && shrinks==1);
+ /* A pause display that lies there already keeps it. */
+ sNdsIFCommonGoLent=0;sNdsIFCommonAnnounceActive=0;sNdsIFCommonPauseOwnsBank=1;
+ assert(ndsIFCommonNativeOamLendBanks(&bytes)==(u32*)vram && bytes==NDS_IFCOMMON_GO_BANK_BYTES);
+ assert(ndsIFCommonNativeOamPrepareAnnouncement(0) && shrinks==1);
  return 0;
 }
 '''

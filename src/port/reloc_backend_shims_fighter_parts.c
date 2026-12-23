@@ -1319,7 +1319,7 @@ Vec3f *lbCommonReflect2D(Vec3f *a, Vec3f *b)
  * shared core is ARM. On the gate these were ~70 calls and ~320 soft-float
  * operations a frame. Cosine still adds its quarter turn to the angle in
  * float first, exactly as before. */
-static u32 __attribute__((noinline, target("arm"), section(".itcm")))
+static u32 __attribute__((noinline, target("arm")))
 ndsLbCommonSinTableBits(f32 x)
 {
     u32 bits;
@@ -1347,7 +1347,7 @@ ndsLbCommonSinTableBits(f32 x)
     return out;
 }
 
-f32 __attribute__((section(".itcm"))) lbCommonSin(f32 angle)
+f32 lbCommonSin(f32 angle)
 {
     u32 bits;
     f32 sin;
@@ -1357,7 +1357,7 @@ f32 __attribute__((section(".itcm"))) lbCommonSin(f32 angle)
     return sin;
 }
 
-f32 __attribute__((section(".itcm"))) lbCommonCos(f32 angle)
+f32 lbCommonCos(f32 angle)
 {
     u32 bits;
     f32 cos;

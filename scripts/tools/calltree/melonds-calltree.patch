@@ -1,5 +1,5 @@
 diff --git a/src/ARM.cpp b/src/ARM.cpp
-index 32283698..cee4c2ee 100644
+index 880eeab..bbbafba 100644
 --- a/src/ARM.cpp
 +++ b/src/ARM.cpp
 @@ -1517,10 +1517,42 @@ int ARM::RemoteCmd(const u8* cmd, size_t len)
@@ -68,7 +68,7 @@ index 32283698..cee4c2ee 100644
  }
  #endif
 diff --git a/src/ARM9PerformanceProfiler.cpp b/src/ARM9PerformanceProfiler.cpp
-index 60cd09cd..22e78d57 100644
+index cc92ad3..3d88ba8 100644
 --- a/src/ARM9PerformanceProfiler.cpp
 +++ b/src/ARM9PerformanceProfiler.cpp
 @@ -12,6 +12,7 @@
@@ -79,7 +79,7 @@ index 60cd09cd..22e78d57 100644
  #include <cstdlib>
  #include <fstream>
  #include <iomanip>
-@@ -78,6 +79,12 @@ void ARM9PerformanceProfiler::ConfigureFromEnvironment()
+@@ -78,6 +79,32 @@ void ARM9PerformanceProfiler::ConfigureFromEnvironment()
      {
          OutputPath = path;
          Enabled = true;
@@ -88,11 +88,31 @@ index 60cd09cd..22e78d57 100644
 +        {
 +            TreeEnabled = true;
 +            Recording = false;
++            const char* runs = std::getenv("MELONDS_ARM9_RUNS");
++            if (runs && *runs) RunsPath = runs;
++            const char* flow = std::getenv("MELONDS_ARM9_FLOW");
++            const char* ticks = std::getenv("MELONDS_ARM9_FLOW_TICKS");
++            if (flow && *flow && ticks &&
++                std::sscanf(ticks, "%u,%u", &FlowFirst, &FlowCount) == 2)
++            {
++                for (std::size_t i = 0; i < FunctionNames.size(); i++)
++                {
++                    if (FunctionNames[i] == "ndsHostBattleUpdateOnce")
++                        FlowTickFunction = static_cast<u16>(i);
++                    if (FunctionNames[i] == "ndsBattleRun")
++                        FlowLoopFunction = static_cast<u16>(i);
++                }
++                FlowPath = flow;
++                FlowMain.assign(0x400000, 0);
++                FlowHigh.assign(0x10000, 0);
++                FlowITCM.assign(0x8000, 0);
++                FlowEnabled = FlowTickFunction != 0 && FlowLoopFunction != 0;
++            }
 +        }
          return;
      }
  
-@@ -121,6 +128,26 @@ void ARM9PerformanceProfiler::FinalizeCurrent(u64 timestamp)
+@@ -121,6 +148,26 @@ void ARM9PerformanceProfiler::FinalizeCurrent(u64 timestamp)
          TimestampDiscontinuities++;
      }
  
@@ -119,7 +139,7 @@ index 60cd09cd..22e78d57 100644
      const Key key{CurrentPC, ActiveRegion, static_cast<u8>(CurrentThumb), 0};
      Entry& entry = Entries[key];
      if (entry.Instructions == 0)
-@@ -162,6 +189,12 @@ void ARM9PerformanceProfiler::ApplyPendingControls(u64 timestamp)
+@@ -162,6 +209,12 @@ void ARM9PerformanceProfiler::ApplyPendingControls(u64 timestamp)
  
      if (PendingReset)
      {
@@ -132,16 +152,30 @@ index 60cd09cd..22e78d57 100644
          Entries.clear();
          RegionEntries.clear();
          TimestampDiscontinuities = 0;
-@@ -192,6 +225,8 @@ void ARM9PerformanceProfiler::BeginInstruction(
+@@ -192,6 +245,22 @@ void ARM9PerformanceProfiler::BeginInstruction(
  
      FinalizeCurrent(timestamp);
      ApplyPendingControls(timestamp);
++    if (Recording && !RunsPath.empty())
++    {
++        if (pc != RunNext)
++        {
++            if ((RunFirst >> 24) == 2 || (RunFirst >> 24) == 1)   // main RAM or ITCM
++            {
++                Runs.push_back(RunFirst);
++                Runs.push_back(RunLast);
++            }
++            RunFirst = pc;
++        }
++        RunLast = pc;
++        RunNext = pc + (thumb ? 2 : 4);
++    }
 +    if (TreeEnabled)
 +        StepTree(pc);
  
      CurrentPC = pc;
      CurrentThumb = thumb;
-@@ -202,6 +237,228 @@ void ARM9PerformanceProfiler::BeginInstruction(
+@@ -202,6 +271,317 @@ void ARM9PerformanceProfiler::BeginInstruction(
      Finished = false;
  }
  
@@ -225,6 +259,8 @@ index 60cd09cd..22e78d57 100644
 +    const auto settle = [&]() {
 +        CurrentFunction = function;
 +        CurrentNode = Stack.empty() ? 0 : Stack.back().Node;
++        if (FlowEnabled)
++            FlowSettle(function);
 +    };
 +
 +    if (pc >= 0xFFFF0000)
@@ -338,6 +374,93 @@ index 60cd09cd..22e78d57 100644
 +    settle();
 +}
 +
++u16* ARM9PerformanceProfiler::FlowCell(u32 addr) noexcept
++{
++    if (addr >= 0x02FF0000 && addr < 0x03000000)
++        return &FlowHigh[addr - 0x02FF0000];
++    if (addr >= 0x02000000 && addr < 0x02FF0000)
++        return &FlowMain[addr & 0x3FFFFF];
++    if (addr >= 0x01FF8000 && addr < 0x02000000)
++        return &FlowITCM[addr - 0x01FF8000];
++    return nullptr;
++}
++
++void ARM9PerformanceProfiler::FlowSettle(u16 function) noexcept
++{
++    FlowInException = false;
++    for (const Frame& frame : Stack)
++    {
++        if (frame.Function == FunctionException)
++        {
++            FlowInException = true;
++            return;
++        }
++    }
++    if (function == FlowTickFunction && !FlowInTick)
++    {
++        FlowInTick = true;
++        FlowTicks++;
++        if (FlowTicks == FlowFirst + FlowCount)
++        {
++            FlowWriteReport();
++            FlowEnabled = false;
++        }
++    }
++    else if (function == FlowLoopFunction)
++    {
++        FlowInTick = false;
++    }
++}
++
++void ARM9PerformanceProfiler::FlowWrite(u32 addr, u32 size) noexcept
++{
++    u16* cell = FlowCell(addr & ~(size - 1));
++    if (!cell)
++        return;
++    // What was there before the window is the match's setup, not a draw's.
++    const u16 writer = (FlowInTick && !FlowInException) || FlowTicks < FlowFirst ? 0 :
++        (FlowInException || CurrentFunction == 0 ? FunctionException : CurrentFunction);
++    for (u32 i = 0; i < size; i++)
++        cell[i] = writer;
++}
++
++void ARM9PerformanceProfiler::FlowRead(u32 addr, u32 size) noexcept
++{
++    if (!FlowInTick || FlowInException || FlowTicks < FlowFirst)
++        return;
++    u16 writer = 0;
++    if (const u16* cell = FlowCell(addr & ~(size - 1)))
++    {
++        for (u32 i = 0; i < size && writer == 0; i++)
++            writer = cell[i];
++    }
++    else if (addr >= 0x04000000 && addr < 0x05000000)
++    {
++        writer = 0xFFFF;
++    }
++    if (writer == 0)
++        return;
++    const u64 key = (static_cast<u64>(writer) << 48) |
++        (static_cast<u64>(CurrentFunction) << 32) | (addr & ~3u);
++    Flows[key]++;
++}
++
++void ARM9PerformanceProfiler::FlowWriteReport()
++{
++    std::ofstream file(FlowPath, std::ios::trunc);
++    file << "writer,reader,address,reads\n";
++    for (const auto& [key, count] : Flows)
++    {
++        const u16 writer = static_cast<u16>(key >> 48);
++        file << (writer == 0xFFFF ? std::string("(hardware)") : FunctionNames[writer]) << ','
++             << FunctionNames[static_cast<u16>(key >> 32)] << ','
++             << std::hex << static_cast<u32>(key) << std::dec << ',' << count << '\n';
++    }
++    file.close();
++    std::ofstream done(FlowPath + ".done", std::ios::trunc);
++    done << FlowTicks << '\n';
++}
++
 +bool ARM9PerformanceProfiler::WriteTree() const
 +{
 +    const std::size_t dot = OutputPath.find_last_of('.');
@@ -370,8 +493,17 @@ index 60cd09cd..22e78d57 100644
  bool ARM9PerformanceProfiler::HandleMarker(u32 value, u64 timestamp)
  {
      if ((value & MarkerMask) != MarkerMagic)
-@@ -338,6 +595,8 @@ bool ARM9PerformanceProfiler::WriteReports() const
+@@ -336,8 +716,17 @@ std::string ARM9PerformanceProfiler::MetadataReportPath(const std::string& pcPat
+ 
+ bool ARM9PerformanceProfiler::WriteReports() const
  {
++    if (!RunsPath.empty())
++    {
++        std::ofstream file(RunsPath, std::ios::binary);
++        file.write(reinterpret_cast<const char*>(Runs.data()),
++                   static_cast<std::streamsize>(Runs.size() * sizeof(u32)));
++    }
++
      if (!Enabled || OutputPath.empty())
          return false;
 +    if (TreeEnabled && !WriteTree())
@@ -380,7 +512,7 @@ index 60cd09cd..22e78d57 100644
      using PCRow = std::pair<Key, Entry>;
      std::vector<PCRow> pcRows;
 diff --git a/src/ARM9PerformanceProfiler.h b/src/ARM9PerformanceProfiler.h
-index 7d0a54ce..eed40cd3 100644
+index 7800324..17542e2 100644
 --- a/src/ARM9PerformanceProfiler.h
 +++ b/src/ARM9PerformanceProfiler.h
 @@ -16,6 +16,7 @@
@@ -391,7 +523,34 @@ index 7d0a54ce..eed40cd3 100644
  
  #include "types.h"
  
-@@ -243,6 +244,60 @@ private:
+@@ -43,6 +44,11 @@ public:
+     static constexpr u16 MarkerReset = 0xFFFE;
+     static constexpr u16 MarkerRegionOff = 0xFFFF;
+ 
++    // A data access of the guest's, before it happens (see Flows below).
++    bool FlowEnabled = false;
++    void FlowRead(u32 addr, u32 size) noexcept;
++    void FlowWrite(u32 addr, u32 size) noexcept;
++
+     // Which hardware unit the ARM9 was blocked on.
+     //
+     // Classes below GXBlamed are a partition of the ARM9Timestamp delta: they
+@@ -206,6 +212,14 @@ public:
+     };
+ 
+ private:
++    // MELONDS_ARM9_RUNS=path: the straight runs of main-RAM code the ARM9
++    // executes, in order, while recording: first and last instruction (a cache
++    // simulation's input).
++    std::string RunsPath;
++    std::vector<u32> Runs;
++    u32 RunFirst = 0;
++    u32 RunLast = 0;
++    u32 RunNext = 1;
+     struct Key
+     {
+         u32 PC = 0;
+@@ -243,6 +257,87 @@ private:
          std::array<s64, StallClassCount> Classes{};
      };
  
@@ -449,6 +608,117 @@ index 7d0a54ce..eed40cd3 100644
 +    u32 CurrentNode = 0;
 +    u16 CurrentFunction = 0;
 +
++    // ---- what a frame's draw leaves for its logic tick ---------------------
++    //
++    // MELONDS_ARM9_FLOW=<csv>, with the symbol file above and
++    // MELONDS_ARM9_FLOW_TICKS=<first>,<count>. The guest's battle loop
++    // (ndsBattleRun) calls ndsHostBattleUpdateOnce once a logic tick; every
++    // other instruction is the draw, the present, or an interrupt. Each byte of
++    // main memory and the TCMs keeps the function that last wrote it outside a
++    // tick, and a tick's own write clears it. A tick that reads such a byte, or
++    // a hardware register, computes from something other than ticks: the CSV
++    // has a line for every (writer, reader, word) it met.
++    u16* FlowCell(u32 addr) noexcept;
++    void FlowSettle(u16 function) noexcept;
++    void FlowWriteReport();
++
++    std::string FlowPath;
++    std::vector<u16> FlowMain;          // 0x02000000, 4 MB and its mirrors
++    std::vector<u16> FlowHigh;          // 0x02FF0000-0x03000000
++    std::vector<u16> FlowITCM;          // 0x01FF8000-0x02000000
++    std::unordered_map<u64, u32> Flows;
++    u16 FlowTickFunction = 0;
++    u16 FlowLoopFunction = 0;
++    bool FlowInTick = false;
++    bool FlowInException = false;
++    u32 FlowTicks = 0;
++    u32 FlowFirst = 0;
++    u32 FlowCount = 0;
++
      void ConfigureFromEnvironment();
      void FinalizeCurrent(u64 timestamp);
      void ApplyPendingControls(u64 timestamp);
+diff --git a/src/CP15.cpp b/src/CP15.cpp
+index 7695dd0..59c1ba0 100644
+--- a/src/CP15.cpp
++++ b/src/CP15.cpp
+@@ -2324,6 +2324,9 @@ void ARMv5::DCacheFin8()
+ 
+ bool ARMv5::DataRead8(u32 addr, u8 reg)
+ {
++    if (PerformanceProfiler.FlowEnabled) [[unlikely]]
++        PerformanceProfiler.FlowRead(addr, 1);
++
+     // Data Aborts
+     // Exception is handled in the actual instruction implementation
+     if (!(PU_Map[addr>>12] & CP15_MAP_READABLE)) [[unlikely]]
+@@ -2464,6 +2467,9 @@ void ARMv5::DCacheFin16()
+ 
+ bool ARMv5::DataRead16(u32 addr, u8 reg)
+ {
++    if (PerformanceProfiler.FlowEnabled) [[unlikely]]
++        PerformanceProfiler.FlowRead(addr, 2);
++
+     // Data Aborts
+     // Exception is handled in the actual instruction implementation
+     if (!(PU_Map[addr>>12] & CP15_MAP_READABLE)) [[unlikely]]
+@@ -2605,6 +2611,9 @@ void ARMv5::DCacheFin32()
+ 
+ bool ARMv5::DataRead32(u32 addr, u8 reg)
+ {
++    if (PerformanceProfiler.FlowEnabled) [[unlikely]]
++        PerformanceProfiler.FlowRead(addr, 4);
++
+     // Data Aborts
+     // Exception is handled in the actual instruction implementation
+     if (!(PU_Map[addr>>12] & CP15_MAP_READABLE)) [[unlikely]]
+@@ -2744,6 +2753,9 @@ void ARMv5::DRead32_5()
+ 
+ bool ARMv5::DataRead32S(u32 addr, u8 reg)
+ {
++    if (PerformanceProfiler.FlowEnabled) [[unlikely]]
++        PerformanceProfiler.FlowRead(addr, 4);
++
+     // Data Aborts
+     // Exception is handled in the actual instruction implementation
+     if (!(PU_Map[addr>>12] & CP15_MAP_READABLE)) [[unlikely]]
+@@ -2921,6 +2933,9 @@ void ARMv5::DRead32S_5B()
+ 
+ bool ARMv5::DataWrite8(u32 addr, u8 val, u8 reg)
+ {
++    if (PerformanceProfiler.FlowEnabled) [[unlikely]]
++        PerformanceProfiler.FlowWrite(addr, 1);
++
+     // Data Aborts
+     // Exception is handled in the actual instruction implementation
+     if (!(PU_Map[addr>>12] & CP15_MAP_WRITEABLE)) [[unlikely]]
+@@ -3056,6 +3071,9 @@ void ARMv5::DWrite8_5()
+ 
+ bool ARMv5::DataWrite16(u32 addr, u16 val, u8 reg)
+ {
++    if (PerformanceProfiler.FlowEnabled) [[unlikely]]
++        PerformanceProfiler.FlowWrite(addr, 2);
++
+     // Data Aborts
+     // Exception is handled in the actual instruction implementation
+     if (!(PU_Map[addr>>12] & CP15_MAP_WRITEABLE)) [[unlikely]]
+@@ -3193,6 +3211,9 @@ void ARMv5::DWrite16_5()
+ 
+ bool ARMv5::DataWrite32(u32 addr, u32 val, u8 reg)
+ {
++    if (PerformanceProfiler.FlowEnabled) [[unlikely]]
++        PerformanceProfiler.FlowWrite(addr, 4);
++
+     // Data Aborts
+     // Exception is handled in the actual instruction implementation
+     if (!(PU_Map[addr>>12] & CP15_MAP_WRITEABLE)) [[unlikely]]
+@@ -3339,6 +3360,9 @@ void ARMv5::DWrite32_5()
+ 
+ bool ARMv5::DataWrite32S(u32 addr, u32 val, u8 reg)
+ {
++    if (PerformanceProfiler.FlowEnabled) [[unlikely]]
++        PerformanceProfiler.FlowWrite(addr, 4);
++
+     // Data Aborts
+     // Exception is handled in the actual instruction implementation
+     if (!(PU_Map[addr>>12] & CP15_MAP_WRITEABLE)) [[unlikely]]

@@ -790,8 +790,10 @@ static inline int ndsMPLineExtentReady(MPVertexArray *ids,
 /* 2026-09-09 this 252-byte reject helper left ITCM to fix a 56-byte link
  * overflow (~1,317 I-cache-fill ticks/frame of ITCM benefit at 32.60 calls a
  * frame). 2026-09-27: back in ITCM, in the room the old fighter matrix builder
- * left (census: ~1.3K ticks/frame of non-memory stall in main RAM). */
-static int NDS_ITCM_PACK2_CODE
+ * left (census: ~1.3K ticks/frame of non-memory stall in main RAM). 2026-12-22:
+ * out again; the box test (reloc_backend_mp_near.c) leaves it at most seven calls
+ * a frame, and none on most stages. */
+static int
 ndsMPLineExtentRejects(MPVertexArray *ids, MPVertexPosContainer *verts,
                        u32 line_id, u32 vertex_first, u32 vertex_count,
                        f32 object_x)

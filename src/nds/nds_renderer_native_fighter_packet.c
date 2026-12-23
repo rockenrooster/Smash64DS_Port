@@ -78,7 +78,7 @@ static void ndsFighterPacketTouchTextures(const NDSFighterPacket *packet)
  * the previous site's takes that site's word: the word is a pure function of
  * those inputs and the modulate, and under a flashing modulate each
  * MaterialColor15 costs three divides a channel. */
-static s32 NDS_FTR_LEAN_DRAW_CODE
+static s32
 ndsFighterPacketApplyTintPrims(NDSFighterPacket *packet, const u32 *prims,
                                u32 modulate)
 {

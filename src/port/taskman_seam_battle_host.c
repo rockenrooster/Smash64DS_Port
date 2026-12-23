@@ -7,6 +7,7 @@
 
 #include <nds/nds_battle.h>
 #include <nds/nds_gx_stream.h>
+#include <nds/nds_ifcommon_oam.h>
 #include <nds/nds_native_wallpaper.h>
 #include <nds/nds_net_session.h>
 #include <nds/nds_hwmath_unit.h>
@@ -879,6 +880,20 @@ static void ndsBattlePlayableAccountQueued(void)
     }
 }
 
+/* A battle whose heap had no room for the queue's buffer (ndsBattleQueuePrepare)
+ * takes the sprite tiles of GO once it has gone, and those of TIME UP and GAME SET
+ * until they or the pause display need them: 38 KB of bank E, then 17. */
+static void ndsBattleQueueTakeTiles(void)
+{
+    u32 bytes = 0u;
+    u32 *const words = ndsIFCommonNativeOamLendBanks(&bytes);
+
+    if (words != NULL)
+    {
+        ndsGxsSetBuffer(words, bytes / sizeof(u32));
+    }
+}
+
 /* Record the frame and leave it to the queue. FALSE when it must be drawn into
  * the engine; every frame before it has then been shown and accounted. */
 static u32 ndsBattlePlayableQueueFrame(u32 phase, u32 vblanks)
@@ -891,6 +906,10 @@ static u32 ndsBattlePlayableQueueFrame(u32 phase, u32 vblanks)
     u32 start;
 
     ndsPlatformSchedulePresentAtVBlank(target);
+    if (ndsGxsHasBuffer() == 0u)
+    {
+        ndsBattleQueueTakeTiles();
+    }
     if (ndsPlatformQueueBegin() == FALSE)
     {
         ndsBattlePlayableAccountQueued();
@@ -1304,16 +1323,27 @@ static void ndsBattlePlayableFinalizePresentedIteration(void)
 
 /* The queue's buffer: the words a frame writes itself, beside the lists it only
  * names. A frame that needs more sends what it has ahead (ndsGxsSpill). A battle
- * whose heap has no room for it draws into the engine, as before the queue. */
+ * whose heap has no room for it draws its entrance into the engine, as before the
+ * queue, and then takes GO's sprite tiles (ndsBattleQueueTakeTiles). */
 #define NDS_BATTLE_QUEUE_BYTES (32u * 1024u)
 #define NDS_BATTLE_QUEUE_KEEP_FREE (112u * 1024u)
+/* Lab: every match as one without that room (the menus' ROMs:
+ * CPPFLAGS=-DNDS_LAB_QUEUE_TIGHT=1). */
+#if defined(NDS_LAB_FOURCPU_WORDS) && NDS_LAB_FOURCPU_WORDS
+volatile u32 gNdsLabQueueNoHeap __attribute__((used));
+#elif defined(NDS_LAB_QUEUE_TIGHT)
+#define gNdsLabQueueNoHeap 1u
+#else
+#define gNdsLabQueueNoHeap 0u
+#endif
 static NDS_COLD void ndsBattleQueuePrepare(void)
 {
     const uintptr_t free_bytes = (uintptr_t)gSYTaskmanGeneralHeap.end -
         (uintptr_t)gSYTaskmanGeneralHeap.ptr;
 
     sNdsBattleQueueLive = 0u;
-    if (((uintptr_t)gSYTaskmanGeneralHeap.end >
+    if ((gNdsLabQueueNoHeap == 0u) &&
+        ((uintptr_t)gSYTaskmanGeneralHeap.end >
          (uintptr_t)gSYTaskmanGeneralHeap.ptr) &&
         (free_bytes >= NDS_BATTLE_QUEUE_BYTES + NDS_BATTLE_QUEUE_KEEP_FREE))
     {
@@ -2100,12 +2130,15 @@ const NdsAudioStorageHealth *ndsAudioStorageHealth(void);
  *                              the longest wait in VBlanks
  *   QUEUE ON                   whether frames wait in the queue (nds_platform.c);
  *                              SELECT switches it while the game is paused, and
- *                              LOW and AVG start again */
-static void ndsBattlePlaytestQueueLine(void)
+ *                              LOW and AVG start again. NONE: it is on but has
+ *                              no buffer (until GO has gone, in a match whose
+ *                              fighters fill the memory) */
+static void ndsBattlePlaytestQueueLine(u32 live)
 {
     extern volatile u32 gNdsQueueOff;
 
-    ndsNetUiLine(7u, (gNdsQueueOff != 0u) ? "QUEUE OFF" : "QUEUE ON");
+    ndsNetUiLine(7u, (gNdsQueueOff != 0u) ? "QUEUE OFF" :
+                     (live != 0u) ? "QUEUE ON" : "QUEUE NONE");
 }
 
 static u32 ndsBattlePlaytestQueueSwitch(u32 paused)
@@ -2120,7 +2153,7 @@ static u32 ndsBattlePlaytestQueueSwitch(u32 paused)
     if (pressed != 0u)
     {
         gNdsQueueOff ^= 1u;
-        ndsBattlePlaytestQueueLine();
+        ndsBattlePlaytestQueueLine(1u);
     }
     return pressed;
 }
@@ -2192,7 +2225,7 @@ static void ndsBattlePlaytestLines(void)
     average = ((s.frames_all * 600u) + (s.vblanks_all >> 1)) / s.vblanks_all;
     ndsNetUiLine(1u, "LOW %lu  AVG %lu.%lu", (unsigned long)s.low,
                  (unsigned long)(average / 10u), (unsigned long)(average % 10u));
-    ndsBattlePlaytestQueueLine();
+    ndsBattlePlaytestQueueLine(sNdsBattleQueueLive);
     /* (Eighths of a tick of 1.91 us.) */
     card = ndsAudioStorageHealth();
     ndsNetUiLine(5u, "SD %lu+%luus %s",

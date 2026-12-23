@@ -72,6 +72,7 @@ ROSTERS = {
     'mixB': ([1, 0, 10, 1], [13, 10, 16, 3], 0),
     'mixC': ([7, 1, 7, 8], [2, 8, 18, 0], 0),
     'mixD': ([7, 7, 7, 0], [5, 6, 11, 17], 0),
+    'mixE': ([7, 1, 1, 0], [19, 20, 0, 0], 0),          # Ike, Palutena, Fox, Mario: the heap's tightest
     'duo': ([0, 1, 255, 255], NONE, 1),                 # Mario, Fox
     'duoSC': ([3, 7, 255, 255], NONE, 1),               # Samus, Captain Falcon
     'duoDL': ([2, 5, 255, 255], NONE, 1),               # DK, Link
@@ -236,7 +237,15 @@ def script(d, port, run, args, queue):
     return '\n'.join(s) + '\n'
 
 
+def need_rom(rom):
+    """melonDS answers a missing ROM with a message box on the owner's screen, and a
+    build deletes its ROM before it writes the new one: looked at before every start."""
+    if not os.path.isfile(rom) or os.path.getsize(rom) < 1 << 20:
+        raise RuntimeError(f'no ROM (is it being rebuilt?): {rom}')
+
+
 def play(d, port, rom, elf, run, args):
+    need_rom(rom)
     for f in os.listdir(d):
         if f.startswith('ring'):
             os.remove(d + f)
