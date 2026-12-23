@@ -281,7 +281,7 @@ void ndsFtrLeanNoteTexturePart(u32 slot)
  * unchanged, each MObj with a live animation still hashes as when the entry
  * was selected, and -- after any old-path draw of this fighter, and on every
  * draw of the oracle routes -- the whole identity is still that one. */
-#define NDS_FTR_LEAN_WATCH_MAX 6u
+#define NDS_FTR_LEAN_WATCH_MAX 16u      /* Samus's beam has twelve */
 #define NDS_FTR_LEAN_WATCH_ALL 0xffu
 /* Keys a slot remembers its lists' walks for (ndsFtrLeanMaterializeFor). */
 #define NDS_FTR_LEAN_WALK_MEMO 16u

@@ -34,7 +34,8 @@ static NDSFtrSteady sNdsFtrSteady[GMCOMMON_PLAYERS_MAX];
 
 #if NDS_TICK_HUD
 /* Steady draws, and what kept the others from it (the order of the checks in
- * ndsFtrSteadyReady); 0 is the draws. */
+ * ndsFtrSteadyReady); 0 is the draws, 7 how many of them found a part or a picture
+ * set again to what it was. */
 volatile u32 gNdsFtrSteadyCount[8];
 #define NDS_FTR_STEADY_COUNT(index) (gNdsFtrSteadyCount[index]++)
 #else
@@ -179,6 +180,37 @@ ndsFtrSteadyArm(u32 slot, const FTStruct *fp, const NDSFtrLeanInstance *inst,
     }
 }
 
+/* Somebody has set a part or an eye of `slot`'s fighter since his last draw. TRUE when
+ * they are what they were, and the armed list is his still: a grab and what follows it
+ * move joints that show nothing, a move gives him the hand he has (2026-12-23). What the
+ * submit proves of it (ndsFtrLeanRetuple, ndsFtrLeanProve), without its patch. */
+static u32 __attribute__((noinline))
+ndsFtrSteadySettle(u32 slot, const FTStruct *fp)
+{
+    NDSFtrLeanInstance *const inst = &sNdsFtrLeanInstances[slot];
+
+    if ((sNdsFtrHeadMemo[slot].valid == 0u) || (inst->rebind != 0u) ||
+        (inst->reprove != 0u) ||
+        ((sNdsFtrDrawMemo[slot].valid == 0u) &&
+         (ndsFtrPartsStand(slot, fp) == FALSE)) ||
+        (ndsRendererAdapterMaterialIdentity(inst->material_dobjs,
+                                            inst->root_count) !=
+         inst->ident_live))
+    {
+        return FALSE;
+    }
+    sNdsFtrDrawMemo[slot].valid = 1u;
+    inst->status_gen = sNdsFighterStatusGeneration[slot];
+    inst->texpart_serial = sNdsFtrLeanTexPartSerial[slot];
+    ndsFtrLeanBuildWatch(inst, inst->root_count);
+    if (inst->watch_count == NDS_FTR_LEAN_WATCH_ALL)
+    {
+        return FALSE;
+    }
+    NDS_FTR_STEADY_COUNT(7);
+    return TRUE;
+}
+
 /* TRUE when a submit would draw the armed list again with nothing moved but
  * the joints, the camera and the tint of a flash or a team: what ndsFighterDisplayContractCapture,
  * ndsFtrHeadReplay, ndsFtrLeanRun and ndsFtrLeanProve ask before they get
@@ -267,10 +299,11 @@ ndsFtrSteadyReady(u32 slot, const NDSFtrSteady *steady, FTStruct *fp,
             return NDS_FTR_STEADY_AWAY;
         }
     }
-    if ((sNdsFtrDrawMemo[slot].valid == 0u) || (head->valid == 0u) ||
-        (inst->rebind != 0u) || (inst->reprove != 0u) ||
-        (inst->status_gen != sNdsFighterStatusGeneration[slot]) ||
-        (inst->texpart_serial != sNdsFtrLeanTexPartSerial[slot]))
+    if (((sNdsFtrDrawMemo[slot].valid == 0u) || (head->valid == 0u) ||
+         (inst->rebind != 0u) || (inst->reprove != 0u) ||
+         (inst->status_gen != sNdsFighterStatusGeneration[slot]) ||
+         (inst->texpart_serial != sNdsFtrLeanTexPartSerial[slot])) &&
+        (ndsFtrSteadySettle(slot, fp) == FALSE))
     {
         if ((may_hold == FALSE) || (ndsFtrHoldLook(slot, fp) == FALSE))
         {
@@ -310,21 +343,29 @@ ndsFtrSteadyReady(u32 slot, const NDSFtrSteady *steady, FTStruct *fp,
 }
 
 /* The armed list with this draw's joints, camera, tint and reflections written
- * in. FALSE when a joint was re-parented: the submit collects them again. */
+ * in. A joint that hangs from another one (a grab's hidden parts) has the table
+ * of them made again, as the submit does; FALSE when that is no use either. */
 static sb32 ndsFtrSteadyPose(u32 slot, const NDSFtrSteady *steady,
                              const FTStruct *fp)
 {
-    const NDSFtrLeanInstance *inst = &sNdsFtrLeanInstances[slot];
+    NDSFtrLeanInstance *const inst = &sNdsFtrLeanInstances[slot];
     const u32 modulate = ndsRendererAdapterFighterColorModulate(fp);
+    u32 pass;
 
     ndsRendererAdapterSetShuffleOffset(fp);
-    if (ndsFtrLeanKernelCompose(
-            inst->joints, inst->joint_count, steady->mv_sites,
-            sNdsFtrLeanWorlds, steady->sites, sNdsShuffleWorldX,
-            sNdsShuffleWorldY, (fp->is_use_animlocks != FALSE) ? 1u : 0u,
-            ndsFtrLeanSlowLocal) == FALSE)
+    for (pass = 0u; ndsFtrLeanKernelCompose(
+             inst->joints, inst->joint_count, steady->mv_sites,
+             sNdsFtrLeanWorlds, steady->sites, sNdsShuffleWorldX,
+             sNdsShuffleWorldY, (fp->is_use_animlocks != FALSE) ? 1u : 0u,
+             ndsFtrLeanSlowLocal) == FALSE; pass++)
     {
-        return FALSE;
+        if ((pass != 0u) ||
+            (ndsFtrLeanBuildJoints(inst, fp->joints[nFTPartsJointTopN],
+                                   inst->matrix_dobjs,
+                                   inst->root_count) == FALSE))
+        {
+            return FALSE;
+        }
     }
     if (inst->alias_dst != 0xffu)
     {
@@ -518,6 +559,11 @@ void ndsFighterPrepareDraw(void)
         {
             break;
         }
+        if ((sNdsFtrSteady[slot].fp == fp) &&
+            (ndsFtrSteadySettle(slot, fp) != FALSE))
+        {
+            continue;
+        }
         if ((sNdsFtrSteady[slot].fp == fp) && (ndsFtrHoldLook(slot, fp) != FALSE))
         {
             NDS_FTR_HOLD_COUNT(2);
@@ -621,6 +667,13 @@ void ndsFtrSteadyVerifyDraw(GObj *fighter_gobj)
     if ((fp != NULL) && ((u32)fp->nds_slot < GMCOMMON_PLAYERS_MAX))
     {
         const NDSFtrSteady *steady = &sNdsFtrSteady[(u32)fp->nds_slot];
+        NDSFtrLeanInstance *const inst =
+            &sNdsFtrLeanInstances[(u32)fp->nds_slot];
+        NDSFtrDrawMemoSlot *const memo = &sNdsFtrDrawMemo[(u32)fp->nds_slot];
+        const u32 settled = gNdsFtrSteadyCount[7];
+        const u32 status_gen = inst->status_gen;
+        const u32 texpart_serial = inst->texpart_serial;
+        const u32 valid = memo->valid;
         const Vec2f away_before = fp->magnify_pos;
         const u32 show_before = fp->is_magnify_show;
         u32 held = FALSE;
@@ -642,6 +695,13 @@ void ndsFtrSteadyVerifyDraw(GObj *fighter_gobj)
                  (ndsFtrSteadyPose((u32)fp->nds_slot, steady, fp) != FALSE))
         {
             armed = ndsFtrLeanPacketKeep((u32)fp->nds_slot);
+        }
+        if (gNdsFtrSteadyCount[7] != settled)
+        {
+            /* The submit finds out for itself (ndsFtrSteadySettle). */
+            inst->status_gen = status_gen;
+            inst->texpart_serial = texpart_serial;
+            memo->valid = valid;
         }
     }
     ndsFighterDisplayContractSubmit(fighter_gobj);

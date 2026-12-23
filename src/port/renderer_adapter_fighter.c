@@ -1539,6 +1539,42 @@ static s32 ndsFtrHeadReplay(FTStruct *fp, const u32 *in, const CObj *cobj)
     return TRUE;
 }
 
+/* TRUE when the parts of `index`'s fighter are still the ones his memo holds, though
+ * somebody has set one: a hand that is given again, a grab that moves joints he does
+ * not show. They are walked beside the memo, for a held look still draws from it
+ * (ndsFtrSteadyReady). */
+static u32 __attribute__((noinline))
+ndsFtrPartsStand(u32 index, const FTStruct *fp)
+{
+    const NDSFtrDrawMemoSlot *const slot = &sNdsFtrDrawMemo[index];
+    const NDSFighterDisplayContractEvent *now =
+        sNdsFighterDisplayContract.events;
+    const NDSFighterDisplayContractEvent *was = slot->events;
+    u32 i;
+
+    if ((slot->event_count == 0u) ||
+        (ndsFighterDisplayWalk(fp, DObjGetStruct(fp->fighter_gobj),
+                               &slot->preambles[0], slot->key[8] & 0xffffu,
+                               sNdsFighterDisplayContract.events,
+                               sNdsFighterDisplayContractPreambles) !=
+         slot->event_count))
+    {
+        return FALSE;
+    }
+    for (i = 0u; i < slot->event_count; i++, now++, was++)
+    {
+        if ((now->dl != was->dl) || (now->dobj != was->dobj) ||
+            (now->matrix_dobj != was->matrix_dobj) ||
+            (now->material_dobj != was->material_dobj) ||
+            (sNdsFighterDisplayContractPreambles[i].render_mode !=
+             slot->preambles[i].render_mode))
+        {
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
 /* After a capture that took the head: what it read and left, kept with the
  * events the memo holds for it. */
 static void ndsFtrHeadRecord(u32 index, const u32 *in)

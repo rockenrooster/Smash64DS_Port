@@ -215,6 +215,42 @@ _Static_assert(sizeof(DObj) <= NDS_ARM9_WRAM_DOBJ_BYTES, "WRAM DObj slot");
  * slot is never on a list twice. */
 static u32 sNdsGcWramObjSlotsUsed;
 
+/* His other joints lie where a cache line begins 16 bytes in (2026-12-23): what a walk
+ * up the skeleton reads of one, its parent and its transform, is then in two lines, and
+ * was in three at most of the places the pool gave. A hundred are read for every
+ * picture. He takes them first, so in the walk's order; what he leaves is anybody's. */
+#define NDS_GC_JOINTS 36u               /* nFTPartsJointNumMax but the top one */
+#define NDS_GC_JOINT_BYTES 160u
+#define NDS_GC_JOINTS_KEEP_FREE (96u * 1024u)
+_Static_assert((offsetof(DObj, parent) >= 16u) &&
+                   (offsetof(DObj, translate) >= 16u) &&
+                   (offsetof(DObj, scale) + sizeof(((DObj *)0)->scale) <= 80u) &&
+                   (16u + sizeof(DObj) <= NDS_GC_JOINT_BYTES) &&
+                   ((NDS_GC_JOINT_BYTES % 32u) == 0u),
+               "a joint's parent and transform fill two cache lines");
+
+static void ndsGcDonateFighterJoints(void)
+{
+    extern volatile u32 gNdsSceneManagerCurrIsBattle;
+    u8 *block;
+    u32 i;
+
+    if ((gNdsSceneManagerCurrIsBattle == 0u) ||
+        ((uintptr_t)gSYTaskmanGeneralHeap.end <
+         (uintptr_t)gSYTaskmanGeneralHeap.ptr + NDS_GC_JOINTS_KEEP_FREE))
+    {
+        return;
+    }
+    block = syTaskmanMalloc(NDS_GC_JOINTS * NDS_GC_JOINT_BYTES, 32u);
+    for (i = NDS_GC_JOINTS; i-- != 0u;)
+    {
+        DObj *dobj = (DObj *)(void *)(block + i * NDS_GC_JOINT_BYTES + 16u);
+
+        dobj->alloc_free = sGCDrawHead;
+        sGCDrawHead = dobj;
+    }
+}
+
 void ndsGcDonateFighterObjs(void)
 {
     u8 *slot;
@@ -227,6 +263,7 @@ void ndsGcDonateFighterObjs(void)
     {
         return;
     }
+    ndsGcDonateFighterJoints();
     slot = (u8 *)NDS_ARM9_WRAM_OBJ_BASE +
            sNdsGcWramObjSlotsUsed *
                (NDS_ARM9_WRAM_GOBJ_BYTES + NDS_ARM9_WRAM_DOBJ_BYTES);
