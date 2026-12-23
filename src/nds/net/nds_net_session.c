@@ -6,7 +6,7 @@
  * sent as-is. This file owns INPUT (and the lab's HELLO/START); the lobby's
  * messages are nds_net_lobby.c's.
  *
- *   INPUT      every tick: port, record count, the tick the sender is at
+ *   INPUT      twice a tick: port, record count, the tick the sender is at
  *              (its low 16 bits), first tick, its receive horizon for every
  *              port, its newest digest, and up to NDS_NET_INPUT_MAX records
  *              from first tick on
@@ -24,11 +24,12 @@
  * follows it (gNdsBattleExactTicks, taskman_seam_battle_host.c), so one that
  * is short of time may show 30 frames a second while the others show 60.
  *
- * Every packet repeats all records a peer has not acknowledged, and a record
- * travels gNdsNetDelay ticks before it is needed, so a match rides out that
- * many lost packets less one. A wait runs no gameplay: the last frame stays on
- * screen and the radio keeps being serviced. It ends the moment the record is
- * in, not at the next retrace.
+ * Every packet repeats all records a peer has not acknowledged. One goes out at
+ * the gate and one behind the tick, some milliseconds later, and a record
+ * travels gNdsNetDelay ticks before it is needed: a lost packet, or a dropout
+ * shorter than that, costs nobody a wait. A wait runs no gameplay: the last
+ * frame stays on screen and the radio keeps being serviced. It ends the moment
+ * the record is in, not at the next retrace.
  *
  * After every second tick the net digest (the replay digest plus the battle
  * state's results fields, ndsNetDigest) is folded and carried by the next
@@ -200,16 +201,18 @@ static void ndsNetStoreRecord(u32 port, u32 tick, u32 value)
  * still waits there. Most waits cost it nothing: 2 ms, or a VBlank that a frame
  * waiting in its queue covers (nds_platform.c). One that costs a frame, for a
  * record that went out at an earlier gate (its packets were lost, or came late),
- * counts, and three in three seconds make the delay a tick longer. A record made
+ * counts, and two in ten seconds make the delay a tick longer. A record made
  * only just now is this console's pace, which no delay cures.
- * After half a minute without one the delay tries a tick less; the time doubles
- * with every rise, so that a poor link settles. */
-#define NDS_NET_DELAY_LATE_MAX      3u
-#define NDS_NET_DELAY_LATE_TICKS    180u
-#define NDS_NET_DELAY_CALM_TICKS    1800u
+ * After a minute without one the delay tries a tick less; the time doubles
+ * with every rise, so that a poor link settles, and the room's next match
+ * begins with what this one has found. */
+#define NDS_NET_DELAY_LATE_MAX      2u
+#define NDS_NET_DELAY_LATE_TICKS    600u
+#define NDS_NET_DELAY_CALM_TICKS    3600u
+#define NDS_NET_DELAY_RISES_MAX     6u
 
 volatile u32 gNdsNetDelay = NDS_NET_DELAY_LEAST;
-volatile u32 gNdsNetDelayRises;         /* this match */
+volatile u32 gNdsNetDelayRises;         /* in this room, NDS_NET_DELAY_RISES_MAX at most */
 static struct
 {
     u32 late;           /* frames our records cost a peer since late_from */
@@ -222,11 +225,15 @@ static struct
 volatile u32 gNdsNetLabDelay __attribute__((used)); /* poke: a fixed delay */
 #endif
 
+static void ndsNetDelayNewRoom(void)
+{
+    gNdsNetDelay = NDS_NET_DELAY_LEAST;
+    gNdsNetDelayRises = 0u;
+}
+
 static void ndsNetDelayBegin(void)
 {
     memset(&sNetDelay, 0, sizeof(sNetDelay));
-    gNdsNetDelay = NDS_NET_DELAY_LEAST;
-    gNdsNetDelayRises = 0u;
 }
 
 /* A peer was at the gate of tick `at`, held our records below `have`, and its
@@ -261,7 +268,8 @@ static void ndsNetDelayAdapt(void)
         (gNdsNetDelay < NDS_NET_DELAY_MOST))
     {
         gNdsNetDelay++;
-        gNdsNetDelayRises++;
+        if (gNdsNetDelayRises < NDS_NET_DELAY_RISES_MAX)
+            gNdsNetDelayRises++;
         sNetDelay.late = 0u;
         /* The longer delay reaches the peers only now. */
         sNetDelay.late_from = sNetTick;
@@ -286,8 +294,8 @@ static void ndsNetDelayAdapt(void)
  * Every packet says which tick its sender is at. One that is two ticks or more ahead
  * of the slowest at every gate of a fifth of a second shows one picture a VBlank
  * longer (ndsNetBattleHold), and again while it still is. Then the others' records
- * are here before it needs them, with a tick to spare for one that is lost. A
- * smaller lead is left alone, so that two consoles never take turns at it. */
+ * are here before it needs them. A smaller lead is left alone, so that two consoles
+ * never take turns at it. */
 #define NDS_NET_LEAD_TICKS          2u
 #define NDS_NET_LEAD_GATES          12u
 
@@ -586,6 +594,8 @@ void ndsNetBattleSceneStart(void)
 void ndsNetLockstepConfigure(uint32_t session, uint32_t local_port,
                              uint32_t host_port, uint32_t human_mask)
 {
+    if (session != sNetSession)
+        ndsNetDelayNewRoom();
     sNetSession = session;
     sNetHostPort = host_port;
     gNdsNetLocalPort = local_port;
@@ -1223,6 +1233,9 @@ void ndsNetBattleTickDone(void)
                 ndsNetCompareDigest(p, pair);
         }
     }
+    /* The gate's packet again, some milliseconds later, with this tick's digest:
+     * where one is lost the other nearly always gets through. */
+    ndsNetSendInput();
     sNetTick++;
     gNdsNetBatch = sNetTick >> 1;
 }

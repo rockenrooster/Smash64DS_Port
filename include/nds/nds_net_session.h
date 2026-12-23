@@ -2,7 +2,7 @@
  *
  * Every console runs the whole match from the same descriptor, seed and
  * input stream. A console records its own player's pad once a tick for a tick
- * a little ahead (gNdsNetDelay), broadcasts its recent records every tick,
+ * a little ahead (gNdsNetDelay), broadcasts its recent records twice a tick,
  * and runs a tick only when it holds that tick's record for every human port
  * (docs/P3_Multiplayer/Smash64DS_Multiplayer_Plan.md sections 5-8). */
 #ifndef NDS_NET_SESSION_H
@@ -11,9 +11,9 @@
 #include <stdint.h>
 
 #define NDS_NET_PORTS            4u
-/* A console's input delay in ticks: it starts at the least, 33 ms, and is each
+/* A console's input delay in ticks: it starts at the least, 17 ms, and is each
  * console's own affair ("This console's input delay", nds_net_session.c). */
-#define NDS_NET_DELAY_LEAST      2u
+#define NDS_NET_DELAY_LEAST      1u
 #define NDS_NET_DELAY_MOST       4u
 extern volatile uint32_t gNdsNetDelay;
 

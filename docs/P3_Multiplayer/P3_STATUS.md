@@ -52,9 +52,10 @@ console that has used wireless cannot exit back to its loader menu.
 
 Ticks are what the consoles agree on (since 2026-12-22; until then pairs of
 ticks, which held every wireless match at 30 frames a second). At the gate of
-tick t a console samples its pad for a tick two to four ahead (its input delay,
-below), broadcasts every record a peer has not acknowledged, and runs the tick
-only once it holds that tick's record for every human port. A wait looks for the
+tick t a console samples its pad for a tick one to four ahead (its input delay,
+below), broadcasts every record a peer has not acknowledged, runs the tick only
+once it holds that tick's record for every human port, and broadcasts again
+behind the tick. A wait looks for the
 missing record every 0.24 ms for three VBlanks, then once a VBlank; nothing
 runs meanwhile and the last frame stays on screen, and after 20 VBlanks the
 lower screen says so. Records travel in the existing controller playback pads,
@@ -64,16 +65,30 @@ battle scene start, before its setup draws a random number.
 
 The input delay is each console's own (since 2026-12-22; a fixed 50 ms before,
 67 until that day). No peer needs to know it: a peer only waits for the record
-of the tick it has reached. It starts every match at two ticks, 33 ms. Every
-INPUT packet says which tick its sender is at and which records it holds, and a
-console that waits past a VBlank sends again, so each console sees when a record
-it had sent in good time still cost a peer a frame. Three of those in three
-seconds make its delay a tick longer, up to four (67 ms); half a minute without
-one makes it a tick shorter again, and that time doubles with every rise in a
-match (`ndsNetDelayHeard`, `ndsNetDelayAdapt`). Two consoles in the harness, two
-one-minute matches each with items and CPUs: with nothing lost both stay at two
-ticks, 58.3-59.5 FPS; with 3% and 10% of the packets lost the delay goes to
-three and four, 57.6-58.6 FPS; 0 desyncs, 0 aborts.
+of the tick it has reached. In a new room it is one tick, 17 ms (two until
+2026-12-23). Every INPUT packet says which tick its sender is at and which
+records it holds, and a console that waits past a VBlank sends again, so each
+console sees when a record it had sent in good time still cost a peer a frame.
+Two of those in ten seconds make its delay a tick longer, up to four (67 ms); a
+minute without one makes it a tick shorter again, that time doubles with every
+rise, and the room's next match begins with what the last one has found
+(`ndsNetDelayHeard`, `ndsNetDelayAdapt`).
+
+Every packet goes out twice (since 2026-12-23): at the gate, and with the same
+records behind the tick, some milliseconds later. What one loses the other
+nearly always brings, and that is what makes one tick of delay enough.
+`scripts/net/test_net_lockstep_model.py` has a model of the battle loop, its
+frame queue and the link around the game's own rules. Late pictures a console in
+100 seconds, by that model, two consoles whose pictures take nine tenths of a
+VBlank:
+
+| Lost | Two ticks, once (before) | One tick, once | One tick, twice (now) |
+|---|---|---|---|
+| 3% of the packets | 0.1 | 4.2 | 0.4 |
+| 10% of the packets | 4.4 | 18 | 1.1 |
+| 10% of the time, 5 ms each | 56 | 24 | 1.6 |
+| 1% of the time, 25 ms each | 0.4 | 11 | 5.7 |
+| 10% of the time, 25 ms each | 23 | 19 | 19 |
 
 In step (since 2026-12-23). The console that loads faster is at the first tick
 first, waits there for the others' records, and used to stay as far ahead of them
@@ -82,10 +97,9 @@ gate of the match and waited 7 ms for it, which left it half of a frame's time,
 and every lost packet cost it a wait. The packets say which tick their sender is
 at. A console that is two ticks or more ahead of the slowest at every one of
 twelve gates shows one picture a VBlank longer, and does so again while it still
-is (`ndsNetLeadNote`, `gNdsNetHolds`). That happens about twice at a match's
-start; after it both have a tick to spare. A smaller lead is left alone, so two
-consoles never take turns. `scripts/net/test_net_in_step.py` has the model with
-two to four consoles, lost packets and one that stumbles.
+is (`ndsNetLeadNote`, `gNdsNetHolds`). That happens at most a few times at a
+match's start. A smaller lead is left alone, so two consoles never take turns.
+The model has two to four consoles, and one that stumbles all the time.
 
 How many ticks a console draws in one frame is its own affair, by its own
 clock (`docs/HOW_IT_WORKS.md`, Timing): one short of time shows 30 frames a
