@@ -560,6 +560,7 @@ class Clips:
             _, _, _, _, first, last, directory, _ = struct.unpack_from('<8I', data, 0)
             if first <= asset <= last:
                 offset, size = struct.unpack_from('<2I', data, directory + 8 * (asset - first))
+                size &= 0xffff          # above it: of the start image before the clip, which the select does without
                 if size:
                     return data[offset:offset + size]
         raise BakeError(f'no clip {asset:#x}')
