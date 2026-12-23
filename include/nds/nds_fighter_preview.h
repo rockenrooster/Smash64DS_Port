@@ -67,13 +67,15 @@ s32 ndsFighterPreviewIsReady(s32 kind);
 s32 ndsFighterPreviewHasFailed(s32 kind);
 /* Whether a slot's fighter is still on his way. */
 s32 ndsFighterPreviewIsAwaited(void);
-/* Once an update, early in the frame: what has landed finds its place, and the
- * next read starts. Nothing without an open archive. */
+/* Whenever there is time: who has landed is ready, and the next read starts.
+ * Nothing without an open archive. */
 void ndsFighterPreviewService(void);
+/* Right after a frame's retrace has begun (ndsPlatformEndFrame), the time to
+ * change texture memory: the service, and the palettes of who is new. */
+void ndsFighterPreviewRetrace(void);
 
 /* From here on the slot shows a kind that is ready, first in this costume: he
- * stays in memory until it hides him or shows another. NULL when his palettes
- * cannot be placed on this line of the screen; then on the next update. */
+ * stays in memory until it hides him or shows another. NULL: he is not. */
 const NDSFighterPreviewSpan *ndsFighterPreviewShow(u32 slot, s32 kind,
                                                    s32 costume);
 void ndsFighterPreviewHide(u32 slot);

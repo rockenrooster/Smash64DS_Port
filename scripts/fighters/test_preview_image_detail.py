@@ -13,15 +13,16 @@ Source references checked here:
   * src/import/battleship_ftmanager.c holds the gate, and
     ftManagerMakeFighter calls it.
   * include/ft/fighter.h defines nFTPlayerKindDemo and nFTPartsDetailLow.
-  * include/sc/scene.h defines nSCKind1PGamePlayers and nSCKind1PIntro.
+  * include/sc/scene.h defines nSCKindVSResults and nSCKind1PIntro.
+  * include/nds/nds_fighter_preview.h declares gNdsFighterPreviewClip, which
+    is set while a character select runs.
   * include/nds/nds_renderer.h declares ndsRendererNativeEnsureOwnerImage.
-  * decomp sc1pintro.c:998 selects LOW for some team opponents, while the 1P
-    CSS maker preserves the default HIGH detail.
+  * decomp sc1pintro.c:998 selects LOW for some team opponents.
 
 Scope actually proven here (host cap: 1 compiler run, 1 execution):
-  * the compiled body loads only detail 0 for CSS HIGH Demo, only detail 1
-    for intro LOW Demo, and only detail 0 for intro HIGH Demo; the VS select
-    and Results Demo fighters load only their own detail.
+  * a character select's fighters, drawn from finished lists, load nothing.
+  * the compiled body loads only detail 1 for intro LOW Demo, and only detail
+    0 for intro HIGH Demo; Results Demo fighters load only their own detail.
   * a HIGH VS battle fighter loads only detail 0, a LOW one both, and one
     the battle keeps low (ndsFTManagerLowDetailOnly) only detail 1.
   * another Demo scene loads both details, and a null descriptor nothing.
@@ -66,8 +67,8 @@ GENERATED_H = (
     "nds_native_fighter_image.generated.h").read_text(encoding="utf-8")
 INTRO_C = (ROOT / "decomp" / "BattleShip-main" / "decomp" / "src" / "sc" /
            "sc1pmode" / "sc1pintro.c").read_text(encoding="utf-8")
-CSS_C = (ROOT / "decomp" / "BattleShip-main" / "decomp" / "src" / "mn" /
-         "mnplayers" / "mnplayers1pgame.c").read_text(encoding="utf-8")
+PREVIEW_H = (ROOT / "include" / "nds" / "nds_fighter_preview.h").read_text(
+    encoding="utf-8")
 
 LOG_CAP = 2000
 
@@ -88,7 +89,8 @@ def extract_wrapper() -> str:
         raise AssertionError("ftManagerMakeFighter lost its image gate")
     fn = function(SRC, "ndsFTManagerEnsureOwnerImages")
     for needle in ("ndsRendererNativeEnsureOwnerImage",
-                   "nSCKind1PGamePlayers",
+                   "gNdsFighterPreviewClip",
+                   "nSCKindVSResults",
                    "nSCKind1PIntro",
                    "nFTPlayerKindDemo",
                    "nFTPartsDetailLow",
@@ -249,6 +251,14 @@ static u32 ndsFTManagerImageSlotForPlayer(s32 player, s32 fkind)
 static int ndsP4ContentLowDetailOnly(s32 player) { (void)player; return FALSE; }
 static int ndsFTManagerLowDetailOnly(s32 player) { return (s_low_only >> player) & 1u; }
 
+/* Set while a character select runs. */
+static const void *(*gNdsFighterPreviewClip)(u32 id, const void *heap, u32 *bytes);
+static const void *a_select(u32 id, const void *heap, u32 *bytes)
+{
+    (void)id; (void)heap; (void)bytes;
+    return NULL;
+}
+
 /* Call-recording stub for the image seam. */
 static u32 g_ensure[8];
 static u32 g_nensure;
@@ -304,8 +314,12 @@ int main(void)
     static const u32 only0[] = { 0u };
     static const u32 only1[] = { 1u };
     static const u32 both[] = { 0u, 1u };
-    check("css_high_demo", nSCKind1PGamePlayers, nFTPlayerKindDemo,
-          nFTPartsDetailHigh, 0, 1u, only0);
+    gNdsFighterPreviewClip = a_select;
+    check("select_high_demo", nSCKind1PGamePlayers, nFTPlayerKindDemo,
+          nFTPartsDetailHigh, 0, 0u, both);
+    check("select_low_demo", nSCKindPlayersVS, nFTPlayerKindDemo,
+          nFTPartsDetailLow, 0, 0u, both);
+    gNdsFighterPreviewClip = NULL;
     check("intro_low_demo", nSCKind1PIntro, nFTPlayerKindDemo,
           nFTPartsDetailLow, 0, 1u, only1);
     check("intro_high_demo", nSCKind1PIntro, nFTPlayerKindDemo,
@@ -313,8 +327,6 @@ int main(void)
     check("results_high_demo", nSCKindVSResults, nFTPlayerKindDemo,
           nFTPartsDetailHigh, 0, 1u, only0);
     check("results_low_demo", nSCKindVSResults, nFTPlayerKindDemo,
-          nFTPartsDetailLow, 0, 1u, only1);
-    check("select_low_demo", nSCKindPlayersVS, nFTPlayerKindDemo,
           nFTPartsDetailLow, 0, 1u, only1);
     check("battle_high", nSCKindVSBattle, nFTPlayerKindMan,
           nFTPartsDetailHigh, 0, 1u, only0);
@@ -382,7 +394,8 @@ class PreviewImageDetailTests(unittest.TestCase):
         for symbol in ("nFTPlayerKindDemo", "nFTPartsDetailLow"):
             self.assertIn(symbol, FIGHTER_H, symbol)
             self.assertIn(symbol, self.wrapper, symbol)
-        for symbol in ("nSCKind1PGamePlayers", "nSCKind1PIntro"):
+        self.assertIn("gNdsFighterPreviewClip", PREVIEW_H)
+        for symbol in ("nSCKindVSResults", "nSCKind1PIntro"):
             self.assertIn(symbol, SCENE_H, symbol)
             self.assertIn(symbol, self.wrapper, symbol)
         self.assertIn("ndsRendererNativeEnsureOwnerImage", RENDERER_H)
@@ -390,17 +403,20 @@ class PreviewImageDetailTests(unittest.TestCase):
         self.assertIn("NDS_NATIVE_IMAGE_OWNER_SLOTS", GENERATED_H)
         self.assertIn("NDS_NATIVE_IMAGE_OWNER_SLOTS", self.wrapper)
 
-    def test_source_context_intro_low_and_css_default(self):
-        """Intro LOW override exists while CSS keeps the default detail."""
+    def test_source_context_intro_low(self):
+        """The intro's LOW override exists."""
         pin(r"desc\.detail\s*=\s*nFTPartsDetailLow\s*;", INTRO_C,
             "sc1pintro.c LOW assignment")
-        pin(r"void\s+mnPlayers1PGameMakeFighter", CSS_C, "CSS maker present")
+
+    def test_compiled_select_loads_none(self):
+        """No image for a character select's fighters."""
+        for case in ("select_high_demo", "select_low_demo"):
+            self.assertIn(f"CASE {case}: PASS", self.out, bounded(self.out))
 
     def test_compiled_gated_demo_loads_single_detail(self):
         """Compiled body loads one image for gated Demo actors."""
-        for case in ("css_high_demo", "intro_low_demo", "intro_high_demo",
-                     "results_high_demo", "results_low_demo",
-                     "select_low_demo"):
+        for case in ("intro_low_demo", "intro_high_demo",
+                     "results_high_demo", "results_low_demo"):
             self.assertIn(f"CASE {case}: PASS", self.out, bounded(self.out))
 
     def test_compiled_battle_loads_the_details_it_draws(self):

@@ -25,6 +25,14 @@ void lbCommonAddMObjForFighterPartsDObj(DObj *dobj, MObjSub **mobjsubs,
         {
             return;
         }
+        /* The character select's materials only hold the number of a face's
+         * picture, and none until a script sets one: the costume's own shows
+         * (FACE_MATERIAL, scripts/fighters/generate_fighter_previews.py). The
+         * halfword is 0 in every file of the source's. */
+        if (normalized_mobjsub.pad00 != 0u)
+        {
+            mobj->texture_id_curr = normalized_mobjsub.pad00;
+        }
         if (costume_matanim_joints != NULL)
         {
             AObjEvent32 *costume_matanim_joint = *costume_matanim_joints;

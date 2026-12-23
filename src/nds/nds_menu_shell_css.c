@@ -243,6 +243,7 @@ static s32 sCssCursorX;
 static s32 sCssCursorY;
 static u32 sCssStatus;
 static s32 sCssHeld;      /* slot whose token the cursor carries, -1 = none */
+static s32 sCssReadAheadCell; /* the previews' cell, -1 = none yet */
 static u32 sCssRegrabTic;
 static u32 sCssBackTics;
 /* The FFA/Team-Battle mode, seeded from the transfer state on CSS entry the way
@@ -315,6 +316,7 @@ static u8 sCssDoorOffset[NDS_CSS_SLOTS];
 static u32 sCssStartWait;
 static u32 sCssReadyBlink;
 static u32 sCssReadyShown;
+static u8 sCssReadyKept;  /* the blink's states with a copy, a bit each */
 /* mnPlayersVSMakePortraitFlash owns one independently-timed flash GObj per
  * player.  The GObj's position is fixed when it is created, so keep the
  * Mario/Fox content id separately from sCssFkind[]: a later kind/holder change

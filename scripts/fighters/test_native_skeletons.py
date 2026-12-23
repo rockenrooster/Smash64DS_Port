@@ -109,6 +109,7 @@ enum { nSCKindPlayersVS=16,nSCKindVSBattle=22,nSCKindVSResults=24 };
 typedef struct { int fkind,pkind,player,detail; } FTDesc;
 static struct { int scene_curr; } gSCManagerSceneData;
 static u32 slots[4],details[4],count;
+static const void *(*gNdsFighterPreviewClip)(u32,const void *,u32 *);   /* no select runs */
 int ndsRendererNativeEnsureOwnerImage(u32 s,u32 d) { slots[count]=s;details[count++]=d;return 1; }
 /* An electric attacker is in the match; Pikachu has an image (Mario and Fox
  * draw from static tables); no content, nobody kept low. */

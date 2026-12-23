@@ -1437,31 +1437,6 @@ FTStatusDesc dFT{N}SpecialStatusDescs[] = {{
 #endif
 """)
 
-    # ---- mnplayersvs --------------------------------------------------------
-    # Variants are never on the CSS: stage only the loader arm. Preview and
-    # image arms belong to selectable fighters.
-    mv = "src/import/battleship_mnplayersvs.c"
-    T.insert_after_block(mv, PF, f"ftManagerSetupFilesAllKind(nFTKind{PN});", f"#if {F}\n    ftManagerSetupFilesAllKind(nFTKind{N});\n#endif\n")
-    if not is_variant:
-        T.insert_after_block(mv, PF, f"&& (fkind != nFTKind{PN})", f"#if {F}\n        && (fkind != nFTKind{N})\n#endif\n")
-        T.insert_after_block(mv, PF, f"ndsMNPlayersVSPreviewPrepareResidentKind(nFTKind{PN});", f"#if {F}\n    (void)ndsMNPlayersVSPreviewPrepareResidentKind(nFTKind{N});\n#endif\n")
-        T.insert_after_block(mv, PF, f"NDS_NATIVE_IMAGE_SLOT_{PU}, 1u) == FALSE))", f"""#if {F}
-    if (fkind == nFTKind{N})
-    {{
-        if ((ndsRendererNativeEnsureOwnerImage(
-                 NDS_NATIVE_IMAGE_SLOT_{U}, 0u) == FALSE) ||
-            (ndsRendererNativeEnsureOwnerImage(
-                 NDS_NATIVE_IMAGE_SLOT_{U}, 1u) == FALSE))
-        {{
-            gNdsPlayersVSPreviewResidentOwnerFailMask |= kind_bit;
-            return FALSE;
-        }}
-        gNdsPlayersVSPreviewResidentReadyMask |= kind_bit;
-        return TRUE;
-    }}
-#endif
-""")
-
     # ---- nds_match_config ---------------------------------------------------
     # (The slot-0 proof fighter selector, NDS_PROOF_FIGHTER0, is gone: no
     # proof-fighter #error row.)

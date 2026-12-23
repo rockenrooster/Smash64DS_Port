@@ -576,6 +576,30 @@ $(NDS_STAGE_PREVIEWS): $(NDS_NATIVE_STAGE_GENERATOR_PREREQ) $(PROJECT_ROOT)/incl
 	@mkdir -p $(dir $@)
 	python "$(PROJECT_ROOT)/scripts/stages/generate_stage_previews.py" --output "$@" $(NDS_STAGE_PREVIEW_ARGS)
 $(OUTPUT).nds: $(NDS_STAGE_PREVIEWS)
+# The character select's fighters, each one's data and finished lists in one
+# span (src/nds/nds_fighter_preview.c): the source's twelve, Metal Mario and
+# the enabled contents.
+NDS_FIGHTER_PREVIEWS := $(NITROFS_DIR)/fighters/previews.bin
+$(NDS_FIGHTER_PREVIEWS): $(NDS_FTANIM_STREAM_ASSET) $(NDS_P4_ANIM_STREAM) \
+		$(if $(NDS_P4_ENABLED),$(NDS_P4_CSS_DIR)/nds_p4_css.generated.inc) \
+		$(foreach name,$(NDS_P4_ENABLED),$(NDS_P4_GEN)/$(name)/nds_p4_$(name).generated.c) \
+		$(NDS_P4_EXPORT_FILES) $(wildcard $(PROJECT_ROOT)/scripts/p4/owners/*.json) \
+		$(wildcard $(BATTLESHIP_O2R)/reloc_fighters_main/*Main $(BATTLESHIP_O2R)/reloc_fighters_main/*Model) \
+		$(PROJECT_ROOT)/$(BATTLESHIP_DECOMP)/src/ft/ftparam.c $(PROJECT_ROOT)/$(BATTLESHIP_DECOMP)/src/ft/ftdata.c \
+		$(wildcard $(PROJECT_ROOT)/$(BATTLESHIP_DECOMP)/src/sc/scsubsys/scsubsysdata*.c) \
+		$(addprefix $(PROJECT_ROOT)/scripts/fighters/,generate_fighter_previews.py fighter_preview_lists.py \
+			fighter_preview_source.py fighter_list_emitter.py generate_nds_native_owners.py \
+			fighter_production_manifest.json) \
+		$(addprefix $(PROJECT_ROOT)/scripts/stages/,stage_preview_material.py stage_preview_model.py) \
+		$(addprefix $(PROJECT_ROOT)/scripts/p4/,p4_admission.py p4_contents.py p4_native_owner.py \
+			p4_source_pack.py ft_layout.py remix_rom.py contents.json)
+	@mkdir -p $(dir $@)
+	python "$(PROJECT_ROOT)/scripts/fighters/generate_fighter_previews.py" --output "$@" \
+		--clips "$(NDS_FTANIM_STREAM_ASSET)" $(if $(NDS_P4_ANIM_STREAM),"$(NDS_P4_ANIM_STREAM)") \
+		--contents "$(NDS_P4_ENABLED)" \
+		--generated "$(NDS_P4_GEN)" --export-root "$(NDS_P4_EXPORT)" \
+		--screen "$(NDS_P4_CSS_DIR)/nds_p4_css_screen.generated.h"
+$(OUTPUT).nds: $(NDS_FIGHTER_PREVIEWS)
 endif
 # Under src/nds/generated/ because that whole directory is gitignored (.gitignore
 # line 39); at src/nds/ the header matched no ignore pattern (the neighbouring
