@@ -497,6 +497,24 @@ transfer first (`02f17b20f59`); a hardware retest decides. Channel 13 stays (own
 | `frzr` | 2 | Freeze report: the guest's game thread blocked at batch 600 (`NDS_NET_LAB_HANG=2`, DK against Luigi on Dream Land). The host waited 10 s, ended the match ("Connection lost", 1 abort) and went back to the lobby; the guest's lower screen showed the report 3-4 s after its last frame: game thread waiting (status 3), first stacked return `ndsNetBattleGate` (the blocked call), then `ndsR2HostBattlePresent`, `ndsR2BattleRun`, `syTaskmanRunTask`; BGM SEQ 0x68E then 0xA1C a few seconds later (the ARM7 still streaming), RX ring overflows climbing (nobody drained the frozen console's ring). Breakpoints on the trip marker and the renderer confirmed one trip and a redraw each second |
 | `frz3` | 2 | The owner's freeze setup in the harness after the music changes (`NDS_NET_LAB_SWEEP_REPRO=2`: DK against Luigi, every VS stage in turn, items at Very High, scripted pads), 24 minutes with window captures every 2 minutes: 10 matches on each console, 0 aborts, 0 desyncs, 0 BGM error stops, 0 heap overflows; the guest's longest lockstep wait 10 VBlanks. No freeze reproduced in the emulator: the hardware retest with the freeze report (play-1007g) is the evidence still owed |
 
+## Evidence (2026-12-23, two linked consoles on one clock)
+
+Matches with two humans on scripted pads, two level-9 CPUs and every item at the
+highest rate; "heavy" is `NDS_NET_LAB_SWEEP_REPRO=3`, five minutes each. Waits are
+those of one console in one match behind its first ticks, a late picture is one
+shown for a refresh more than planned. 0 desyncs, 0 lost connections in all of them.
+
+| Run | What | Result |
+| --- | --- | --- |
+| before | delay 2 ticks, each packet once, not in step | the console that loaded first waited at up to 4,049 of 4,086 gates, 7 ms each |
+| `h1` | the same, in step | 3 matches: 0 and 10 waits, 59.5-59.7 FPS |
+| `e1` | `h1`, one console mute for a second at every match's end | 3 matches, all of them finished with a result (NO CONTEST before) |
+| `r2` | heavy, delay 2 | 2 matches: 0 and 10 waits, 59.8-59.9 FPS, 1 to 14 late pictures of 18,486 |
+| `r1` | heavy, delay 1 | 2 matches: 0 to 32 waits, 59.9 FPS, 0 to 4 late pictures |
+| `k1` | delay from 1 tick, each packet twice | 3 matches: 1 to 15 waits of about 2 ms, 59.5-59.8 FPS, 0 to 3 late pictures of 4,086 |
+| `k2` | `k1` with 3% of the packets lost | 3 matches: 1 to 27 waits, 59.5-59.7 FPS, 0 to 2 late pictures |
+| `k3` | `k1` with 10% lost | 2 matches: 30 to 60 waits, 59.5-59.7 FPS, no late picture; the delay stays at one tick |
+
 ## Open
 
 - Hardware validation: an original DS and a DS Lite play through (owner,

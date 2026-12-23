@@ -41,6 +41,6 @@ Copy `build\melonDS.exe` to `emulators\melonds-mp\` when the build has ended.
 
 - `scripts/tools/wireless_lag.ps1` and any other tool that starts
   `emulators/melonds-mp/melonDS.exe` need nothing new.
-- A clean session: each radio sends one packet a tick and receives all of the other's,
+- A clean session: each radio sends two packets a tick and receives all of the other's,
   and no wait reaches a refresh but at a match's first ticks, where the consoles'
   loads differ.
