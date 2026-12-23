@@ -41,6 +41,7 @@
 #include <sys/obj.h>
 #include <ft/fighter.h>
 #include <nds/nds_arm_fixed.h>
+#include <nds/nds_hwmath_unit.h>
 #include <nds/renderer_fighter_lean.h>
 
 extern u16 gSYSinTable[0x800];
@@ -190,6 +191,198 @@ const u16 *ndsFtrLeanSinTable(void)
 #define NDS_FTR_LEAN_PACK(low, high) \
     ((s32)(((u32)(low) & 0xffffu) | ((u32)(high) << 16)))
 
+/* ---- animation locks ------------------------------------------------------
+ *
+ * A joint of a fighter whose animation locks are on (every motion of Yoshi's,
+ * some of Bowser's, Samus with her beam out) hands its children the scale of the
+ * whole chain and takes its parent's out of its own axes. ndsFtrLeanLockLocal is the
+ * source's arithmetic for it (lbCommonMatrixTraRotScaInv), and ndsFtrLeanRareJoint
+ * puts its cells to the parent: 720 ticks a joint with what lies between them.
+ * Below is the same to the bit in one function, for any joint with a plain
+ * transform, scales above nothing and values in range
+ * (scripts/fighters/test_lean_lock_joint.py, 2026-12-23). */
+
+/* (s32)((1.0F / inv) * 256.0F) for an accumulated scale `inv` at Q16. A unit
+ * scale is 256 exactly; any other is the hardware divide, memoized per axis: a
+ * scaled chain's joints mostly carry their parent's accumulated scale on (a
+ * scaled root over unit joints), so the value an axis divided by last usually
+ * comes back (perf, 2026-10-18: four Bowsers spent 27% of the lock builder
+ * waiting on the divider). */
+s32 ndsFtrLeanLockInverse(u32 axis, s32 inv)
+{
+    static s32 of[3] = { NDS_FTR_LEAN_ACCUM_ONE, NDS_FTR_LEAN_ACCUM_ONE,
+                         NDS_FTR_LEAN_ACCUM_ONE };
+    static s32 inverse[3] = { 256, 256, 256 };
+
+    if (inv != of[axis])
+    {
+        inverse[axis] = (s32)ndsHwMathDivideFast((s64)1 << 24, inv);
+        of[axis] = inv;
+    }
+    return inverse[axis];
+}
+
+/* ndsCollisionF32ToFixed(value, 16), which rounds a half away from zero, for a
+ * value below 2^14. */
+NDS_FTR_LEAN_KERNEL_INLINE s32 ndsFtrLeanLockFixed(u32 bits)
+{
+    const s32 sign = (s32)bits >> 31;
+    const u32 twice = ndsArmLsr((bits << 8) | 0x80000000u,
+                                141u - ((bits << 1) >> 24));
+
+    return (s32)(((twice + 1u) >> 1) ^ (u32)sign) - sign;
+}
+
+/* ndsFighterMatrixAngleToIndexExact, for an angle below 2^14: the product with
+ * the source's constant (0xa2f983 is it times 2^14) rounded to 24 bits, a tie to
+ * the even one, as single precision does, then cut. */
+NDS_FTR_LEAN_KERNEL_INLINE s32 ndsFtrLeanLockAngle(u32 bits)
+{
+    const s32 sign = (s32)bits >> 31;
+    const u64 product = (u64)((bits << 8) | 0x80000000u) * 0xa2f98300u;
+    u32 high = (u32)(product >> 32);
+    u32 low = (u32)product;
+    u32 shift = 140u - ((bits << 1) >> 24);
+    u32 rounded;
+
+    if ((high & 0x80000000u) == 0u)
+    {
+        high = (high << 1) | (low >> 31);
+        low <<= 1;
+        shift++;
+    }
+    rounded = (high >> 8) + ((high >> 7) & 1u);
+    if (((high & 0xffu) == 0x80u) && (low == 0u))
+    {
+        rounded &= ~1u;
+    }
+    rounded = ndsArmLsr(rounded, shift);
+    return (s32)(rounded ^ (u32)sign) - sign;
+}
+
+/* `inv` is the parent's accumulated scale, `accum` the joint's own. FALSE: a
+ * joint for the long way, and nothing is written. */
+static s32 NDS_FTR_LEAN_RARE_CODE
+ndsFtrLeanLockJoint(const DObj *dobj, const NDSFtrLeanWorld *parent,
+                    NDSFtrLeanWorld *out, const s32 *inv, s32 *accum,
+                    u32 *dst, u32 shift)
+{
+    const f32 *const translate = &dobj->translate.vec.f.x;
+    const f32 *const rotate = &dobj->rotate.vec.f.x;
+    const f32 *const scale = &dobj->scale.vec.f.x;
+    s32 local[3];
+    s32 chain[3];
+    s32 sines[3];
+    s32 cosines[3];
+    s32 over[3];
+    s32 cells[9];
+    s32 world[9];
+    u32 scaled = 0u;
+    u32 i;
+
+    for (i = 0u; i < 3u; i++)
+    {
+        const u32 place = ndsArmBits(translate[i]);
+        const u32 turn = ndsArmBits(rotate[i]);
+        const u32 size = ndsArmBits(scale[i]);
+
+        if ((inv[i] <= 0) || (ndsArmBelow(place, 14u) == FALSE) ||
+            (ndsArmBelow(turn, 14u) == FALSE))
+        {
+            return FALSE;
+        }
+        chain[i] = inv[i];
+        if (size != NDS_FTR_LEAN_ONE_BITS)
+        {
+            if (ndsArmBelow(size, 14u) == FALSE)
+            {
+                return FALSE;
+            }
+            chain[i] = (s32)(((s64)ndsFtrLeanLockFixed(size) * inv[i]) >> 16);
+        }
+        if ((u32)chain[i] >= (64u << 16))
+        {
+            return FALSE;
+        }
+        over[i] = (inv[i] == NDS_FTR_LEAN_ACCUM_ONE) ? 256 :
+            ndsFtrLeanLockInverse(i, inv[i]);
+        scaled |= (u32)(inv[i] ^ NDS_FTR_LEAN_ACCUM_ONE) |
+            (u32)(chain[i] ^ NDS_FTR_LEAN_ACCUM_ONE);
+        local[i] = ndsFtrLeanLockFixed(place);
+        ndsArmSinCos(gNdsFtrLeanSinHalf, ndsFtrLeanLockAngle(turn), FALSE,
+                     &sines[i], &cosines[i]);
+    }
+    /* The rotation's cells at Q16, and each scaled as the source does; by one, as
+     * nearly all are, that leaves it as it is. */
+    {
+        const s32 xy = (sines[0] * sines[1]) >> 15;
+        const s32 cy = (cosines[0] * sines[1]) >> 15;
+
+        cells[0] = (cosines[1] * cosines[2]) >> 14;
+        cells[1] = (cosines[1] * sines[2]) >> 14;
+        cells[2] = sines[1] * -2;
+        cells[3] = ((xy * cosines[2]) >> 14) - ((cosines[0] * sines[2]) >> 14);
+        cells[4] = ((xy * sines[2]) >> 14) + ((cosines[0] * cosines[2]) >> 14);
+        cells[5] = (sines[0] * cosines[1]) >> 14;
+        cells[6] = ((cy * cosines[2]) >> 14) + ((sines[0] * sines[2]) >> 14);
+        cells[7] = ((cy * sines[2]) >> 14) - ((sines[0] * cosines[2]) >> 14);
+        cells[8] = (cosines[0] * cosines[1]) >> 14;
+    }
+    for (i = 0u; i < 9u; i += 3u)
+    {
+        s32 x = cells[i];
+        s32 y = cells[i + 1u];
+        s32 z = cells[i + 2u];
+        s32 to;
+
+        if (scaled != 0u)
+        {
+            const s32 whole = chain[i / 3u] >> 8;
+
+            x = (((x * whole) >> 8) * over[0]) >> 8;
+            y = (((y * whole) >> 8) * over[1]) >> 8;
+            z = (((z * whole) >> 8) * over[2]) >> 8;
+        }
+        to = (s32)((((s64)x * (s16)parent->b0) + ((s64)y * (s16)parent->b1) +
+                    ((s64)z * (s16)parent->b2)) >> 16);
+        world[i] = to;
+        dst[i] = (u32)to;
+        to = (s32)((((s64)x * (parent->b0 >> 16)) +
+                    ((s64)y * (parent->b1 >> 16)) +
+                    ((s64)z * (parent->b2 >> 16))) >> 16);
+        world[i + 1u] = to;
+        dst[i + 1u] = (u32)to;
+        to = (s32)((((s64)x * (s16)parent->z01) +
+                    ((s64)y * (parent->z01 >> 16)) +
+                    ((s64)z * parent->z2)) >> 16);
+        world[i + 2u] = to;
+        dst[i + 2u] = (u32)to;
+    }
+    out->t[0] = parent->t[0] + (s32)(
+        (((s64)local[0] * (s16)parent->b0) + ((s64)local[1] * (s16)parent->b1) +
+         ((s64)local[2] * (s16)parent->b2)) >> 16);
+    out->t[1] = parent->t[1] + (s32)(
+        (((s64)local[0] * (parent->b0 >> 16)) +
+         ((s64)local[1] * (parent->b1 >> 16)) +
+         ((s64)local[2] * (parent->b2 >> 16))) >> 16);
+    out->t[2] = parent->t[2] + (s32)(
+        (((s64)local[0] * (s16)parent->z01) +
+         ((s64)local[1] * (parent->z01 >> 16)) +
+         ((s64)local[2] * parent->z2)) >> 16);
+    out->b0 = NDS_FTR_LEAN_PACK(world[0], world[1]);
+    out->b1 = NDS_FTR_LEAN_PACK(world[3], world[4]);
+    out->b2 = NDS_FTR_LEAN_PACK(world[6], world[7]);
+    out->z01 = NDS_FTR_LEAN_PACK(world[2], world[5]);
+    out->z2 = world[8];
+    dst[9] = (u32)(out->t[0] >> shift);
+    dst[10] = (u32)(out->t[1] >> shift);
+    dst[11] = (u32)(out->t[2] >> shift);
+    accum[0] = chain[0];
+    accum[1] = chain[1];
+    accum[2] = chain[2];
+    return TRUE;
+}
+
 /* A joint without a plain FighterParts transform, or one of a fighter whose
  * animation locks are on: the caller's source builder makes its local (16.16
  * cells, row major, the translation last), threading the locks' scale
@@ -208,6 +401,12 @@ ndsFtrLeanRareJoint(const NDSFtrLeanJoint *joint,
     u32 row;
     u32 col;
 
+    if ((joint->local_kind == NDS_FTR_LEAN_LOCAL_PARTS) &&
+        (ndsFtrLeanLockJoint(joint->dobj, parent, out, accum[0], accum[1], dst,
+                             shift) != FALSE))
+    {
+        return TRUE;
+    }
     accum[1][0] = accum[0][0];
     accum[1][1] = accum[0][1];
     accum[1][2] = accum[0][2];
