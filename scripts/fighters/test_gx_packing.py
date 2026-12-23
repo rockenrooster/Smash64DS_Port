@@ -14,7 +14,8 @@ import fighter_list_emitter as fle
 
 ROOT = Path(__file__).resolve().parents[2]
 LISTS = ROOT / 'src/nds/nds_renderer_native_lean_lists.c'
-ENTRY = [ROOT / 'src/nds' / name for name in ('nds_renderer_native_entry.c', 'nds_renderer_native_entry_packet.c')]
+KEPT = ROOT / 'src/nds/nds_list_record.exec.inc'
+STREAM = ROOT / 'include/nds/nds_gx_stream.h'
 PARAMS = {0x10: 1, 0x11: 0, 0x12: 1, 0x13: 1, 0x14: 1, 0x15: 0, 0x16: 16, 0x17: 12, 0x1c: 3, 0x20: 1, 0x21: 1, 0x22: 1,
           0x23: 2, 0x24: 1, 0x25: 1, 0x26: 1, 0x27: 1, 0x28: 1, 0x29: 1, 0x2a: 1, 0x2b: 1, 0x30: 1, 0x32: 1, 0x33: 1, 0x40: 1}
 HEAD = r'''
@@ -158,7 +159,13 @@ def headers(words):
     return count
 
 
-def test_entry_effects_record_no_command_without_a_parameter():
-    calls = [n for path in ENTRY for n in re.findall(r'\bndsEntryPacketCmd\(&?\w+, \w+, (\w+)', path.read_text(encoding='utf-8'))]
-    assert len(calls) >= 8
-    assert all(re.fullmatch(r'[1-9]\d*u', n) for n in calls), calls
+def test_kept_lists_pack_each_command_with_its_parameters():
+    """An owner's list that is kept (nds_list_record.exec.inc) holds no command without one, so none of its words
+    can end with one."""
+    kept = KEPT.read_text(encoding='utf-8')
+    number = {name: int(value, 16) for name, value in
+              re.findall(r'^#define (NDS_(?:GX|LIST)_CMD_\w+)\s+0x([0-9a-f]+)u', STREAM.read_text(encoding='utf-8') + kept, re.M)}
+    calls = re.findall(r'\bndsListCommand\((\w+)\);((?:\s*ndsListParameter\([^;]*\);)*)', kept)
+    assert len(calls) == len(re.findall(r'\bndsListCommand\((?!u32)', kept)) >= 9
+    for name, parameters in calls:
+        assert parameters.count('ndsListParameter(') == PARAMS[number[name]] > 0, name

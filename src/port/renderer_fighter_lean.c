@@ -1413,6 +1413,22 @@ ndsFtrLeanRowsBuild(NDSFtrLeanRows *rows, u32 roots)
     return reason;
 }
 
+/* The one fighter whose lists outgrow an entry, at either detail: Palutena,
+ * 3,215 words against 3,084. To find that out took a walk over all of her,
+ * 480K ticks, before the one that counts. (Every fighter played, one on one
+ * and four at once, 2026-12-22. One that comes to outgrow it still finds out
+ * by itself, once a battle.) */
+static inline u32 ndsFtrLeanOwnerIsWide(u32 owner_slot)
+{
+#if NDS_P4_PALUTENA
+    return (owner_slot == NDS_P4_RENDERER_OWNER_SLOT(NDS_P4_CONTENT_PALUTENA)) ?
+        TRUE : FALSE;
+#else
+    (void)owner_slot;
+    return FALSE;
+#endif
+}
+
 static u32 __attribute__((noinline, cold, optimize("Os")))
 ndsFtrLeanMaterializeFor(u32 slot, u32 *entry, const u32 *key, u32 count,
                          u32 owner_slot, u32 use_low_detail,
@@ -1446,7 +1462,8 @@ ndsFtrLeanMaterializeFor(u32 slot, u32 *entry, const u32 *key, u32 count,
         }
     }
     wide = ((allow_wide != FALSE) &&
-            (((use_low_detail == FALSE) && (inst->wide_high != 0u)) ||
+            ((ndsFtrLeanOwnerIsWide(owner_slot) != FALSE) ||
+             ((use_low_detail == FALSE) && (inst->wide_high != 0u)) ||
              ((memo & NDS_FTR_LEAN_WALK_WIDE) != 0u))) ? TRUE : FALSE;
     if ((inst->walk & NDS_FTR_LEAN_WALK_SEEN(use_low_detail)) == 0u)
     {

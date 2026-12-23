@@ -147,35 +147,25 @@ void ndsBaseGRCommonSetupInitAll(void);
  *   DObj renderer rather than a Sector-specific native packet; the law 8
  *   packet for every stage is one pipeline job (P2-4n1).
  */
-u32 ndsRendererEntryEffectPacketArenaWords(void);
-void ndsRendererEntryEffectPacketArenaSet(u32 *arena, u32 words);
-
 /* The checked allocator halts on an overflow, and the match still allocates
- * after stage setup; the packet arena is taken only when this much stays free
+ * after stage setup: the Arwing's list is taken only when this much stays free
  * after it. */
-#define NDS_GR_SECTOR_PACKET_HEAP_MARGIN 0x18000u
-
-/* The Arwing's draw packets (nds_renderer_native_common.c): one arena in this
- * scene's heap for the eight FoxSpecial3 roots it draws. */
-static void ndsGRSectorEntryPacketArenaInit(void)
-{
-    u32 words = ndsRendererEntryEffectPacketArenaWords();
-    u32 free_bytes = (u32)((uintptr_t)gSYTaskmanGeneralHeap.end -
-                           (uintptr_t)gSYTaskmanGeneralHeap.ptr);
-    u32 *arena = NULL;
-
-    if ((words != 0u) &&
-        (free_bytes >= words * 4u + NDS_GR_SECTOR_PACKET_HEAP_MARGIN))
-    {
-        arena = (u32 *)syTaskmanMalloc((size_t)(words * 4u), 0x20u);
-    }
-    ndsRendererEntryEffectPacketArenaSet(arena, (arena != NULL) ? words : 0u);
-}
+#define NDS_GR_SECTOR_LIST_HEAP_MARGIN 0x18000u
 
 void ndsGRSectorSetupInitAll(void)
 {
+    /* FoxSpecial3's body list, 300 corners of the ship that never change. */
+    const u32 bytes = ndsRendererEntryStillWords(161u, 0x1fa0u) * sizeof(u32);
+
     ndsBaseGRCommonSetupInitAll();
-    ndsGRSectorEntryPacketArenaInit();
+    if ((bytes != 0u) &&
+        ((u32)((uintptr_t)gSYTaskmanGeneralHeap.end -
+               (uintptr_t)gSYTaskmanGeneralHeap.ptr) >=
+         bytes + NDS_GR_SECTOR_LIST_HEAP_MARGIN))
+    {
+        ndsRendererEntryStillLend(161u, 0x1fa0u,
+                                  syTaskmanMalloc(bytes, 0x20u));
+    }
 }
 
 /* SECTOR-ARWING: Arwing GObj accessor for the movement route. The source

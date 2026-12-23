@@ -343,6 +343,7 @@ sb32 ndsRendererSubmitNativeItemIwark(
 static NDSFighterDLDrawState sNdsRendererAdapterStagePersistentState;
 static NDSRendererStats sNdsRendererAdapterStagePersistentStats;
 static sb32 sNdsRendererAdapterStagePersistentActive;
+static sb32 sNdsRendererAdapterStagePersistentFresh;    /* no list drew in them yet */
 /* Set only while an EFFECT tree submit is on the stack. The stage, the weapons
  * and the effects all reach the hardware through the same SubmitStageDL, and
  * the stage submits hundreds of lists per frame, so publishing the executor's
@@ -699,6 +700,47 @@ void ndsRendererAdapterCaptureItemDisplayProcState(void)
     }
 }
 
+/* An item drawn without its display proc: the state the four procs of
+ * battleship_item_link_core.c write in front of the model, as the function
+ * above would read it back. `xlu`: they set the second head as well. */
+static void ndsRendererAdapterSkipItemDisplayProc(sb32 colanim, sb32 xlu,
+                                                  u32 env_color)
+{
+    u32 head;
+
+    ndsRendererAdapterMarkDisplayProcHeads();
+    for (head = 0u; head < NDS_RENDERER_STAGE_DL_HEADS; head++)
+    {
+        const u32 set = ((colanim != FALSE) &&
+                         ((head == 0u) || ((head == 1u) && (xlu != FALSE)))) ? 1u : 0u;
+
+        sNdsRendererAdapterItemColorMask[head] = set * 2u;
+        sNdsRendererAdapterItemPrimColor[head] = 0u;
+        sNdsRendererAdapterItemEnvColor[head] = (set != 0u) ? env_color : 0u;
+        sNdsRendererAdapterItemOtherModeL[head] = (set == 0u) ? 0u :
+            (head == 0u) ? (G_RM_PASS | G_RM_AA_ZB_OPA_SURF2) :
+                           (G_RM_PASS | G_RM_AA_ZB_XLU_SURF2);
+        sNdsRendererAdapterItemOtherModeLValid[head] = set;
+        sNdsRendererAdapterItemOtherModeH[head] = (set != 0u) ? G_CYC_2CYCLE : 0u;
+        sNdsRendererAdapterItemOtherModeHValid[head] = set;
+    }
+}
+
+/* And what they write behind it: the mode an effect without one of its own
+ * inherits (ndsRendererAdapterCloseDisplayProcSpan). */
+static void ndsRendererAdapterSkippedItemDisplayProcEnd(sb32 colanim, sb32 xlu)
+{
+    if (colanim != FALSE)
+    {
+        sNdsRendererAdapterEffectOtherModeL =
+            (sNdsRendererAdapterEffectOtherModeL & 7u) |
+            ((xlu != FALSE) ? (G_RM_AA_ZB_XLU_SURF | G_RM_AA_ZB_XLU_SURF2) :
+                              (G_RM_AA_ZB_OPA_SURF | G_RM_AA_ZB_OPA_SURF2));
+        sNdsRendererAdapterEffectOtherModeValid = 1u;
+        sNdsRendererAdapterEffectOtherModeThisProc = 1u;
+    }
+}
+
 void ndsRendererAdapterBeginStageTraversal(void)
 {
     bzero(&sNdsRendererAdapterStagePersistentState,
@@ -716,6 +758,7 @@ void ndsRendererAdapterBeginStageTraversal(void)
         sNdsRendererAdapterStagePersistentStats.light_dir_mask = 1u;
     }
     sNdsRendererAdapterStagePersistentActive = TRUE;
+    sNdsRendererAdapterStagePersistentFresh = TRUE;
     ndsRendererProfileSetOwner(NDS_RENDERER_PROFILE_OWNER_STAGE);
 }
 
@@ -1656,9 +1699,9 @@ static sb32 ndsRendererAdapterBuildNativeMaterial(
  *
  * The camera capture loop calls this before RecordCapturedDisplay.  A source
  * GObj is bound once for its current allocation lifetime, then the hot path
- * jumps straight to its owner.  Effects whose display proc only hands their
- * tree over are drawn without calling it
- * (ndsStageGCDrawAllLoopSubmitNdlEffect).
+ * jumps straight to its owner.  Effects and items whose display proc only sets
+ * a state and hands their tree over are drawn without calling it
+ * (ndsStageGCDrawAllLoopSubmitNdlEffect, ...NdlItem).
  */
 #define NDS_NDL_RECORD_COUNT 64u
 #define NDS_NDL_OWNER_EFFECT 1u
@@ -1667,7 +1710,6 @@ static sb32 ndsRendererAdapterBuildNativeMaterial(
 #define NDS_NDL_OWNER_ITEM 6u
 #define NDS_NDL_OWNER_NEGATIVE 0xffffu
 #define NDS_NDL_FLAG_BOUND 1u
-#define NDS_NDL_DOBJ_MAX 2u
 
 typedef struct NDSNdlRecord
 {
@@ -1676,12 +1718,6 @@ typedef struct NDSNdlRecord
     u16 owner;
     u8 kind;
     u8 flags;
-    /* Link's Bomb. */
-    DObj *dobj[NDS_NDL_DOBJ_MAX];
-    const Gfx *body[NDS_NDL_DOBJ_MAX];
-    u32 hdr[NDS_NDL_DOBJ_MAX];
-    u8 body_count;
-    u8 pad[3];
 } NDSNdlRecord;
 
 volatile u32 gNdsNdlDispatch[NDS_NDL_KIND_COUNT];
@@ -1689,7 +1725,6 @@ volatile u32 gNdsNdlFallback[NDS_NDL_KIND_COUNT];
 volatile u32 gNdsNdlProcsSkipped;
 volatile u32 gNdsNdlBindCount;
 volatile u32 gNdsNdlNegativeBindCount;
-volatile u32 gNdsNdlItemRejectStep;
 
 static NDSNdlRecord sNdsNdlRecords[NDS_NDL_RECORD_COUNT];
 
@@ -1699,172 +1734,6 @@ static u32 ndsNdlRecordIndex(u32 serial)
 {
     return serial & (NDS_NDL_RECORD_COUNT - 1u);
 }
-
-static sb32 ndsNdlDObjVisible(const DObj *dobj)
-{
-    const DObj *walk = dobj;
-    u32 depth = 0u;
-
-    if ((dobj == NULL) || ((dobj->flags & DOBJ_FLAG_NOTEXTURE) != 0u))
-    {
-        return FALSE;
-    }
-    /*
-     * BattleShip roots end at DOBJ_PARENT_NULL ((DObj *)1), not at C NULL.
-     * The source tree walkers stop on that sentinel; dereferencing it here
-     * faults on the first direct ImpactWave draw.
-     */
-    while ((walk != NULL) && (walk != DOBJ_PARENT_NULL) &&
-           (depth++ < NDS_RENDERER_ADAPTER_DOBJ_PARENT_MAX))
-    {
-        if ((walk->flags & DOBJ_FLAG_HIDDEN) != 0u)
-        {
-            return FALSE;
-        }
-        walk = walk->parent;
-    }
-    return (walk == DOBJ_PARENT_NULL) ? TRUE : FALSE;
-}
-
-#if NDS_LINK
-extern void itDisplayColAnimXLUProcDisplay(GObj *item_gobj);
-
-static void ndsNdlScanLinkBombTree(DObj *dobj, const u8 *asset_base,
-                                     NDSNdlRecord *record, u32 depth)
-{
-    DObj *sibling;
-
-    if ((dobj == NULL) || (asset_base == NULL) || (record == NULL) ||
-        (depth >= NDS_RENDERER_ADAPTER_DOBJ_PARENT_MAX))
-    {
-        return;
-    }
-    if (dobj->dl_link != NULL)
-    {
-        DObjDLLink *link = dobj->dl_link;
-        u32 i;
-
-        for (i = 0u; i < GC_COMMON_MAX_DLLINKS; i++, link++)
-        {
-            u32 root = 0u;
-            u32 j;
-
-            if (link->list_id == NDS_RENDERER_STAGE_DL_HEADS)
-            {
-                break;
-            }
-            if ((link->list_id < 0) ||
-                ((u32)link->list_id >= NDS_RENDERER_STAGE_DL_HEADS))
-            {
-                break;
-            }
-            if (link->dl == (const Gfx *)(asset_base +
-                    NDS_NATIVE_LINK_BOMB_BODY_ROOT))
-            {
-                root = NDS_NATIVE_LINK_BOMB_BODY_ROOT;
-            }
-            else if (link->dl == (const Gfx *)(asset_base +
-                         NDS_NATIVE_LINK_BOMB_FUSE_ROOT))
-            {
-                root = NDS_NATIVE_LINK_BOMB_FUSE_ROOT;
-            }
-            if (root == 0u)
-            {
-                continue;
-            }
-            for (j = 0u; j < record->body_count; j++)
-            {
-                if (record->hdr[j] == root)
-                {
-                    root = 0u;
-                    break;
-                }
-            }
-            if ((root != 0u) &&
-                (record->body_count < NDS_NDL_DOBJ_MAX))
-            {
-                u32 out = record->body_count++;
-                record->dobj[out] = dobj;
-                record->body[out] = link->dl;
-                record->hdr[out] = root;
-            }
-        }
-    }
-    if (dobj->child != NULL)
-    {
-        ndsNdlScanLinkBombTree(
-            dobj->child, asset_base, record, depth + 1u);
-    }
-    if (dobj->sib_prev == NULL)
-    {
-        sibling = dobj->sib_next;
-        while (sibling != NULL)
-        {
-            ndsNdlScanLinkBombTree(
-                sibling, asset_base, record, depth + 1u);
-            sibling = sibling->sib_next;
-        }
-    }
-}
-
-static sb32 ndsNdlValidateLinkBombRecord(
-    const NDSNdlRecord *record, const u8 *asset_base, u32 asset_bytes)
-{
-    u32 mask = 0u;
-    u32 i;
-
-    if ((record == NULL) || (asset_base == NULL) ||
-        (asset_bytes < NDS_NATIVE_LINK_BOMB_FILE_END) ||
-        (record->body_count != 2u))
-    {
-        return FALSE;
-    }
-    for (i = 0u; i < record->body_count; i++)
-    {
-        const Gfx *dl = record->body[i];
-
-        if ((record->dobj[i] == NULL) || (record->dobj[i]->mobj != NULL) ||
-            (dl == NULL))
-        {
-            return FALSE;
-        }
-        if (record->hdr[i] == NDS_NATIVE_LINK_BOMB_BODY_ROOT)
-        {
-            if ((asset_bytes <
-                    (NDS_NATIVE_LINK_BOMB_BODY_ROOT +
-                     NDS_NATIVE_LINK_BOMB_BODY_DL_BYTES)) ||
-                (dl[11].words.w0 != NDS_NATIVE_LINK_BOMB_BODY_TLUT_W0) ||
-                (dl[11].words.w1 != (u32)(uintptr_t)(
-                    asset_base + NDS_NATIVE_LINK_BOMB_TLUT_OFFSET)) ||
-                (dl[17].words.w0 != NDS_NATIVE_LINK_BOMB_BODY_IMAGE_W0) ||
-                (dl[17].words.w1 != (u32)(uintptr_t)(
-                    asset_base + NDS_NATIVE_LINK_BOMB_BODY_IMAGE_OFFSET)))
-            {
-                return FALSE;
-            }
-            mask |= 1u;
-        }
-        else if (record->hdr[i] == NDS_NATIVE_LINK_BOMB_FUSE_ROOT)
-        {
-            if ((asset_bytes <
-                    (NDS_NATIVE_LINK_BOMB_FUSE_ROOT +
-                     NDS_NATIVE_LINK_BOMB_FUSE_DL_BYTES)) ||
-                (dl[13].words.w0 != NDS_NATIVE_LINK_BOMB_FUSE_IMAGE_W0) ||
-                (dl[13].words.w1 != (u32)(uintptr_t)(
-                    asset_base + NDS_NATIVE_LINK_BOMB_FUSE_IMAGE_OFFSET)))
-            {
-                return FALSE;
-            }
-            mask |= 2u;
-        }
-        else
-        {
-            return FALSE;
-        }
-    }
-    return (mask == 3u) ? TRUE : FALSE;
-}
-#endif
 
 static void ndsNdlBindRecord(GObj *gobj, u32 serial, NDSNdlRecord *record)
 {
@@ -1885,13 +1754,19 @@ static void ndsNdlBindRecord(GObj *gobj, u32 serial, NDSNdlRecord *record)
         NDS_DIAG(gNdsNdlBindCount++);
         return;
     }
+    if ((gobj->id == nGCCommonKindItem) &&
+        (ndsStageGCDrawAllLoopIsNdlItem(gobj) != FALSE))
+    {
+        record->owner = NDS_NDL_OWNER_ITEM;
+        record->kind = NDS_NDL_KIND_ITEM;
+        NDS_DIAG(gNdsNdlBindCount++);
+        return;
+    }
     kind = ndsStageGCDrawAllLoopNdlGroundKind(gobj);
     if (kind < NDS_NDL_KIND_COUNT)
     {
         record->owner = NDS_NDL_OWNER_GROUND;
         record->kind = (u8)kind;
-        record->dobj[0] = DObjGetStruct(gobj);
-        record->body_count = 1u;
         NDS_DIAG(gNdsNdlBindCount++);
         return;
     }
@@ -1900,240 +1775,11 @@ static void ndsNdlBindRecord(GObj *gobj, u32 serial, NDSNdlRecord *record)
     {
         record->owner = NDS_NDL_OWNER_WEAPON;
         record->kind = (u8)kind;
-        record->dobj[0] = DObjGetStruct(gobj);
-        record->body_count = 1u;
         NDS_DIAG(gNdsNdlBindCount++);
         return;
     }
-#if NDS_LINK
-    if ((gobj->id == nGCCommonKindItem) &&
-        (gobj->dl_link_id == 11) &&
-        (gobj->proc_display == itDisplayColAnimXLUProcDisplay))
-    {
-        ITStruct *ip = itGetStruct(gobj);
-        const void *asset_view = NULL;
-        u32 asset_bytes = 0u;
-
-        if ((ip != NULL) && (ip->kind == nITKindLinkBomb) &&
-            (ndsRelocGetLoadedAssetView(
-                 NDS_NATIVE_LINK_BOMB_ASSET,
-                 &asset_view, &asset_bytes) != FALSE) &&
-            (asset_view != NULL) &&
-            (asset_bytes >= NDS_NATIVE_LINK_BOMB_FILE_END))
-        {
-            ndsNdlScanLinkBombTree(
-                DObjGetStruct(gobj), (const u8 *)asset_view, record, 0u);
-            if (ndsNdlValidateLinkBombRecord(
-                    record, (const u8 *)asset_view, asset_bytes) != FALSE)
-            {
-                record->owner = NDS_NDL_OWNER_ITEM;
-                record->kind = NDS_NDL_KIND_IT_LINK_BOMB;
-                NDS_DIAG(gNdsNdlBindCount++);
-                return;
-            }
-            record->body_count = 0u;
-        }
-    }
-#endif
     NDS_DIAG(gNdsNdlNegativeBindCount++);
 }
-
-static void ndsNdlAccumulateStats(const NDSRendererStats *stats)
-{
-    if (stats == NULL)
-    {
-        return;
-    }
-    gNdsStageGCDrawAllLoopHardwareTriangleCount +=
-        stats->hardware_triangle_count;
-    gNdsStageGCDrawAllLoopHardwareZBufferTriangleCount +=
-        stats->hardware_zbuffer_triangle_count;
-    gNdsStageGCDrawAllLoopHardwareProjectedDepthTriangleCount +=
-        stats->hardware_projected_depth_triangle_count;
-    gNdsStageGCDrawAllLoopHardwareDecalDepthTriangleCount +=
-        stats->hardware_decal_depth_triangle_count;
-    gNdsStageGCDrawAllLoopHardwareTextureBindCount +=
-        stats->hardware_texture_bind_count;
-    gNdsStageGCDrawAllLoopHardwareTextureUploadCount +=
-        stats->hardware_texture_upload_count;
-    gNdsStageGCDrawAllLoopHardwareTextureReadyCount +=
-        stats->hardware_texture_ready_count;
-    gNdsStageGCDrawAllLoopHardwareTextureRejectCount +=
-        stats->hardware_texture_reject_count;
-    if (stats->hardware_texture_ready_count != 0u)
-    {
-        if (stats->hardware_texture_format < 32u)
-        {
-            gNdsStageGCDrawAllLoopHardwareTextureFormatMask |=
-                1u << stats->hardware_texture_format;
-        }
-        if (stats->hardware_texture_width >
-            gNdsStageGCDrawAllLoopHardwareTextureMaxWidth)
-        {
-            gNdsStageGCDrawAllLoopHardwareTextureMaxWidth =
-                stats->hardware_texture_width;
-        }
-        if (stats->hardware_texture_height >
-            gNdsStageGCDrawAllLoopHardwareTextureMaxHeight)
-        {
-            gNdsStageGCDrawAllLoopHardwareTextureMaxHeight =
-                stats->hardware_texture_height;
-        }
-    }
-}
-
-static sb32 ndsNdlPrepareConfig(
-    DObj *dobj, GObj *camera_gobj, NDSRendererConfig *config,
-    NDSRendererMatrix20p12 *projection,
-    NDSRendererMatrix20p12 *modelview,
-    NDSRendererMatrix20p12 *identity)
-{
-    const NDSRendererMatrix20p12 *projection_ptr;
-    const NDSRendererMatrix20p12 *modelview_ptr;
-
-    if ((dobj == NULL) || (camera_gobj == NULL) || (config == NULL))
-    {
-        return FALSE;
-    }
-    ndsRendererAdapterPrepareInitialMatrices(
-        dobj, CObjGetStruct(camera_gobj),
-        projection, &projection_ptr, modelview, &modelview_ptr);
-    if ((projection_ptr == NULL) && (modelview_ptr == NULL))
-    {
-        return FALSE;
-    }
-    ndsRendererAdapterMtxIdentity20p12(identity);
-    if (projection_ptr == NULL)
-    {
-        projection_ptr = identity;
-    }
-    if (modelview_ptr == NULL)
-    {
-        modelview_ptr = identity;
-    }
-    bzero(config, sizeof(*config));
-    config->max_depth = 8u;
-    config->max_commands = 8192u;
-    config->max_list_commands = 512u;
-    config->initial_projection = projection_ptr;
-    config->initial_modelview = modelview_ptr;
-    config->initial_geometry_mode =
-        NDS_RENDERER_GEOM_RESET_MODE |
-        NDS_RENDERER_GEOM_LIGHTING |
-        NDS_RENDERER_GEOM_ZBUFFER;
-    config->texture_data_layout =
-        NDS_RENDERER_TEXTURE_DATA_O2R_WORD_SWAPPED;
-    return TRUE;
-}
-
-#if NDS_LINK
-static u32 ndsNdlPackItemColor(const GMColKeys *color)
-{
-    return ((u32)color->r << 24) | ((u32)color->g << 16) |
-           ((u32)color->b << 8) | (u32)color->a;
-}
-
-static sb32 ndsNdlEmitLinkBomb(GObj *gobj, GObj *camera_gobj,
-                                 NDSNdlRecord *record,
-                                 NDSRendererStats *stats)
-{
-    ITStruct *ip;
-    const void *asset_view = NULL;
-    u32 asset_bytes = 0u;
-    NDSRendererConfig config[NDS_NDL_DOBJ_MAX];
-    NDSRendererMatrix20p12 projection[NDS_NDL_DOBJ_MAX];
-    NDSRendererMatrix20p12 modelview[NDS_NDL_DOBJ_MAX];
-    NDSRendererMatrix20p12 identity[NDS_NDL_DOBJ_MAX];
-    u8 visible[NDS_NDL_DOBJ_MAX] = { FALSE, FALSE };
-    u32 i;
-
-    gNdsNdlItemRejectStep = 1u;
-    if ((record->body_count != 2u) ||
-        (gobj->proc_display != itDisplayColAnimXLUProcDisplay))
-    {
-        return FALSE;
-    }
-    gNdsNdlItemRejectStep = 2u;
-    ip = itGetStruct(gobj);
-    if ((ip == NULL) || (ip->kind != nITKindLinkBomb) ||
-        (ndsRelocGetLoadedAssetView(
-             NDS_NATIVE_LINK_BOMB_ASSET,
-             &asset_view, &asset_bytes) == FALSE) ||
-        (asset_view == NULL) ||
-        (asset_bytes < NDS_NATIVE_LINK_BOMB_FILE_END))
-    {
-        return FALSE;
-    }
-    gNdsNdlItemRejectStep = 3u;
-    /* Source itDisplayColAnimXLUProcDisplay consumes the callback while a held
-     * item is hidden with its fighter.  No tree walk and no GX output occur. */
-    if (itDisplayCheckItemVisible(ip) == FALSE)
-    {
-        gNdsNdlItemRejectStep = 10u;
-        return TRUE;
-    }
-    gNdsNdlItemRejectStep = 4u;
-    /* Validate both live DObjs and matrix inputs before either native list can
-     * touch GX.  Asset bytes are immutable for this allocation lifetime; the
-     * per-frame fields below are the only state that can invalidate the bind. */
-    for (i = 0u; i < record->body_count; i++)
-    {
-        const Gfx *expected;
-
-        if ((record->dobj[i] == NULL) ||
-            (record->dobj[i]->parent_gobj != gobj) ||
-            (record->dobj[i]->mobj != NULL))
-        {
-            return FALSE;
-        }
-        gNdsNdlItemRejectStep = 5u;
-        expected = (const Gfx *)((const u8 *)asset_view + record->hdr[i]);
-        if ((record->body[i] != expected) ||
-            (ndsNdlDObjVisible(record->dobj[i]) == FALSE))
-        {
-            gNdsNdlItemRejectStep = 6u;
-            continue;
-        }
-        visible[i] = TRUE;
-        gNdsNdlItemRejectStep = 7u;
-        if (ndsNdlPrepareConfig(
-                record->dobj[i], camera_gobj, &config[i],
-                &projection[i], &modelview[i], &identity[i]) == FALSE)
-        {
-            return FALSE;
-        }
-        gNdsNdlItemRejectStep = 8u;
-    }
-    gNdsNdlItemRejectStep = 9u;
-    for (i = 0u; i < record->body_count; i++)
-    {
-        NDSRendererStats trial_stats;
-
-        if (visible[i] == FALSE)
-        {
-            continue;
-        }
-        trial_stats = *stats;
-        /* itDisplayColAnimXLU writes the same live EnvColor into both heads.
-         * The body consumes it; the fuse list immediately overwrites it. */
-        trial_stats.env_color = (ip->colanim.is_use_color1 != FALSE) ?
-            ndsNdlPackItemColor(&ip->colanim.color1) : 0u;
-        if (ndsRendererSubmitNativeLinkBomb(
-                record->hdr[i], asset_view, asset_bytes,
-                &config[i], &trial_stats) == FALSE)
-        {
-            /* The owner has crossed into its native executor.  Never replay the
-             * source proc after a possible GX mutation; keep the rejection loud. */
-            NDS_DIAG(gNdsLinkBombSubmitFailCount++);
-            return TRUE;
-        }
-        *stats = trial_stats;
-        NDS_DIAG(gNdsLinkBombDrawCount++);
-    }
-    gNdsNdlItemRejectStep = 10u;
-    return TRUE;
-}
-#endif
 
 typedef struct NDSNdlDispatchCall
 {
@@ -2142,50 +1788,19 @@ typedef struct NDSNdlDispatchCall
     NDSNdlRecord *record;
 } NDSNdlDispatchCall;
 
-/* P2-2p8 (2026-10-04): a ground actor's, a weapon's and the bomb's draw run on
- * the DTCM hot stack, as the stage DL fast lane does. None reads storage,
- * switches a coroutine or hands DMA a stack address. */
+/* P2-2p8 (2026-10-04): a ground actor's and a weapon's draw run on the DTCM hot
+ * stack, as the stage DL fast lane does. Neither reads storage, switches a
+ * coroutine or hands DMA a stack address. */
 static unsigned int ndsRendererAdapterNdlSubmitOnHotStack(void *arg)
 {
     const NDSNdlDispatchCall *const call = arg;
-    GObj *const camera_gobj = call->camera_gobj;
-    GObj *const gobj = call->gobj;
-    NDSNdlRecord *const record = call->record;
-    sb32 handled = FALSE;
+    const NDSNdlRecord *const record = call->record;
 
-    if (record->owner == NDS_NDL_OWNER_GROUND)
-    {
-        return ndsStageGCDrawAllLoopSubmitNdlGround(camera_gobj, gobj,
-                                                    record->kind);
-    }
-    if (record->owner == NDS_NDL_OWNER_WEAPON)
-    {
-        return ndsStageGCDrawAllLoopSubmitNdlWeapon(camera_gobj, gobj,
-                                                    record->kind);
-    }
-#if NDS_LINK
-    if (record->kind == NDS_NDL_KIND_IT_LINK_BOMB)
-    {
-        NDSRendererStats *const stats = &sNdsRendererAdapterStagePersistentStats;
-        void *const saved_graphics_heap_ptr = gSYTaskmanGraphicsHeap.ptr;
-
-        ndsRendererAdapterBeginStageTraversal();
-        handled = ndsNdlEmitLinkBomb(gobj, camera_gobj, record, stats);
-        if (handled != FALSE)
-        {
-            ndsNdlAccumulateStats(stats);
-            ndsStageGCDrawAllLoopRecordNdlItemSubmit(
-                gobj,
-                stats->hardware_triangle_count,
-                stats->hardware_texture_ready_count,
-                stats->hardware_texture_reject_count);
-        }
-        ndsRendererAdapterEndStageTraversal();
-        ndsTaskmanSampleGraphicsHeap();
-        gSYTaskmanGraphicsHeap.ptr = saved_graphics_heap_ptr;
-    }
-#endif
-    return handled;
+    return (record->owner == NDS_NDL_OWNER_GROUND) ?
+        ndsStageGCDrawAllLoopSubmitNdlGround(call->camera_gobj, call->gobj,
+                                             record->kind) :
+        ndsStageGCDrawAllLoopSubmitNdlWeapon(call->camera_gobj, call->gobj,
+                                             record->kind);
 }
 
 /* A GObj that may have an owner. */
@@ -2208,11 +1823,13 @@ ndsRendererAdapterNdlDispatchOwner(GObj *camera_gobj, GObj *gobj, u32 serial)
     {
         return FALSE;
     }
-    /* An effect's walk takes the hot stack by itself, and leaves it to resolve
-     * a list it sees for the first time. */
+    /* The tree walk takes the hot stack by itself, and leaves it to resolve a
+     * list it sees for the first time. */
     handled = (record->owner == NDS_NDL_OWNER_EFFECT) ?
-        ndsStageGCDrawAllLoopSubmitNdlEffect(camera_gobj, gobj) :
-        (sb32)ndsDtcmHotStackRun(ndsRendererAdapterNdlSubmitOnHotStack, &call);
+            ndsStageGCDrawAllLoopSubmitNdlEffect(camera_gobj, gobj) :
+        (record->owner == NDS_NDL_OWNER_ITEM) ?
+            ndsStageGCDrawAllLoopSubmitNdlItem(camera_gobj, gobj) :
+            (sb32)ndsDtcmHotStackRun(ndsRendererAdapterNdlSubmitOnHotStack, &call);
     if (handled != FALSE)
     {
         NDS_DIAG(gNdsNdlDispatch[record->kind]++);

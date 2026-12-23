@@ -12,10 +12,13 @@
  *
  * What stays live is what the source animates: the DObjs, their visibility,
  * the MObjs' colours and images, the colours and blend mode the effect's own
- * display proc set. */
+ * display proc set.
+ *
+ * Items and a board's platforms take the same walk with the lists their owners
+ * drew before (nds_list_record.h). */
 
-#define NDS_FX_NODES 24u
-#define NDS_FX_ITEMS 24u
+#define NDS_FX_NODES 40u
+#define NDS_FX_ITEMS 32u
 #define NDS_FX_DEPTH 8u
 #define NDS_FX_MATERIALS 12u
 /* A tree whose lists are asked for the first time comes back once for each. */
@@ -43,6 +46,10 @@ typedef struct NDSFxTree
     u32 kind;                   /* the display callback's */
     u32 geometry_mode;
     u32 variant;                /* the effect's own: a wave's colours */
+    const NDSRendererMatrix20p12 *base; /* the parent's world: the root's
+                                 * siblings are not drawn; NULL: it has none */
+    f32 base_scale_x;           /* gGCScaleX there */
+    u32 combines;               /* before it and, once drawn, behind it */
     u32 triangles;
     DObj *unknown_dobj;
     const Gfx *unknown_dl;
@@ -58,9 +65,10 @@ typedef struct NDSFxNode
 
 typedef struct NDSFxItem
 {
-    const NDSEntryPart *part;
+    const NDSEntryPart *part;           /* NULL: `record` */
+    const NDSListRecord *record;
     u8 material;
-    u8 variant;
+    u8 variant;                         /* a record's: ndsFxListAlpha */
 } NDSFxItem;
 
 /* The colours and the blend mode a list inherits
@@ -305,6 +313,21 @@ static const NDSRendererAdapterCameraCacheEntry *ndsFxCamera(CObj *cobj)
     return NULL;
 }
 
+static inline void ndsFxDrawItem(const NDSFxItem *item,
+                                 const NDSEntryPartMaterial *materials,
+                                 NDSEntryPartDraw *draw)
+{
+    if (item->part == NULL)
+    {
+        ndsRendererListRecordDraw(item->record, draw, item->variant);
+        draw->combines += item->record->combines;
+        return;
+    }
+    draw->materials = &materials[item->material];
+    draw->variant = item->variant;
+    ndsRendererEntryPartDraw(item->part, draw);
+}
+
 static unsigned int __attribute__((target("arm")))
 ndsRendererAdapterFxTreeOnHotStack(void *arg)
 {
@@ -321,11 +344,13 @@ ndsRendererAdapterFxTreeOnHotStack(void *arg)
     u32 node_count = 0u;
     u32 item_count = 0u;
     u32 material_count = 0u;
+    u32 state = 0u;                     /* as the records so far leave it */
     u32 depth = 0u;
     u32 below = 0u;
     u32 i;
 
     ndsFxSeeds(&draw);
+    draw.combines = tree->combines;
     tree->triangles = 0u;
     /* Every list, in the order ndsRendererAdapterSubmitStageDObjTreeDepth
      * submits them. Nothing is written before all of them have answered. */
@@ -383,12 +408,38 @@ ndsRendererAdapterFxTreeOnHotStack(void *arg)
                 {
                     continue;
                 }
-                othermode_l = ndsFxOtherMode(head);
                 part = ndsRendererEntryPartFind(dl, &known);
-                if ((part == NULL) && (known != FALSE))
+                if (part == NULL)
                 {
-                    return NDS_FX_DECLINED;
+                    const NDSListRecord *record;
+                    u32 key[2];
+
+                    record = (ndsFxListKey(dobj, dl, head, tree->geometry_mode,
+                                           state, key) != FALSE) ?
+                        ndsRendererListRecordFind(key) : NULL;
+                    if (record != NULL)
+                    {
+                        if (item_count == NDS_FX_ITEMS)
+                        {
+                            return NDS_FX_DECLINED;
+                        }
+                        items[item_count].part = NULL;
+                        items[item_count].record = record;
+                        items[item_count].variant = (u8)ndsFxListAlpha(dobj);
+                        state = record->state;
+                        item_count++;
+                        node->items++;
+                        tree->triangles += record->triangle_count;
+                        continue;
+                    }
+                    if ((known != FALSE) ||
+                        (dobj->parent_gobj->id == nGCCommonKindItem) ||
+                        (dobj->parent_gobj->id == nGCCommonKindGroundDisplay))
+                    {
+                        return NDS_FX_DECLINED; /* its owner draws or records it */
+                    }
                 }
+                othermode_l = ndsFxOtherMode(head);
                 if ((part == NULL) || (part->owner_kind != dobj->parent_gobj->id) ||
                     (part->geometry_mode != tree->geometry_mode) ||
                     ((part->othermode_l != othermode_l) && (part->fixed == 0u)))
@@ -401,6 +452,15 @@ ndsRendererAdapterFxTreeOnHotStack(void *arg)
                 if (part->group_count == 0u)
                 {
                     continue;   /* it only loads state */
+                }
+                if (((part->joint & NDS_ENTRY_PART_JOINT_TAKES) != 0u) &&
+                    ((item_count == 0u) || (items[item_count - 1u].part == NULL) ||
+                     ((items[item_count - 1u].part->joint &
+                       NDS_ENTRY_PART_JOINT_GIVES) == 0u) ||
+                     ((u32)items[item_count - 1u].part->root_index + 1u !=
+                      part->root_index)))
+                {
+                    return NDS_FX_DECLINED; /* the list it shares corners with is hidden */
                 }
                 if ((item_count == NDS_FX_ITEMS) ||
                     (material_count + part->material_count > NDS_FX_MATERIALS))
@@ -440,7 +500,7 @@ ndsRendererAdapterFxTreeOnHotStack(void *arg)
             dobj = dobj->parent;
             depth--;
         }
-        if (dobj->sib_next == NULL)
+        if ((dobj->sib_next == NULL) || ((depth == 0u) && (tree->base != NULL)))
         {
             break;
         }
@@ -471,6 +531,7 @@ ndsRendererAdapterFxTreeOnHotStack(void *arg)
     ndsRendererEntryPartsBegin();
     for (i = 0u; i < node_count; i++)
     {
+        const NDSRendererMatrix20p12 *parent;
         NDSRendererMatrix20p12 *place;
         NDSRendererMatrix20p12 local;
         u32 parts;
@@ -498,23 +559,23 @@ ndsRendererAdapterFxTreeOnHotStack(void *arg)
             }
             for (n = nodes[i].items; n != 0u; n--, item++)
             {
-                draw.materials = &materials[item->material];
-                draw.variant = item->variant;
-                ndsRendererEntryPartDraw(item->part, &draw);
+                ndsFxDrawItem(item, materials, &draw);
             }
             continue;
         }
         depth = nodes[i].depth;
         place = &world[depth];
+        parent = (depth != 0u) ? &world[depth - 1u] : tree->base;
         parts = ndsRendererAdapterDirectParts(dobj);
         /* The links ndsRendererAdapterComposeDObjWorld multiplies, and
          * gGCScaleX as each leaves it. */
-        sNdsRendererAdapterMvpRecalcScaleX = (depth != 0u) ? scale_x[depth - 1u] : 1.0F;
+        sNdsRendererAdapterMvpRecalcScaleX = (depth != 0u) ? scale_x[depth - 1u] :
+            tree->base_scale_x;
         if (parts == 0u)
         {
-            if (depth != 0u)
+            if (parent != NULL)
             {
-                *place = world[depth - 1u];
+                *place = *parent;
             }
             else
             {
@@ -523,7 +584,7 @@ ndsRendererAdapterFxTreeOnHotStack(void *arg)
         }
         else
         {
-            NDSRendererMatrix20p12 *const to = (depth != 0u) ? &local : place;
+            NDSRendererMatrix20p12 *const to = (parent != NULL) ? &local : place;
 
             if (parts != NDS_DIRECT_WORLD_NOT)
             {
@@ -534,9 +595,9 @@ ndsRendererAdapterFxTreeOnHotStack(void *arg)
             {
                 (void)ndsRendererAdapterBuildDObjLocalMatrix(dobj, to);
             }
-            if (depth != 0u)
+            if (parent != NULL)
             {
-                ndsRendererMtxMulAffine20p12(&local, &world[depth - 1u], place);
+                ndsRendererMtxMulAffine20p12(&local, parent, place);
             }
         }
         scale_x[depth] = sNdsRendererAdapterMvpRecalcScaleX;
@@ -559,52 +620,111 @@ ndsRendererAdapterFxTreeOnHotStack(void *arg)
         }
         for (n = nodes[i].items; n != 0u; n--, item++)
         {
-            draw.materials = &materials[item->material];
-            draw.variant = item->variant;
-            ndsRendererEntryPartDraw(item->part, &draw);
+            ndsFxDrawItem(item, materials, &draw);
         }
     }
     ndsRendererEntryPartsEnd();
+    tree->combines = draw.combines;
     return NDS_FX_DREW;
 }
 
-/* An effect's whole tree by the short way: FALSE with nothing drawn when it
- * has none. */
-static sb32 ndsRendererAdapterFxTree(DObj *root, u32 kind, GObj *camera_gobj,
-                                     u32 initial_geometry_mode)
+static sb32 ndsFxTreeDraw(NDSFxTree *tree)
 {
-    NDSFxTree tree;
     u32 learned;
 
-    tree.variant = 0u;
-    (void)ndsEFManagerImpactWaveVariant(root->parent_gobj, &tree.variant);
-    tree.root = root;
-    tree.cobj = (camera_gobj != NULL) ? CObjGetStruct(camera_gobj) :
-        ((gGCCurrentCamera != NULL) ? CObjGetStruct(gGCCurrentCamera) : NULL);
-    tree.kind = kind;
-    tree.geometry_mode = initial_geometry_mode;
     for (learned = 0u; learned <= NDS_FX_LEARN_MAX; learned++)
     {
         const u32 answer =
-            ndsDtcmHotStackRun(ndsRendererAdapterFxTreeOnHotStack, &tree);
+            ndsDtcmHotStackRun(ndsRendererAdapterFxTreeOnHotStack, tree);
 
         if (answer == NDS_FX_DREW)
         {
-            gNdsStageGCDrawAllLoopHardwareTriangleCount += tree.triangles;
-            gNdsStageGCDrawAllLoopHardwareZBufferTriangleCount += tree.triangles;
+            gNdsStageGCDrawAllLoopHardwareTriangleCount += tree->triangles;
+            gNdsStageGCDrawAllLoopHardwareZBufferTriangleCount += tree->triangles;
             return TRUE;
         }
         /* A lit part cannot be made before a fighter has set the light. */
         if ((answer == NDS_FX_DECLINED) || (ndsFxLightValid() == FALSE) ||
             (ndsRendererAdapterEntryPartLearn(
-                 tree.unknown_dobj, tree.unknown_dl,
-                 ndsFxOtherMode(tree.unknown_head), initial_geometry_mode) == NULL))
+                 tree->unknown_dobj, tree->unknown_dl,
+                 ndsFxOtherMode(tree->unknown_head), tree->geometry_mode) == NULL))
         {
             return FALSE;
         }
     }
     return FALSE;
 }
+
+/* A whole tree by the short way: FALSE with nothing drawn when it has none. */
+static sb32 ndsRendererAdapterFxTree(DObj *root, u32 kind, GObj *camera_gobj,
+                                     u32 initial_geometry_mode)
+{
+    NDSFxTree tree;
+
+    tree.variant = 0u;
+    if (sNdsRendererAdapterEffectSubmitActive != FALSE)
+    {
+        (void)ndsEFManagerImpactWaveVariant(root->parent_gobj, &tree.variant);
+    }
+    tree.base = NULL;
+    tree.base_scale_x = 1.0F;
+    tree.combines = 0u;
+    tree.root = root;
+    tree.cobj = (camera_gobj != NULL) ? CObjGetStruct(camera_gobj) :
+        ((gGCCurrentCamera != NULL) ? CObjGetStruct(gGCCurrentCamera) : NULL);
+    tree.kind = kind;
+    tree.geometry_mode = initial_geometry_mode;
+    return ndsFxTreeDraw(&tree);
+}
+
+#if NDS_1P_GAME
+/* The platforms of a board (Board the Platforms): each a subtree of its
+ * layer's tree, most of them under one parent, whose world stays for the next. */
+typedef struct NDSFxPlatforms
+{
+    const DObj *parent;
+    f32 scale_x;
+    u32 combines;               /* of the layer's props so far */
+    NDSRendererMatrix20p12 world;
+} NDSFxPlatforms;
+
+static sb32 ndsRendererAdapterFxPlatform(NDSFxPlatforms *platforms, DObj *root,
+                                         GObj *camera_gobj,
+                                         u32 initial_geometry_mode)
+{
+    NDSFxTree tree;
+    sb32 drew;
+
+    if ((root->parent == NULL) || (root->parent == DOBJ_PARENT_NULL) ||
+        (camera_gobj == NULL))
+    {
+        return FALSE;
+    }
+    if (platforms->parent != root->parent)
+    {
+        platforms->parent = NULL;
+        sNdsRendererAdapterMvpRecalcScaleX = 1.0F;
+        if (ndsRendererAdapterBuildDObjWorldMatrix(root->parent,
+                                                   &platforms->world) == FALSE)
+        {
+            return FALSE;
+        }
+        platforms->scale_x = sNdsRendererAdapterMvpRecalcScaleX;
+        platforms->parent = root->parent;
+    }
+    tree.variant = 0u;
+    tree.base = &platforms->world;
+    tree.base_scale_x = platforms->scale_x;
+    tree.combines = platforms->combines;
+    tree.root = root;
+    tree.cobj = CObjGetStruct(camera_gobj);
+    tree.kind = NDS_OPENING_ROOM_DRAW_CALLBACK_DOBJ_TREE_DLLINKS;
+    tree.geometry_mode = initial_geometry_mode;
+    drew = ndsFxTreeDraw(&tree);
+    platforms->combines = tree.combines;
+    return drew;
+}
+#endif
 
 typedef struct NDSFxShape
 {
@@ -752,6 +872,10 @@ static sb32 ndsRendererAdapterTryEntryPart(DObj *dobj, const Gfx *dl,
     {
         return TRUE;
     }
+    if (call.part->joint != 0u)
+    {
+        return FALSE;           /* the executor keeps the matrices of both */
+    }
     call.dobj = dobj;
     call.cobj = (camera_gobj != NULL) ? CObjGetStruct(camera_gobj) :
         ((gGCCurrentCamera != NULL) ? CObjGetStruct(gGCCurrentCamera) : NULL);
@@ -761,5 +885,55 @@ static sb32 ndsRendererAdapterTryEntryPart(DObj *dobj, const Gfx *dl,
     }
     gNdsStageGCDrawAllLoopHardwareTriangleCount += call.part->triangle_count;
     gNdsStageGCDrawAllLoopHardwareZBufferTriangleCount += call.part->triangle_count;
+    return TRUE;
+}
+
+/* A root of the packet that a fighter wears or holds (a copied power's hat or
+ * sword), at its joint's matrices: FALSE when it has no short way. No list in
+ * memory stands for it, but its asset and offset do, as an odd address. */
+static sb32 ndsRendererAdapterTrySidecarPart(
+    u32 owner_asset_id, u32 root_offset,
+    const NDSRendererMatrix20p12 *projection,
+    const NDSRendererMatrix20p12 *modelview)
+{
+    const void *const name =
+        (const void *)(uintptr_t)((owner_asset_id << 16) | root_offset | 1u);
+    const NDSEntryPart *part;
+    NDSEntryPartDraw draw;
+    u32 known;
+
+    if ((root_offset > 0xffffu) || (ndsFxLightValid() == FALSE))
+    {
+        return FALSE;
+    }
+    part = ndsRendererEntryPartFind(name, &known);
+    if (known == FALSE)
+    {
+        NDSEntryPartSource source;
+
+        memset(&source, 0, sizeof(source));
+        source.geometry_mode = NDS_RENDERER_GEOM_RESET_MODE;
+        source.light_dir_valid = 1u;
+        source.owner_kind = nGCCommonKindFighter;
+        part = ndsRendererEntryPartMake(name, owner_asset_id, root_offset, &source);
+    }
+    if (part == NULL)
+    {
+        return FALSE;
+    }
+    ndsFxSeeds(&draw);
+    draw.projection = projection;
+    draw.modelview = modelview;
+    draw.materials = NULL;
+    draw.variant = 0u;
+    if (ndsRendererEntryPartReady(part, &draw) == FALSE)
+    {
+        return FALSE;
+    }
+    ndsRendererEntryPartsBegin();
+    ndsRendererEntryPartDraw(part, &draw);
+    ndsRendererEntryPartsEnd();
+    gNdsStageGCDrawAllLoopHardwareTriangleCount += part->triangle_count;
+    gNdsStageGCDrawAllLoopHardwareZBufferTriangleCount += part->triangle_count;
     return TRUE;
 }

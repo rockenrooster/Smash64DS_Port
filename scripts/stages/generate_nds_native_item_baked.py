@@ -545,6 +545,66 @@ def group_flags(ops):
     return flags
 
 
+READS = {1: "texture", 2: "texture", 3: "PRIM", 5: "ENV"}
+
+
+def combine_reads(w0, w1):
+    """What either cycle of a combine reads besides the vertices."""
+    muxes = ((w0 >> 20) & 0xF, (w1 >> 28) & 0xF, (w0 >> 15) & 0x1F, (w1 >> 15) & 7,
+             (w0 >> 5) & 0xF, (w1 >> 24) & 0xF, w0 & 0x1F, (w1 >> 6) & 7,
+             (w0 >> 12) & 7, (w1 >> 12) & 7, (w0 >> 9) & 7, (w1 >> 9) & 7,
+             (w1 >> 21) & 7, (w1 >> 3) & 7, (w1 >> 18) & 7, w1 & 7)
+    # The colour's C also takes an alpha: TEXEL0, TEXEL1, PRIMITIVE, ENV.
+    alphas = {8: 1, 9: 2, 10: 3, 12: 5}
+    return {READS[m] for m in (alphas.get(m, m) if i in (2, 6) else m
+                               for i, m in enumerate(muxes)) if m in READS}
+
+
+def check_own_state(name, ops):
+    """Refuse a ground or scene root that draws by what an earlier list left.
+
+    A layer's props come in any number and order, the ones outside the view are
+    skipped, and the GX words of one that comes back are kept for all its like
+    (include/nds/nds_list_record.h). So such a root sets all that its groups
+    read. (An item's, a weapon's or an effect's tree is drawn in one order:
+    the runtime keeps count of what its lists leave each other.)"""
+    seen = set()
+    combine = None
+    for op, w0, w1, _ in ops:
+        if op == STATE_OTHERMODE and (w0 >> 24) == 0xE2:
+            shift = 31 - ((w0 >> 8) & 0xFF) - (w0 & 0xFF)
+            if shift <= 3:
+                seen.add("render mode")
+        elif op == STATE_COMBINE:
+            combine = (w0, w1)
+        elif op == STATE_TEXTURE:
+            seen.add("texture")
+        elif op == STATE_PRIM:
+            seen.add("PRIM")
+        elif op == OP_ENV:
+            seen.add("ENV")
+        elif op == OP_MATERIAL:
+            seen |= {"PRIM", "ENV"}
+        elif op == OP_EMIT:
+            read = {"combine"} if combine is None else combine_reads(*combine)
+            missing = sorted((read | {"render mode"}) - seen)
+            if missing:
+                raise Refused(f"{name}: a group reads the {', '.join(missing)} "
+                              "an earlier list left")
+
+
+def check_fading(name, ops, slots):
+    """The record of a root with one material leaves the alpha of that
+    material's PRIM colour to the draw (ndsFxListFades), so nothing behind the
+    material may set PRIM again."""
+    behind = False
+    for op, w0, w1, _ in ops:
+        if op == OP_MATERIAL:
+            behind = True
+        elif op == STATE_PRIM and behind and slots == 1:
+            raise Refused(f"{name}: PRIM set behind the root's one material")
+
+
 # A list that draws with vertices an earlier list of the same DObj loaded
 # (the source's lists run back to back in one RSP task, so the cache
 # carries over): name -> the list whose final cache it starts from.
@@ -1026,6 +1086,9 @@ def build(scene: bool = False):
             mode = (GROUND_LINK1_RENDER_MODE if name in SCENE_LINK1_ROOTS
                     else GROUND_LINK0_RENDER_MODE)
             ops = [(STATE_OTHERMODE, mode[0], mode[1], 0)] + ops
+        if gobj_kind in (GOBJ_GROUND_DISPLAY, GOBJ_SCENE):
+            check_own_state(name, ops)
+            check_fading(name, ops, slots)
         flags = group_flags(ops)
         group_base = len(all_groups)
         roots.append(dict(

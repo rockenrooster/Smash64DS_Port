@@ -6,6 +6,10 @@ import subprocess
 
 def test_native_quad_submission_and_bind_failure(tmp_path):
     kernel = Path(__file__).resolve().parents[2] / "src/nds/nds_native_textured_quad.exec.inc"
+    # The words it makes go out through the native owners' shared sender.
+    emitter = (kernel.parent / "nds_native_item_wave1_emit.exec.inc").read_text(encoding="utf-8")
+    sender = emitter[emitter.index("/* A native owner's triangles from its vertices' words"):
+                     emitter.index("static sb32 ndsNativeItemWave1Emit(")]
     source = r'''
 #include <assert.h>
 #include <stddef.h>
@@ -81,18 +85,34 @@ u32 sNdsRendererHardwareFrameSerial;
 #define ndsRendererHardwareBeginTriangleBatch(a,b,c,d,e,f) ((void)(d))
 #define ndsRendererHardwareNextProjectedDepth() (test_depth++)
 #define ndsRendererHardwarePackedVertexColor(a,b,c,d,e,f,g,h) 0u
-#define glColor(x) (last_color=(u16)(x))
 #define ndsRendererHardwareTexCoord(a,b,c,d) (a)
-#define glTexCoord2t16(x,y) ((void)(x),(void)(y))
+#define TEXTURE_PACK(u,v) (((u32)(u) & 0xffffu) | ((u32)(v) << 16))
 #define ndsRendererTransformVertex20p12(m,v,c) ((c)->x=(v)->x*2)
 #define ndsRendererHardwareClipVertex(c,z) (xs[projected]=(c)->x,zs[projected++]=(z))
 #define ndsRendererHardwareVertexCoord(v,b) (v)
-#define glVertex3v16(x,y,z) (xs[raw++]=(x))
+typedef short v16;
+/* The command stream: the last colour, the coordinates' word pairs. */
+u32 gx_color, gx_tex, gx_vertex[12], gx_words;
+#define NDS_GX_CMD_COLOR 0x20u
+static void ndsGxsCornerOne(u32 command, u32 word, u32 xy, u32 z) {
+    assert(command == NDS_GX_CMD_COLOR); gx_color = word; gx_vertex[gx_words++] = xy; gx_vertex[gx_words++] = z; }
+static void ndsGxsCorner(u32 color, u32 texcoord, u32 xy, u32 z) { gx_tex = texcoord; ndsGxsCornerOne(NDS_GX_CMD_COLOR, color, xy, z); }
+#define NDS_LAB_BAKED_ADD(i,v) ((void)0)
+#define NDS_LAB_BAKED_MARK(v) ((void)0)
+struct { u32 open, calls, guard, faded; } sNdsListRecording;
+#define ndsRendererListRecordEmit(a,b,c,d,e,f,g,h,i,j) ((void)0)
 #define ndsRendererProfileRecordHardwareTriangle() ((void)0)
 #define ndsRendererHardwareEnterProjectedForeground() (foreground++)
 '''
+    source += sender
     source += '\n#include "' + kernel.as_posix() + '"\n'
     source += r'''
+static s32 quad(const NDSRendererInputVertex v[4], const u16 indices[6],
+    const NDSRendererConfig *cfg, NDSRendererStats *stats, NDSRendererTraversalState *state) {
+    s32 answer; gx_words = 0u;
+    answer = ndsRendererNativeTexturedQuad(v, indices, cfg, stats, state);
+    for (raw = 0u; raw < gx_words / 2u; raw++) xs[raw] = (short)gx_vertex[raw * 2u];
+    return answer; }
 int main(void) {
     NDSRendererInputVertex v[4] = {{1},{2},{3},{4}};
     const u16 indices[6] = {3,2,1,0,3,1};
@@ -107,7 +127,8 @@ int main(void) {
     {
         NDSRendererStats stats = {0}; stats.geometry_mode=5;
         raw=projected=foreground=0; test_depth=100;
-        assert(ndsRendererNativeTexturedQuad(v,indices,&cfg,&stats,&state)==31);
+        assert(quad(v,indices,&cfg,&stats,&state)==31);
+        assert(sNdsListRecording.calls==1u && sNdsListRecording.guard==10u);
         assert(stats.hardware_triangle_count==2 && stats.hardware_vertex_count==6);
         assert(stats.hardware_zbuffer_triangle_count==2u);
         assert(stats.geometry_mode==5 && matrix_kind==2u);
@@ -118,7 +139,7 @@ int main(void) {
         assert(foreground==0 && stats.matrix_transform_count==0);
     }
     NDSRendererStats stats={0}; test_alpha=0; raw=projected=0;
-    assert(ndsRendererNativeTexturedQuad(v,indices,&cfg,&stats,&state)==0);
+    assert(quad(v,indices,&cfg,&stats,&state)==0);
     assert(raw==0 && projected==0 && stats.hardware_triangle_count==0);
     fail_bind=1;
     assert(ndsRendererNativeTexturedQuad(v,indices,&cfg,&stats,&state)==-1);
@@ -130,25 +151,25 @@ int main(void) {
        * ENV->PRIM ramp and the polygon is white, never the material colour. */
       g.prim_color=0xffffffffu; g.env_color=0xffff66ffu;
       fail_bind=0; test_alpha=31;
-      assert(ndsRendererNativeTexturedQuadIa8(v,indices,ia8,&cfg,&g,&state)==31);
+      gx_words=0u; assert(ndsRendererNativeTexturedQuadIa8(v,indices,ia8,&cfg,&g,&state)==31); last_color=(u16)gx_color; gx_words=0u;
       assert(graded_builds==1 && sNdsRendererHardwareBoundTextureName==77u);
       assert(build_pal[0]==(31u|(31u<<5)|(12u<<10)) && build_pal[31]==0x7fffu);
       assert(last_color==0x7fffu && palette_uploads==0u);
       assert(graded_pixels[0]==0xbb && graded_pixels[1]==0x00 && graded_pixels[2]==0xff && graded_pixels[3]==0xa0);
-      assert(ndsRendererNativeTexturedQuadIa8(v,indices,ia8,&cfg,&g,&state)==31);
+      gx_words=0u; assert(ndsRendererNativeTexturedQuadIa8(v,indices,ia8,&cfg,&g,&state)==31);
       assert(graded_builds==1 && graded_binds==1 && palette_uploads==0u);
       /* A live material colour change re-uploads 32 entries, not the image. */
       g.env_color=0x000000ffu;
-      assert(ndsRendererNativeTexturedQuadIa8(v,indices,ia8,&cfg,&g,&state)==31);
+      gx_words=0u; assert(ndsRendererNativeTexturedQuadIa8(v,indices,ia8,&cfg,&g,&state)==31);
       assert(graded_builds==1 && palette_uploads==1u);
       assert(upload_pal[0]==0u && upload_pal[31]==0x7fffu && upload_pal[16]==(16u|(16u<<5)|(16u<<10)));
       gNdsRendererSceneTextureVramResetCount++;
-      assert(ndsRendererNativeTexturedQuadIa8(v,indices,ia8,&cfg,&g,&state)==31);
+      gx_words=0u; assert(ndsRendererNativeTexturedQuadIa8(v,indices,ia8,&cfg,&g,&state)==31);
       assert(graded_builds==2);
       gNdsRendererSceneTextureVramResetCount++; fail_graded=1; fail_bind=1;
-      assert(ndsRendererNativeTexturedQuadIa8(v,indices,ia8,&cfg,&g,&state)==-1);
+      gx_words=0u; assert(ndsRendererNativeTexturedQuadIa8(v,indices,ia8,&cfg,&g,&state)==-1);
       fail_bind=0;
-      assert(ndsRendererNativeTexturedQuadIa8(v,indices,ia8,&cfg,&g,&state)==31); }
+      gx_words=0u; assert(ndsRendererNativeTexturedQuadIa8(v,indices,ia8,&cfg,&g,&state)==31); }
     /* The lane. An O2R word-swapped file keeps logical byte i at i ^ 3, so the
      * same four source bytes must land mirrored; and CI4 over a one-bit TLUT
      * becomes a coverage ramp: interior 7/7, opaque edge 5/7, clear fringe 2/7
@@ -163,10 +184,11 @@ int main(void) {
       NDSRendererStats g={0}; u32 before;
       gNdsRendererSceneTextureVramResetCount++; fail_graded=0; fail_bind=0; test_alpha=31;
       g.texture_tiles[0].width=4; g.texture_tiles[0].height=4;
-      assert(ndsRendererNativeTexturedQuadIa8(v,indices,ia8b,&swapped,&g,&state)==31);
+      gx_words=0u; assert(ndsRendererNativeTexturedQuadIa8(v,indices,ia8b,&swapped,&g,&state)==31);
       assert(graded_pixels[3]==0xbb && graded_pixels[2]==0x00 && graded_pixels[1]==0xff && graded_pixels[0]==0xa0);
       g.texture_tiles[0].width=8; before=palette_uploads; last_color=0;
-      assert(ndsRendererNativeTexturedQuadCi4(v,indices,ci4,tlut,&swapped,&g,&state)==31);
+      gx_words=0u; assert(ndsRendererNativeTexturedQuadCi4(v,indices,ci4,tlut,&swapped,&g,&state)==31);
+      last_color=(u16)gx_color;
       assert(build_pal[0]==0u && build_pal[1]==31u && palette_uploads==before);
       assert(last_color==0u); /* CI4 keeps TEXEL0 * SHADE, not the white ramp */
       assert(graded_pixels[8+3]==((7u<<5)|1u) && graded_pixels[8+2]==((5u<<5)|1u)); /* row 1 interior, edge... */
@@ -191,7 +213,7 @@ def test_sing_uses_live_guard_camera_bias(tmp_path):
     # the quad kernel; both owners must still call it.
     root = Path(__file__).resolve().parents[2]
     path = root / "src/nds/nds_native_textured_quad.exec.inc"
-    marker = "static void __attribute__((unused)) ndsRendererNativeQuadGuardDepth("
+    marker = "static void ndsRendererNativeQuadGuardDepth("
     text = path.read_text()
     start = text.index(marker)
     depth, end = 0, text.index("{", start)
@@ -212,6 +234,7 @@ typedef uint32_t u32; typedef uint64_t u64;
 typedef struct { s32 m[4][4]; } NDSRendererMatrix20p12;
 u32 ndsHwMathSqrt64(u64 v) { return (u32)sqrt((double)v); }
 s64 ndsHwMathDiv64(s64 v, s32 d) { return v/d; }
+struct { u32 guard; } sNdsListRecording;
 ''' + body + r'''
 int main(void) {
     NDSRendererMatrix20p12 v = {{{4096,0,0,0},{0,4096,0,0},{0,0,4096,0},{0,0,-1000*4096,4096}}};

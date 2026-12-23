@@ -1001,6 +1001,10 @@ s32 ndsRendererSubmitNativeEntryEffect(
 #define NDS_ENTRY_PART_FIXED_SLASH 5u
 #define NDS_ENTRY_PART_FIXED_WAVE 7u
 #define NDS_ENTRY_PART_FIXED_COUNT 7u
+/* The joints of a wing: a list's corners may be ones the list before it left
+ * in the vertex cache, under that one's matrix. */
+#define NDS_ENTRY_PART_JOINT_TAKES 1u   /* has corners of the root before it */
+#define NDS_ENTRY_PART_JOINT_GIVES 2u   /* the root after it has some of its */
 typedef struct NDSEntryPart {
     u32 othermode_l, geometry_mode;     /* what it was resolved under */
     u16 mobj_flags;             /* every MObj's */
@@ -1015,6 +1019,7 @@ typedef struct NDSEntryPart {
     u8 ko_part;                 /* which part of a KO's star, 3 for none */
     u8 changes;                 /* how often it was made anew */
     u8 fixed;                   /* NDS_ENTRY_PART_FIXED_*: not a root of the packet */
+    u8 joint;                   /* NDS_ENTRY_PART_JOINT_* */
 } NDSEntryPart;
 /* What a part is resolved from. */
 typedef struct NDSEntryPartSource {
@@ -1036,6 +1041,7 @@ typedef struct NDSEntryPartDraw {
     const s8 *light;
     u32 prim_color, env_color;  /* the display proc's */
     u32 variant;                /* the MObj's TEXID, a wave's colours */
+    u32 combines;           /* a record's: that the lists before it set */
 } NDSEntryPartDraw;
 const NDSEntryPart *ndsRendererEntryPartFind(const void *dl, u32 *known);
 u32 ndsRendererEntryPartVariants(u32 owner_asset_id, u32 root_offset);
@@ -1047,12 +1053,10 @@ s32 ndsRendererEntryPartReady(const NDSEntryPart *part, const NDSEntryPartDraw *
 void ndsRendererEntryPartsBegin(void);
 void ndsRendererEntryPartDraw(const NDSEntryPart *part, const NDSEntryPartDraw *draw);
 void ndsRendererEntryPartsEnd(void);
-/* The executor's replay branch alone, for a FoxSpecial3 (asset 161) root with
- * no materials whose recorded packet is current (Sector Z's Arwing). FALSE
- * when the executor would take another branch; the caller then submits it
- * through ndsRendererSubmitNativeEntryEffect. */
-s32 ndsRendererReplayNativeEntryEffectFox(u32 root_offset,
-    const NDSRendererConfig *config, NDSRendererStats *stats);
+/* A root drawn from words that stay (the Arwing's body): how many it takes,
+ * and the scene's memory for them. */
+u32 ndsRendererEntryStillWords(u32 owner_asset_id, u32 root_offset);
+void ndsRendererEntryStillLend(u32 owner_asset_id, u32 root_offset, u32 *words);
 /* Mushroom Kingdom's source Pakkun item: file 155 root 0x0B40 is a fixed
  * two-triangle quad whose segment-E hook selects the live ALPHA-only MObj
  * sprite frame.  Palette and geometry remain source-derived AOT state. */

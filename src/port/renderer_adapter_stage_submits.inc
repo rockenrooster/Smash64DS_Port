@@ -534,6 +534,8 @@
         if (link_bomb_native_handled != FALSE)
         {
             NDS_DIAG(gNdsLinkBombDrawCount++);
+            ndsStageDLRouteRecord(dl, loaded, link_bomb_root,
+                                  NDS_SDL_ROUTE_ITEM + nNDSStageDLItemLinkBomb);
         }
         else
         {
@@ -1472,12 +1474,14 @@
             if (item_baked_native_handled != FALSE)
             {
                 NDS_DIAG(gNdsItemBakedDrawCount++);
-                /* A ground display's baked root draws through the fast lane
-                 * from now on (NDS_SDL_ROUTE_BAKED); its admission is the
-                 * GObj kind and the same submit context, checked per draw. */
-                if ((dobj->parent_gobj->id == nGCCommonKindGroundDisplay) &&
-                    (sNdsRendererAdapterItemSubmitActive == FALSE) &&
-                    (sNdsRendererAdapterEffectSubmitActive == FALSE))
+                /* A ground display's or an effect's baked root draws through
+                 * the fast lane from now on (NDS_SDL_ROUTE_BAKED); its
+                 * admission is the GObj kind and the same submit context,
+                 * checked per draw. */
+                if ((sNdsRendererAdapterItemSubmitActive == FALSE) &&
+                    ((dobj->parent_gobj->id == nGCCommonKindEffect) ||
+                     ((dobj->parent_gobj->id == nGCCommonKindGroundDisplay) &&
+                      (sNdsRendererAdapterEffectSubmitActive == FALSE))))
                 {
                     ndsStageDLRouteRecord(dl, loaded, (u32)(uintptr_t)baked,
                                           NDS_SDL_ROUTE_BAKED);

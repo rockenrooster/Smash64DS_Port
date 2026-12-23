@@ -4,24 +4,6 @@
  * them before the body. Included in order by reloc_backend_renderer_dl.c;
  * not a translation unit of its own. */
 
-/* One list's matrices, prepared ahead of its submit (Sector Z's Arwing in two
- * passes, ndsRendererAdapterSubmitArwingTwoPass): exactly what
- * ndsRendererAdapterPrepareInitialMatrices returned for this DObj, before the
- * identity fill. Set only around that list's submit. */
-typedef struct NDSRendererAdapterEntryPrepared
-{
-    DObj *dobj;
-    const Gfx *dl;
-    u32 list_id;
-    u32 prepared;
-    u32 projection_valid;
-    u32 modelview_valid;
-    NDSRendererMatrix20p12 projection;
-    NDSRendererMatrix20p12 modelview;
-} NDSRendererAdapterEntryPrepared;
-
-static const NDSRendererAdapterEntryPrepared *sNdsRendererAdapterEntryPrepared;
-
 #if defined(NDS_LAB_FOURCPU_SWEEP) && NDS_LAB_FOURCPU_SWEEP
 /* LAB ONLY (the any-stage sweep ROM): the FoxSpecial3 Arwing roots this
  * owner draws (Sector Z's hazard, Fox's entry), in the order of the root
@@ -36,8 +18,7 @@ volatile u32 gNdsLabArwingRootCensus[8][5] __attribute__((used));
 #endif
 
 /* The entry owner's inherited state, as the executor's stats see it at
- * submit; shared by ndsRendererAdapterTryNativeEntryEffect and the Arwing's
- * replay submit so the two cannot drift. */
+ * submit. */
 static inline __attribute__((always_inline)) void
 ndsRendererAdapterEntryEffectSeedStats(DObj *dobj, NDSRendererStats *stats)
 {
@@ -906,25 +887,11 @@ static sb32 ndsRendererAdapterTryNativeEntryEffect(
         native_materials = &snapshot.common;
         native_material_count = 1u;
     }
-    if ((sNdsRendererAdapterEntryPrepared != NULL) &&
-        (sNdsRendererAdapterEntryPrepared->dobj == dobj) &&
-        (sNdsRendererAdapterEntryPrepared->dl == dl))
-    {
-        /* Prepared by the Arwing's first pass with this same call; the
-         * identity fill below still applies. */
-        projection_ptr = (sNdsRendererAdapterEntryPrepared->projection_valid != 0u) ?
-            &sNdsRendererAdapterEntryPrepared->projection : NULL;
-        modelview_ptr = (sNdsRendererAdapterEntryPrepared->modelview_valid != 0u) ?
-            &sNdsRendererAdapterEntryPrepared->modelview : NULL;
-    }
-    else
-    {
-        ndsRendererAdapterPrepareInitialMatrices(
-            dobj,
-            (camera_gobj != NULL) ? CObjGetStruct(camera_gobj) :
-                ((gGCCurrentCamera != NULL) ? CObjGetStruct(gGCCurrentCamera) : NULL),
-            &projection, &projection_ptr, &modelview, &modelview_ptr);
-    }
+    ndsRendererAdapterPrepareInitialMatrices(
+        dobj,
+        (camera_gobj != NULL) ? CObjGetStruct(camera_gobj) :
+            ((gGCCurrentCamera != NULL) ? CObjGetStruct(gGCCurrentCamera) : NULL),
+        &projection, &projection_ptr, &modelview, &modelview_ptr);
     NDS_LAB_ARW_MARK(lab_t[1]);
     /* The default battle camera has one legitimate split shape where the
      * complete camera transform lives on only one side of the DS pair (the
@@ -1002,6 +969,12 @@ static sb32 ndsRendererAdapterTryNativeEntryEffect(
     return TRUE;
 }
 
+/* renderer_adapter_entry_parts.c */
+static sb32 ndsRendererAdapterTrySidecarPart(
+    u32 owner_asset_id, u32 root_offset,
+    const NDSRendererMatrix20p12 *projection,
+    const NDSRendererMatrix20p12 *modelview);
+
 /* A P4 content's model part drawn beside its body (Wolf's gun): its
  * generated root at the hold joint's matrices, with the fighter display's
  * reset geometry mode (the list sets its own lighting). A refusal is
@@ -1017,6 +990,11 @@ static sb32 ndsRendererAdapterSubmitP4SidecarRoot(
     if (joint == NULL)
     {
         return FALSE;
+    }
+    if (ndsRendererAdapterTrySidecarPart(owner_asset_id, root_offset,
+                                         projection, modelview) != FALSE)
+    {
+        return TRUE;
     }
     ndsRendererAdapterEntryEffectSeedStats(joint, &stats);
     memset(&config, 0, sizeof(config));
@@ -1372,6 +1350,9 @@ enum
     nNDSStageDLItemHeart,
     nNDSStageDLItemFFlower,
     nNDSStageDLItemTomato,
+#if NDS_LINK
+    nNDSStageDLItemLinkBomb,
+#endif
 #if NDS_STAGE_YAMABUKI
     nNDSStageDLItemMarumine,
     nNDSStageDLItemGLucky,
@@ -1434,6 +1415,11 @@ static const NDSStageDLItemRoute sNdsStageDLItemRoutes[nNDSStageDLItemRouteCount
     [nNDSStageDLItemTomato] = { ndsRendererSubmitNativeItemTomato, NULL,
         &gNdsItemTomatoDrawCount, &gNdsItemTomatoSubmitFailCount,
         nITKindTomato },
+#if NDS_LINK
+    [nNDSStageDLItemLinkBomb] = { NULL, ndsRendererSubmitNativeLinkBomb,
+        &gNdsLinkBombDrawCount, &gNdsLinkBombSubmitFailCount,
+        nITKindLinkBomb },
+#endif
 #if NDS_STAGE_YAMABUKI
     [nNDSStageDLItemMarumine] = { ndsRendererSubmitNativeYamabukiMarumine,
         NULL, &gNdsYamabukiMarumineDrawCount,
@@ -1456,8 +1442,10 @@ typedef struct NDSStageDLRoute
     u32 root;
     u16 asset_id;
     u8 route;
-    u8 pad;
+    u8 pad;             /* a baked root's materials; NDS_SDL_ROUTE_NO_RECORD */
 } NDSStageDLRoute;
+
+#define NDS_SDL_ROUTE_NO_RECORD 0x80u   /* its owner draws what no record holds */
 
 static NDSStageDLRoute sNdsStageDLRoutes[NDS_SDL_ROUTES];
 
@@ -1508,216 +1496,214 @@ static void ndsStageDLRouteRecord(const Gfx *dl, NDSRelocLoadedFile *loaded,
     slot->root = root;
     slot->asset_id = (u16)loaded->asset_id;
     slot->route = (u8)route;
+    slot->pad = 0u;
 }
 
-#include <nds/nds_item_replay.h>
+#include <nds/nds_list_record.h>
 
-/* P2-2p8 (2026-10-04): ITEM DRAW REPLAY (include/nds/nds_item_replay.h).
- *
- * The gate's late match draws only Beam Swords, one lying and one held, and
- * each root paid ~15K ticks: the stage traversal reset, the fast lane's
- * config, stats reset and seeds, the executor's generated N64 state setup and
- * the per-vertex words -- for an 11-triangle blade and a 2-triangle hilt
- * whose GX output never changes while the inputs below do not. An item draw
- * whose every list is a replayable owner records once (its emits, through
- * ndsNativeItemWave1Emit's sink) and later draws replay: the same tree walk,
- * the same matrix preparation per list (the held item's latch walk included:
- * its FTParts writes are gameplay), the recorded binds, batch states and
- * corners. The persistent stats the skipped owners would have written are
- * dead: the next traversal resets them before any reader.
- *
- * The key is held verbatim, not hashed: the item's root and kind, the
- * initial geometry mode, the traversal's light, and per list its DObj, list,
- * head, route and the head's captured colours and blend modes. A recorded
- * texture must still be resident, else the draw runs its owners and records
- * again. */
-#define NDS_ITEM_REPLAY_DRAWS 2u
-#define NDS_ITEM_REPLAY_ROOTS 4u
-#define NDS_ITEM_REPLAY_KEY_WORDS 56u
+typedef u32 __attribute__((may_alias)) NDSFxWord;
 
-typedef struct NDSItemReplayRoot
+static inline __attribute__((always_inline)) void ndsFxKeyMix(u32 key[2], u32 word)
 {
-    DObj *dobj;
-    const Gfx *dl;
-    u8 head;
-    u8 emit_first;
-    u8 emit_count;
-    u8 pad;
-} NDSItemReplayRoot;
-
-typedef struct NDSItemReplayDraw
-{
-    const DObj *root;
-    u32 last_used;
-    u8 valid;
-    u8 root_count;
-    u8 key_count;
-    u8 emit_count;
-    NDSItemReplayRoot roots[NDS_ITEM_REPLAY_ROOTS];
-    u32 key[NDS_ITEM_REPLAY_KEY_WORDS];
-    NDSItemReplayEmit emits[NDS_ITEM_REPLAY_EMITS];
-    u32 pool[NDS_ITEM_REPLAY_POOL_WORDS];
-} NDSItemReplayDraw;
-
-__attribute__((used)) volatile u32 gNdsItemReplayDraws;
-__attribute__((used)) volatile u32 gNdsItemReplayRecords;
-__attribute__((used)) volatile u32 gNdsItemReplayRecordFailed;
-__attribute__((used)) volatile u32 gNdsItemReplayNotResident;
-
-static NDSItemReplayDraw sNdsItemReplayDraws[NDS_ITEM_REPLAY_DRAWS];
-static NDSItemReplaySink sNdsItemReplaySinkState;
-#if defined(NDS_LAB_FOURCPU_SWEEP) && NDS_LAB_FOURCPU_SWEEP
-/* LAB: 1 = every draw that would replay runs its owners into a scratch
- * recording instead, and counts a recording that differs from the cached one
- * in any emit field or vertex word. */
-volatile u32 gNdsItemReplayVerify __attribute__((used, section(".data"))) = 0u;
-__attribute__((used)) volatile u32 gNdsItemReplayVerifyRuns;
-__attribute__((used)) volatile u32 gNdsItemReplayVerifyFail;
-static NDSItemReplayDraw sNdsItemReplayVerifyDraw;
-
-static sb32 ndsItemReplaySameRecording(const NDSItemReplayDraw *a,
-                                       const NDSItemReplayDraw *b)
-{
-    u32 i;
-
-    if ((a->valid != 1u) || (a->emit_count != b->emit_count) ||
-        (a->root_count != b->root_count))
-    {
-        return FALSE;
-    }
-    for (i = 0u; i < a->root_count; i++)
-    {
-        if ((a->roots[i].emit_first != b->roots[i].emit_first) ||
-            (a->roots[i].emit_count != b->roots[i].emit_count))
-        {
-            return FALSE;
-        }
-    }
-    for (i = 0u; i < a->emit_count; i++)
-    {
-        const NDSItemReplayEmit *x = &a->emits[i];
-        const NDSItemReplayEmit *y = &b->emits[i];
-
-        if ((x->indices != y->indices) || (x->drawn != y->drawn) ||
-            (x->use_texture != y->use_texture) ||
-            (x->vertex_count != y->vertex_count) ||
-            (x->corner_count != y->corner_count) ||
-            (x->triangle_count != y->triangle_count))
-        {
-            return FALSE;
-        }
-        if ((x->use_texture != 0u) &&
-            ((x->tex_slot != y->tex_slot) || (x->tex_name != y->tex_name) ||
-             (x->tex_generation != y->tex_generation) ||
-             (x->tex_format != y->tex_format) ||
-             (x->tex_width != y->tex_width) ||
-             (x->tex_height != y->tex_height)))
-        {
-            return FALSE;
-        }
-        if ((x->drawn != 0u) &&
-            ((x->poly_fmt != y->poly_fmt) ||
-             (x->othermode_l != y->othermode_l) ||
-             (x->blend_color != y->blend_color) ||
-             (memcmp(&a->pool[x->word_first], &b->pool[y->word_first],
-                     (u32)x->vertex_count * 4u * sizeof(u32)) != 0)))
-        {
-            return FALSE;
-        }
-    }
-    return TRUE;
-}
-#endif
-/* The draw being recorded and the lists it has seen, NULL outside one; and
- * whether one of its lists drew without a sink emit (the recording is then
- * dropped, not kept). */
-static NDSItemReplayDraw *sNdsItemReplayRecording;
-static u32 sNdsItemReplayRecordRoots;
-static u32 sNdsItemReplayRecordEmpty;
-
-/* Owners whose GX output is their ndsNativeItemWave1Emit calls and nothing
- * else: the MObj-less item routes (fixed geometry, generated setup, no
- * materials). An owner the sink cannot hold (too many emits or vertices)
- * fails its recording and keeps drawing itself.
- *
- * NOT Saffron's three gate Pokemon (owner, 2026-10-06: "Regression, pokemon
- * hazards are not visible"). Marumine, GLucky and Porygon draw through their
- * own traversal and never call the sink, so since 2026-10-04 (3911899aa71,
- * every item route admitted) their first draw recorded zero emits and every
- * later draw replayed nothing: two owner calls a monster, then invisible
- * (walk-1006e, Chansey and Electrode). */
-static inline sb32 ndsItemReplayRouteOk(u32 route_kind)
-{
-    if ((route_kind < NDS_SDL_ROUTE_ITEM) ||
-        (route_kind >= (NDS_SDL_ROUTE_ITEM + nNDSStageDLItemRouteCount)))
-    {
-        return FALSE;
-    }
-    /* The Maxim Tomato's owner draws its quad with glVertex itself, never
-     * through the sink: a recording would hold zero emits. */
-    if (route_kind == (NDS_SDL_ROUTE_ITEM + nNDSStageDLItemTomato))
-    {
-        return FALSE;
-    }
-#if NDS_STAGE_YAMABUKI
-    if ((route_kind == (NDS_SDL_ROUTE_ITEM + nNDSStageDLItemMarumine)) ||
-        (route_kind == (NDS_SDL_ROUTE_ITEM + nNDSStageDLItemGLucky)) ||
-        (route_kind == (NDS_SDL_ROUTE_ITEM + nNDSStageDLItemPorygon)))
-    {
-        return FALSE;
-    }
-#endif
-    return TRUE;
+    key[0] = (key[0] ^ word) * 16777619u;
+    key[1] = (key[1] + word) * 0x9E3779B1u;
+    key[1] ^= key[1] >> 15;
 }
 
-/* The fast lane's item branch, around its owner call: the list must be the
- * next one the recording's walk named, through a replayable owner. */
-static sb32 ndsItemReplayRootBegin(const DObj *dobj, const Gfx *dl,
-                                   u32 route_kind, u32 *emit_first)
+/* An owner may build on what the lists before it in the tree left set: the
+ * Fire Flower's head takes its stem's texture state. That state's hash, 0
+ * before the first list. */
+#define NDS_FX_STATE_UNKNOWN 1u         /* behind a list that does not say */
+static u32 __attribute__((noinline, target("arm"))) ndsFxListState(void)
 {
-    NDSItemReplayDraw *draw = sNdsItemReplayRecording;
-    const u32 index = sNdsItemReplayRecordRoots;
+    const NDSRendererStats *const stats = &sNdsRendererAdapterStagePersistentStats;
+    const NDSFxWord *word = (const NDSFxWord *)&stats->othermode_h;
+    const NDSFxWord *const end = (const NDSFxWord *)(stats + 1);
+    u32 k[2] = { 2166136261u, 0u };
 
-    if (draw == NULL)
+    if (sNdsRendererAdapterStagePersistentFresh != FALSE)
+    {
+        return 0u;
+    }
+    do
+    {
+        ndsFxKeyMix(k, *word);
+    } while (++word != end);
+    return (k[0] ^ k[1]) | 2u;
+}
+
+static inline sb32 ndsStageDLRouteIsBaked(u32 route_kind)
+{
+    return ((route_kind == NDS_SDL_ROUTE_BAKED) ||
+            (route_kind == NDS_SDL_ROUTE_BAKED_ITEM) ||
+            (route_kind == NDS_SDL_ROUTE_BAKED_ROOM) ||
+            (route_kind == NDS_SDL_ROUTE_BAKED_WEAPON)) ? TRUE : FALSE;
+}
+
+/* Whether the list's owner may read what the lists before it left set: any but
+ * a ground or scene display's baked root, which sets all that it reads
+ * (check_own_state in scripts/stages/generate_nds_native_item_baked.py). */
+static inline sb32 ndsFxListInherits(const GObj *owner, u32 route_kind)
+{
+    return ((route_kind == NDS_SDL_ROUTE_BAKED_ROOM) ||
+            ((route_kind == NDS_SDL_ROUTE_BAKED) &&
+             (owner->id == nGCCommonKindGroundDisplay))) ? FALSE : TRUE;
+}
+
+/* Whether the list's record leaves the alpha of its PRIM colour to the draw:
+ * such a root with one material, which gives that colour (check_fading there). */
+static inline sb32 ndsFxListFades(const DObj *dobj, u32 route_kind)
+{
+    const MObj *const mobj = dobj->mobj;
+
+    return ((mobj != NULL) && (mobj->next == NULL) &&
+            ((mobj->sub.flags & MOBJ_FLAG_PRIMCOLOR) != 0u) &&
+            (ndsFxListInherits(dobj->parent_gobj, route_kind) == FALSE)) ? TRUE : FALSE;
+}
+
+/* That alpha; a record that has its own does not ask. */
+static inline u32 ndsFxListAlpha(const DObj *dobj)
+{
+    return (dobj->mobj != NULL) ? (u32)dobj->mobj->sub.primcolor.s.a >> 3 : 0u;
+}
+
+/* The key of a recorded list (include/nds/nds_list_record.h): all that the fast
+ * lane and the owner read for it besides the matrices. `state` as the lists
+ * before it left it. FALSE while the fast lane does not know it, and for a
+ * list no record can hold. */
+static sb32 __attribute__((noinline, target("arm")))
+ndsFxListKey(const DObj *dobj, const Gfx *dl, u32 head, u32 initial_geometry_mode,
+             u32 state, u32 key[2])
+{
+    const NDSStageDLRoute *const route = ndsStageDLRouteSlot(dl);
+    const NDSRelocLoadedFile *const loaded = route->loaded;
+    const GObj *const owner = dobj->parent_gobj;
+    const MObj *mobj;
+    u32 k[2] = { 2166136261u, 0u };
+
+    if ((route->dl != dl) || (route->route == NDS_SDL_ROUTE_NONE) ||
+        (loaded == NULL) || (loaded->data != route->data) ||
+        (loaded->data_size != route->data_size) ||
+        (loaded->asset_id != (u32)route->asset_id) || (owner == NULL) ||
+        ((route->pad & NDS_SDL_ROUTE_NO_RECORD) != 0u))
     {
         return FALSE;
     }
-    if ((ndsItemReplayRouteOk(route_kind) == FALSE) ||
-        (index >= draw->root_count) || (draw->roots[index].dobj != dobj) ||
-        (draw->roots[index].dl != dl))
+    if (ndsFxListInherits(owner, route->route) != FALSE)
     {
-        sNdsItemReplaySinkState.failed = 1u;
-        return FALSE;
+        if (state == NDS_FX_STATE_UNKNOWN)
+        {
+            return FALSE;
+        }
+        ndsFxKeyMix(k, state);
     }
-    *emit_first = sNdsItemReplaySinkState.emit_count;
+    ndsFxKeyMix(k, (u32)(uintptr_t)dl);
+    ndsFxKeyMix(k, route->root);
+    ndsFxKeyMix(k, ((u32)route->asset_id << 16) | route->route);
+    ndsFxKeyMix(k, initial_geometry_mode);
+    ndsFxKeyMix(k, ((u32)(u8)sNdsFighterDisplayCurrentLight.l.dir[0]) |
+                   ((u32)(u8)sNdsFighterDisplayCurrentLight.l.dir[1] << 8) |
+                   ((u32)(u8)sNdsFighterDisplayCurrentLight.l.dir[2] << 16) |
+                   ((u32)(sNdsFighterDisplayCurrentLightValid != FALSE) << 24) |
+                   (sNdsFighterDisplayCurrentLightCount << 25));
+    ndsFxKeyMix(k, owner->id);
+    if (owner->id == nGCCommonKindItem)
+    {
+        ndsFxKeyMix(k, (u32)itGetStruct(owner)->kind | (head << 16) |
+                       (sNdsRendererAdapterItemColorMask[head] << 24) |
+                       ((u32)(sNdsRendererAdapterItemOtherModeLValid[head] != 0u) << 30) |
+                       ((u32)(sNdsRendererAdapterItemOtherModeHValid[head] != 0u) << 31));
+        ndsFxKeyMix(k, sNdsRendererAdapterItemPrimColor[head]);
+        ndsFxKeyMix(k, sNdsRendererAdapterItemEnvColor[head]);
+        ndsFxKeyMix(k, sNdsRendererAdapterItemOtherModeL[head]);
+        ndsFxKeyMix(k, sNdsRendererAdapterItemOtherModeH[head]);
+    }
+    else if (owner->id == nGCCommonKindWeapon)
+    {
+        const WPStruct *const wp = wpGetStruct(owner);
+
+        /* PK Thunder's trail takes its colour by its place. */
+        ndsFxKeyMix(k, (wp == NULL) ? 0u : (u32)wp->kind |
+                       ((wp->kind == nWPKindPKThunderTrail) ?
+                            (u32)wp->weapon_vars.pkthunder_trail.trail_id << 16 : 0u));
+    }
+    if (sNdsRendererAdapterEffectSubmitActive != FALSE)
+    {
+        ndsFxKeyMix(k, sNdsRendererAdapterEffectColorMask |
+                       ((u32)(sNdsRendererAdapterEffectOtherModeValid != 0u) << 8));
+        ndsFxKeyMix(k, sNdsRendererAdapterEffectPrimColor);
+        ndsFxKeyMix(k, sNdsRendererAdapterEffectEnvColor);
+        ndsFxKeyMix(k, sNdsRendererAdapterEffectOtherModeL);
+    }
+    for (mobj = dobj->mobj; mobj != NULL; mobj = mobj->next)
+    {
+        const NDSFxWord *word = (const NDSFxWord *)&mobj->sub;
+        const NDSFxWord *const prim = (const NDSFxWord *)&mobj->sub.primcolor;
+        const NDSFxWord *const end = (const NDSFxWord *)&mobj->unk_mobj_0x8C;
+
+        do
+        {
+            ndsFxKeyMix(k, *word);
+        } while (++word != prim);
+        /* Its bytes are r, g, b, a. */
+        ndsFxKeyMix(k, *word & (ndsFxListFades(dobj, route->route) ? 0x00ffffffu : ~0u));
+        while (++word != end)
+        {
+            ndsFxKeyMix(k, *word);
+        }
+    }
+    key[0] = k[0];
+    key[1] = k[1];
     return TRUE;
 }
 
-static void ndsItemReplayRootEnd(sb32 handled, u32 emit_first)
+/* Before an owner's draw in the fast lane. The list's record, or NULL when its
+ * owner is to draw; `*recording`: this draw makes one. An owner that inherits
+ * draws in any case, for the state it leaves the next list. */
+static const NDSListRecord *ndsFxListRecordFor(const DObj *dobj, const Gfx *dl,
+                                               u32 route_kind,
+                                               u32 initial_geometry_mode,
+                                               sb32 *recording)
 {
-    NDSItemReplayDraw *draw = sNdsItemReplayRecording;
-    const u32 index = sNdsItemReplayRecordRoots;
+    const sb32 inherits = ndsFxListInherits(dobj->parent_gobj, route_kind);
+    const NDSListRecord *record = NULL;
+    u32 key[2];
 
-    if (draw == NULL)
+    *recording = FALSE;
+    if (ndsFxListKey(dobj, dl,
+                     (sNdsRendererAdapterItemSubmitHead < NDS_RENDERER_STAGE_DL_HEADS) ?
+                         sNdsRendererAdapterItemSubmitHead : 0u,
+                     initial_geometry_mode,
+                     (inherits != FALSE) ? ndsFxListState() : 0u, key) != FALSE)
     {
-        return;
+        record = ndsRendererListRecordFind(key);
+        *recording = ((record == NULL) &&
+                      (ndsRendererListRecordOpen(
+                           key, ndsFxListFades(dobj, route_kind),
+                           sNdsRendererAdapterStagePersistentStats
+                               .texture_combine_count) != FALSE)) ? TRUE : FALSE;
     }
-    if (handled == FALSE)
+    return (inherits != FALSE) ? NULL : record;
+}
+
+/* After it. */
+static void ndsFxListRecorded(const DObj *dobj, const Gfx *dl, u32 route_kind,
+                              sb32 handled)
+{
+    u32 never;
+    NDSListRecord *const record = ndsRendererListRecordClose(
+        handled, sNdsRendererAdapterStagePersistentStats.texture_combine_count,
+        &never);
+
+    if (record != NULL)
     {
-        sNdsItemReplaySinkState.failed = 1u;
+        record->state = (ndsFxListInherits(dobj->parent_gobj, route_kind) != FALSE) ?
+            ndsFxListState() : NDS_FX_STATE_UNKNOWN;
     }
-    else if (sNdsItemReplaySinkState.emit_count == emit_first)
+    else if (never != FALSE)
     {
-        /* Drawn without one sink emit: a baked root culled outside the view
-         * (or an owner that never calls the sink). Kept, the recording would
-         * replay this list as nothing even once it is back in view, so this
-         * frame's recording is dropped and the next draw records again. */
-        sNdsItemReplayRecordEmpty = 1u;
+        ndsStageDLRouteSlot(dl)->pad |= NDS_SDL_ROUTE_NO_RECORD;
     }
-    draw->roots[index].emit_first = (u8)emit_first;
-    draw->roots[index].emit_count =
-        (u8)(sNdsItemReplaySinkState.emit_count - emit_first);
-    sNdsItemReplayRecordRoots = index + 1u;
 }
 
 /* The body's item-submit seeds over the reset persistent stats, with its
@@ -1784,7 +1770,9 @@ static sb32 __attribute__((noinline)) ndsRendererAdapterSubmitStageDLFast(
     NDSRendererMatrix20p12 identity;
     const NDSRendererMatrix20p12 *projection_ptr;
     const NDSRendererMatrix20p12 *modelview_ptr;
+    const NDSListRecord *record;
     void *saved_graphics_heap_ptr;
+    sb32 recording;
     sb32 handled = FALSE;
 
     if ((route->dl != dl) || (route_kind == NDS_SDL_ROUTE_NONE) ||
@@ -1810,6 +1798,7 @@ static sb32 __attribute__((noinline)) ndsRendererAdapterSubmitStageDLFast(
         (owner == NULL) ||
         (sNdsRendererAdapterStagePersistentActive == FALSE) ||
         ((sNdsRendererAdapterEffectSubmitActive != FALSE) &&
+         (route_kind != NDS_SDL_ROUTE_BAKED) &&
          (route_kind != NDS_SDL_ROUTE_KIRBYSTAR) &&
          (route_kind != NDS_SDL_ROUTE_PIKACHU_THUNDER)) ||
         (ndsRendererHardwareNoOracleEnabled() == FALSE))
@@ -1974,7 +1963,8 @@ static sb32 __attribute__((noinline)) ndsRendererAdapterSubmitStageDLFast(
     }
 #endif
     case NDS_SDL_ROUTE_BAKED:
-        if ((owner->id != nGCCommonKindGroundDisplay) ||
+        if (((owner->id != nGCCommonKindGroundDisplay) &&
+             (owner->id != nGCCommonKindEffect)) ||
             (sNdsRendererAdapterItemSubmitActive != FALSE))
         {
             return FALSE;
@@ -2265,6 +2255,28 @@ static sb32 __attribute__((noinline)) ndsRendererAdapterSubmitStageDLFast(
         lab_item_mark = lab_now;
     }
 #endif
+    record = ndsFxListRecordFor(dobj, dl, route_kind, initial_geometry_mode,
+                                &recording);
+    if ((record != NULL) && (modelview_ptr != NULL))
+    {
+        /* Its tree has a list without one, or no walk of its own. */
+        u32 *const combines =
+            &sNdsRendererAdapterStagePersistentStats.texture_combine_count;
+        const NDSEntryPartDraw draw = {
+            .projection = projection_ptr, .modelview = modelview_ptr,
+            .combines = *combines
+        };
+
+        ndsRendererEntryPartsBegin();
+        ndsRendererListRecordDraw(record, &draw, ndsFxListAlpha(dobj));
+        *combines += record->combines;
+        ndsRendererEntryPartsEnd();
+        gSYTaskmanGraphicsHeap.ptr = saved_graphics_heap_ptr;
+        gNdsStageGCDrawAllLoopHardwareTriangleCount += record->triangle_count;
+        gNdsStageGCDrawAllLoopHardwareZBufferTriangleCount += record->triangle_count;
+        NDS_DIAG(gNdsStageDLFastLaneHits++);
+        return TRUE;
+    }
     memset(&config, 0, sizeof(config));
     config.max_depth = 8u;
     config.max_commands = 8192u;
@@ -2298,20 +2310,15 @@ static sb32 __attribute__((noinline)) ndsRendererAdapterSubmitStageDLFast(
      * off screen; see ndsNativeBakedRootOffscreen). */
 #if defined(NDS_LAB_FOURCPU_SWEEP) && NDS_LAB_FOURCPU_SWEEP
     u32 lab_offscreen = cpuGetTiming();
-    sb32 lab_culled = ((route_kind == NDS_SDL_ROUTE_BAKED) ||
-         (route_kind == NDS_SDL_ROUTE_BAKED_ITEM) ||
-         (route_kind == NDS_SDL_ROUTE_BAKED_ROOM) ||
-         (route_kind == NDS_SDL_ROUTE_BAKED_WEAPON)) &&
+    sb32 lab_culled = (recording == FALSE) &&
+        (ndsStageDLRouteIsBaked(route_kind) != FALSE) &&
         (ndsNativeBakedRootOffscreen((const void *)(uintptr_t)route->root,
                                      &config) != FALSE);
     NDS_DIAG(gNdsLabBakedAcc[0] += cpuGetTiming() - lab_offscreen);
     NDS_DIAG(gNdsLabBakedAcc[15] += (lab_culled != FALSE) ? 1u : 0u);
     if (lab_culled != FALSE)
 #else
-    if (((route_kind == NDS_SDL_ROUTE_BAKED) ||
-         (route_kind == NDS_SDL_ROUTE_BAKED_ITEM) ||
-         (route_kind == NDS_SDL_ROUTE_BAKED_ROOM) ||
-         (route_kind == NDS_SDL_ROUTE_BAKED_WEAPON)) &&
+    if ((recording == FALSE) && (ndsStageDLRouteIsBaked(route_kind) != FALSE) &&
         (ndsNativeBakedRootOffscreen((const void *)(uintptr_t)route->root,
                                      &config) != FALSE))
 #endif
@@ -2323,7 +2330,7 @@ static sb32 __attribute__((noinline)) ndsRendererAdapterSubmitStageDLFast(
 #if NDS_STAGE_CASTLE
     /* P2-6 (2026-10-02): the same exit for a bumper quad wholly outside the
      * view (see ndsNativeCastleBumperOffscreen). */
-    if ((route_kind == NDS_SDL_ROUTE_CASTLE_BUMPER) &&
+    if ((recording == FALSE) && (route_kind == NDS_SDL_ROUTE_CASTLE_BUMPER) &&
         (ndsNativeCastleBumperOffscreen(&config) != FALSE))
     {
         gSYTaskmanGraphicsHeap.ptr = saved_graphics_heap_ptr;
@@ -2335,6 +2342,7 @@ static sb32 __attribute__((noinline)) ndsRendererAdapterSubmitStageDLFast(
     u32 lab_prep = cpuGetTiming();
 #endif
     render_stats = &sNdsRendererAdapterStagePersistentStats;
+    sNdsRendererAdapterStagePersistentFresh = FALSE;
     ndsFighterDLDrawResetRuntimeRendererStats(render_stats);
     NDS_DIAG(gNdsStageGCDrawAllLoopHardwareCarrySeedCount++);
 
@@ -2464,6 +2472,7 @@ static sb32 __attribute__((noinline)) ndsRendererAdapterSubmitStageDLFast(
         if (handled == FALSE)
         {
             /* Declined before drawing anything: the body decides. */
+            ndsFxListRecorded(dobj, dl, route_kind, FALSE);
             gSYTaskmanGraphicsHeap.ptr = saved_graphics_heap_ptr;
             return FALSE;
         }
@@ -2482,6 +2491,7 @@ static sb32 __attribute__((noinline)) ndsRendererAdapterSubmitStageDLFast(
         if (handled == FALSE)
         {
             /* Declined before drawing anything: the body decides. */
+            ndsFxListRecorded(dobj, dl, route_kind, FALSE);
             gSYTaskmanGraphicsHeap.ptr = saved_graphics_heap_ptr;
             return FALSE;
         }
@@ -2657,7 +2667,7 @@ static sb32 __attribute__((noinline)) ndsRendererAdapterSubmitStageDLFast(
         NDSRendererNativeMaterial baked_materials[
             NDS_NATIVE_BAKED_MATERIAL_SLOTS];
         MObj *mobj = dobj->mobj;
-        u32 slots = (u32)route->pad;
+        u32 slots = (u32)route->pad & ~NDS_SDL_ROUTE_NO_RECORD;
         u32 i;
 
         if (route_kind == NDS_SDL_ROUTE_BAKED_ITEM)
@@ -2730,9 +2740,6 @@ static sb32 __attribute__((noinline)) ndsRendererAdapterSubmitStageDLFast(
         }
         const NDSStageDLItemRoute *item =
             &sNdsStageDLItemRoutes[route_kind - NDS_SDL_ROUTE_ITEM];
-        u32 replay_first = 0u;
-        const sb32 replay_record =
-            ndsItemReplayRootBegin(dobj, dl, route_kind, &replay_first);
 
 #if defined(NDS_LAB_FOURCPU_SWEEP) && NDS_LAB_FOURCPU_SWEEP
         {
@@ -2747,10 +2754,6 @@ static sb32 __attribute__((noinline)) ndsRendererAdapterSubmitStageDLFast(
                                 loaded->data_size, &config, render_stats) :
             item->submit(loaded->data, loaded->data_size, &config,
                          render_stats);
-        if (replay_record != FALSE)
-        {
-            ndsItemReplayRootEnd(handled, replay_first);
-        }
 #if defined(NDS_LAB_FOURCPU_SWEEP) && NDS_LAB_FOURCPU_SWEEP
         {
             u32 lab_now = cpuGetTiming();
@@ -2767,6 +2770,10 @@ static sb32 __attribute__((noinline)) ndsRendererAdapterSubmitStageDLFast(
         {
             (*item->fails)++;
         }
+    }
+    if (recording != FALSE)
+    {
+        ndsFxListRecorded(dobj, dl, route_kind, handled);
     }
     if (handled == FALSE)
     {

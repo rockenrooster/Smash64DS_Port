@@ -533,24 +533,29 @@ static void ndsStageGCDrawAllLoopSubmitWeaponDObj(GObj *weapon_gobj,
         NDS_DIAG(gNdsWeaponRendererNoZCount++);
     }
 
-    ndsRendererAdapterBeginStageTraversal();
-    if ((callback_kind == NDS_OPENING_ROOM_DRAW_CALLBACK_DOBJ_TREE) ||
-        (callback_kind == NDS_OPENING_ROOM_DRAW_CALLBACK_DOBJ_TREE_DLLINKS))
-    {
-        /* BattleShip's tree callbacks recurse through children. Keep the
-         * shared stage entry single-node (measured hot-path requirement), but
-         * do not flatten a weapon tree into a transform-only root. */
-        ndsRendererAdapterSubmitWeaponDObjTree(
+    if (ndsRendererAdapterSubmitWeaponShort(
             root, callback_kind, sNdsStageGCDrawAllLoopCurrentCameraGObj,
-            initial_geometry_mode);
-    }
-    else
+            initial_geometry_mode) == FALSE)
     {
-        ndsRendererAdapterSubmitStageDObj(
-            root, callback_kind, sNdsStageGCDrawAllLoopCurrentCameraGObj,
-            initial_geometry_mode);
+        ndsRendererAdapterBeginStageTraversal();
+        if ((callback_kind == NDS_OPENING_ROOM_DRAW_CALLBACK_DOBJ_TREE) ||
+            (callback_kind == NDS_OPENING_ROOM_DRAW_CALLBACK_DOBJ_TREE_DLLINKS))
+        {
+            /* BattleShip's tree callbacks recurse through children. Keep the
+             * shared stage entry single-node (measured hot-path requirement),
+             * but do not flatten a weapon tree into a transform-only root. */
+            ndsRendererAdapterSubmitWeaponDObjTree(
+                root, callback_kind, sNdsStageGCDrawAllLoopCurrentCameraGObj,
+                initial_geometry_mode);
+        }
+        else
+        {
+            ndsRendererAdapterSubmitStageDObj(
+                root, callback_kind, sNdsStageGCDrawAllLoopCurrentCameraGObj,
+                initial_geometry_mode);
+        }
+        ndsRendererAdapterEndStageTraversal();
     }
-    ndsRendererAdapterEndStageTraversal();
 
     triangle_delta =
         gNdsStageGCDrawAllLoopHardwareTriangleCount - triangle_before;
@@ -830,11 +835,9 @@ static void ndsStageGCDrawAllLoopSubmitItemDObj(GObj *item_gobj,
      * do so; items are the opposite and opt it back in here. */
     initial_geometry_mode = ndsStageGCDrawAllLoopInitialGeometryMode() |
                             NDS_RENDERER_GEOM_ZBUFFER;
-    /* The stage traversal, the tree submit and their replay
-     * (ndsRendererAdapterSubmitItemDObjTreeReplay). */
-    ndsRendererAdapterSubmitItemDObjTreeReplay(
+    ndsRendererAdapterSubmitItemDObjTree(
         root, callback_kind, sNdsStageGCDrawAllLoopCurrentCameraGObj,
-        initial_geometry_mode, (u32)ip->kind);
+        initial_geometry_mode);
     NDS_LAB_ITEM_SPLIT(2);
 #if defined(NDS_LAB_FOURCPU_SWEEP) && NDS_LAB_FOURCPU_SWEEP
     NDS_DIAG(gNdsLabItemAcc[0] += lab_item_mark - lab_item_start);
@@ -866,6 +869,108 @@ static void ndsStageGCDrawAllLoopSubmitItemDObj(GObj *item_gobj,
     sNdsStageGCDrawAllLoopHardwareSubmitCount++;
     NDS_DIAG(gNdsStageGCDrawAllLoopHardwareSubmitCount =
         sNdsStageGCDrawAllLoopHardwareSubmitCount);
+}
+
+#if NDS_ITEM_CORE
+extern void itDisplayOPAProcDisplay(GObj *item_gobj);
+extern void itDisplayXLUProcDisplay(GObj *item_gobj);
+extern void itDisplayColAnimOPAProcDisplay(GObj *item_gobj);
+extern void itDisplayColAnimXLUProcDisplay(GObj *item_gobj);
+#endif
+
+/* An item that is drawn without its display proc: one of the four that
+ * battleship_item_link_core.c gives by the item's attributes. */
+s32 ndsStageGCDrawAllLoopIsNdlItem(void *display_gobj_ptr)
+{
+#if NDS_ITEM_CORE
+    const GObj *const gobj = display_gobj_ptr;
+
+    return ((gobj->proc_display == itDisplayOPAProcDisplay) ||
+            (gobj->proc_display == itDisplayXLUProcDisplay) ||
+            (gobj->proc_display == itDisplayColAnimOPAProcDisplay) ||
+            (gobj->proc_display == itDisplayColAnimXLUProcDisplay)) ? TRUE : FALSE;
+#else
+    (void)display_gobj_ptr;
+    return FALSE;
+#endif
+}
+
+/* The four procs' own steps: the item's visibility, the state in front of its
+ * model, the tree, the state behind it. */
+s32 ndsStageGCDrawAllLoopSubmitNdlItem(void *camera_gobj_ptr,
+                                       void *display_gobj_ptr)
+{
+#if NDS_ITEM_CORE
+    GObj *const gobj = display_gobj_ptr;
+    DObj *const root = DObjGetStruct(gobj);
+    ITStruct *const ip = itGetStruct(gobj);
+    const sb32 colanim =
+        ((gobj->proc_display == itDisplayColAnimOPAProcDisplay) ||
+         (gobj->proc_display == itDisplayColAnimXLUProcDisplay)) ? TRUE : FALSE;
+    const sb32 xlu = ((gobj->proc_display == itDisplayXLUProcDisplay) ||
+                      (gobj->proc_display == itDisplayColAnimXLUProcDisplay)) ?
+        TRUE : FALSE;
+    const u32 triangles = gNdsStageGCDrawAllLoopHardwareTriangleCount;
+    u32 env_color = 0u;
+#if NDS_TICK_HUD
+    const u32 start = NDS_TICK_HUD_SPAN_CLOCK();
+#endif
+
+    if ((sNdsStageGCDrawAllLoopHardwareSubmitActive == FALSE) ||
+        (ndsStageGCDrawAllLoopIsNdlItem(gobj) == FALSE) ||
+        (ndsStageGCDrawAllLoopIsItemDisplay(gobj, gobj->dl_link_id) == FALSE) ||
+        (ip == NULL) || (root == NULL) ||
+        ((root->dv == NULL) && (root->child == NULL)))
+    {
+        return FALSE;
+    }
+    /* Mushroom Kingdom's plants: the stage's GX program carries them
+     * (renderer_adapter_stage_live.c). */
+    if (((gNdsStageHookBits & NDS_STAGE_SEGMENT_BLOOM_BIT(gobj)) != 0u) &&
+        (ndsRendererAdapterCommitLiveStageDisplay(gobj) != FALSE))
+    {
+        return TRUE;
+    }
+    if (itDisplayCheckItemVisible(ip) == FALSE)
+    {
+        return TRUE;
+    }
+    if (ip->colanim.is_use_color1 != FALSE)
+    {
+        const GMColKeys *const color = &ip->colanim.color1;
+
+        env_color = ((u32)color->r << 24) | ((u32)color->g << 16) |
+                    ((u32)color->b << 8) | (u32)color->a;
+    }
+    sNdsStageGCDrawAllLoopCurrentCameraGObj = camera_gobj_ptr;
+    sNdsStageGCDrawAllLoopCurrentDisplayGObj = gobj;
+    sNdsStageGCDrawAllLoopCurrentDisplayLinkID = gobj->dl_link_id;
+    ndsRendererAdapterSkipItemDisplayProc(colanim, xlu, env_color);
+    ndsRendererAdapterSubmitItemDObjTree(
+        root, (xlu != FALSE) ? NDS_OPENING_ROOM_DRAW_CALLBACK_DOBJ_TREE_DLLINKS :
+                               NDS_OPENING_ROOM_DRAW_CALLBACK_DOBJ_TREE,
+        camera_gobj_ptr,
+        NDS_RENDERER_GEOM_RESET_MODE | NDS_RENDERER_GEOM_LIGHTING |
+            NDS_RENDERER_GEOM_ZBUFFER);
+    ndsRendererAdapterSkippedItemDisplayProcEnd(colanim, xlu);
+    if (gNdsStageGCDrawAllLoopHardwareTriangleCount != triangles)
+    {
+        gNdsItemRendererVisibleDrawCount++;
+        sNdsStageGCDrawAllLoopHardwareSubmitCount++;
+    }
+    else
+    {
+        gNdsItemRendererRejectedDrawCount++;
+    }
+#if NDS_TICK_HUD
+    gNdsMiscItemDrawTicks += NDS_TICK_HUD_SPAN_CLOCK() - start;
+#endif
+    return TRUE;
+#else
+    (void)camera_gobj_ptr;
+    (void)display_gobj_ptr;
+    return FALSE;
+#endif
 }
 
 /* bit0 TREE, bit1 TREE_DLLINKS, bit2 DLLINKS, bit3 DLHEAD0, bit4 DLHEAD1,
@@ -1169,38 +1274,6 @@ s32 ndsStageGCDrawAllLoopSubmitNdlEffect(void *camera_gobj_ptr,
     gNdsMiscEffectDrawTicks += NDS_TICK_HUD_SPAN_CLOCK() - start;
 #endif
     return drawn;
-}
-
-void ndsStageGCDrawAllLoopRecordNdlItemSubmit(
-    void *item_gobj_ptr, u32 triangles, u32 texture_ready, u32 texture_reject)
-{
-    GObj *item_gobj = item_gobj_ptr;
-    ITStruct *ip = (item_gobj != NULL) ? item_gobj->user_data.p : NULL;
-
-    /* NDL consumes the item proc before RecordCapturedDisplay, so retain the
-     * same proof census that the ordinary camera path would have recorded. */
-    NDS_DIAG(gNdsItemRendererCaptureCount++);
-    if ((ip != NULL) && (ip->kind >= 0) && (ip->kind < 32))
-    {
-        gNdsItemRendererKindMask |= 1u << (u32)ip->kind;
-    }
-    /* Invisible held items execute no DObj draw in the source callback. */
-    if (triangles == 0u)
-    {
-        return;
-    }
-    NDS_DIAG(gNdsItemRendererDObjDrawCount++);
-    gNdsItemRendererTriangleCount += triangles;
-    NDS_DIAG(gNdsItemRendererTextureReadyCount += texture_ready);
-    NDS_DIAG(gNdsItemRendererTextureRejectCount += texture_reject);
-    gNdsItemRendererSubmitCount++;
-    if (texture_reject == 0u)
-    {
-        gNdsItemRendererVisibleDrawCount++;
-    }
-    sNdsStageGCDrawAllLoopHardwareSubmitCount++;
-    gNdsStageGCDrawAllLoopHardwareSubmitCount =
-        sNdsStageGCDrawAllLoopHardwareSubmitCount;
 }
 
 static sb32 ndsStageGCDrawAllLoopClassifyGObj(GObj *gobj, u32 *mask,
@@ -1791,7 +1864,6 @@ static void ndsStageGCDrawAllLoopSubmitGroundActorDObj(GObj *actor_gobj,
     sb32 is_actor = FALSE;
 #if NDS_STAGE_SECTOR
     sb32 is_sector_arwing = FALSE;
-    u32 two_pass_dobjs = 0u;
 #endif
 
     NDS_DIAG(gNdsStageGCDrawAllLoopGroundActorCallCount++);
@@ -1852,21 +1924,17 @@ static void ndsStageGCDrawAllLoopSubmitGroundActorDObj(GObj *actor_gobj,
      * aliased them onto Dream Land's map GObjs) and drew correctly; the item
      * tree submit this arm used to call drew the Zebes acid out of place and
      * cost ~5 FPS on the same frame, so the proven stage route stays. */
-    ndsRendererAdapterBeginStageTraversal();
     sNdsStageGCDrawAllLoopActorKeepsZBuffer = TRUE;
 #if NDS_STAGE_SECTOR
-    /* Sector Z's Arwing: the scan's lists in two passes, matrices first
-     * (ndsRendererAdapterSubmitArwingTwoPass). The scan's own bookkeeping for
-     * an actor (owner mask 0) is the submit count and the kind bit. */
+    /* Sector Z's Arwing: its lists are roots of the entry packet, as those of
+     * Fox's own are, so its tree goes out as an effect's does. */
     if ((is_sector_arwing != FALSE) &&
-        (callback_kind == NDS_OPENING_ROOM_DRAW_CALLBACK_DOBJ_TREE_DLLINKS) &&
         (sNdsStageGCDrawAllLoopHardwareSubmitActive != FALSE) &&
-        (ndsRendererAdapterSubmitArwingTwoPass(
-             root, sNdsStageGCDrawAllLoopCurrentCameraGObj,
-             ndsStageGCDrawAllLoopInitialGeometryMode(),
-             &two_pass_dobjs) != FALSE))
+        (ndsRendererAdapterFxTree(
+             root, callback_kind, sNdsStageGCDrawAllLoopCurrentCameraGObj,
+             ndsStageGCDrawAllLoopInitialGeometryMode()) != FALSE))
     {
-        sNdsStageGCDrawAllLoopHardwareSubmitCount += two_pass_dobjs;
+        sNdsStageGCDrawAllLoopHardwareSubmitCount++;
         gNdsStageGCDrawAllLoopHardwareSubmitCount =
             sNdsStageGCDrawAllLoopHardwareSubmitCount;
         gNdsStageGCDrawAllLoopDObjDrawKindMask |=
@@ -1875,12 +1943,13 @@ static void ndsStageGCDrawAllLoopSubmitGroundActorDObj(GObj *actor_gobj,
     else
 #endif
     {
+        ndsRendererAdapterBeginStageTraversal();
         ndsStageGCDrawAllLoopScanDObjs(actor_gobj, 0u, FALSE,
                                        (callback_kind < 32u) ? callback_kind : 31u,
                                        callback_kind);
+        ndsRendererAdapterEndStageTraversal();
     }
     sNdsStageGCDrawAllLoopActorKeepsZBuffer = FALSE;
-    ndsRendererAdapterEndStageTraversal();
     triangle_delta =
         gNdsStageGCDrawAllLoopHardwareTriangleCount - triangle_before;
     if (triangle_delta == 0u)
@@ -2030,10 +2099,13 @@ static sb32 sNdsStageGCDrawAllLoopPlatformBoard; /* asked once a frame */
 static void ndsStageGCDrawAllLoopSubmitForeignSubtrees(GObj *display)
 {
     DObj *stack[64];
+    NDSFxPlatforms platforms;
     u32 stack_count = 0u;
     sb32 began = FALSE;
     DObj *root;
 
+    platforms.parent = NULL;
+    platforms.combines = 0u;
     /* A Board the Platforms board, the source's or a content's (P7 C2). */
     if ((sNdsStageGCDrawAllLoopPlatformBoard == FALSE) || (display == NULL) ||
         (sNdsStageGCDrawAllLoopHardwareSubmitActive == FALSE))
@@ -2054,7 +2126,10 @@ static void ndsStageGCDrawAllLoopSubmitForeignSubtrees(GObj *display)
         {
             foreign = ndsRendererAdapterIsForeignStageSubtree(dobj);
         }
-        if (foreign != FALSE)
+        if ((foreign != FALSE) &&
+            (ndsRendererAdapterFxPlatform(
+                 &platforms, dobj, sNdsStageGCDrawAllLoopCurrentCameraGObj,
+                 ndsStageGCDrawAllLoopInitialGeometryMode()) == FALSE))
         {
             /* The platform and its descendants, never its siblings. */
             DObj *sub[16];

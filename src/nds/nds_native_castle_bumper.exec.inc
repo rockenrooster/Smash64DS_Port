@@ -16,9 +16,6 @@
  * flash silently stops appearing and nothing counts it. */
 #if NDS_RENDERER_HW_TRIANGLES && NDS_STAGE_CASTLE
 
-/* Texture memo per bind site (ndsRendererHardwareBindTextureOwnerMemo). */
-static NDSRendererOwnerTextureMemo sNdsNativeOwnerTexMemo_castle_bumper[1];
-
 /* P2-6 (2026-10-02): the fast lane's early exit for the quad
  * (renderer_adapter_stage.c, NDS_SDL_ROUTE_CASTLE_BUMPER). The Race places
  * four bumpers along its course and drew all four every frame, a few
@@ -81,16 +78,6 @@ sb32 ndsRendererSubmitNativeCastleBumper(
     const void *palette0;
     const void *palette1;
     NDSRendererTraversalState state;
-    NDSRendererInputVertex vertices[NDS_NATIVE_CASTLE_BUMPER_VERTEX_COUNT];
-    const NDSRendererTileState *tile;
-    u32 material_color;
-    u32 use_material;
-    u32 use_vertex;
-    u32 poly_alpha;
-    u32 generation;
-    s32 texture_offset;
-    u32 corner;
-    u32 i;
 
     /* Split so the witness names WHICH argument was wrong.  The adapter has
      * already proved the kind, the MObj flags and the effects by the time it
@@ -146,17 +133,6 @@ sb32 ndsRendererSubmitNativeCastleBumper(
         (((const void *)(uintptr_t)material->palette_image == palette1) ?
              1u : 0u);
 
-    for (i = 0u; i < NDS_NATIVE_CASTLE_BUMPER_VERTEX_COUNT; i++)
-    {
-        const s16 *v = &sNdsNativeCastleBumperVerts[i * 5u];
-        u32 rgba = sNdsNativeCastleBumperVertColors[i];
-
-        vertices[i] = (NDSRendererInputVertex){
-            v[0], v[1], v[2], v[3], v[4],
-            rgba >> 24, rgba >> 16, rgba >> 8, rgba
-        };
-    }
-
     ndsRendererInitTraversalState(&state, config, stats, NULL, NULL, 0u);
     ndsNativeCastleBumperSetup(stats);
     /* Source word 10 is gSPDisplayList(0x0E000000).  The PALETTE-only MObj
@@ -165,67 +141,18 @@ sb32 ndsRendererSubmitNativeCastleBumper(
      * segment-E Gfx stream.  MUST precede SetupTail's LOADTLUT. */
     ndsRendererNativeApplyMaterial(material, stats, &state);
     ndsNativeCastleBumperSetupTail(stats, image);
-    NDS_FIGHTER_PACKET_DMA_WAIT();
-    ndsRendererHardwareEndBatch();
-    if (ndsRendererHardwareBindTextureOwnerMemo(
-            &sNdsNativeOwnerTexMemo_castle_bumper[0], 0u, stats, config, &state) == FALSE)
-    {
-        gNdsCastleBumperSubmitStep = 3u;
-        return FALSE;
-    }
-
-    material_color = ndsRendererHardwareColorSource(stats);
-    use_material = ndsRendererHardwareUseMaterialColor(stats);
-    use_vertex = ndsRendererHardwareUseVertexColor(stats);
-    poly_alpha = ndsRendererHardwareAlpha(stats, &vertices[0]);
-    tile = &stats->texture_tiles[ndsRendererActiveTextureTile(stats)];
-    texture_offset = ndsRendererHardwareTextureFilterOffset(stats);
     /* The four source vertex alpha bytes are 0 and the generator promotes them
      * to 0xFF, because POLY_ALPHA 0 is WIREFRAME on DS rather than invisible.
      * A zero here is therefore the inherited item-layer blender's doing, not
      * the asset's; witness it rather than let an empty draw read as success. */
-    gNdsCastleBumperAlpha = poly_alpha;
-    if (poly_alpha != 0u)
+    if (ndsNativeItemWave1Emit(
+            sNdsNativeCastleBumperVerts, sNdsNativeCastleBumperVertColors,
+            sNdsNativeCastleBumperTriIndices, NDS_NATIVE_CASTLE_BUMPER_VERTEX_COUNT,
+            NDS_NATIVE_CASTLE_BUMPER_TRIANGLE_COUNT, NDS_NATIVE_CASTLE_BUMPER_CORNER_COUNT,
+            config, stats, &state, &gNdsCastleBumperSubmitStep, &gNdsCastleBumperAlpha) == FALSE)
     {
-        generation = ndsRendererNextMatrixGeneration();
-        ndsRendererLoadHardwareSplitMatrices(
-            config->initial_projection, config->initial_modelview, generation);
-        ndsRendererHardwareBeginTriangleBatch(
-            stats, TRUE, sNdsRendererHardwareBoundTextureName,
-            ndsRendererHardwarePolyFmt(stats, poly_alpha),
-            sNdsRendererHardwareMatrixMode, generation);
-        for (corner = 0u;
-             corner < NDS_NATIVE_CASTLE_BUMPER_CORNER_COUNT; corner++)
-        {
-            const NDSRendererInputVertex *v =
-                &vertices[sNdsNativeCastleBumperTriIndices[corner]];
-
-            glColor(ndsRendererHardwarePackedVertexColor(
-                stats, v, material_color, use_material, use_vertex,
-                0u, FALSE, 0u));
-            glTexCoord2t16(
-                ndsRendererHardwareTexCoord(v->s, stats->texture_scale_s,
-                    tile->uls, texture_offset),
-                ndsRendererHardwareTexCoord(v->t, stats->texture_scale_t,
-                    tile->ult, texture_offset));
-            glVertex3v16(
-                ndsRendererHardwareVertexCoord(v->x, TRUE),
-                ndsRendererHardwareVertexCoord(v->y, TRUE),
-                ndsRendererHardwareVertexCoord(v->z, TRUE));
-        }
-        for (i = 0u; i < NDS_NATIVE_CASTLE_BUMPER_TRIANGLE_COUNT; i++)
-        {
-            ndsRendererProfileRecordHardwareTriangle();
-        }
-        stats->hardware_triangle_count +=
-            NDS_NATIVE_CASTLE_BUMPER_TRIANGLE_COUNT;
-        stats->hardware_zbuffer_triangle_count +=
-            NDS_NATIVE_CASTLE_BUMPER_TRIANGLE_COUNT;
-        stats->hardware_vertex_count +=
-            NDS_NATIVE_CASTLE_BUMPER_CORNER_COUNT;
-        sNdsRendererHardwareSubmitted = TRUE;
+        return FALSE;
     }
-    ndsRendererHardwareEndBatch();
     ndsNativeCastleBumperFinish(stats);
     gNdsCastleBumperSubmitStep = 9u;
     return TRUE;

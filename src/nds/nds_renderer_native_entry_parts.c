@@ -10,16 +10,22 @@
  * alpha and image, the light -- goes in by rule.
  *
  * Only groups the engine draws by itself have the short way: under the depth
- * buffer, every corner under the root's own matrix, shaded by the engine's
- * light, a ramp palette or one colour, or with the corners' own colours. A
- * root with any other group stays with the executor. The GX words are the
- * executor's (nds_renderer_native_entry.c), but for the light's direction,
- * normalised in integers. */
+ * buffer, every corner under the root's own matrix or the one's before it,
+ * shaded by the engine's light, a ramp palette or one colour, or with the
+ * corners' own colours. A root with any other group stays with the executor.
+ * The GX words are the executor's (nds_renderer_native_entry.c), but for the
+ * light's direction, normalised in integers, and a joint's matrices, which
+ * wait on the engine's stack instead of being loaded for each corner. */
 
 #define NDS_ENTRY_PART_WAYS 128u        /* display lists asked for, a power of 2 */
 #define NDS_ENTRY_PART_COUNT 40u
 #define NDS_ENTRY_PART_GROUPS 96u
 #define NDS_ENTRY_PART_NONE 0xffu       /* a list with no short way */
+
+/* The stack level a part of a joint keeps its matrix at: the two a joint has
+ * are neighbours in the packet. The fighters' levels end up here as well, but
+ * each of them stores what it restores. */
+#define NDS_ENTRY_PART_JOINT_LEVEL(root_index) (29u + ((root_index) & 1u))
 
 /* Where a group's live words come from. */
 #define NDS_PART_PRIM_OWN 0x0001u       /* the list sets the colour itself */
@@ -33,10 +39,11 @@
 #define NDS_PART_KO 0x0100u             /* ndsRendererEntryKoPalette */
 #define NDS_PART_LIT 0x0200u
 #define NDS_PART_LIGHT_LIVE 0x0400u     /* the MObj's light colours */
-#define NDS_PART_VCOLOR 0x0800u         /* the corners' own colours ... */
+#define NDS_PART_VCOLOR 0x0800u         /* the corners' own, several, colours ... */
 #define NDS_PART_MCOLOR 0x1000u         /* ... times the material's */
 #define NDS_PART_VARIANTS 0x2000u       /* the image is the MObj's TEXID */
 #define NDS_PART_CLEAR 0x4000u          /* alpha 0 for good: draws nothing */
+#define NDS_PART_PAINTER 0x8000u        /* no Z: flat, at the painter's next depth */
 
 typedef struct NDSEntryPartGroup
 {
@@ -174,6 +181,45 @@ NDS_RENDERER_COLD static NDSEntryPartProbe ndsRendererEntryPartProbe(
     return out;
 }
 
+/* A group with corners of a list before it: FALSE when that is not the root
+ * just before, the one whose matrix is still on the stack. */
+NDS_RENDERER_COLD static s32 ndsRendererEntryPartTakes(
+    NDSEntryPart *part, const NDSEntryEffectGroup *group)
+{
+    u32 i;
+
+    for (i = 0u; i < (u32)group->matrix_override_count; i++)
+    {
+        if ((u32)sNdsEntryEffectMatrixOverrideRoot[
+                (u32)group->matrix_override_first + i] + 1u != part->root_index)
+        {
+            return FALSE;
+        }
+        part->joint |= NDS_ENTRY_PART_JOINT_TAKES;
+    }
+    return TRUE;
+}
+
+/* The colour every corner of a group has, as most of them have: it goes in
+ * front of the corners then, not with each. FALSE: they have several. */
+NDS_RENDERER_COLD static s32 ndsRendererEntryPartOneColor(
+    const NDSEntryEffectGroup *group, u32 *color)
+{
+    const u16 *const index = &sNdsEntryCornerColor[group->first_vertex];
+    const NDSEntryEffectColor *const one = &sNdsEntryEffectColors[index[0]];
+    u32 i;
+
+    for (i = (u32)group->triangle_count * 3u; i-- != 0u; )
+    {
+        if (index[i] != index[0])
+        {
+            return FALSE;
+        }
+    }
+    *color = ((u32)one->r << 24) | ((u32)one->g << 16) | ((u32)one->b << 8) | one->a;
+    return TRUE;
+}
+
 /* One group's rules: FALSE for one the short way does not draw. */
 NDS_RENDERER_COLD static s32 ndsRendererEntryPartGroup(
     NDSEntryPart *part, u32 index, const NDSEntryPartSource *source,
@@ -200,7 +246,7 @@ NDS_RENDERER_COLD static s32 ndsRendererEntryPartGroup(
     u32 flags = 0u;
     s32 lit;
 
-    if ((group->matrix_override_count != 0u) ||
+    if ((ndsRendererEntryPartTakes(part, group) == FALSE) ||
         ((group->material_slot != 0xffu) &&
          ((u32)group->material_slot >= part->material_count)))
     {
@@ -209,7 +255,7 @@ NDS_RENDERER_COLD static s32 ndsRendererEntryPartGroup(
     stats->geometry_mode = (source->geometry_mode & ~geometry->b) | geometry->a;
     if ((stats->geometry_mode & NDS_RENDERER_GEOM_ZBUFFER) == 0u)
     {
-        return FALSE;
+        flags |= NDS_PART_PAINTER;
     }
     stats->othermode_h = (source->othermode_h & ~writes->a) |
                          (othermode->a & writes->a);
@@ -249,7 +295,7 @@ NDS_RENDERER_COLD static s32 ndsRendererEntryPartGroup(
     if (((flags & (NDS_PART_ALPHA_PRIM | NDS_PART_ALPHA_ENV)) == 0u) &&
         (probe.alpha == 0u))
     {
-        out->flags = NDS_PART_CLEAR;
+        out->flags = (u16)(NDS_PART_CLEAR | flags);
         return TRUE;
     }
     out->poly_fmt = ndsRendererHardwarePolyFmt(
@@ -318,8 +364,9 @@ NDS_RENDERER_COLD static s32 ndsRendererEntryPartGroup(
             flags |= NDS_PART_LIGHT_LIVE;
         }
         /* PRIM x SHADE, a light the root leaves to what drew before it, no
-         * light at all: the executor's, on the CPU. */
-        if ((ndsRendererHardwareUseMaterialColor(stats) != FALSE) ||
+         * light at all, a lit list without Z: the executor's, on the CPU. */
+        if (((flags & NDS_PART_PAINTER) != 0u) ||
+            (ndsRendererHardwareUseMaterialColor(stats) != FALSE) ||
             ((light_mask & 3u) != 3u) || (source->light_dir_valid == 0u) ||
             (((flags & NDS_PART_LIGHT_LIVE) != 0u) &&
              ((material & (NDS_RENDERER_NATIVE_MATERIAL_LIGHT1 |
@@ -338,22 +385,29 @@ NDS_RENDERER_COLD static s32 ndsRendererEntryPartGroup(
     else
     {
         const s32 use_material = ndsRendererHardwareUseMaterialColor(stats);
+        u32 one_color;
 
         if (use_material != FALSE)
         {
             flags |= (probe.color == prim) ? NDS_PART_COLOR_PRIM :
                      (probe.color == env) ? NDS_PART_COLOR_ENV : 0u;
         }
-        if (ndsRendererHardwareUseVertexColor(stats) != FALSE)
+        if (ndsRendererHardwareUseVertexColor(stats) == FALSE)
+        {
+            out->color = ndsRendererHardwarePackedValidVertexColor(
+                probe.color, use_material, FALSE, 0u, 0u);
+        }
+        else if ((use_material == FALSE) &&
+                 (ndsRendererEntryPartOneColor(group, &one_color) != FALSE))
+        {
+            out->color = ndsRendererHardwarePackedResolvedColor(
+                one_color, probe.color, FALSE, 0u);
+        }
+        else
         {
             flags |= NDS_PART_VCOLOR |
                      ((use_material != FALSE) ? NDS_PART_MCOLOR : 0u);
             out->color = probe.color;
-        }
-        else
-        {
-            out->color = ndsRendererHardwarePackedValidVertexColor(
-                probe.color, use_material, FALSE, 0u, 0u);
         }
     }
     out->flags = (u16)flags;
@@ -499,16 +553,17 @@ NDS_RENDERER_COLD const NDSEntryPart *ndsRendererEntryPartMake(
             }
         }
     }
-    /* The executor keeps this root's matrix for a later list with corners
-     * under it (Mario's pipe, Kirby's trail): both stay with it. */
     if ((root->group_count != 0u) &&
-        ((ndsRendererEntryEffectIsOverrideSource(part->root_index) != 0u) ||
-         (ndsRendererEntryEffectCornersSelect(part->root_index) == FALSE) ||
+        ((ndsRendererEntryEffectCornersSelect(part->root_index) == FALSE) ||
          (ndsRendererEntryEffectProve(root, part->root_index) == FALSE) ||
          ((sNdsEntryEffectRootCoordsFit[part->root_index >> 5] &
            (1u << (part->root_index & 31u))) == 0u)))
     {
         return NULL;
+    }
+    if (ndsRendererEntryEffectIsOverrideSource(part->root_index) != 0u)
+    {
+        part->joint = NDS_ENTRY_PART_JOINT_GIVES;
     }
     ndsRendererInitStats(&stats);
     from = *source;
@@ -520,6 +575,18 @@ NDS_RENDERER_COLD const NDSEntryPart *ndsRendererEntryPartMake(
                 &sNdsEntryPartGroups[sNdsEntryPartGroupsUsed + g]) == FALSE)
         {
             return NULL;
+        }
+        if (((sNdsEntryPartGroups[sNdsEntryPartGroupsUsed + g].flags ^
+              sNdsEntryPartGroups[sNdsEntryPartGroupsUsed].flags) &
+             NDS_PART_PAINTER) != 0u)
+        {
+            return NULL;        /* its matrices are loaded once, for the part */
+        }
+        if ((part->joint != 0u) &&
+            ((sNdsEntryPartGroups[sNdsEntryPartGroupsUsed + g].flags &
+              (NDS_PART_PAINTER | NDS_PART_LIT)) != 0u))
+        {
+            return NULL;        /* Mario's pipe: a light for each matrix */
         }
         part->triangle_count = (u16)(part->triangle_count +
             sNdsEntryEffectGroups[(u32)root->first_group + g].triangle_count);
@@ -723,14 +790,21 @@ ndsRendererEntryPartLight(const s8 *light, const NDSRendererMatrix20p12 *modelvi
 }
 
 static const NDSRendererMatrix20p12 *sNdsEntryPartProjection;
+/* The alpha test the last recorded list went out with (nds_list_record.h). */
+#define NDS_ENTRY_PARTS_NO_ALPHA_TEST 0xffu
+static u32 sNdsEntryPartsAlphaTest;
 
-/* The parts of one effect go out between these two. */
+/* The parts of one effect or item go out between these two. */
 void ndsRendererEntryPartsBegin(void)
 {
     NDS_FIGHTER_PACKET_DMA_WAIT();
     ndsRendererHardwareEndBatch();
     sNdsEntryPartProjection = NULL;
+    sNdsEntryPartsAlphaTest = NDS_ENTRY_PARTS_NO_ALPHA_TEST;
 }
+
+/* nds_renderer_native_fighter_packet.c */
+static void ndsRendererForgetLibndsTexture(void);
 
 void ndsRendererEntryPartsEnd(void)
 {
@@ -738,6 +812,11 @@ void ndsRendererEntryPartsEnd(void)
      * the words went past. */
     glEnable(GL_TEXTURE_2D);
     glDisable(GL_FOG | GL_ALPHA_TEST);
+    if (sNdsEntryPartsAlphaTest != NDS_ENTRY_PARTS_NO_ALPHA_TEST)
+    {
+        glEnable(GL_ALPHA_TEST);
+        glAlphaFunc((int)sNdsEntryPartsAlphaTest);
+    }
     ndsRendererHardwareInvalidateGXState(NDS_RENDERER_GX_STATE_ALL);
     sNdsRendererHardwareBoundTextureName = 0u;
     ndsRendererForgetLibndsTexture();
@@ -793,15 +872,88 @@ ndsRendererEntryPartCorners(const NDSEntryPartGroup *group, u32 lit, u32 texture
     } while (--left != 0u);
 }
 
-/* A part's GX words. `draw->projection` NULL: the modelview holds it all. */
-void __attribute__((target("arm")))
-ndsRendererEntryPartDraw(const NDSEntryPart *part, const NDSEntryPartDraw *draw)
+/* A group's corners by its kind; one colour for all of them is set before. */
+static void __attribute__((noinline, target("arm")))
+ndsRendererEntryPartGroupCorners(const NDSEntryPartGroup *group, u32 color)
 {
-    const NDSEntryPartGroup *group = ndsRendererEntryPartGroups(part);
-    const NDSEntryPartGroup *const end = group + part->group_count;
+    const u32 flags = group->flags;
+
+    if ((flags & NDS_PART_VCOLOR) != 0u)
+    {
+        ndsRendererEntryEffectEmitShadedCorners(
+            group->first_vertex, group->corner_count, color,
+            ((flags & NDS_PART_MCOLOR) != 0u) ? TRUE : FALSE,
+            ((flags & NDS_PART_TEXTURED) != 0u) ? 1u : 0u);
+    }
+    else if ((flags & NDS_PART_LIT) != 0u)
+    {
+        if ((flags & NDS_PART_TEXTURED) != 0u)
+        {
+            ndsRendererEntryPartCorners(group, 1u, 1u);
+        }
+        else
+        {
+            ndsRendererEntryPartCorners(group, 1u, 0u);
+        }
+    }
+    else if ((flags & NDS_PART_TEXTURED) != 0u)
+    {
+        ndsRendererEntryPartCorners(group, 0u, 1u);
+    }
+    else
+    {
+        ndsRendererEntryPartCorners(group, 0u, 0u);
+    }
+}
+
+/* The same where some are the part's before: a run of corners at a time, each
+ * under its own of the two matrices. */
+static void __attribute__((noinline))
+ndsRendererEntryPartJointCorners(const NDSEntryPart *part,
+                                 const NDSEntryPartGroup *group, u32 color)
+{
+    const NDSEntryEffectGroup *const source = &sNdsEntryEffectGroups[
+        (u32)sNdsEntryEffectRoots[part->root_index].first_group +
+        (u32)(group - ndsRendererEntryPartGroups(part))];
+    const u16 *joint =
+        &sNdsEntryEffectMatrixOverrideCorner[source->matrix_override_first];
+    const u16 *const end = joint + source->matrix_override_count;
+    NDSEntryPartGroup run = *group;
+    u32 corner = 0u;
+
+    do
+    {
+        const u32 before = ((joint != end) && (*joint == corner)) ? 1u : 0u;
+        u32 next = corner;
+
+        if (before != 0u)
+        {
+            do
+            {
+                next++;
+                joint++;
+            } while ((joint != end) && (*joint == next));
+        }
+        else
+        {
+            next = (joint != end) ? *joint : group->corner_count;
+        }
+        MATRIX_RESTORE = NDS_ENTRY_PART_JOINT_LEVEL(part->root_index - before);
+        run.first_vertex = (u16)(group->first_vertex + corner);
+        run.corner_count = (u8)(next - corner);
+        ndsRendererEntryPartGroupCorners(&run, color);
+        corner = next;
+    } while (corner != group->corner_count);
+    MATRIX_RESTORE = NDS_ENTRY_PART_JOINT_LEVEL(part->root_index);
+    ndsRendererHardwareEnterProjectedForeground();
+}
+
+/* `draw->projection` NULL: the modelview holds it all. */
+static inline __attribute__((always_inline)) void
+ndsRendererEntryPartLoadProjection(const NDSEntryPartDraw *draw)
+{
     const NDSRendererMatrix20p12 *const projection =
         (draw->projection != NULL) ? draw->projection : &sNdsGxIdentity20p12;
-    NDSRendererHardwareLightDirection direction = {0};
 
     if (projection != sNdsEntryPartProjection)
     {
@@ -809,6 +961,42 @@ ndsRendererEntryPartDraw(const NDSEntryPart *part, const NDSEntryPartDraw *draw)
         ndsRendererHardwareFighterSetMatrixMode(GL_PROJECTION);
         ndsRendererHardwareFighterLoadMatrix4x4(projection);
     }
+}
+
+/* A part without Z: its place on the screen, and one depth for every group
+ * (ndsRendererEntryEffectLoadPainter). */
+static void __attribute__((noinline, target("arm")))
+ndsRendererEntryPartPainter(const NDSEntryPartDraw *draw,
+                            NDSRendererMatrix20p12 *painter)
+{
+    NDSRendererMatrix20p12 composed;
+    const NDSRendererMatrix20p12 *whole = draw->modelview;
+    u32 row;
+
+    if (draw->projection != NULL)
+    {
+        ndsRendererMtxMul20p12(draw->modelview, draw->projection, &composed);
+        whole = &composed;
+    }
+    ndsRendererBuildRawHardwareMatrix(whole, painter);
+    for (row = 0u; row < 3u; row++)
+    {
+        painter->m[row][2] = 0;
+    }
+    if (sNdsEntryPartProjection != &sNdsGxIdentity20p12)
+    {
+        sNdsEntryPartProjection = &sNdsGxIdentity20p12;
+        ndsRendererHardwareFighterSetMatrixMode(GL_PROJECTION);
+        ndsRendererHardwareFighterLoadMatrix4x4(&sNdsGxIdentity20p12);
+    }
+    ndsRendererHardwareFighterSetMatrixMode(GL_MODELVIEW);
+}
+
+static inline __attribute__((always_inline)) void
+ndsRendererEntryPartMatrices(const NDSEntryPart *part, const NDSEntryPartDraw *draw,
+                             NDSRendererHardwareLightDirection *direction)
+{
+    ndsRendererEntryPartLoadProjection(draw);
     if ((part->flags & NDS_ENTRY_PART_LIT) != 0u)
     {
         /* The light is stored under an identity vector matrix, and the
@@ -817,35 +1005,25 @@ ndsRendererEntryPartDraw(const NDSEntryPart *part, const NDSEntryPartDraw *draw)
         ndsRendererHardwareFighterSetMatrixMode(GL_MODELVIEW);
         MATRIX_IDENTITY = 0;
         GFX_LIGHT_VECTOR = ndsRendererEntryPartLight(draw->light, draw->modelview,
-                                                     &direction);
+                                                     direction);
         GFX_LIGHT_COLOR = (u32)RGB15(31, 31, 31);
-        /* The halo's normals have always turned with it as well. */
-        ndsRendererHardwareFighterSetMatrixMode(
-            (part->fixed != 0u) ? GL_MODELVIEW : GL_POSITION);
+        ndsRendererHardwareFighterSetMatrixMode(GL_POSITION);
     }
     else
     {
         ndsRendererHardwareFighterSetMatrixMode(GL_MODELVIEW);
     }
     ndsRendererHardwareFighterLoadModelviewWorldScaled(draw->modelview);
-    switch (part->fixed)
-    {
-    case 0u:
-        break;
-    case NDS_ENTRY_PART_FIXED_DUST:
-        ndsRendererDamageFlyMDustDraw(draw->variant);
-        return;
-    case NDS_ENTRY_PART_FIXED_SLASH:
-    case NDS_ENTRY_PART_FIXED_SLASH + 1u:
-        ndsRendererDamageSlashDraw(part->fixed - NDS_ENTRY_PART_FIXED_SLASH, draw->variant);
-        return;
-    case NDS_ENTRY_PART_FIXED_WAVE:
-        ndsRendererImpactWaveDraw(draw->variant, draw->prim_color);
-        return;
-    default:
-        ndsRendererRebirthHaloDraw(part->fixed, &direction);
-        return;
-    }
+}
+
+/* Its groups, behind the matrices. */
+static void __attribute__((noinline, target("arm")))
+ndsRendererEntryPartGroupsDraw(const NDSEntryPart *part, const NDSEntryPartDraw *draw,
+                               NDSRendererMatrix20p12 *painter)
+{
+    const NDSEntryPartGroup *group = ndsRendererEntryPartGroups(part);
+    const NDSEntryPartGroup *const end = group + part->group_count;
+
     (void)ndsRendererEntryEffectCornersSelect(part->root_index);
 
     for (; group != end; group++)
@@ -886,6 +1064,19 @@ ndsRendererEntryPartDraw(const NDSEntryPart *part, const NDSEntryPartDraw *draw)
                 continue;
             }
             poly |= alpha << 13;
+        }
+        if ((flags & NDS_PART_PAINTER) != 0u)
+        {
+            /* The CPU painter took one depth a triangle; the group draws at
+             * its first and uses up the rest. */
+            painter->m[3][2] = ndsRendererRoundShiftS32Signed(
+                ndsRendererHardwareNextProjectedDepth(),
+                NDS_RENDERER_HW_WORLD_UNIT_SHIFT);
+            sNdsRendererHardwareProjectedDepth -=
+                NDS_RENDERER_HW_PROJECTED_DEPTH_STEP *
+                ((s32)((u32)group->corner_count / 3u) - 1);
+            ndsRendererHardwareEnterProjectedForeground();
+            ndsRendererHardwareFighterLoadMatrix4x4(painter);
         }
         if ((flags & NDS_PART_TEXTURED) != 0u)
         {
@@ -938,36 +1129,163 @@ ndsRendererEntryPartDraw(const NDSEntryPart *part, const NDSEntryPartDraw *draw)
         }
         GFX_POLY_FORMAT = poly;
         GFX_BEGIN = GL_TRIANGLES;
-        if ((flags & NDS_PART_VCOLOR) != 0u)
+        if ((flags & (NDS_PART_VCOLOR | NDS_PART_LIT)) == 0u)
         {
-            ndsRendererEntryEffectEmitShadedCorners(
-                group->first_vertex, group->corner_count, color,
-                ((flags & NDS_PART_MCOLOR) != 0u) ? TRUE : FALSE,
-                ((flags & NDS_PART_TEXTURED) != 0u) ? 1u : 0u);
+            GFX_COLOR = color;
+        }
+        if ((part->joint & NDS_ENTRY_PART_JOINT_TAKES) != 0u)
+        {
+            ndsRendererEntryPartJointCorners(part, group, color);
         }
         else
         {
-            if ((flags & NDS_PART_LIT) == 0u)
-            {
-                GFX_COLOR = color;
-                if ((flags & NDS_PART_TEXTURED) != 0u)
-                {
-                    ndsRendererEntryPartCorners(group, 0u, 1u);
-                }
-                else
-                {
-                    ndsRendererEntryPartCorners(group, 0u, 0u);
-                }
-            }
-            else if ((flags & NDS_PART_TEXTURED) != 0u)
-            {
-                ndsRendererEntryPartCorners(group, 1u, 1u);
-            }
-            else
-            {
-                ndsRendererEntryPartCorners(group, 1u, 0u);
-            }
+            ndsRendererEntryPartGroupCorners(group, color);
         }
+    }
+}
+
+/* THE STILL LIST. The Arwing's body is 20 lit groups, 300 corners, and nothing
+ * of them is the draw's but the matrix and the light in front: 28K ticks a
+ * frame for the same words. Sector Z lends memory for them, the stream is
+ * pointed there while they are drawn once, and from then on they are named. */
+#define NDS_ENTRY_STILL_GROUP_WORDS 10u     /* five commands of one parameter */
+#define NDS_ENTRY_STILL_CORNER_WORDS 5u
+static struct
+{
+    u32 *words;
+    u32 heap;                   /* gNdsTaskmanHeapGeneration + 1, 0: none lent */
+    u32 count;
+    u32 stamp;                  /* what they were drawn from, 0: not drawn */
+    u32 root_index;
+} sNdsEntryStill;
+
+NDS_RENDERER_COLD u32 ndsRendererEntryStillWords(u32 owner_asset_id, u32 root_offset)
+{
+    const NDSEntryEffectRoot *const root =
+        ndsRendererEntryEffectRoot(owner_asset_id, root_offset);
+    u32 words = 0u;
+    u32 g;
+
+    for (g = 0u; (root != NULL) && (g < (u32)root->group_count); g++)
+    {
+        words += NDS_ENTRY_STILL_GROUP_WORDS + (NDS_ENTRY_STILL_CORNER_WORDS * 3u *
+            sNdsEntryEffectGroups[(u32)root->first_group + g].triangle_count);
+    }
+    return words;
+}
+
+NDS_RENDERER_COLD void ndsRendererEntryStillLend(u32 owner_asset_id, u32 root_offset,
+                                                 u32 *words)
+{
+    memset(&sNdsEntryStill, 0, sizeof(sNdsEntryStill));
+    sNdsEntryStill.words = words;
+    sNdsEntryStill.heap = gNdsTaskmanHeapGeneration + 1u;
+    sNdsEntryStill.root_index = (u32)(
+        ndsRendererEntryEffectRoot(owner_asset_id, root_offset) -
+        &sNdsEntryEffectRoots[0]);
+}
+
+/* What the words come from: 0 when something in them is the draw's. */
+static u32 ndsRendererEntryStillStamp(const NDSEntryPart *part)
+{
+    const NDSEntryPartGroup *group = ndsRendererEntryPartGroups(part);
+    const NDSEntryPartGroup *const end = group + part->group_count;
+    u32 stamp = 0u;
+
+    for (; group != end; group++)
+    {
+        if ((group->flags & ~(NDS_PART_LIT | NDS_PART_TEXTURED |
+                              NDS_PART_PRIM_OWN | NDS_PART_ENV_OWN)) != 0u)
+        {
+            return 0u;
+        }
+        stamp = (stamp ^ group->poly_fmt) * 0x01000193u;
+        if ((group->flags & NDS_PART_TEXTURED) != 0u)
+        {
+            const gl_texture_data *const image = ndsRendererEntryPartImage(
+                sNdsRendererEntryEffectTextureName[group->texture_slot]);
+
+            stamp = (stamp ^ (u32)image->texFormat) * 0x01000193u;
+            stamp = (stamp ^ ndsRendererEntryPartPalette(image)) * 0x01000193u;
+        }
+    }
+    return stamp | 1u;
+}
+
+/* TRUE: the groups went out as the list. */
+static s32 __attribute__((noinline))
+ndsRendererEntryStillDraw(const NDSEntryPart *part, const NDSEntryPartDraw *draw)
+{
+    const u32 stamp = (sNdsEntryStill.heap == gNdsTaskmanHeapGeneration + 1u) ?
+        ndsRendererEntryStillStamp(part) : 0u;
+
+    if (stamp == 0u)
+    {
+        return FALSE;
+    }
+    if (stamp != sNdsEntryStill.stamp)
+    {
+        NDSGxStream stream;
+
+        ndsGxsKeep(sNdsEntryStill.words, sNdsEntryStill.count);
+        stream = gNdsGxs;
+        gNdsGxs.at = sNdsEntryStill.words;
+        gNdsGxs.step = sizeof(u32);
+        gNdsGxs.limit = (volatile u32 *)(uintptr_t)0xfffffffcu;
+        ndsRendererEntryPartGroupsDraw(part, draw, NULL);
+        sNdsEntryStill.count = (u32)(gNdsGxs.at - (volatile u32 *)sNdsEntryStill.words);
+        gNdsGxs = stream;
+        DC_FlushRange(sNdsEntryStill.words, sNdsEntryStill.count * sizeof(u32));
+        sNdsEntryStill.stamp = stamp;
+    }
+    ndsGxsCall(sNdsEntryStill.words, sNdsEntryStill.count);
+    sNdsFighterPacketDmaPending = 1u;
+    NDS_FIGHTER_PACKET_DMA_WAIT();
+    return TRUE;
+}
+
+/* A part's GX words. */
+void __attribute__((target("arm")))
+ndsRendererEntryPartDraw(const NDSEntryPart *part, const NDSEntryPartDraw *draw)
+{
+    NDSRendererHardwareLightDirection direction = {0};
+    NDSRendererMatrix20p12 painter;
+
+    if ((part->fixed == 0u) &&
+        ((ndsRendererEntryPartGroups(part)->flags & NDS_PART_PAINTER) != 0u))
+    {
+        ndsRendererEntryPartPainter(draw, &painter);
+    }
+    else
+    {
+        ndsRendererEntryPartMatrices(part, draw, &direction);
+        if (part->joint != 0u)
+        {
+            MATRIX_STORE = NDS_ENTRY_PART_JOINT_LEVEL(part->root_index);
+        }
+    }
+    switch (part->fixed)
+    {
+    case 0u:
+        break;
+    case NDS_ENTRY_PART_FIXED_DUST:
+        ndsRendererDamageFlyMDustDraw(draw->variant);
+        return;
+    case NDS_ENTRY_PART_FIXED_SLASH:
+    case NDS_ENTRY_PART_FIXED_SLASH + 1u:
+        ndsRendererDamageSlashDraw(part->fixed - NDS_ENTRY_PART_FIXED_SLASH, draw->variant);
+        return;
+    case NDS_ENTRY_PART_FIXED_WAVE:
+        ndsRendererImpactWaveDraw(draw->variant, draw->prim_color);
+        return;
+    default:
+        ndsRendererRebirthHaloDraw(part->fixed, &direction);
+        return;
+    }
+    if ((part->root_index != sNdsEntryStill.root_index) ||
+        (ndsRendererEntryStillDraw(part, draw) == FALSE))
+    {
+        ndsRendererEntryPartGroupsDraw(part, draw, &painter);
     }
     if ((part->flags & NDS_ENTRY_PART_STARTUP) != 0u)
     {

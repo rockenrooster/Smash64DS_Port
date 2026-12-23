@@ -423,7 +423,7 @@ extern volatile u32 gNdsEffectRendererDObjFieldMask;
 #define NDS_NDL_KIND_GR_TARUCANN     5u
 #define NDS_NDL_KIND_WP_FIREBALL      6u
 #define NDS_NDL_KIND_WP_BLASTER       7u
-#define NDS_NDL_KIND_IT_LINK_BOMB      8u
+#define NDS_NDL_KIND_ITEM             8u
 #define NDS_NDL_KIND_COUNT            9u
 extern volatile u32 gNdsNdlDispatch[NDS_NDL_KIND_COUNT];
 extern volatile u32 gNdsNdlFallback[NDS_NDL_KIND_COUNT];
@@ -436,6 +436,8 @@ s32 ndsRendererAdapterNdlDispatchEffect(void *camera_gobj,
 s32 ndsStageGCDrawAllLoopIsNdlEffect(void *display_gobj);
 s32 ndsStageGCDrawAllLoopSubmitNdlEffect(void *camera_gobj,
                                          void *display_gobj);
+s32 ndsStageGCDrawAllLoopIsNdlItem(void *display_gobj);
+s32 ndsStageGCDrawAllLoopSubmitNdlItem(void *camera_gobj, void *display_gobj);
 u32 ndsStageGCDrawAllLoopNdlGroundKind(void *display_gobj);
 s32 ndsStageGCDrawAllLoopSubmitNdlGround(void *camera_gobj,
                                           void *display_gobj,
@@ -447,7 +449,5 @@ s32 ndsStageGCDrawAllLoopSubmitNdlWeapon(void *camera_gobj,
 sb32 ndsFoxBlasterIsNativeDisplayGObj(void *weapon_gobj);
 void ndsStageGCDrawAllLoopRecordNdlEffectSubmit(
     u32 triangles, u32 texture_ready, u32 texture_reject);
-void ndsStageGCDrawAllLoopRecordNdlItemSubmit(
-    void *item_gobj, u32 triangles, u32 texture_ready, u32 texture_reject);
 
 #endif
