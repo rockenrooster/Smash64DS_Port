@@ -3329,6 +3329,19 @@ static void ndsPlatformRenderBattleTextHud(void)
     gNdsBattleTextHudShowDamageMask = gNdsIFCommonHUDShowDamageMask;
 }
 
+#if NDS_PLAYTEST_LINES
+static u32 sNdsPlaytestRowsStay;
+
+void ndsPlatformPlaytestRowsStay(u32 stay)
+{
+    if ((stay == FALSE) && (sNdsPlaytestRowsStay != FALSE))
+    {
+        sBattleTextHudReady = TRUE;
+    }
+    sNdsPlaytestRowsStay = stay;
+}
+#endif
+
 void ndsPlatformClearBattleTextHud(void)
 {
     /* The lower screen is part of the held picture: an exit's clear waits
@@ -3340,8 +3353,12 @@ void ndsPlatformClearBattleTextHud(void)
     ndsPlatformTransitionThaw();
     gNdsBattleTextHudClearCount++;
     ndsBattleHudClear();
-    if ((sBattleFpsHudSampleReady != 0u) ||
-        (sBattleTextHudReady != FALSE))
+    if (((sBattleFpsHudSampleReady != 0u) ||
+         (sBattleTextHudReady != FALSE))
+#if NDS_PLAYTEST_LINES
+        && (sNdsPlaytestRowsStay == FALSE)
+#endif
+        )
     {
         consoleClear();
     }

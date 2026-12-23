@@ -2545,10 +2545,20 @@ NDS_COLD void ndsHostBattleFinish(void)
     ndsBattlePlayableAccountQueued();
     sNdsBattleQueueLive = 0u;
 #if NDS_PLAYTEST_LINES
-    ndsNetUiLine(1u, "");
-    ndsNetUiLine(5u, "");
-    ndsNetUiLine(6u, "");
-    ndsNetUiLine(7u, "");
+    if (gSCManagerSceneData.scene_curr == nSCKindVSBattle)
+    {
+        /* On the lower screen of the match's Results they can be read, and
+         * photographed, without a pause in the match. They go with that scene
+         * (ndsSceneManagerExit). */
+        ndsPlatformPlaytestRowsStay(TRUE);
+    }
+    else
+    {
+        ndsNetUiLine(1u, "");
+        ndsNetUiLine(5u, "");
+        ndsNetUiLine(6u, "");
+        ndsNetUiLine(7u, "");
+    }
 #endif
     ndsBattlePlayableRecordLifecycleTaskmanExit();
     ndsBattlePlayablePacingFinish();
