@@ -17,6 +17,7 @@
 
 #if NDS_PATH
 #include <nds/nds_battle.h>
+#include <nds/nds_benchmark.h>
 /* R2-01. The R2 loop is specialized for the Boundary configuration: it folds
  * `is_battle_playable` and `use_realtime_presentation` to 1. Both are only
  * constant under this harness, so any other harness would silently get a loop

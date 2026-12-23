@@ -114,6 +114,14 @@ def sections(elf):
             re.findall(r'\]\s+(\S+)\s+\w+\s+([0-9a-f]{8})\s+[0-9a-f]+\s+([0-9a-f]+)', text)}
 
 
+def placeable(elf):
+    """The names the linker script can place by themselves: what has an input section of its own (-ffunction-sections,
+    -fdata-sections), not a number the compiler gave (a local static's, a clone's)."""
+    with open(elf[:-4] + '.map', encoding='utf-8', errors='replace') as f:
+        names = set(re.findall(r'^ \.(?:text|data|bss)\.(\S+)', f.read(), re.M))
+    return {n for n in names if not re.search(r'\.\d+$', n) or re.search(r'\.(constprop|part|isra)\.\d+$', n)}
+
+
 def symbols(elf):
     """address -> (size, name, type), the longest alias of an address.
 
@@ -243,11 +251,11 @@ def choose(args):
         dll.code.argtypes = [ctypes.c_int64, U16, U16, U16, U32, U32]
         dll.data.argtypes = [ctypes.c_int64, U32, U32, U32, U32]
         r = Replay(dll, table, list(dict.fromkeys(args.train + args.check)))
-        select(args, r, data, sections(elf))
+        select(args, r, data, sections(elf), placeable(elf))
         ctypes.windll.kernel32.FreeLibrary(ctypes.c_void_p(dll._handle))
 
 
-def select(args, r, data, sizes):
+def select(args, r, data, sizes, named):
     kinds = 'bBdD' if data else 'tTwW'
     used = r.data_used if data else r.code_used
     low, high = (DTCM, END) if data else (ITCM, MAIN)
@@ -263,7 +271,7 @@ def select(args, r, data, sizes):
     may = mine & seen & ~resident & (r.size <= (256 if data else 6000)) & (r.home < 0x02400000)
     for i in np.nonzero(may)[0]:
         n = r.name[i]
-        if NEVER.match(n) or n in args.leave or (ship is not None and (
+        if n not in named or NEVER.match(n) or n in args.leave or (ship is not None and (
                 n not in ship or (not data and ship[n] > int(r.size[i]) + 16))):
             may[i] = False
     stays = np.array([STAY.match(n) is not None for n in r.name]) & resident

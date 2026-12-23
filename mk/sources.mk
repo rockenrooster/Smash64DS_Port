@@ -493,6 +493,9 @@ endif
 ifeq ($(NDS_MENU_SHELL),1)
 CFILES += nds_menu_shell.c nds_card_read.c nds_stage_preview.c nds_fighter_preview.c
 endif
+ifeq ($(NDS_BENCHMARK),1)
+CFILES += nds_benchmark.c
+endif
 CFILES += nds_p4.c
 # Every content's generated data in one TU, plus the native code the contents
 # run (src/port/nds_p4_<name>.c, NDS_P4_CODE_NAMES).

@@ -653,7 +653,11 @@ volatile u32 gNdsBattlePace __attribute__((used, section(".data"))) =
 volatile u32 gNdsBattlePaceExtended;
 /* Exact ticks outside a lockstep match too (lab: replay digests that do not
  * depend on the plan). */
+#if defined(NDS_BENCHMARK) && NDS_BENCHMARK
+volatile u32 gNdsBattleExactTicks __attribute__((used)) = 1u;
+#else
 volatile u32 gNdsBattleExactTicks __attribute__((used));
+#endif
 volatile u32 gNdsBattlePaceLate;
 static struct
 {
@@ -1025,6 +1029,12 @@ static void ndsBattlePlayableAccountPresent(u32 phase, u32 vblanks, u32 actual)
 
         gNdsBattlePlayablePacingPresentIntervalBucket[bucket]++;
     }
+#if defined(NDS_BENCHMARK) && NDS_BENCHMARK
+    ndsBenchmarkShown(interval,
+        ((gSCManagerBattleState != NULL) &&
+         ((u32)gSCManagerBattleState->game_status !=
+          (u32)nSCBattleGameStatusWait)) ? 1u : 0u);
+#endif
     gNdsBattlePlayablePacingPhasePresentCount[phase]++;
     if (interval > vblanks)
     {
@@ -1285,6 +1295,9 @@ static void ndsBattlePlayableFinalizePresentedIteration(void)
          * would build the distribution from half-second-spaced single frames
          * instead of from every presented frame. */
         ndsPlatformTickHudSample();
+#if defined(NDS_BENCHMARK) && NDS_BENCHMARK
+        ndsBenchmarkFrame(gNdsBattlePlayablePacingPresentedFrames);
+#endif
     }
 #endif
     NDS_CPU_PROFILE_FRAME_TICK(gNdsBattlePlayablePacingPresentedFrames);
@@ -1361,6 +1374,9 @@ static NDS_COLD void ndsBattleQueuePrepare(void)
 
 NDS_COLD void ndsHostBattlePrepare(void)
 {
+#if defined(NDS_BENCHMARK) && NDS_BENCHMARK
+    ndsBenchmarkMemories();
+#endif
     ndsStageCollisionLoopPrepareRuntime();
     ndsAudioAssetLoadFenced();
     ndsFighterMarioFoxNaturalMotionPrepare();

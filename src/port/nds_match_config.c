@@ -122,7 +122,11 @@ volatile u32 gNdsLabFourCpuTwo __attribute__((used)) = 0u;
  * more keeps the preset's; 5 is very high). With the source's dITManagerForceMonsterKind this puts one Poke
  * Ball Pokemon on screen for an owner capture. */
 volatile u32 gNdsLabItemToggles __attribute__((used));
+#if defined(NDS_BENCHMARK) && NDS_BENCHMARK
+volatile u32 gNdsLabItemRate __attribute__((used)) = 5u;
+#else
 volatile u32 gNdsLabItemRate __attribute__((used)) = 0xffu;
+#endif
 /* Boot-poked P4 content, one byte a slot (0 = the slot's own kind): the slot
  * becomes that content on its setup parent (include/nds/nds_p4.h). The
  * profile census, which cannot poke, bakes it (NDS_LAB_FOURCPU_SWEEP_P4). */

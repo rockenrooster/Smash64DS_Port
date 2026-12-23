@@ -303,6 +303,9 @@ NDS_NET_LAB_SWEEP_REPRO ?= 0
 NDS_LAB_FOURCPU_SWEEP_GKIND ?=
 NDS_LAB_FOURCPU_SWEEP_KINDS ?=
 NDS_LAB_FOURCPU_SWEEP_P4 ?=
+# LAB ONLY: 1 makes the gate ROM the benchmark (include/nds/nds_benchmark.h,
+# scripts/tools/build_benchmark_rom.ps1). Empty = not compiled.
+NDS_BENCHMARK ?=
 # LAB ONLY: the lean renderer's root-reuse census (ndsFtrLeanRootCensus,
 # gNdsLabLeanRootCensus). Empty = not compiled.
 NDS_LAB_LEAN_ROOT_CENSUS ?=
