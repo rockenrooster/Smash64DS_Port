@@ -406,6 +406,33 @@ battleship_%.o: CFLAGS += -Wno-missing-braces -Wno-unused-parameter
 # translation units never execute inside a battle frame, so size-optimizing
 # them costs no battle tick. The -Os harness ROMs already prove this code
 # generation end to end.
+# THE BATTLE'S PROFILE. A frame runs some 120 KB of main-RAM code, most of it once
+# or twice, and fetching a 32-byte line of it takes 35 ticks, two to three times
+# what running it takes. With a record of what matches run (GCC auto-profiles,
+# scripts/tools/battle_profile.py) the compiler puts a function's idle branches
+# behind its busy ones, chooses its inlining by use, and compiles for size what no
+# match runs. NDS_BATTLE_PROFILE names a directory with one file a compile unit,
+# <unit>.afdo, of that unit's own functions; a unit without one is compiled as ever,
+# and an empty value leaves all of them out. The loop transformations -fauto-profile
+# brings along make code larger and stay off, and functions keep their section
+# names, which the ITCM list goes by.
+NDS_BATTLE_PROFILE ?= $(PROJECT_ROOT)/mk/battle_profile
+ifneq ($(strip $(NDS_BATTLE_PROFILE)),)
+NDS_BATTLE_PROFILE_FLAGS := -fno-reorder-functions -fno-unroll-loops \
+	-fno-peel-loops -fno-tracer -fno-ipa-cp-clone -fno-split-loops \
+	-fno-unswitch-loops -fno-version-loops-for-strides \
+	-fno-predictive-commoning -fno-tree-loop-distribution \
+	-fno-loop-interchange -fno-loop-unroll-and-jam -fno-gcse-after-reload -fno-vpt
+# (battleship_lbparticle: its 4 KB update would be copied into seven callers.)
+NDS_BATTLE_PROFILE_UNITS := $(filter-out battleship_lbparticle,\
+	$(notdir $(basename $(wildcard $(NDS_BATTLE_PROFILE)/*.afdo))))
+define NDS_BATTLE_PROFILE_RULE
+$(1).o: $(NDS_BATTLE_PROFILE)/$(1).afdo
+$(1).o: CFLAGS += -fauto-profile=$(NDS_BATTLE_PROFILE)/$(1).afdo $(NDS_BATTLE_PROFILE_FLAGS)
+endef
+$(foreach unit,$(NDS_BATTLE_PROFILE_UNITS),$(eval $(call NDS_BATTLE_PROFILE_RULE,$(unit))))
+endif
+
 battleship_mn%.o nds_menu_shell.o nds_ui_kit.o nds_card_read.o nds_stage_preview.o: CFLAGS += -Os
 # Same rule for the other scenes that never host a battle frame: the opening
 # movies, staff roll, how-to-play, and the 1P intro / stage-clear / challenger
