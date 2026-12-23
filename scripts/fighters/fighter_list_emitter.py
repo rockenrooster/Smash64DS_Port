@@ -111,32 +111,31 @@ class Tag(object):
 
 
 class Packer(object):
-    """ndsFighterPacketCmd: a header carries up to four opcodes, their
-    parameters follow; a header whose commands took no parameter at all gets
-    one dummy word before the next header."""
+    """ndsFtrLeanPack: a header carries up to four opcodes, their parameters
+    follow; a header whose last command takes no parameter gets one dummy word,
+    a 0, before the next header (GBATEK: the last one MUST have parameters)."""
 
     def __init__(self):
         self.words = []
         self.cmds = []          # (param index, cmd, n)
         self.slot = 4
         self.header = None
-        self.header_params = 0
+        self.last_params = 0
         self.header_valid = False
 
     def cmd(self, op, params=()):
         params = list(params)
         assert len(params) == PARAMS[op], (hex(op), len(params))
         if self.slot >= 4:
-            if self.header_valid and self.header_params == 0:
+            if self.header_valid and self.last_params == 0:
                 self.words.append(0)
             self.header = len(self.words)
             self.words.append(0)
             self.slot = 0
-            self.header_params = 0
             self.header_valid = True
         self.words[self.header] |= op << (8 * self.slot)
         self.slot += 1
-        self.header_params += len(params)
+        self.last_params = len(params)
         first = len(self.words)
         self.words.extend(params)
         self.cmds.append((first, op, len(params)))
@@ -663,7 +662,7 @@ class Emitter(object):
         pk.cmd(C_VTX_16, [xy, z])
 
     def finish(self):
-        if self.pk.header_valid and self.pk.header_params == 0:
+        if self.pk.header_valid and self.pk.last_params == 0:
             self.pk.words.append(0)
         return self.pk, self.tags
 
