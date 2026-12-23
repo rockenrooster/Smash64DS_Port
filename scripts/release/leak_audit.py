@@ -78,6 +78,7 @@ LARGE_OK = {
     "decomp/sm64-nds/tools/*": "upstream sm64-nds toolchain binaries",
     "decomp/BattleShip-main/assets/*": "BattleShip's own app icons",
     "decomp/sm64ds-decomp/docs/*": "upstream decomp's documentation images",
+    "mk/battle_profile/*.afdo": "the compiler's record of what battles run: our functions' names and counts",
 }
 
 
