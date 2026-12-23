@@ -1,0 +1,219 @@
+--- a/src/Wifi.cpp
++++ b/src/Wifi.cpp
+@@ -354,6 +354,7 @@
+ 
+         ScheduleTimer(true);
+ 
++        PaceUS = 0;
+         Platform::MP_Begin(NDS.UserData);
+     }
+     else
+@@ -1753,6 +1754,9 @@
+ void Wifi::USTimer(u32 param)
+ {
+     USTimestamp += kTimerInterval;
++    PaceUS += kTimerInterval;
++    if (!(PaceUS & 0x7F))
++        Platform::MP_Pace(PaceUS, NDS.UserData);
+ 
+     if (IsMPClient && (!ComStatus))
+     {
+--- a/src/Wifi.h
++++ b/src/Wifi.h
+@@ -194,6 +194,7 @@
+ 
+     // general, always-on microsecond counter
+     u64 USTimestamp;
++    u64 PaceUS = 0;     // Smash64DS harness: since the radio went on (LinkClock)
+ 
+     u64 USCounter;
+     u64 USCompare;
+--- a/src/Platform.h
++++ b/src/Platform.h
+@@ -295,6 +295,7 @@
+ // packet type: DS-style TX header (12 bytes) + original 802.11 frame
+ void MP_Begin(void* userdata);
+ void MP_End(void* userdata);
++void MP_Pace(u64 us, void* userdata);     // Smash64DS harness: LinkClock
+ int MP_SendPacket(u8* data, int len, u64 timestamp, void* userdata);
+ int MP_RecvPacket(u8* data, u64* timestamp, void* userdata);
+ int MP_SendCmd(u8* data, int len, u64 timestamp, void* userdata);
+--- a/src/net/LocalMP.cpp
++++ b/src/net/LocalMP.cpp
+@@ -16,6 +16,11 @@
+     with melonDS. If not, see http://www.gnu.org/licenses/.
+ */
+ 
++#include <atomic>
++#include <chrono>
++#include <condition_variable>
++#include <cstdlib>
++#include <mutex>
+ #include <cstring>
+ 
+ #include "LocalMP.h"
+@@ -29,6 +34,74 @@
+ namespace melonDS
+ {
+ 
++namespace LinkClock
++{
++static std::atomic<s64> Now[16];
++static s64 Base[16];
++static s64 Last;
++static std::atomic<u32> Mask {0};
++static std::atomic<int> Waiters {0};
++static std::mutex Lock;
++static std::condition_variable Moved;
++
++static s64 Window()
++{
++    static const s64 w = [] { const char* e = getenv("MELONDS_MP_PACE_US"); return (s64)(e ? atoi(e) : 512); }();
++    return w;
++}
++
++void Begin(int inst)
++{
++    std::lock_guard<std::mutex> g(Lock);
++    s64 t = Last;
++    for (int i = 0; i < 16; i++)
++        if ((i != inst) && ((Mask.load() >> i) & 1) && (Now[i].load() > t)) t = Now[i].load();
++    Base[inst] = t;
++    Now[inst].store(t);
++    Mask |= (1u << inst);
++}
++
++void End(int inst)
++{
++    {
++        std::lock_guard<std::mutex> g(Lock);
++        if (Now[inst].load() > Last) Last = Now[inst].load();
++        Mask &= ~(1u << inst);
++    }
++    Moved.notify_all();
++}
++
++void Pace(int inst, u64 us)
++{
++    const s64 w = Window();
++    const s64 now = Base[inst] + (s64)us;
++
++    Now[inst].store(now);
++    if (w <= 0) return;
++    if (Waiters.load() > 0)
++    {
++        { std::lock_guard<std::mutex> g(Lock); }
++        Moved.notify_all();
++    }
++    auto ahead = [&]() -> bool
++    {
++        const u32 m = Mask.load();
++        for (int i = 0; i < 16; i++)
++            if ((i != inst) && ((m >> i) & 1) && (now > (Now[i].load() + w))) return true;
++        return false;
++    };
++    for (int i = 0; i < 2000; i++)
++    {
++        if (!ahead()) return;
++        __builtin_ia32_pause();
++    }
++    std::unique_lock<std::mutex> g(Lock);
++    Waiters++;
++    while (ahead()) Moved.wait_for(g, std::chrono::milliseconds(2));
++    Waiters--;
++}
++}
++
+ LocalMP::LocalMP() noexcept :
+     MPQueueLock(Mutex_Create())
+ {
+--- a/src/net/LocalMP.h
++++ b/src/net/LocalMP.h
+@@ -38,6 +38,16 @@
+ constexpr u32 kReplyQueueSize = 0x10000;
+ constexpr u32 kMaxFrameSize = 0x948;
+ 
++// Smash64DS harness: linked consoles share one clock. Each reports its time while its
++// radio is on, and one that is more than a window ahead of the slowest waits for it, also
++// while a debugger holds that one. MELONDS_MP_PACE_US: the window (512), 0 turns it off.
++namespace LinkClock
++{
++void Begin(int inst);
++void End(int inst);
++void Pace(int inst, u64 us);
++}
++
+ class LocalMP : public MPInterface
+ {
+ public:
+--- a/src/frontend/qt_sdl/Platform.cpp
++++ b/src/frontend/qt_sdl/Platform.cpp
+@@ -39,6 +39,7 @@
+ #include "CameraManager.h"
+ #include "Net.h"
+ #include "MPInterface.h"
++#include "LocalMP.h"
+ #include "SPI_Firmware.h"
+ 
+ #ifdef __WIN32__
+@@ -469,14 +470,21 @@
+ {
+     int inst = ((EmuInstance*)userdata)->getInstanceID();
+     MPInterface::Get().Begin(inst);
++    LinkClock::Begin(inst);
+ }
+ 
+ void MP_End(void* userdata)
+ {
+     int inst = ((EmuInstance*)userdata)->getInstanceID();
++    LinkClock::End(inst);
+     MPInterface::Get().End(inst);
+ }
+ 
++void MP_Pace(u64 us, void* userdata)
++{
++    LinkClock::Pace(((EmuInstance*)userdata)->getInstanceID(), us);
++}
++
+ int MP_SendPacket(u8* data, int len, u64 timestamp, void* userdata)
+ {
+     int inst = ((EmuInstance*)userdata)->getInstanceID();
+--- a/src/frontend/qt_sdl/main.cpp
++++ b/src/frontend/qt_sdl/main.cpp
+@@ -375,6 +375,18 @@
+ 
+         win->preloadROMs(dsfile, gbafile, options->boot);
+ 
++        // Smash64DS harness: extra linked instances of the same ROM.
++        if (const char* mpn = getenv("MELONDS_MP_INSTANCES"))
++        {
++            int n = atoi(mpn);
++            for (int i = 1; i < n && i < kMaxEmuInstances; i++)
++            {
++                if (!createEmuInstance()) break;
++                emuInstances[i]->getMainWindow()->preloadROMs(dsfile, gbafile, options->boot);
++            }
++        }
++
++
+         if (options->fullscreen)
+             win->toggleFullscreen();
+     }
+--- a/src/frontend/qt_sdl/Window.cpp
++++ b/src/frontend/qt_sdl/Window.cpp
+@@ -694,7 +694,14 @@
+         // if the window was closed in fullscreen do not restore this
+         setWindowState(windowState() & ~Qt::WindowFullScreen);
+     }
+-    show();
++    // Smash64DS harness: never take focus from the user.
++    if (getenv("MELONDS_NO_ACTIVATE"))
++    {
++        setAttribute(Qt::WA_ShowWithoutActivating);
++        showMinimized();
++    }
++    else
++        show();
+ 
+     panel = nullptr;
+     createScreenPanel();
