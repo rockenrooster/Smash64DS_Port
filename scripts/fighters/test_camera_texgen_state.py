@@ -428,9 +428,20 @@ class CameraTexgenStateTest(unittest.TestCase):
             "ndsRendererNativePrepareTexgenDirectionQ15",
             "ndsRendererNativeTexgenCoord",
             "texgen_sites",
-            "modelview_matrix",
+            "worlds[group->root]",
         ):
             self.assertIn(needle, patch, f"lean live texgen seam: {needle}")
+        # The worlds are the ones the kernel wrote for this draw (2026-12-23), in
+        # the event's patch as in the steady one.
+        for caller, worlds in (
+            ("ndsFtrLeanPacketPatch", "view->worlds"),
+            ("ndsFtrLeanPacketSteadyPatch", "worlds"),
+        ):
+            self.assertIn(
+                f"ndsFighterPacketPatchTexgen(packet, {worlds},",
+                function(RENDERER, caller),
+                f"lean live texgen worlds: {caller}",
+            )
         self.assertNotIn(
             "owner_slot == NDS_RENDERER_NATIVE_FIGHTER_OWNER_LINK",
             patch,

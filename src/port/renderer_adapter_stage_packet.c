@@ -1854,6 +1854,13 @@ ndsRendererAdapterValidateNativeOwnerCached(
 #endif
         return FALSE;
     }
+    for (i = 0u; i < root_count; i++)
+    {
+        if (((root_offsets[i] >> 24) | (material_counts[i] >> 8)) != 0u)
+        {
+            return FALSE;       /* no place in a file, or no count */
+        }
+    }
     victim = &sNdsRendererAdapterNativeOwnerValidationCache[0];
     for (e = 0u; e < NDS_RENDERER_ADAPTER_OWNER_VALIDATION_POOL; e++)
     {
@@ -1880,8 +1887,8 @@ ndsRendererAdapterValidateNativeOwnerCached(
         }
         for (i = 0u; i < root_count; i++)
         {
-            if ((cache->root_offsets[i] != root_offsets[i]) ||
-                (cache->material_counts[i] != material_counts[i]))
+            if (cache->roots[i] !=
+                (root_offsets[i] | (material_counts[i] << 24)))
             {
                 break;
             }
@@ -1922,8 +1929,7 @@ ndsRendererAdapterValidateNativeOwnerCached(
     cache->use_low_detail = use_low_detail;
     for (i = 0u; i < root_count; i++)
     {
-        cache->root_offsets[i] = root_offsets[i];
-        cache->material_counts[i] = material_counts[i];
+        cache->roots[i] = root_offsets[i] | (material_counts[i] << 24);
     }
     cache->valid = TRUE;
     return TRUE;

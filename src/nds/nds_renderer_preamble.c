@@ -1147,8 +1147,11 @@ typedef struct NDSFighterPacketTexgenSite
  * but coarse: it reverts that packet to the global texture-generation fence,
  * so unrelated cache churn forces an otherwise-identical GX stream to be
  * re-recorded. 24 costs 64 B/packet (256 B total) and keeps residency proof
- * per texture; the packet words and BattleShip draw semantics are unchanged. */
-#define NDS_FIGHTER_PACKET_TEXTURE_MAX 24u
+ * per texture; the packet words and BattleShip draw semantics are unchanged.
+ * 32 since 2026-12-23, as many as a root's mask has bits: Link shows 24 standing
+ * and more with a hand or a tool, and each list past the table walked the roots
+ * that did not fit and held only to the next upload. */
+#define NDS_FIGHTER_PACKET_TEXTURE_MAX 32u
 
 /* P2-2p8 Phase 1 slice 1: one recorded tint-tile bind (r49: an untextured,
  * material-coloured, non-white-prim run binds an 8x8 tile of its prim). The

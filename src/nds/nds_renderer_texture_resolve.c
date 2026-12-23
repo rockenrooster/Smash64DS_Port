@@ -177,7 +177,13 @@ static s32 ndsRendererHardwareResolveOrBindTexture(
         render_tile_flags |= NDS_RENDERER_TILE_RENDER_SEEN |
             render_tile->flags;
     }
-    if (stats->texture_tiles[NDS_RENDERER_LOAD_TILE].set_seen != 0u)
+    /* In a fighter's draw nothing of the parts before this one goes into a
+     * texture's key, neither whether one set the load tile nor (below) the palette
+     * it loaded: his parts are walked in any order, those a held list has not at
+     * all, and the admission walks each alone. Meta Knight's tornado had three
+     * keys and was made twice in the match, 100K ticks each (2026-12-23). */
+    if ((stats->texture_tiles[NDS_RENDERER_LOAD_TILE].set_seen != 0u) ||
+        (sNdsRendererHardwareTexelAlphaGraded != 0u))
     {
         render_tile_flags |= NDS_RENDERER_TILE_LOAD_SEEN;
     }
@@ -528,8 +534,12 @@ static s32 ndsRendererHardwareResolveOrBindTexture(
     key.image_format = primary_image_format;
     key.image_size = primary_image_size;
     key.image_width = primary_image_width;
-    key.tlut_image = stats->texture_tlut_image;
-    key.tlut_count = stats->texture_tlut_count;
+    if ((format == NDS_RENDERER_HW_TEXTURE_FMT_CI) || (use_texel1 != FALSE) ||
+        (sNdsRendererHardwareTexelAlphaGraded == 0u))
+    {
+        key.tlut_image = stats->texture_tlut_image;
+        key.tlut_count = stats->texture_tlut_count;
+    }
     key.data_layout = (config != NULL) ?
         (u32)config->texture_data_layout :
         (u32)NDS_RENDERER_TEXTURE_DATA_NATIVE;
