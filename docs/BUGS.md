@@ -28,8 +28,8 @@ Stages:
 -Zebes: 
 -Yoshi's Island: 
 -SectorZ: **four-CPU sweep 09-27: a slot-4 Kirby or Captain entry (AppearL) data-aborts at frame 79; not from the WRAM work. BUG_NOTES "S1".**
--Saffron city: **NOT FIXED in R36 ** the pokemon garage door hazard is always open. It should close and open periodically. **Transform chain VERIFIED by injection: the door's matrix tracks its joint, geometry submits, timing matches source. Only pixels unverified. Does it ever close over a full minute?** **DEFERRED by owner 9/22.** 
+-Saffron city: **FIXED** the pokemon garage door hazard is always open. It should close and open periodically. **2026-12-23: seen open and shut in one match.**
 
 Audio:
 -CSS and SSS: **audio is delayed (owner report 2026-09-27, latest builds). LOGGED for later; suspects in BUG_NOTES "A1".**
--In match: **hit effects and audio cues can sound a little glitchy, as if the CPU can't keep up (owner report 2026-09-27). LOGGED for later; suspects in BUG_NOTES "A2".**
+-In match: **hit effects and audio cues can sound a little glitchy, as if the CPU can't keep up (owner report 2026-09-27). 2026-12-23, emulator: 158 cues in 30 s, none lost, 13 ms late, 31 at most.**

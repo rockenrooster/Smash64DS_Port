@@ -1078,6 +1078,18 @@ static s32 ndsRendererHardwareResolveOrBindTexture(
             ndsRendererHardwareFillTexelPairs(&fill, &pair_fill,
                                               sNdsRendererHardwareTextureScratch);
         }
+        else if ((value_lut_count == 16u) && (graded_coverage == FALSE) &&
+                 (width == upload_width) && (height == upload_height) &&
+                 ((width & 1u) == 0u)
+#if NDS_TICK_HUD
+                 && (gNdsTexelFillVerify == 0u)
+#endif
+                 )
+        {
+            resident_palette_entries = ndsRendererHardwareFillPal16(
+                &fill, (u8 *)sNdsRendererHardwareTextureScratch,
+                resident_palette, &resident_color0_transparent);
+        }
         else
         {
             ndsRendererHardwareFillTexels(&fill,
@@ -1245,10 +1257,15 @@ static s32 ndsRendererHardwareResolveOrBindTexture(
     }
     else if (use_texel1 == FALSE)
     {
-        resident_palette_entries = ndsRendererHardwarePackResolvedPal16(
-            sNdsRendererHardwareTextureScratch,
-            upload_width * upload_height,
-            resident_palette, &resident_color0_transparent);
+        /* (Not the 4-bit images that were filled packed.) */
+        if (resident_palette_entries == 0u)
+        {
+            resident_palette_entries = ndsRendererHardwarePackResolvedPal16(
+                sNdsRendererHardwareTextureScratch,
+                upload_width * upload_height,
+                NDS_RENDERER_HW_TEXTURE_MAX_TEXELS,
+                resident_palette, &resident_color0_transparent);
+        }
         if (resident_palette_entries != 0u)
         {
             resident_texture_type = GL_RGB16;

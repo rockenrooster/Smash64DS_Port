@@ -85,25 +85,108 @@ static u16 ndsRendererHardwareConvertIA(u8 intensity, u8 alpha,
  * halfword remains exact. GL_RGB16 then stores two texels per byte instead of
  * one 16-bit halfword per texel, returning 75% of the texture-VRAM footprint.
  *
- * `pixels` is packed in place. The packed write cursor is always behind the
- * unread u16 cursor, so a separate scratch allocation is unnecessary. Returns
- * the palette entry count, or zero when the image needs direct colour. */
+ * `pixels` is packed in place; `room` texels can be stored there, and the
+ * space behind the image is written if there is enough. Returns the palette
+ * entry count, or zero when the image needs direct colour and is left as it
+ * was. */
+typedef struct NDSRendererPal16Table
+{
+    /* Colour << 8 | index, open addressing; all ones is free. */
+    u32 slots[32];
+    u32 count;
+} NDSRendererPal16Table;
+
+/* The palette index of a resolved texel, a new one for a new colour (0..15,
+ * and more once there are too many). */
+static inline __attribute__((always_inline)) u32
+ndsRendererHardwarePal16Index(NDSRendererPal16Table *table, u16 palette[16],
+                              u32 color)
+{
+    u32 h;
+    u32 slot;
+
+    if ((color & 0x8000u) == 0u)
+    {
+        color = 0u;
+    }
+    h = (color ^ (color >> 5) ^ (color >> 10)) & 31u;
+    while (((slot = table->slots[h]) >> 8) != color)
+    {
+        if (slot == 0xffffffffu)
+        {
+            slot = table->count++;
+            if (slot < 16u)
+            {
+                table->slots[h] = (color << 8) | slot;
+                palette[slot] = (u16)color;
+            }
+            return slot;
+        }
+        h = (h + 1u) & 31u;
+    }
+    return slot & 0xffu;
+}
+
+/* COLOR0_TRANSPARENT applies to index zero only. Keep the generator's invariant
+ * that a transparent image has canonical 0 in that slot: index 0 and the
+ * transparent one change places, in the palette and in the packed texels
+ * (`from` may be `to`). */
+static u32 ndsRendererHardwarePal16ClearFirst(const u8 *from, u8 *to,
+                                              u32 pixel_count,
+                                              u16 palette[16], u32 count)
+{
+    const u32 bytes = (pixel_count + 1u) >> 1;
+    u32 clear = 0u;
+    u32 i;
+
+    while ((clear < count) && (palette[clear] != 0u))
+    {
+        clear++;
+    }
+    if ((clear == count) || (clear == 0u))
+    {
+        if (from != to)
+        {
+            memcpy(to, from, bytes);
+        }
+        return (clear == count) ? FALSE : TRUE;
+    }
+    palette[clear] = palette[0];
+    palette[0] = 0u;
+    {
+        u8 now[16];
+
+        for (i = 0u; i < 16u; i++)
+        {
+            now[i] = (u8)((i == 0u) ? clear : (i == clear) ? 0u : i);
+        }
+        for (i = 0u; i < bytes; i++)
+        {
+            const u32 pair = from[i];
+
+            to[i] = (u8)(now[pair & 15u] | (now[pair >> 4] << 4));
+        }
+        if ((pixel_count & 1u) != 0u)
+        {
+            to[bytes - 1u] &= 15u;
+        }
+    }
+    return TRUE;
+}
+
+/* Two texels at a time, one pass: equal pairs follow each other in most
+ * images. It was two passes with the palette search in both, 52 instructions a
+ * texel and 5.7M ticks of a match's loading; an image that a fight shows for
+ * the first time comes through here too. */
 static u32 __attribute__((noinline, target("arm")))
 ndsRendererHardwarePackResolvedPal16(
-    u16 *pixels, u32 pixel_count, u16 palette[16], u32 *color0_transparent)
+    u16 *pixels, u32 pixel_count, u32 room, u16 palette[16],
+    u32 *color0_transparent)
 {
-    /* Colour -> palette index through a 32-slot open-addressed table and a
-     * last-colour shortcut (P2-2p8, 2026-10-06): the per-pixel linear search
-     * of up to 16 entries, twice, was 614K of the ~1.0M cycles one 64x64
-     * first-use conversion cost (artifacts/performance/2026-10-06_texmiss).
-     * Same palette, same order, same packing. Slot 0xff is empty; the opaque
-     * bit is folded in so 0x0000 and 0x8000 cannot collide by construction. */
-    u8 *packed = (u8 *)pixels;
-    u16 keys[32];
-    u8 slots[32];
-    u32 palette_count = 0u;
-    u32 last = 0x10000u;
-    u32 last_index = 0u;
+    NDSRendererPal16Table table;
+    const u32 packed_bytes = (pixel_count + 1u) >> 1;
+    u8 *out;
+    u32 pass;
     u32 i;
 
     if ((pixels == NULL) || (palette == NULL) ||
@@ -111,92 +194,63 @@ ndsRendererHardwarePackResolvedPal16(
     {
         return 0u;
     }
-    memset(slots, 0xff, sizeof(slots));
+    memset(table.slots, 0xff, sizeof(table.slots));
+    table.count = 0u;
+    out = ((pixel_count * sizeof(u16)) + packed_bytes <= room * sizeof(u16)) ?
+        (u8 *)&pixels[pixel_count] : NULL;
 
-    for (i = 0u; i < pixel_count; i++)
+    /* Without the space behind it the image is packed over itself, and only
+     * once its colours are known to be few enough: a second pass. */
+    for (pass = (out != NULL) ? 1u : 0u; pass < 2u; pass++)
     {
-        const u32 color = ((pixels[i] & 0x8000u) != 0u) ? pixels[i] : 0u;
-        u32 h;
+        u8 *to = (out != NULL) ? out : (u8 *)pixels;
+        u32 last0 = 0x10000u;
+        u32 last1 = 0x10000u;
+        u32 byte = 0u;
 
-        if (color == last)
+        for (i = 0u; i + 1u < pixel_count; i += 2u)
         {
-            continue;
+            const u32 texel0 = pixels[i];
+            const u32 texel1 = pixels[i + 1u];
+
+            if ((texel0 != last0) || (texel1 != last1))
+            {
+                const u32 index0 =
+                    ndsRendererHardwarePal16Index(&table, palette, texel0);
+                const u32 index1 = (texel1 == texel0) ? index0 :
+                    ndsRendererHardwarePal16Index(&table, palette, texel1);
+
+                if (table.count > 16u)
+                {
+                    return 0u;
+                }
+                last0 = texel0;
+                last1 = texel1;
+                byte = index0 | (index1 << 4);
+            }
+            if (pass != 0u)
+            {
+                *to++ = (u8)byte;
+            }
         }
-        last = color;
-        h = (color ^ (color >> 5) ^ (color >> 10)) & 31u;
-        while ((slots[h] != 0xffu) && (keys[h] != (u16)color))
+        if (i < pixel_count)
         {
-            h = (h + 1u) & 31u;
-        }
-        if (slots[h] == 0xffu)
-        {
-            if (palette_count >= 16u)
+            byte = ndsRendererHardwarePal16Index(&table, palette, pixels[i]);
+            if (table.count > 16u)
             {
                 return 0u;
             }
-            keys[h] = (u16)color;
-            slots[h] = (u8)palette_count;
-            palette[palette_count++] = (u16)color;
-        }
-    }
-
-    /* COLOR0_TRANSPARENT applies to index zero only. Keep the generator's
-     * invariant that a transparent image has canonical 0 in that slot. */
-    *color0_transparent = FALSE;
-    for (i = 0u; i < palette_count; i++)
-    {
-        if (palette[i] == 0u)
-        {
-            u16 first = palette[0];
-            u32 h;
-
-            palette[0] = 0u;
-            palette[i] = first;
-            *color0_transparent = TRUE;
-            if (i != 0u)
+            if (pass != 0u)
             {
-                for (h = 0u; h < 32u; h++)
-                {
-                    if (slots[h] == 0u)
-                    {
-                        slots[h] = (u8)i;
-                    }
-                    else if (slots[h] == (u8)i)
-                    {
-                        slots[h] = 0u;
-                    }
-                }
+                *to = (u8)byte;
             }
-            break;
         }
     }
 
-    last = 0x10000u;
-    for (i = 0u; i < pixel_count; i++)
-    {
-        const u32 color = ((pixels[i] & 0x8000u) != 0u) ? pixels[i] : 0u;
-
-        if (color != last)
-        {
-            u32 h = (color ^ (color >> 5) ^ (color >> 10)) & 31u;
-
-            while (keys[h] != (u16)color)
-            {
-                h = (h + 1u) & 31u;
-            }
-            last = color;
-            last_index = slots[h];
-        }
-        if ((i & 1u) != 0u)
-        {
-            packed[i >> 1] |= (u8)(last_index << 4);
-        }
-        else
-        {
-            packed[i >> 1] = (u8)last_index;
-        }
-    }
-    return palette_count;
+    *color0_transparent = ndsRendererHardwarePal16ClearFirst(
+        (out != NULL) ? out : (const u8 *)pixels, (u8 *)pixels, pixel_count,
+        palette, table.count);
+    return table.count;
 }
 
 static u32 ndsRendererHardwareTextureLinePixels(u32 size, u32 line)
@@ -716,6 +770,111 @@ ndsRendererHardwareFillTexels(const NDSRendererTexelFill *f, u16 *out)
             }
         }
     }
+}
+
+/* A 4-bit image that fills its upload, straight from the N64's texels to the
+ * DS's: what ndsRendererHardwareFillTexels and
+ * ndsRendererHardwarePackResolvedPal16 make of it one after the other, without
+ * a colour a texel in between (37 instructions a texel; these are nearly all of
+ * a fighter's images). A value gets the next palette index when it is met
+ * first, or that of an earlier value with the same colour: sixteen values are
+ * never too many. */
+typedef struct NDSRendererPal16Values
+{
+    u16 *palette;
+    u32 count;
+    u8 index[16];               /* 0xff: not met yet */
+} NDSRendererPal16Values;
+
+static u32 __attribute__((noinline, target("arm")))
+ndsRendererHardwarePal16Meet(NDSRendererPal16Values *values, const u16 *lut,
+                             u32 value)
+{
+    const u32 color = ((lut[value] & 0x8000u) != 0u) ? lut[value] : 0u;
+    u32 i;
+
+    if (values->index[value] == 0xffu)
+    {
+        for (i = 0u; (i < values->count) && (values->palette[i] != color); i++)
+        {
+        }
+        if (i == values->count)
+        {
+            values->palette[values->count++] = (u16)color;
+        }
+        values->index[value] = (u8)i;
+    }
+    return values->index[value];
+}
+
+static u32 __attribute__((noinline, target("arm")))
+ndsRendererHardwareFillPal16(const NDSRendererTexelFill *f, u8 *out,
+                             u16 palette[16], u32 *color0_transparent)
+{
+    NDSRendererPal16Values values;
+    u8 column[NDS_RENDERER_HW_TEXTURE_MAX_WIDTH];
+    const u8 *const texels = f->texels;
+    const u32 width = f->width;
+    const u32 swap = (f->swapped != 0u) ? 3u : 0u;
+    u8 *to = out;
+    u32 x;
+    u32 y;
+
+    values.palette = palette;
+    values.count = 0u;
+    memset(values.index, 0xff, sizeof(values.index));
+    for (x = 0u; x < width; x++)
+    {
+        column[x] = (u8)((f->materialize_s != FALSE) ?
+            ndsRendererHardwareTextureMaskedAddress(
+                x, f->tile->cms, f->tile->masks) : x);
+    }
+    for (y = 0u; y < f->height; y++)
+    {
+        const u32 row = f->first + (f->source_width *
+            ((f->materialize_t != FALSE) ?
+                 ndsRendererHardwareTextureMaskedAddress(
+                     y, f->tile->cmt, f->tile->maskt) : y));
+
+        if ((f->materialize_s == FALSE) && ((row & 1u) == 0u))
+        {
+            /* The N64's byte has its first texel in the high half, the DS's in
+             * the low one. */
+            for (x = 0u; x < width; x += 2u)
+            {
+                const u32 pair = texels[((row + x) >> 1) ^ swap];
+                u32 first = values.index[pair >> 4];
+                u32 second = values.index[pair & 15u];
+
+                if (((first | second) & 0x80u) != 0u)
+                {
+                    first = ndsRendererHardwarePal16Meet(&values, f->lut, pair >> 4);
+                    second = ndsRendererHardwarePal16Meet(&values, f->lut, pair & 15u);
+                }
+                *to++ = (u8)(first | (second << 4));
+            }
+            continue;
+        }
+        for (x = 0u; x < width; x += 2u)
+        {
+            u32 byte = 0u;
+            u32 half;
+
+            for (half = 0u; half < 2u; half++)
+            {
+                const u32 i = row + column[x + half];
+                const u32 pair = texels[(i >> 1) ^ swap];
+                const u32 value = ((i & 1u) != 0u) ? (pair & 15u) : (pair >> 4);
+
+                byte |= ndsRendererHardwarePal16Meet(&values, f->lut, value) <<
+                    (half * 4u);
+            }
+            *to++ = (u8)byte;
+        }
+    }
+    *color0_transparent = ndsRendererHardwarePal16ClearFirst(
+        out, out, width * f->height, palette, values.count);
+    return values.count;
 }
 
 /* Coverage words to A5I3 bytes, in place: alpha5 in bits 3-7, palette index in
