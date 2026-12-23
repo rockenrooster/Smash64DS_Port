@@ -293,7 +293,6 @@ static void ndsAudioStorageServeAhead(void)
         gNdsArm7StorageBytes += request->bytes;
         ndsAudioStorageAheadOver(NDS_AUDIO_STORAGE_OK, 0);
     }
-    if (sHealth != NULL) sHealth->current = sAheadCount ? sAhead[0] : 0u;
 }
 
 static void ndsAudioStorageServe(uint32_t message, int is_game)
@@ -303,11 +302,9 @@ static void ndsAudioStorageServe(uint32_t message, int is_game)
         uint32_t status = NDS_AUDIO_STORAGE_BAD_REQUEST;
         uint32_t sequence = 0u;
         volatile NdsAudioStorageHealth *health = sHealth;
-        /* What a read of the game's came in the middle of, 0 if nothing. (What is
-         * read ahead is not kept here: it may be left before this is over.) */
+        /* What a read of the game's came in the middle of. */
         uint32_t held = (health != NULL) ? health->current : 0u;
 
-        if (sAheadCount && held == sAhead[0]) held = 0u;
         gNdsArm7StorageRequests++;
         if (health != NULL)
         {
@@ -386,7 +383,6 @@ static void ndsAudioStorageServe(uint32_t message, int is_game)
                     if (sAheadCount == NDS_AUDIO_STORAGE_AHEAD_MAX ||
                         (!sCardOpen && !sFileMap.extent_count)) break;
                     sAhead[sAheadCount++] = message;
-                    if (health != NULL) health->current = held ? held : sAhead[0];
                     return;         /* answered when it is read, or left */
                 case NDS_AUDIO_STORAGE_STOP_AHEAD:
                     if (sAheadCount) ndsAudioStorageAheadOver(NDS_AUDIO_STORAGE_STOPPED, 1);
@@ -418,11 +414,7 @@ static void ndsAudioStorageServe(uint32_t message, int is_game)
             pxiReply((PxiChannel)NDS_AUDIO_STORAGE_CHANNEL,
                      ndsAudioStorageReply(sequence, status));
         }
-        if (health != NULL)
-        {
-            health->completed++;
-            health->current = held ? held : sAheadCount ? sAhead[0] : 0u;
-        }
+        if (health != NULL) { health->completed++; health->current = held; }
     }
 }
 
@@ -465,7 +457,11 @@ static int ndsAudioStorageThread(void *unused)
         irqUnlock(lock);
         /* What is read ahead of a load waits for everybody else. */
         if (!sAheadCount)
+        {
+            /* At nothing: said here and nowhere else (ndsAudioStorageIdles). */
+            if (sHealth != NULL) sHealth->current = 0u;
             message = mailboxRecv(&sStorageMailbox);
+        }
         else if (!mailboxTryRecv(&sStorageMailbox, &message))
         {
             ndsAudioStorageServeGame();

@@ -985,6 +985,7 @@ static int locked, quick, sCardOpen;
 static volatile int sGameFirst;
 static struct { uint32_t extent_count; } sFileMap = {1};
 static char log_[4096]; static jmp_buf idle;
+static NdsAudioStorageHealth health; static volatile NdsAudioStorageHealth *sHealth = &health;
 static IrqState irqLock(void) { assert(!locked); locked = 1; return 0; }
 static void irqUnlock(IrqState s) { (void)s; locked = 0; }
 static void mutexLock(uint32_t *m) { assert((*m)++ == 0); }
@@ -997,7 +998,8 @@ static bool mailboxTryRecv(Mailbox *m, uint32_t *v) {
     if (!m->pending_slots) return false;
     *v = m->slots[m->first]; m->first = (m->first + 1) % m->num; --m->pending_slots; return true;
 }
-static uint32_t mailboxRecv(Mailbox *m) { uint32_t v; if (!mailboxTryRecv(m, &v)) longjmp(idle, 1); return v; }
+/* It sleeps here, and says before that it is at nothing. */
+static uint32_t mailboxRecv(Mailbox *m) { uint32_t v; assert(health.current == 0u); if (!mailboxTryRecv(m, &v)) longjmp(idle, 1); return v; }
 static int ndsAudioStorageInParts(void) { return quick; }
 static uint32_t ndsAudioStoragePart(void) { return quick ? 1024u : 8192u; }
 /* What comes in while the nth read is under way: up to three of the game's. */
@@ -1021,6 +1023,7 @@ static void ndsAudioStorageServeAhead(void) { assert(0); }
 /* A request is its letter: capitals are 10 KB of sound, the game's 4 KB. */
 static void ndsAudioStorageServe(uint32_t message, int is_game) {
     static uint8_t to[16384]; const int sound = message >= 'A' && message <= 'Z';
+    health.current = message;
     assert(ndsAudioStorageReadRomParts(message << 16, to, sound ? 10240u : 4096u, ndsAudioStoragePart(), NULL, is_game ? NULL : ndsAudioStorageServeGame));
 }
 ''' + function(source, "ndsAudioStorageServeGame") + "\n" +

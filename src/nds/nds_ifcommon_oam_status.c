@@ -360,7 +360,7 @@ s32 ndsIFCommonNativeOamTakeStream(u32 index, const u16 *stream, u32 words)
                                  NDS_IFCOMMON_GO_BANK_BYTES);
     }
     /* A second reading of the file: to where the first one's lies. */
-    kept = sNdsIFCommonEndBaked[index - 1u];
+    kept = (u16 *)sNdsIFCommonEndBaked[index - 1u];
     if (kept == NULL)
     {
         kept = ndsIFCommonEndBakeStore(words);
