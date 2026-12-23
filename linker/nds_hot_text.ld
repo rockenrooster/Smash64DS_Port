@@ -784,7 +784,6 @@ SECTIONS {
 		*(.bss.sNdsFtrLookAtIn)
 		*(.bss.sNdsFtrLookAtSerial)
 		*(.bss.sNdsFtrPreparing)
-		*(.bss.sNdsFxHitSparkGfx)
 		*(.bss.sNdsGcRunListCount)
 		*(.bss.sNdsGcRunListValid)
 		*(.bss.sNdsHbWorldGen)

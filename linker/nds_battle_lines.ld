@@ -503,7 +503,6 @@
 . = ALIGN(32); *(.text.__popcountsi2)
 . = ALIGN(32); *(.text.ndsReplayDigestTick)
 . = ALIGN(32); *(.text.ndsAudioBgmUpdate)
-. = ALIGN(32); *(.text.ndsFxEffectsUpdate)
 . = ALIGN(32); *(.text.syControllerThreadMain)
 . = ALIGN(32); *(.text.ndsOsRunThreads)
 . = ALIGN(32); *(.text.portCoroutineYield)

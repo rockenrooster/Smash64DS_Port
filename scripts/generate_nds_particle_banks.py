@@ -51,7 +51,7 @@ ROOT = Path(__file__).resolve().parents[1]
 O2R_PARTICLES = Path("decomp/BattleShip-main/BattleShip_o2r/particles")
 EFMANAGER = Path("decomp/BattleShip-main/decomp/src/ef/efmanager.c")
 
-# Same two blobs scripts/generate_fx_hit_sparks.py pins.
+# The common effects' two blobs.
 SCRIPT_BANK = ("efcommon_particle_scb",
                "4c639924f0c1ce6e4b3d0c5b3d6b49605d237ff7b79816ddd26ff8631ab0eb1d")
 TEXTURE_BANK = ("efcommon_particle_txb",
@@ -1398,8 +1398,8 @@ def decode_texture_frame(payload: bytes, texture: dict,
     Images are stored linearly. The RDP's odd-line TMEM word swap is applied
     on both the load and the fetch, so it cancels and the RDRAM image is plain
     row-major -- measured on every efcommon texture, and the reason this
-    generator must not apply the swizzle that
-    scripts/generate_fx_hit_sparks.py applies.
+    generator must not apply the swizzle that the old hit-spark sheet's
+    generator applied.
     """
     width, height, bits = texture["width"], texture["height"], texture["bits"]
     base = texture["images"][frame]
