@@ -224,6 +224,12 @@ void ndsGxsDirect(void);
 void ndsGxsSend(void);
 uint32_t ndsGxsSending(void);
 void ndsGxsWaitSent(void);
+/* Around what writes to the engine's ports or uses DMA 0 beside the stream, as
+ * libnds does in every upload. A chain starts at a retrace, by the present thread,
+ * wherever the main thread stands: Hold waits for the one under way and keeps the
+ * next from starting, Release starts it if its time came. For the main thread. */
+void ndsGxsHold(void);
+void ndsGxsRelease(void);
 /* A retrace has passed and the chain is still on its way: one that has not moved
  * for ten of them is given up (an engine waiting for words that will not come). */
 void ndsGxsOverdue(void);

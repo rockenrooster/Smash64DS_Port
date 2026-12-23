@@ -21,7 +21,6 @@ void __real_glColorSubTableEXT(int target, int start, int count, int empty1,
                                int empty2, const u16 *data);
 int __real_glDeleteTextures(int n, int *names);
 void __real_glAssignColorTable(int target, int name);
-static void ndsPlatformGlPortsFree(void);
 static void ndsPlatformGlRecordTexture(void);
 
 /* P8 V9: IDENTICAL TEXELS UPLOADED ONCE. A name made by
@@ -163,8 +162,9 @@ NDS_COLD s32 ndsPlatformGlTextureAlias(int name, int source, int type,
     tex->texIndexExt = 0u;
     tex->texFormat = ((u32)size_x << 20) | ((u32)size_y << 23) |
                      ((u32)type << 26) | (holder->texFormat & 0xffffu);
-    ndsPlatformGlPortsFree();
+    ndsGxsHold();
     glTexParameter(GL_TEXTURE_2D, params);
+    ndsGxsRelease();
     ndsPlatformGlRecordTexture();
     sNdsGlAliasHolders[holder_name >> 5] |= 1u << (holder_name & 31u);
     NDS_DIAG(gNdsGlAliasMade++);
@@ -191,19 +191,14 @@ __attribute__((used)) volatile u32 gNdsPlatformGlLibcRefusals;
  * full FIFO stalled the ARM9 on the bus, the freeze watchdog with it
  * (2026-10-18, owner hardware: a silent host freeze, music still playing).
  * Every upload and palette load waits for the transfer first (bounded:
- * NDS_GX_DMA0_WAIT clears a stall that outlasts four frames). */
-#define NDS_PLATFORM_GL_DMA0_SITE 9u
-
-/* libnds sets the engine's texture and palette itself when it uploads, assigns or
+ * NDS_GX_DMA0_WAIT clears a stall that outlasts four frames).
+ *
+ * libnds sets the engine's texture and palette itself when it uploads, assigns or
  * deletes one, at their ports. A frame's chain may be under way (nds_platform.c,
  * THE FRAME QUEUE), and a word at a port would land inside one of its commands:
- * it ends first. And a frame being recorded takes the words too: what is bound
- * is bound in its stream. */
-static void ndsPlatformGlPortsFree(void)
-{
-    ndsGxsWaitSent();
-    NDS_GX_DMA0_WAIT(NDS_PLATFORM_GL_DMA0_SITE);
-}
+ * it ends first, and none starts at a retrace in the middle of the upload
+ * (ndsGxsHold, until ndsGxsRelease). And a frame being recorded takes the words
+ * too: what is bound is bound in its stream. */
 
 static void ndsPlatformGlRecordTexture(void)
 {
@@ -240,9 +235,10 @@ int __wrap_glTexImage2D(int target, int empty1, GL_TEXTURE_TYPE_ENUM type,
     }
     /* New texels into a block aliases show: they keep the old ones (V9). */
     ndsPlatformGlTextureAliasHandOver(glGlobalData.activeTexture);
-    ndsPlatformGlPortsFree();
+    ndsGxsHold();
     result = __real_glTexImage2D(target, empty1, type, sizeX, sizeY, empty2,
                                  param, texture);
+    ndsGxsRelease();
     ndsPlatformGlRecordTexture();
     return result;
 }
@@ -258,8 +254,9 @@ int __wrap_glDeleteTextures(int n, int *names)
     {
         ndsPlatformGlTextureAliasHandOver(names[i]);
     }
-    ndsPlatformGlPortsFree();
+    ndsGxsHold();
     result = __real_glDeleteTextures(n, names);
+    ndsGxsRelease();
     if (glGlobalData.activeTexture != active)
     {
         ndsPlatformGlRecordTexture();
@@ -278,15 +275,17 @@ void __wrap_glColorTableEXT(int target, int empty1, u16 width, int empty2,
         NDS_DIAG(gNdsPlatformGlLibcRefusals++);
         return;
     }
-    ndsPlatformGlPortsFree();
+    ndsGxsHold();
     __real_glColorTableEXT(target, empty1, width, empty2, empty3, table);
+    ndsGxsRelease();
     ndsPlatformGlRecordTexture();
 }
 
 void __wrap_glAssignColorTable(int target, int name)
 {
-    ndsPlatformGlPortsFree();
+    ndsGxsHold();
     __real_glAssignColorTable(target, name);
+    ndsGxsRelease();
     ndsPlatformGlRecordTexture();
 }
 
@@ -294,6 +293,7 @@ void __wrap_glColorSubTableEXT(int target, int start, int count, int empty1,
                                int empty2, const u16 *data)
 {
     ndsPlatformTransitionThawIf3DShown();
-    ndsPlatformGlPortsFree();
+    ndsGxsHold();
     __real_glColorSubTableEXT(target, start, count, empty1, empty2, data);
+    ndsGxsRelease();
 }

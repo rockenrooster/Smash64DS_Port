@@ -219,10 +219,19 @@ void ndsGxsDirect(void)
     }
 }
 
+/* ndsGxsHold's depth, and whether a chain was to start meanwhile. */
+static volatile uint32_t sGxsHeld;
+static volatile uint32_t sGxsDue;
+
 void ndsGxsSend(void)
 {
     if (sGxs.count == 0u)
     {
+        return;
+    }
+    if (sGxsHeld != 0u)
+    {
+        sGxsDue = 1u;
         return;
     }
     /* The buffer's last words may still be in the write buffer. */
@@ -266,7 +275,7 @@ void ndsGxsOverdue(void)
 
 uint32_t ndsGxsSending(void)
 {
-    return sGxs.sending;
+    return sGxs.sending | sGxsDue;
 }
 
 void ndsGxsWaitSent(void)
@@ -284,6 +293,26 @@ void ndsGxsWaitSent(void)
             ndsGxsOverdue();
         }
     }
+}
+
+void ndsGxsHold(void)
+{
+    /* First, or the next chain could start between the wait and this. */
+    sGxsHeld++;
+    ndsGxsWaitSent();
+    NDS_GX_DMA0_WAIT(9u);
+}
+
+void ndsGxsRelease(void)
+{
+    const IrqState st = irqLock();
+
+    if ((--sGxsHeld == 0u) && (sGxsDue != 0u))
+    {
+        sGxsDue = 0u;
+        ndsGxsSend();
+    }
+    irqUnlock(st);
 }
 
 void ndsGxsFlush(void)
