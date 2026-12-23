@@ -165,7 +165,9 @@ function Start-Logged([string]$Name, [string]$Exe, [string[]]$Arguments, [string
     return @{ Name = $Name; Job = $job; Log = $log }
 }
 function Wait-Logged($Run) {
-    $code = @(Receive-Job -Job $Run.Job -Wait -AutoRemoveJob)[-1]
+    # The exit code counts, not whether the job's process then closed in time
+    # (on a busy PC it answered too late, which is an error of its own).
+    $code = Receive-Job -Job $Run.Job -Wait -AutoRemoveJob -ErrorAction SilentlyContinue | Select-Object -Last 1
     if ($code -ne 0) {
         Get-Content $Run.Log -Tail 30 | ForEach-Object { Write-Host "    $_" }
         Stop-Build "$($Run.Name) failed (exit $code). Log: $($Run.Log)"

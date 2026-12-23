@@ -370,9 +370,12 @@ while (($chunks.Count -gt 0) -or ($running.Count -gt 0)) {
     Start-Sleep -Milliseconds 500
     foreach ($slot in @($running.Keys)) {
         $run = $running[$slot]
-        if ($run.Job.State -eq 'Running') { continue }
-        $lines = @(Receive-Job $run.Job)
-        Remove-Job $run.Job
+        if ($run.Job.State -in 'NotStarted', 'Running') { continue }
+        # A job's lines count, whatever became of its process: on a busy PC that
+        # answered the closing too late, and the error ended the whole step.
+        # A job that lost its lines too gives its stills back below.
+        $lines = @(Receive-Job $run.Job -ErrorAction SilentlyContinue)
+        Remove-Job $run.Job -Force -ErrorAction SilentlyContinue
         $running.Remove($slot)
         $chunk = @($run.Chunk)
         $first = -1
