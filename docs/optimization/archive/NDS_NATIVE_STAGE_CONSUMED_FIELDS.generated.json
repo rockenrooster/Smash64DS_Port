@@ -3197,10 +3197,6 @@
           "classification": "immutable_generation"
         },
         {
-          "access": "workspace.binding_world",
-          "classification": "immutable_generation"
-        },
-        {
           "access": "workspace.projection",
           "classification": "live_camera_dependent"
         }
