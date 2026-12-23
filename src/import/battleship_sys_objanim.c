@@ -2590,6 +2590,7 @@ void gcSetupCustomDObjsWithMObj(GObj *gobj, DObjDesc *dobjdesc,
 }
 
 extern s32 ndsRelocPointerRangeInLoadedFiles(const void *ptr, size_t size);
+extern s32 ndsRelocPointerIsNativeEvent32(const void *ptr);
 extern u32 ndsRelocLoadedBytesFrom(const void *ptr);
 extern s32 ndsRelocPointerIsFighterAObj16(const void *ptr);
 
@@ -3075,6 +3076,10 @@ static sb32 ndsAObjEvent32NormalizeScript(
         gNdsAObjEvent32NormalizeReuseCount++;
         return TRUE;
     }
+    if (ndsRelocPointerIsNativeEvent32(script) != FALSE)
+    {
+        return TRUE;
+    }
 
     /* Scene prep owns this allocation. If that seam was skipped or allocation
      * failed, refuse loudly before dereferencing a NULL ledger. There is no
@@ -3532,9 +3537,11 @@ void ndsGcPlayAnimAllFixedCubic(GObj *gobj)
 }
 
 /* TRUE: an event32 script in native commands, by the table of those lately
- * found or by the ledger. Asked before whether it is a fighter's event16 one:
- * that looks through the loaded files, 800 ticks, and no such script is in the
- * ledger (its file's memory was forgotten there before it was loaded). */
+ * found, by its file (scripts/fighters/native_clips.py; the ledger and that
+ * table never hold one of those) or by the ledger. Asked before whether it is a
+ * fighter's event16 one: that looks through the loaded files, 800 ticks, and no
+ * such script is in the ledger (its file's memory was forgotten there before it
+ * was loaded). */
 static sb32 ndsAObjEvent32IsNative(const AObjEvent32 *script)
 {
     const u32 slot = ndsAObjEvent32KnownSlot(script);
@@ -3547,6 +3554,10 @@ static sb32 ndsAObjEvent32IsNative(const AObjEvent32 *script)
     if ((sNdsAObjEvent32Known[slot].script != script) ||
         (sNdsAObjEvent32Known[slot].word != script->u))
     {
+        if (ndsRelocPointerIsNativeEvent32(script) != FALSE)
+        {
+            return TRUE;
+        }
         if (sNdsAObjEvent32Keys == NULL)
         {
             return FALSE;

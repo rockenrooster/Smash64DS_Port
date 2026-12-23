@@ -48,6 +48,32 @@ static sb32 ndsRelocRangeTouchesHole(const void *data, uintptr_t offset,
     return FALSE;
 }
 
+/* Where the first hole of the file at `data` past `offset`, which lies in none,
+ * begins, or `end`. */
+static u32 ndsRelocHoleAfter(const void *data, u32 offset, u32 end)
+{
+    u32 f;
+    u32 i;
+
+    if (sNdsRelocHoleGeneration != gNdsTaskmanHeapGeneration)
+    {
+        return end;
+    }
+    for (f = 0u; f < sNdsRelocHoleFileCount; f++)
+    {
+        for (i = sNdsRelocHoleFirst[f];
+             (sNdsRelocHoleData[f] == data) && (i < sNdsRelocHoleFirst[f + 1u]);
+             i++)
+        {
+            if (sNdsRelocHoleLo[i] > offset)
+            {
+                return sNdsRelocHoleLo[i];
+            }
+        }
+    }
+    return end;
+}
+
 static s32 ndsRelocPointerRangeInLoadedFile(const NDSRelocLoadedFile *loaded,
                                              const void *ptr, size_t size)
 {
@@ -488,15 +514,29 @@ NDS_COLD s32 ndsRelocAddressInLentSpan(const void *ptr)
     return FALSE;
 }
 
-/* How far the loaded file `ptr` lies in goes on from it; 0 for one with gaps
- * (lent spans, a compact model's), whose ranges are asked one by one. */
+/* How far the loaded file `ptr` lies in goes on from it, up to the next span
+ * lent out of it; 0 for a compact model, whose ranges are asked one by one. */
 u32 ndsRelocLoadedBytesFrom(const void *ptr)
 {
     const NDSRelocLoadedFile *loaded = ndsRelocFindLoadedFileContaining(ptr, 1u);
+    u32 offset;
 
-    return ((loaded == NULL) || (sNdsRelocHoleFileCount != 0u) ||
-            (loaded->reserved[2] != 0u)) ? 0u :
-        (u32)(((uintptr_t)loaded->data + loaded->data_size) - (uintptr_t)ptr);
+    if ((loaded == NULL) || (loaded->reserved[2] != 0u))
+    {
+        return 0u;
+    }
+    offset = (u32)((uintptr_t)ptr - (uintptr_t)loaded->data);
+    return ndsRelocHoleAfter(loaded->data, offset, loaded->data_size) - offset;
+}
+
+/* TRUE: `ptr` lies in a clip whose event32 commands the build converted. */
+s32 ndsRelocPointerIsNativeEvent32(const void *ptr)
+{
+    const NDSRelocLoadedFile *loaded = ndsRelocFindLoadedFileContaining(ptr, 1u);
+
+    return ((loaded != NULL) &&
+            (loaded->format_fixups_applied == NDS_RELOC_FORMAT_EVENT32)) ?
+        TRUE : FALSE;
 }
 
 s32 ndsRelocPointerRangeInLoadedFiles(const void *ptr, size_t size)
@@ -1147,7 +1187,9 @@ static NDSRelocLoadedFile *ndsRelocRegisterLoadedFileImpl(
     loaded->internal_fixup_count = 0;
     loaded->internal_fixups_applied = FALSE;
     loaded->external_fixups_applied = FALSE;
-    loaded->format_fixups_applied = FALSE;
+    loaded->format_fixups_applied =
+        ((header->file_id & NDS_RELOC_ASSET_EVENT32_NATIVE) != 0u) ?
+            NDS_RELOC_FORMAT_EVENT32 : FALSE;
     loaded->fixups_applying = FALSE;
     loaded->offsets_are_relative = FALSE;
     loaded->reserved[0] = loaded->reserved[1] = loaded->reserved[2] = 0u;

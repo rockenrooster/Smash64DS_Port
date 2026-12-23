@@ -1601,6 +1601,26 @@ static NDSFtrLeanWideHold *ndsFtrLeanWideHoldAt(u32 battle_slot, u32 count,
         capacity - top - count - NDS_FTR_LEAN_WIDE_HOLD_WORDS);
 }
 
+/* Lists built before the match's first frame take what goes with them from the
+ * heap -- the blocks, the texture memory, a wide list's copy -- ahead of the
+ * stage's program, which is allocated at its first draw. TRUE when it still
+ * finds its room then, above the floor of its own that it keeps
+ * (NDS_STAGE_GX_HEAP_KEEP_FREE). */
+#define NDS_FTR_LEAN_STAGE_BYTES ((37u * 1024u) + 25600u + 8192u)
+
+u32 NDS_FIGHTER_PACKET_COLD_CODE ndsFtrLeanMatchRoom(void)
+{
+    const u32 bytes = NDS_FTR_LEAN_STAGE_BYTES +
+        (NDS_FTR_LEAN_BLOCK_RING_WORDS * (u32)sizeof(u32)) +
+        (NDS_FTR_LEAN_TEXMEMO_ROWS * (u32)sizeof(NDSFtrLeanTexMemo)) +
+        (5u * NDS_FTR_LEAN_WIDE_SCRATCH_STEP * (u32)sizeof(u32));
+
+    return (((uintptr_t)gSYTaskmanGeneralHeap.end >
+             (uintptr_t)gSYTaskmanGeneralHeap.ptr) &&
+            ((uintptr_t)gSYTaskmanGeneralHeap.end -
+             (uintptr_t)gSYTaskmanGeneralHeap.ptr >= bytes)) ? TRUE : FALSE;
+}
+
 u32 NDS_FIGHTER_PACKET_COLD_CODE ndsFtrLeanWideHoldBegin(u32 battle_slot)
 {
     NDSFtrLeanSlotState *s;

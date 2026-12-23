@@ -962,6 +962,9 @@ static u32 ndsBattlePlayableQueueFrame(u32 phase, u32 vblanks)
 
 /* renderer_fighter_steady.c */
 void ndsFighterPrepareDraw(void);
+void ndsFighterPrepareMatch(void);
+/* battleship_ftcommon_entry.c */
+void ndsFTCommonPrepareEntrances(void);
 
 static void ndsBattlePlayablePresentRealtimeFrame(void)
 {
@@ -1385,6 +1388,8 @@ NDS_COLD void ndsHostBattlePrepare(void)
     /* Bounded pipelining for this battle's frames (owner 2026-10-19). */
     ndsPlatformPresentLeadEnable(TRUE);
     ndsBattleQueuePrepare();
+    ndsFighterPrepareMatch();
+    ndsFTCommonPrepareEntrances();
 }
 
 void ndsHostBattleIterationBegin(void)

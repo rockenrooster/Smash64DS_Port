@@ -430,6 +430,23 @@ sb32 ndsFtrSteadyDraw(GObj *fighter_gobj)
  * Only what a draw will certainly do is rehearsed: a fighter on screen, in the
  * battle camera, not in an entry nor trailing a sword. */
 #define NDS_FTR_PREPARE_IDLE 10000u     /* ticks worth starting for */
+
+static void ndsFtrRehearse(GObj *fighter_gobj)
+{
+    GObj *const saved_camera = gGCCurrentCamera;
+
+    gGCCurrentCamera = ndsBattleCompatMainCameraGObj();
+    if (sNdsFighterDisplayCurrentLightValid == FALSE)
+    {
+        /* A display ends with the stage's light set, and a list's key tells
+         * whether one was: only a battle's first display finds none. */
+        ndsFighterDisplayContractCapture(fighter_gobj);
+    }
+    sNdsFtrPreparing = 1u;
+    ndsFighterDisplayContractSubmit(fighter_gobj);
+    sNdsFtrPreparing = 0u;
+    gGCCurrentCamera = saved_camera;
+}
 #if NDS_TICK_HUD
 volatile u32 gNdsFtrPrepareOff;         /* lab: poke 1 for draws as before */
 volatile u32 gNdsFtrPrepareCount[2];    /* rehearsals, and their ticks */
@@ -437,7 +454,6 @@ volatile u32 gNdsFtrPrepareCount[2];    /* rehearsals, and their ticks */
 
 void ndsFighterPrepareDraw(void)
 {
-    GObj *const saved_camera = gGCCurrentCamera;
     const u32 swap = ndsPlatformPresentLeadSwap(0u);
     u32 slot;
 
@@ -487,17 +503,78 @@ void ndsFighterPrepareDraw(void)
         {
             const u32 start = cpuGetTiming();
 #endif
-        gGCCurrentCamera = ndsBattleCompatMainCameraGObj();
-        sNdsFtrPreparing = 1u;
-        ndsFighterDisplayContractSubmit(fighter_gobj);
-        sNdsFtrPreparing = 0u;
-        gGCCurrentCamera = saved_camera;
+        ndsFtrRehearse(fighter_gobj);
 #if NDS_TICK_HUD
             gNdsFtrPrepareCount[0]++;
             gNdsFtrPrepareCount[1] += cpuGetTiming() - start;
         }
 #endif
     }
+}
+
+/* The match loads: every fighter's list is built, by a rehearsal, before the
+ * first frame. His entrance shows him in a tick that makes its effect as well,
+ * and the list alone is 250K to 850K ticks. The loader leaves him in the parts
+ * and the costume that nearly every entrance begins with, and a list is made of
+ * nothing else: pose, camera and light are each draw's own. He is invisible
+ * until then, which the source's display asks first; what it notes for the
+ * magnifier of a fighter outside the picture is put back.
+ *
+ * An entry-only file (Sonic's plane) goes ahead of them. While one is still out,
+ * a wide list waits for its own entrance too: its copy's 16 KB would be the
+ * file's. */
+NDS_COLD void ndsFighterPrepareMatch(void)
+{
+    const IFPlayerCommon interface = gIFCommonPlayerInterface;
+    sb32 waits = FALSE;
+    u32 slot;
+
+    if ((gNdsSceneManagerCurrIsBattle == 0u) || (gGMCameraGObj == NULL) ||
+        (CObjGetStruct(gGMCameraGObj) == NULL))
+    {
+        return;
+    }
+    for (slot = 0u; slot < GMCOMMON_PLAYERS_MAX; slot++)
+    {
+        GObj *fighter_gobj = ndsFighterManagerLiveGObj(slot);
+
+        if (fighter_gobj != NULL)
+        {
+            ndsP4PrepareEntrance(ftGetStruct(fighter_gobj));
+            waits |= ndsP4EntryFileWaits(ftGetStruct(fighter_gobj));
+        }
+    }
+    if (ndsFtrLeanMatchRoom() == FALSE)
+    {
+        return;
+    }
+    /* The last battle's lists go now, not at the end of the first frame. */
+    ndsFtrLeanMatchReset();
+    syTaskmanResetGraphicsHeap();
+    for (slot = 0u; slot < GMCOMMON_PLAYERS_MAX; slot++)
+    {
+        GObj *fighter_gobj = ndsFighterManagerLiveGObj(slot);
+        FTStruct *fp = (fighter_gobj != NULL) ? ftGetStruct(fighter_gobj) :
+                                                NULL;
+        u32 owner_slot;
+
+        if ((fp != NULL) && ((u32)fp->nds_slot == slot) &&
+            ((waits == FALSE) ||
+             (ndsFighterGetNativeOwnerSlot(fp, &owner_slot) == FALSE) ||
+             (ndsFtrLeanOwnerIsWide(owner_slot) == FALSE)))
+        {
+            const u32 invisible = fp->is_invisible;
+            const u32 magnify = fp->is_magnify_show;
+            const Vec2f magnify_pos = fp->magnify_pos;
+
+            fp->is_invisible = FALSE;
+            ndsFtrRehearse(fighter_gobj);
+            fp->is_invisible = invisible;
+            fp->is_magnify_show = magnify;
+            fp->magnify_pos = magnify_pos;
+        }
+    }
+    gIFCommonPlayerInterface = interface;
 }
 
 #if NDS_TICK_HUD

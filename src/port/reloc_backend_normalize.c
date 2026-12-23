@@ -1887,6 +1887,10 @@ static s32 ndsRelocFinalizeLoadedFile(NDSRelocLoadedFile *loaded)
     }
     loaded->fixups_applying = FALSE;
 
+    if (ndsRelocIsFighterAnimID(loaded->asset_id) != FALSE)
+    {
+        return TRUE;            /* a clip has none of the sprites below */
+    }
     if (ndsRelocNormalizeBattleInterfaceSprites(loaded) == FALSE)
     {
         return FALSE;

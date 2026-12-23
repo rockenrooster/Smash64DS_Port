@@ -13,6 +13,7 @@ typedef struct alSoundEffect {
 
 #include <ef/effect.h>
 #include <ft/fighter.h>
+#include <nds/nds_cold.h>
 #include <nds/nds_ft_pose.h>
 #include <nds/nds_ft_trail.h>
 #include <gm/gmsound.h>
@@ -750,6 +751,30 @@ sb32 ndsP7MMarioVsFighter(const FTStruct *fp);
 f32 ndsP7MMarioVsAnimSpeed(s32 status_id, f32 anim_speed);
 void ndsP7MMarioVsAfterSetStatus(FTStruct *fp);
 #endif
+
+/* The file of the clip one of a fighter's own statuses begins with, as the setter
+ * finds it, or 0: the load reads an entrance's ahead (ndsFTCommonPrepareEntrances). */
+NDS_COLD u32 ndsFTMainStatusClip(FTStruct *fp, s32 status_id)
+{
+    FTStatusDesc *saved = NULL;
+    FTStatusDesc **row = ndsFTMainLendSpecialStatusDescs(fp, &saved);
+    const FTStatusDesc *table =
+        ((u32)fp->fkind < ARRAY_COUNT(gNdsFTMainSpecialStatusDescsView)) ?
+            gNdsFTMainSpecialStatusDescsView[fp->fkind] : NULL;
+    const s32 motion_id =
+        ((table != NULL) && (status_id >= nFTCommonStatusSpecialStart)) ?
+            table[status_id - nFTCommonStatusSpecialStart].mflags.motion_id :
+            -1;
+
+    if (row != NULL)
+    {
+        *row = saved;
+    }
+    return ((motion_id < 0) || (fp->data->mainmotion == NULL) ||
+            (fp->data->mainmotion->motion_desc[motion_id]
+                 .anim_desc.flags.is_use_shieldpose)) ? 0u :
+        (u32)fp->data->mainmotion->motion_desc[motion_id].anim_file_id;
+}
 
 void ftMainSetStatus(GObj *fighter_gobj, s32 status_id,
                      f32 frame_begin, f32 anim_speed, u32 flags)

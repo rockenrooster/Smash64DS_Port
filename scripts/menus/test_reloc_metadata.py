@@ -10,6 +10,7 @@ from source_test_helpers import braced, function, source as read_split
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / 'src/port/reloc_backend_assets.c'
+HEADER = ROOT / 'include/nds/nds_reloc_assets.h'
 TYPES = r'''
 #include <stdint.h>
 #include <stddef.h>
@@ -90,10 +91,13 @@ int main(void) {
         body = '\n'.join(function(source, name) for name in (
             'ndsRelocFindLoadedFileByAsset', 'ndsRelocResetLoadedFiles',
             'ndsRelocRegisterLoadedFileImpl'))
-        program = TYPES + record + r'''
+        native = '\n'.join(re.search(rf'^#define {name} .*$', text, re.M)[0] for name, text in (
+            ('NDS_RELOC_FORMAT_EVENT32', source),
+            ('NDS_RELOC_ASSET_EVENT32_NATIVE', HEADER.read_text())))
+        program = TYPES + native + '\n' + record + r'''
 #include <stdio.h>
 typedef struct { u32 data_size; u16 reloc_intern_offset,
-    reloc_extern_offset, extern_file_ids_num; } NDSRelocAssetHeader;
+    reloc_extern_offset, extern_file_ids_num; u32 file_id; } NDSRelocAssetHeader;
 static NDSRelocLoadedFile sNdsRelocLoadedFiles[96];
 static u32 sNdsRelocLoadedFileCount, sNdsRelocSceneGeneration = 7;
 static const void *sNdsRelocRelativeOffsetsMemoBase;
@@ -143,7 +147,7 @@ static int ndsRelocAssetReadExternFileIDs(u32 asset, u16 *out,
 ''' + body + r'''
 #define CHECK(x) do { if (!(x)) { printf("line %d: %s\n", __LINE__, #x); return 1; } } while (0)
 int main(void) {
-    NDSRelocAssetHeader h = {100, 4, 8, 0};
+    NDSRelocAssetHeader h = {100, 4, 8, 0, 1};
     u16 known[144];
     for (u32 i=0; i<144; ++i) known[i] = input_ids[i] = (u16)(i+1);
     NDSRelocLoadedFile *p = ndsRelocRegisterLoadedFileImpl(1, 1,
@@ -151,6 +155,14 @@ int main(void) {
     CHECK(p && p->extern_count == 0 && p->extern_file_ids == NULL);
     CHECK(used == 0 && allocs == 0 && reads == 0);
     CHECK(p->owner_scene == 22 && p->owner_generation == 7);
+    /* A clip that came with native commands is known by its file's own id. */
+    CHECK(p->format_fixups_applied == FALSE);
+    h.file_id |= NDS_RELOC_ASSET_EVENT32_NATIVE;
+    CHECK(ndsRelocRegisterLoadedFileImpl(1, 1, heap.bytes, &h, NULL, 0, FALSE) == p);
+    CHECK(p->format_fixups_applied == NDS_RELOC_FORMAT_EVENT32 && p->asset_id == 1);
+    h.file_id = 1;
+    CHECK(ndsRelocRegisterLoadedFileImpl(1, 1, heap.bytes, &h, NULL, 0, FALSE) == p);
+    CHECK(p->format_fixups_applied == FALSE);
     h.extern_file_ids_num = 3;
     p = ndsRelocRegisterLoadedFileImpl(1, 1, heap.bytes, &h, known, 3, TRUE);
     CHECK(p && used == 6 && allocs == 1 && p->extern_file_ids[2] == 3);

@@ -554,6 +554,8 @@ u32 ndsFtrLeanLearnVariant(u32 battle_slot, u32 fresh);
  * fresh state a record of the same list when the two have one shape. */
 u32 ndsFtrLeanWideHoldBegin(u32 battle_slot);
 void ndsFtrLeanWideLearn(u32 battle_slot);
+/* Whether the heap has room for lists before the match's first frame. */
+u32 ndsFtrLeanMatchRoom(void);
 #if defined(NDS_LAB_LEAN_ROOT_CENSUS) && NDS_LAB_LEAN_ROOT_CENSUS
 /* Lab: how much of `fresh` the other entry's list already holds, root by
  * root (gNdsLabLeanRootCensus). */

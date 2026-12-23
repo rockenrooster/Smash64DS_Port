@@ -7,7 +7,10 @@ param([string]$Build = 'walk-u16', [string]$Tag = 'c1', [int]$Content = 20,
 # per-scene heap low-water (reset at each scene entry, so each line reports
 # the scene that just ended), the 1P loan, native failures, halts, and the
 # select captured at its commit. -Portrait picks the original fighter
-# (255: none), -Content a P4 content; -SkipTo starts the ladder at a stage;
+# (255: none), -Content a P4 content; -SkipTo starts the ladder at a stage
+# (not 4 or 6: it takes effect in the 1P intro, and the ladder draws those
+# stages' allies before that, so their intro has no name to show and crashes;
+# spgame_stage poked at sc1PManagerUpdateScene enters every stage);
 # -TimeLimit, -Level, -Stock poke the select's rules. Record:
 # builds/probes/<Tag>.log ("X " lines).
 . "$PSScriptRoot\common.ps1"
