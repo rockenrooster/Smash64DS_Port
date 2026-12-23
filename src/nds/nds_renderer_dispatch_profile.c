@@ -329,7 +329,9 @@ u32 ndsRendererHardwareConsumeSubmittedFrame(void)
 }
 
 /* Nothing the trackers hold is trusted from here on: the next draw sets its
- * texture, matrices and polygon state itself. */
+ * texture, matrices and polygon state itself. All but the texture matrix, which
+ * no tracker holds and every textured list takes for the identity: whoever loads
+ * another puts that back. */
 void ndsRendererHardwareForgetEngine(void)
 {
     ndsRendererHardwareInvalidateGXState(NDS_RENDERER_GX_STATE_ALL);
