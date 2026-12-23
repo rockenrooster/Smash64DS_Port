@@ -1915,11 +1915,12 @@ static inline u32 ndsHostBattleExactTicks(void)
 
 /* A queued frame's tick begins, and reads the buttons, no sooner than it needs
  * to: what the last frames took before the retrace the frame is for, and this
- * much sooner for a heavy one. Eight four-player matches in one ROM, frames longer
- * than a VBlank of 15,350: 257 without the queue, 164 with a reserve of 600K ticks
- * and 125 with none kept back. From a button to its picture, by simulation on
- * those frames: 26 ms without the queue, 32 with 600K, 36 with 750K, 40 with no
- * limit; one on one, where a frame takes half a VBlank, 28, 28, 33 and 42. */
+ * much sooner for a heavy one. By simulation on the frames of eight four-player
+ * matches (2026-12-23), from a button to its picture, and of 12,866 frames after
+ * GO those longer than a VBlank: 22 ms and 119 with a reserve of 300K ticks, 27
+ * and 27 with 450K, 31 and 6 with 600K, 36 and 2 with 750K, 40 and none with 900K.
+ * Kept at 750K until a console has been measured: it may be slower. One on one,
+ * where a frame takes half a VBlank, 28 ms without the queue and 33 with 750K. */
 #ifndef NDS_BATTLE_QUEUE_RESERVE
 #define NDS_BATTLE_QUEUE_RESERVE 750000u
 #endif
@@ -1964,6 +1965,14 @@ u32 ndsHostBattlePlanFrame(void)
     return gNdsBattleFrameTicks;
 }
 
+/* A queued frame that looks short by less than this is drawn all the same. What
+ * its draw will take is a guess (the median of the last three), and a second
+ * tick costs a refresh for certain. Simulated on eight four-player matches of
+ * 2026-12-23, 12,866 frames longer than a VBlank after GO: 2 without it, none
+ * with it; were a console 1.3 times as slow as the emulator, 114 and 96, and
+ * the game 0.1% slower for it. */
+#define NDS_BATTLE_QUEUE_TRY 50000u
+
 /* The frame's ticks have run: does a one-tick frame's draw still fit before
  * its retrace? If not it is not drawn yet: one more tick. */
 u32 ndsHostBattleFitFrame(void)
@@ -1981,8 +1990,9 @@ u32 ndsHostBattleFitFrame(void)
              * needs its time before the retrace. */
             const u32 send = ndsBattleQueueSend();
 
-            if (left < (ndsPlatformQueueTicksToFree(send) +
-                        sNdsBattlePace.draw + send + sNdsBattlePace.margin))
+            if ((left + NDS_BATTLE_QUEUE_TRY) <
+                (ndsPlatformQueueTicksToFree(send) + sNdsBattlePace.draw +
+                 send + sNdsBattlePace.margin))
             {
                 gNdsBattleFrameTicks = 2u;
                 ndsBattleCameraMatrixAtUndrawnTick();
