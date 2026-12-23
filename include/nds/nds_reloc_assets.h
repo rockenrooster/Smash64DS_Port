@@ -39,16 +39,6 @@ s32 ndsAnimCachePreloadFinish(void);
 void ndsRelocFinishSceneSetup(void);
 struct SYTaskmanSceneSetup;
 void ndsRelocRecordSceneMemory(const struct SYTaskmanSceneSetup *setup);
-/* Preload one fighter animation into the same resident cache used by battle.
- * This is for scene setup seams that must prove an imminent fighter creation
- * cannot synchronously touch NitroFS once live audio/presentation starts.
- * Returns FALSE when the token is not a fighter animation or residency could
- * not be established; callers should keep their blocking-load fallback then. */
-s32 ndsAnimCachePreloadFighterFile(const void *file_id);
-/* CSS lazy fighter residency needs the complete initial-pose animation working
- * set reserved before the first per-kind closure load. The reservation is
- * derived from source/build identities rather than live fighter-file state. */
-s32 ndsAnimCacheReserveCSSWorkingSet(void);
 /* The motion cache's elastic block bytes above the heap cursor (0: none). */
 u32 ndsAnimCacheElasticBytes(void);
 extern volatile u32 gNdsAnimCacheHits;
@@ -199,9 +189,6 @@ s32 ndsRelocAddressInLentSpan(const void *ptr);
  * bracket it with ndsTaskmanSwapMallocRegion. The second retires every reloc
  * registration whose bytes live in a reclaimable arena range before reuse. */
 s32 ndsRelocLoadExternTreeAssetID(u32 asset_id);
-/* The bytes ndsRelocLoadExternTreeAssetID would take (0 when resident): what
- * the VS select sizes a content's preview block by (S15). */
-u32 ndsRelocExternTreeAssetBytes(u32 asset_id);
 void ndsRelocReleaseHeapRange(void *base, size_t size);
 /* Resolve a live pointer through the authoritative loaded-file table. Used by
  * route diagnostics and safe wherever a caller needs stable asset provenance

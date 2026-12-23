@@ -1481,11 +1481,11 @@ static void ndsFTManagerBattleLowDetail(FTDesc *desc)
     }
 }
 
-/* S15: a content's VS-select preview draws its low detail
- * (ndsP4LowDetailSelect), and so does its Results podium after a match of
- * three or four fighters (ndsP4LowDetailResults): its pack is the battle
- * pack, which keeps only what that detail reads, and only the low owner
- * image loads. */
+/* S15: a content's preview on a select has its low detail
+ * (ndsP4LowDetailSelect), and so has its Results podium after a match of
+ * three or four fighters (ndsP4LowDetailResults): its pack there is the
+ * battle pack, which keeps only what that detail reads, and only the low
+ * owner image loads. */
 static void ndsFTManagerSelectLowDetail(FTDesc *desc)
 {
     if ((desc != NULL) && (desc->pkind == nFTPlayerKindDemo) &&

@@ -1375,7 +1375,7 @@ NDS_COLD static void ndsStageLiveArm(NDSRendererAdapterNativeStageWorkspace *wor
  * materials when the stage's textures were made again. */
 NDS_COLD static void ndsStageLiveAdmit(NDSRendererAdapterNativeStageWorkspace *workspace, const CObj *cobj)
 {
-    if ((sNdsStageLiveWarming != 0u) || (sNdsRendererAdapterStagePreviewMode != 0u))
+    if (sNdsStageLiveWarming != 0u)
     {
         return;
     }

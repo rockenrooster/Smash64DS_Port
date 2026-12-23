@@ -1,11 +1,6 @@
 /* Native renderer, the texture resolver: an RDP texture state to a cached GL
  * name (key, lookup, convert, upload, eviction). A slice of nds_renderer.c. */
 
-/* The stage select's preview (battleship_mnmaps.c) points this at its
- * low-pass around its prepares, whose uploads are all its own; NULL
- * everywhere else. */
-void (*gNdsRendererTexturePrefilter)(u16 *texels, u32 width, u32 height);
-
 static s32 ndsRendererHardwareResolveOrBindTexture(
     NDSRendererStats *stats,
     const NDSRendererConfig *config,
@@ -1200,16 +1195,6 @@ static s32 ndsRendererHardwareResolveOrBindTexture(
         ndsRendererHardwareReplicateClampPadding(
             sNdsRendererHardwareTextureScratch, width, height,
             upload_width, upload_height, render_tile->cms, render_tile->cmt);
-    }
-    /* The stage select's preview low-passes its uploads (see
-     * gNdsRendererTexturePrefilter): direct-colour words only, so not the
-     * coverage encodings or TEXEL1's images. */
-    if ((gNdsRendererTexturePrefilter != NULL) &&
-        (graded_coverage == FALSE) && (intensity_coverage == FALSE) &&
-        (blendpe_coverage == FALSE) && (use_texel1 == FALSE))
-    {
-        gNdsRendererTexturePrefilter(sNdsRendererHardwareTextureScratch,
-                                     upload_width, upload_height);
     }
     /* Preserve the canonical lane-observation totals while paying one volatile
      * update per converted texture instead of one per texel. */

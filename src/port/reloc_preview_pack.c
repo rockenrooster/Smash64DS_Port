@@ -85,23 +85,13 @@ typedef struct NDSPreviewResident {
  * VS character select's preview of that content. Its resident row follows
  * the twelve, and its FTData is the content's own. */
 #define NDS_PREVIEW_P4_KINDS (NDS_P4_CONTENT_LIMIT - 1u)
-/* Selectable Metal Mario, the source MMario kind (p4_css.py KINDS): his VS
- * select preview's pack (p4_preview_pack.py on his source files), after the
- * contents' rows. Only the VS select loads it (ndsRelocPreviewFighterLoadBegin):
- * his matches and the campaign's stage keep the source loader. */
-#define NDS_PREVIEW_MMARIO_ROWS 1u
-static NDSPreviewResident sNdsPreviewResidents[12u + NDS_PREVIEW_P4_KINDS +
-                                               NDS_PREVIEW_MMARIO_ROWS];
+static NDSPreviewResident sNdsPreviewResidents[12u + NDS_PREVIEW_P4_KINDS];
 
 static s32 ndsPreviewKindIndex(s32 kind)
 {
     if ((kind >= 0) && (kind < 12))
     {
         return kind;
-    }
-    if (kind == nFTKindMMario)
-    {
-        return 12 + (s32)NDS_PREVIEW_P4_KINDS;
     }
     if ((kind > 0) && (ndsP4Fighter(ndsP4SelContent((u32)kind)) != NULL))
     {
@@ -619,34 +609,8 @@ static s32 ndsPreviewSectionContains(const NDSPreviewPackSection *sections,
 void ndsFsLock(void);
 void ndsFsUnlock(void);
 
-/* --- M03: one compact loader, driven either to completion or one span at a
- * time -------------------------------------------------------------------
- *
- * The phases below are exactly the phases the single-call loader always ran;
- * only their driver changed. READ now hashes and byte-lane-normalizes each
- * chunk as it arrives instead of making three separate passes over the whole
- * payload, and FIXUP reads its 8-byte records in batches instead of one fread
- * per record (up to 385 of them for Captain).
- *
- * Nothing here publishes: a completed transaction sits in NDS_FPC_STATE_STAGED
- * until ndsRelocLoadPreviewFighter is called for that kind at the source's own
- * ftManagerSetupFilesAllKind boundary. */
-enum {
-    NDS_FPC_STATE_FREE = 0,
-    NDS_FPC_STATE_READ,
-    NDS_FPC_STATE_FIXUP,
-    NDS_FPC_STATE_SPANS,
-    NDS_FPC_STATE_REGISTER,
-    NDS_FPC_STATE_STAGED
-};
-
-/* Four character-select blocks can each hold one in-flight transaction; the
- * fifth covers a synchronous 1P/battle load overlapping them. Static so a
- * caller's syMallocReset can never leave a live handle dangling in a reset
- * arena, and small enough (five 64-byte rows) not to matter against the
- * scene heap floor. */
-#define NDS_FPC_LOAD_SLOTS 5u
-
+/* One pack on its way in. Nothing is published before its whole closure is
+ * relocated, registered and normalized. */
 struct NDSPreviewPackLoad {
     FILE *file;
     u8 *data;
@@ -661,16 +625,9 @@ struct NDSPreviewPackLoad {
     u32 span_hash;
     u32 model_source_bytes;
     u32 half_offset;
-    u32 cursor;
-    u32 hash;
-    u32 generation;
-    s16 fkind;
     u8 section_count;
     u8 is_battle_pack;
-    u8 state;
 };
-
-static NDSPreviewPackLoad sNdsPreviewPackLoads[NDS_FPC_LOAD_SLOTS];
 
 /* The loaded pack's half-resolution table, checked once at REGISTER: rows
  * ascending, each half image and the two frames of scratch inside the data.
@@ -722,81 +679,20 @@ static const NDSPreviewHalfHeader *ndsPreviewHalfTable(const NDSPreviewPackLoad 
     }
     return half;
 }
-volatile u32 gNdsPreviewPackStepCount;
-volatile u32 gNdsPreviewPackStepByteMax;
-volatile u32 gNdsPreviewPackStageCommitCount;
-volatile u32 gNdsPreviewPackStageCancelCount;
-
-static void ndsPreviewPackLoadRelease(NDSPreviewPackLoad *load)
-{
-    if (load->file != NULL)
-    {
-        ndsFsLock();
-        fclose(load->file);
-        ndsFsUnlock();
-        load->file = NULL;
-    }
-}
-
-static void ndsPreviewPackLoadFree(NDSPreviewPackLoad *load)
-{
-    ndsPreviewPackLoadRelease(load);
-    load->state = NDS_FPC_STATE_FREE;
-    load->data = NULL;
-    load->fkind = -1;
-}
 
 /* A content's low-detail pack (battle/<kind>.fpc): in a battle of three or
- * four fighters and on its Results podium, and on the VS select, which draws
- * a content's low detail (ndsP4LowDetailSelect). */
+ * four fighters and on its Results podium. */
 static sb32 ndsRelocPreviewP4LowPack(s32 fkind)
 {
     return ((ndsP4SelContent((u32)fkind) != 0u) &&
             ((ndsP4LowDetailBattle() != FALSE) ||
-             (ndsP4LowDetailResults() != FALSE) ||
-             (ndsP4LowDetailSelect() != FALSE))) ? TRUE : FALSE;
+             (ndsP4LowDetailResults() != FALSE))) ? TRUE : FALSE;
 }
 
-/* The bytes of the pack the VS select loads for a kind's preview, which its
- * block is sized by (the load takes at most the file's size); 0 when the file
- * is absent. */
-u32 ndsRelocPreviewFighterPackBytes(s32 fkind)
+/* Opens the pack `fkind` has in this scene and takes its memory. FALSE: none
+ * here, the source loader runs; TRUE: resident already; 2: opened. */
+static s32 ndsRelocPreviewFighterLoadBegin(s32 fkind, NDSPreviewPackLoad *load)
 {
-    char path[] = "nitro:/fighters/preview/00.fpc";
-    char battle_path[] = "nitro:/fighters/battle/00.fpc";
-    char *p = path;
-    u32 digit_at = sizeof("nitro:/fighters/preview/") - 1u;
-    FILE *file;
-    long bytes = 0;
-
-    if ((fkind < 0) || (fkind > 99))
-    {
-        return 0u;
-    }
-    if (ndsRelocPreviewP4LowPack(fkind) != FALSE)
-    {
-        p = battle_path;
-        digit_at = sizeof("nitro:/fighters/battle/") - 1u;
-    }
-    p[digit_at] = '0' + (u32)fkind / 10u;
-    p[digit_at + 1u] = '0' + (u32)fkind % 10u;
-    ndsFsLock();
-    file = fopen(p, "rb");
-    if (file != NULL)
-    {
-        if (fseek(file, 0, SEEK_END) == 0)
-        {
-            bytes = ftell(file);
-        }
-        fclose(file);
-    }
-    ndsFsUnlock();
-    return (bytes > 0) ? (u32)bytes : 0u;
-}
-
-void *ndsRelocPreviewFighterLoadBegin(s32 fkind)
-{
-    NDSPreviewPackLoad *load = NULL;
     NDSPreviewPackHeader header;
     NDSPreviewPackSection sections[NDS_PREVIEW_PACK_MAX_SECTIONS];
     FTData *fighter;
@@ -810,27 +706,13 @@ void *ndsRelocPreviewFighterLoadBegin(s32 fkind)
     s32 is_battle_pack = FALSE;
     long file_size;
     u64 expected_size;
-    u32 i;
 
     if (((ndsRelocSceneShowsPreviewFighter() == FALSE)
 #if NDS_COMPACT_BATTLE_FIGHTERS
          && (ndsRelocUseBattleCoreFighterData() == FALSE)
 #endif
         ) ||
-        (ndsPreviewKindIndex(fkind) < 0)) { return NULL; }
-    if ((fkind == nFTKindMMario) &&
-        (gSCManagerSceneData.scene_curr != nSCKindPlayersVS)
-#if NDS_1P_GAME && NDS_MENU_SHELL
-        && (gSCManagerSceneData.scene_curr != nSCKindPlayers1PTraining)
-        /* P7 C1: the 1P select is the same screen; C2: the bonus selects. */
-        && (gSCManagerSceneData.scene_curr != nSCKind1PGamePlayers)
-        && (gSCManagerSceneData.scene_curr != nSCKind1PBonus1Players)
-        && (gSCManagerSceneData.scene_curr != nSCKind1PBonus2Players)
-#endif
-        )
-    {
-        return NULL;
-    }
+        (ndsPreviewKindIndex(fkind) < 0)) { return FALSE; }
 #if NDS_1P_GAME
     /* Giant DK's stage. GDonkeyMain's extern tree names DonkeyModel, and the
      * relocator resolves those externs by SOURCE offset. A compact DK pack
@@ -842,48 +724,14 @@ void *ndsRelocPreviewFighterLoadBegin(s32 fkind)
         (gSCManagerSceneData.scene_curr == nSCKind1PGame) &&
         (gSCManagerSceneData.spgame_stage == (u8)nSC1PGameStageDonkey))
     {
-        return NULL;
+        return FALSE;
     }
 #endif
     fighter = ndsPreviewKindData(fkind);
     if ((fighter == NULL) || (fighter->p_file_main == NULL) ||
         (fighter->p_file_model == NULL)) { ndsPreviewPackLoadHalt(1u, fkind); }
 
-    /* One kind is loaded once. A second request for a kind already in flight
-     * resumes that transaction rather than opening a rival one against the
-     * same asset ids -- which REGISTER would halt on (reason 9). Scan for that
-     * before claiming a free row; a stale-generation row is not a match. */
-    for (i = 0u; i < NDS_FPC_LOAD_SLOTS; i++)
-    {
-        if ((sNdsPreviewPackLoads[i].state != NDS_FPC_STATE_FREE) &&
-            (sNdsPreviewPackLoads[i].fkind == (s16)fkind))
-        {
-            if (sNdsPreviewPackLoads[i].generation == sNdsRelocSceneGeneration)
-            {
-                return &sNdsPreviewPackLoads[i];
-            }
-            ndsPreviewPackLoadFree(&sNdsPreviewPackLoads[i]);
-        }
-    }
-    for (i = 0u; i < NDS_FPC_LOAD_SLOTS; i++)
-    {
-        if (sNdsPreviewPackLoads[i].state == NDS_FPC_STATE_FREE)
-        {
-            load = &sNdsPreviewPackLoads[i];
-            break;
-        }
-    }
-    if (load == NULL) { return NULL; }
-    memset(load, 0, sizeof(*load));
-    load->fkind = (s16)fkind;
-    load->generation = sNdsRelocSceneGeneration;
-    if (*fighter->p_file_main != NULL)
-    {
-        /* Already resident. Stage an empty transaction so the owner boundary
-         * still consumes exactly one handle and answers 1, as before. */
-        load->state = NDS_FPC_STATE_STAGED;
-        return load;
-    }
+    if (*fighter->p_file_main != NULL) { return TRUE; }
 
     /* The roster index is two decimal digits. Pulling in snprintf here
      * retained newlib's floating-point formatter for this integer-only path. */
@@ -906,9 +754,8 @@ void *ndsRelocPreviewFighterLoadBegin(s32 fkind)
 #endif
     path[digit_at] = '0' + (u32)fkind / 10u;
     path[digit_at + 1u] = '0' + (u32)fkind % 10u;
-    ndsFsLock();
     file = fopen(path, "rb");
-    if (file == NULL) { ndsFsUnlock(); ndsPreviewPackLoadHalt(2u, fkind); }
+    if (file == NULL) { ndsPreviewPackLoadHalt(2u, fkind); }
     if (fseek(file, 0, SEEK_END) != 0) { ndsPreviewPackLoadHalt(3u, fkind); }
     file_size = ftell(file);
     if ((file_size < (long)sizeof(header)) || (fseek(file, 0, SEEK_SET) != 0) ||
@@ -946,7 +793,6 @@ void *ndsRelocPreviewFighterLoadBegin(s32 fkind)
         header.span_count * sizeof(NDSPreviewPackSpan);
     load->data = ndsSceneAssetAlloc(load->allocation, 16u);
     if (load->data == NULL) { ndsPreviewPackLoadHalt(5u, fkind); }
-    ndsFsUnlock();
     load->file = file;
     load->data_bytes = header.data_bytes;
     load->fixup_count = header.fixup_count;
@@ -961,114 +807,40 @@ void *ndsRelocPreviewFighterLoadBegin(s32 fkind)
     load->sections = (NDSPreviewPackSection *)(load->data + header.data_bytes);
     memcpy(load->sections, sections, header.section_count * sizeof(sections[0]));
     load->spans = (NDSPreviewPackSpan *)(load->sections + header.section_count);
-    load->cursor = 0u;
-    load->hash = 2166136261u;
-    load->state = NDS_FPC_STATE_READ;
-    return load;
+    return 2;
 }
 
-void ndsRelocPreviewFighterLoadCancel(void *handle, s32 fkind)
+/* The payload: hashed as stored, then its words to native order, its pointers
+ * relocated, and the span map behind it. */
+static void ndsPreviewPackLoadRead(NDSPreviewPackLoad *load, s32 fkind)
 {
-    NDSPreviewPackLoad *load = handle;
-
-    if ((load == NULL) || (load->state == NDS_FPC_STATE_FREE) ||
-        (load->fkind != (s16)fkind))
-    {
-        return;
-    }
-    gNdsPreviewPackStageCancelCount++;
-    /* The data allocation belongs to the caller's resettable arena, and the
-     * loaded-file records (if REGISTER already ran) belong to the caller's
-     * ndsRelocReleasePreviewFighter. Only the file handle and the staging are
-     * ours to drop. */
-    ndsPreviewPackLoadFree(load);
-}
-
-/* One bounded unit of the transaction. `byte_budget` is the largest read/decode
- * span this call may move; 0 means "no bound", which is what the synchronous
- * 1P/battle entry point uses. */
-s32 ndsRelocPreviewFighterLoadStep(void *handle, u32 byte_budget, u32 *out_bytes)
-{
-    NDSPreviewPackLoad *load = handle;
     NDSPreviewPackFixup batch[32];
-    NDSPreviewResident *resident;
-    NDSRelocAssetHeader reloc_header;
-    NDSRelocLoadedFile *records[NDS_PREVIEW_PACK_MAX_SECTIONS];
-    s32 fkind;
-    u32 moved = 0u;
-    u32 chunk;
+    u32 hash;
+    u32 done;
     u32 i;
 
-    if (out_bytes != NULL) { *out_bytes = 0u; }
-    if (load == NULL) { return NDS_PREVIEW_PACK_STEP_FAIL; }
-    fkind = load->fkind;
-    if (load->state == NDS_FPC_STATE_STAGED)
+    if ((fread(load->data, 1u, load->data_bytes, load->file) != load->data_bytes) ||
+        (ndsPreviewHash(load->data, load->data_bytes, 2166136261u) != load->data_hash))
     {
-        return NDS_PREVIEW_PACK_STEP_DONE;
+        ndsPreviewPackLoadHalt(5u, (u32)fkind);
     }
-    if ((load->state == NDS_FPC_STATE_FREE) ||
-        (load->generation != sNdsRelocSceneGeneration))
+    for (i = 0u; i < load->data_bytes; i += 4u)
     {
-        return NDS_PREVIEW_PACK_STEP_FAIL;
+        u8 *word = load->data + i;
+
+        ndsRelocWriteNative32(word, ndsRelocReadBe32(word));
     }
-    gNdsPreviewPackStepCount++;
-
-    switch (load->state)
+    hash = 2166136261u;
+    for (done = 0u; done < load->fixup_count;)
     {
-    case NDS_FPC_STATE_READ:
-        /* Read, hash and byte-lane normalize one chunk. The hash must see the
-         * raw big-endian bytes, so it runs before the swap on the same chunk
-         * rather than as a second pass over the whole payload. */
-        chunk = load->data_bytes - load->cursor;
-        if ((byte_budget != 0u) && (chunk > byte_budget))
-        {
-            chunk = byte_budget & ~3u;
-            if (chunk == 0u) { chunk = 4u; }
-        }
-        ndsFsLock();
-        if (fread(load->data + load->cursor, 1u, chunk, load->file) != chunk)
-        {
-            ndsFsUnlock();
-            ndsPreviewPackLoadHalt(5u, (u32)fkind);
-        }
-        ndsFsUnlock();
-        load->hash = ndsPreviewHash(load->data + load->cursor, chunk, load->hash);
-        for (i = 0u; i < chunk; i += 4u)
-        {
-            u8 *word = load->data + load->cursor + i;
+        u32 count = load->fixup_count - done;
 
-            ndsRelocWriteNative32(word, ndsRelocReadBe32(word));
-        }
-        load->cursor += chunk;
-        moved = chunk;
-        if (load->cursor == load->data_bytes)
+        if (count > ARRAY_COUNT(batch)) { count = ARRAY_COUNT(batch); }
+        if (fread(batch, sizeof(batch[0]), count, load->file) != count)
         {
-            if (load->hash != load->data_hash)
-            {
-                ndsPreviewPackLoadHalt(5u, (u32)fkind);
-            }
-            load->cursor = 0u;
-            load->hash = 2166136261u;
-            load->state = NDS_FPC_STATE_FIXUP;
-        }
-        break;
-
-    case NDS_FPC_STATE_FIXUP:
-        chunk = load->fixup_count - load->cursor;
-        if (chunk > ARRAY_COUNT(batch)) { chunk = ARRAY_COUNT(batch); }
-        if ((byte_budget != 0u) && (chunk * sizeof(batch[0]) > byte_budget))
-        {
-            chunk = byte_budget / sizeof(batch[0]);
-            if (chunk == 0u) { chunk = 1u; }
-        }
-        ndsFsLock();
-        if (fread(batch, sizeof(batch[0]), chunk, load->file) != chunk)
-        {
-            ndsFsUnlock();
             ndsPreviewPackLoadHalt(6u, (u32)fkind);
         }
-        ndsFsUnlock();
-        for (i = 0u; i < chunk; i++)
+        for (i = 0u; i < count; i++)
         {
             const NDSPreviewPackFixup *pair = &batch[i];
 
@@ -1081,215 +853,136 @@ s32 ndsRelocPreviewFighterLoadStep(void *handle, u32 byte_budget, u32 *out_bytes
             {
                 ndsPreviewPackLoadHalt(6u, (u32)fkind);
             }
-            load->hash = ndsPreviewHash(pair, sizeof(*pair), load->hash);
+            hash = ndsPreviewHash(pair, sizeof(*pair), hash);
             ndsRelocWriteNativePointer(load->data + pair->slot_offset,
                 (pair->target_offset == NDS_PREVIEW_PACK_NULL) ?
                     NULL : load->data + pair->target_offset);
         }
-        load->cursor += chunk;
-        moved = chunk * sizeof(batch[0]);
-        if (load->cursor == load->fixup_count)
-        {
-            if (load->hash != load->fixup_hash)
-            {
-                ndsPreviewPackLoadHalt(6u, (u32)fkind);
-            }
-            load->state = NDS_FPC_STATE_SPANS;
-        }
-        break;
-
-    case NDS_FPC_STATE_SPANS:
-        /* At most 27 rows in the shipped packs: one unbounded unit of 324 B. */
-        ndsFsLock();
-        if (fread(load->spans, sizeof(load->spans[0]), load->span_count,
-                  load->file) != load->span_count)
-        {
-            ndsFsUnlock();
-            ndsPreviewPackLoadHalt(7u, (u32)fkind);
-        }
-        ndsFsUnlock();
-        if (ndsPreviewHash(load->spans,
-                           load->span_count * sizeof(load->spans[0]),
-                           2166136261u) != load->span_hash)
-        {
-            ndsPreviewPackLoadHalt(7u, (u32)fkind);
-        }
-        ndsPreviewPackLoadRelease(load);
-        moved = load->span_count * sizeof(load->spans[0]);
-        load->state = NDS_FPC_STATE_REGISTER;
-        break;
-
-    case NDS_FPC_STATE_REGISTER:
-        /* Publishing the resident record is what makes the compact span map
-         * readable, so it happens here and not one step earlier: a transaction
-         * cancelled before REGISTER leaves no resident and no loaded-file row
-         * behind at all. */
-        resident = &sNdsPreviewResidents[ndsPreviewKindIndex(fkind)];
-        resident->model_source_bytes = load->model_source_bytes;
-#if NDS_COMPACT_BATTLE_FIGHTERS
-        resident->foreign_images = NULL;
-        resident->foreign_count = 0u;
-#endif
-        resident->sections = load->sections;
-        resident->spans = load->spans;
-        resident->half_base = load->data;
-        resident->half = ndsPreviewHalfTable(load);
-        resident->generation = sNdsRelocSceneGeneration;
-        resident->sorted_sections = 0u;
-        for (i = 0u; i < load->section_count; i++)
-        {
-            const NDSPreviewPackSection *s = &load->sections[i];
-            u32 sorted = 1u;
-            u32 j;
-
-            for (j = 0u; j < s->span_count; j++)
-            {
-                const NDSPreviewPackSpan *span = &load->spans[s->first_span + j];
-
-                if ((j != 0u) &&
-                    ((span[-1].source_offset > span->source_offset) ||
-                     (span[-1].data_bytes >
-                      span->source_offset - span[-1].source_offset)))
-                {
-                    sorted = 0u;
-                }
-
-                if (!ndsPreviewRange(span->source_offset, span->data_bytes,
-                                     s->source_bytes) ||
-                    !ndsPreviewRange(span->data_offset, span->data_bytes,
-                                     s->data_bytes))
-                {
-                    ndsPreviewPackLoadHalt(8u, (u32)fkind);
-                }
-            }
-            if ((sorted != 0u) && (i < 32u))
-            {
-                resident->sorted_sections |= 1u << i;
-            }
-            if (ndsRelocFindLoadedFileByAsset(s->asset_id) != NULL)
-            {
-                ndsPreviewPackLoadHalt(9u, (u32)fkind);
-            }
-            memset(&reloc_header, 0, sizeof(reloc_header));
-            reloc_header.file_id = s->asset_id;
-            reloc_header.data_size = s->data_bytes;
-            reloc_header.reloc_intern_offset = reloc_header.reloc_extern_offset = 0xffffu;
-            records[i] = ndsRelocRegisterLoadedFile(s->asset_id, 0u,
-                                                    load->data + s->data_offset,
-                                                    &reloc_header);
-            if (records[i] == NULL) { ndsPreviewPackLoadHalt(10u, (u32)fkind); }
-            records[i]->internal_fixups_applied = TRUE;
-            records[i]->external_fixups_applied = TRUE;
-            records[i]->reserved[0] = (u8)(fkind + 1);
-            records[i]->reserved[1] = (u8)i;
-        }
-        if (ndsRelocNormalizeFighterAttributesFile(records[0]) == FALSE)
-        {
-            ndsPreviewPackLoadHalt(11u, (u32)fkind);
-        }
-        for (i = 0u; i < load->section_count; i++)
-        {
-            if (ndsRelocNormalizeBattleInterfaceSprites(records[i]) == FALSE)
-            {
-                ndsPreviewPackLoadHalt(12u, (u32)fkind);
-            }
-        }
-        /* Main is byte-for-byte source-sized in FPC1, but generic preview
-         * packing deliberately NULLs dependencies outside the compact sections.
-         * For the migrated P2-2 fighters those nine ShieldPose externs are not
-         * optional: the native guard package replaces them. Repoint the
-         * generated source slots only after all generic normalization is
-         * complete so no later byte-lane pass can reinterpret a native
-         * pointer. */
-#if NDS_COMPACT_BATTLE_FIGHTERS
-        if ((load->is_battle_pack != 0u) &&
-            (ndsShieldPosePatchCompactMain(
-                fkind, records[0]->data, records[0]->data_size) < 0))
-        {
-            ndsPreviewPackLoadHalt(13u, (u32)fkind);
-        }
-#endif
-        load->state = NDS_FPC_STATE_STAGED;
-        break;
-
-    default:
-        return NDS_PREVIEW_PACK_STEP_FAIL;
+        done += count;
     }
-
-    if (out_bytes != NULL) { *out_bytes = moved; }
-    if (moved > gNdsPreviewPackStepByteMax)
+    if (hash != load->fixup_hash)
     {
-        gNdsPreviewPackStepByteMax = moved;
+        ndsPreviewPackLoadHalt(6u, (u32)fkind);
     }
-    return (load->state == NDS_FPC_STATE_STAGED) ?
-        NDS_PREVIEW_PACK_STEP_DONE : NDS_PREVIEW_PACK_STEP_IN_PROGRESS;
+    if ((fread(load->spans, sizeof(load->spans[0]), load->span_count,
+               load->file) != load->span_count) ||
+        (ndsPreviewHash(load->spans, load->span_count * sizeof(load->spans[0]),
+                        2166136261u) != load->span_hash))
+    {
+        ndsPreviewPackLoadHalt(7u, (u32)fkind);
+    }
+    fclose(load->file);
 }
 
-/* The owner boundary. `*p_file_main` becomes non-NULL exactly here, with the
- * whole closure already relocated, registered and normalized. */
-static s32 ndsPreviewPackLoadPublish(NDSPreviewPackLoad *load)
+static void ndsPreviewPackLoadRegister(const NDSPreviewPackLoad *load, s32 fkind)
 {
-    FTData *fighter = ndsPreviewKindData(load->fkind);
-    s32 fkind = load->fkind;
-    u32 allocation = load->allocation;
-    u8 *data = load->data;
+    NDSPreviewResident *const resident =
+        &sNdsPreviewResidents[ndsPreviewKindIndex(fkind)];
+    NDSRelocAssetHeader reloc_header;
+    NDSRelocLoadedFile *records[NDS_PREVIEW_PACK_MAX_SECTIONS];
+    u32 i;
 
-    if (data == NULL)
+    resident->model_source_bytes = load->model_source_bytes;
+#if NDS_COMPACT_BATTLE_FIGHTERS
+    resident->foreign_images = NULL;
+    resident->foreign_count = 0u;
+#endif
+    resident->sections = load->sections;
+    resident->spans = load->spans;
+    resident->half_base = load->data;
+    resident->half = ndsPreviewHalfTable(load);
+    resident->generation = sNdsRelocSceneGeneration;
+    resident->sorted_sections = 0u;
+    for (i = 0u; i < load->section_count; i++)
     {
-        /* The "already resident" staging. */
-        ndsPreviewPackLoadFree(load);
-        return TRUE;
+        const NDSPreviewPackSection *s = &load->sections[i];
+        u32 sorted = 1u;
+        u32 j;
+
+        for (j = 0u; j < s->span_count; j++)
+        {
+            const NDSPreviewPackSpan *span = &load->spans[s->first_span + j];
+
+            if ((j != 0u) &&
+                ((span[-1].source_offset > span->source_offset) ||
+                 (span[-1].data_bytes >
+                  span->source_offset - span[-1].source_offset)))
+            {
+                sorted = 0u;
+            }
+
+            if (!ndsPreviewRange(span->source_offset, span->data_bytes,
+                                 s->source_bytes) ||
+                !ndsPreviewRange(span->data_offset, span->data_bytes,
+                                 s->data_bytes))
+            {
+                ndsPreviewPackLoadHalt(8u, (u32)fkind);
+            }
+        }
+        if ((sorted != 0u) && (i < 32u))
+        {
+            resident->sorted_sections |= 1u << i;
+        }
+        if (ndsRelocFindLoadedFileByAsset(s->asset_id) != NULL)
+        {
+            ndsPreviewPackLoadHalt(9u, (u32)fkind);
+        }
+        memset(&reloc_header, 0, sizeof(reloc_header));
+        reloc_header.file_id = s->asset_id;
+        reloc_header.data_size = s->data_bytes;
+        reloc_header.reloc_intern_offset = reloc_header.reloc_extern_offset = 0xffffu;
+        records[i] = ndsRelocRegisterLoadedFile(s->asset_id, 0u,
+                                                load->data + s->data_offset,
+                                                &reloc_header);
+        if (records[i] == NULL) { ndsPreviewPackLoadHalt(10u, (u32)fkind); }
+        records[i]->internal_fixups_applied = TRUE;
+        records[i]->external_fixups_applied = TRUE;
+        records[i]->reserved[0] = (u8)(fkind + 1);
+        records[i]->reserved[1] = (u8)i;
     }
-    if ((fighter == NULL) || (fighter->p_file_main == NULL) ||
-        (fighter->p_file_model == NULL))
+    if (ndsRelocNormalizeFighterAttributesFile(records[0]) == FALSE)
     {
-        ndsPreviewPackLoadHalt(1u, (u32)fkind);
+        ndsPreviewPackLoadHalt(11u, (u32)fkind);
     }
-    *fighter->p_file_main =
-        (u8 *)data + load->sections[0].data_offset;
-    *fighter->p_file_model =
-        (u8 *)data + load->sections[1].data_offset;
-    ndsPreviewPackLoadFree(load);
-    gNdsPreviewPackStageCommitCount++;
-    gNdsPreviewPackLoadCount++;
-    gNdsPreviewPackDataBytes += allocation;
-    return 2; /* Newly loaded, so the source particle bank must be initialized. */
+    for (i = 0u; i < load->section_count; i++)
+    {
+        if (ndsRelocNormalizeBattleInterfaceSprites(records[i]) == FALSE)
+        {
+            ndsPreviewPackLoadHalt(12u, (u32)fkind);
+        }
+    }
+    /* Main is byte-for-byte source-sized in FPC1, but generic preview
+     * packing deliberately NULLs dependencies outside the compact sections.
+     * For the migrated P2-2 fighters those nine ShieldPose externs are not
+     * optional: the native guard package replaces them. Repoint the
+     * generated source slots only after all generic normalization is
+     * complete so no later byte-lane pass can reinterpret a native
+     * pointer. */
+#if NDS_COMPACT_BATTLE_FIGHTERS
+    if ((load->is_battle_pack != 0u) &&
+        (ndsShieldPosePatchCompactMain(
+            fkind, records[0]->data, records[0]->data_size) < 0))
+    {
+        ndsPreviewPackLoadHalt(13u, (u32)fkind);
+    }
+#endif
 }
 
 static s32 ndsRelocLoadPreviewFighterUnlocked(s32 fkind)
 {
-    NDSPreviewPackLoad *load;
-    s32 step;
-    u32 i;
+    NDSPreviewPackLoad load;
+    const s32 begun = ndsRelocPreviewFighterLoadBegin(fkind, &load);
+    const FTData *fighter;
 
-    /* A character-select transaction already advanced this kind one bounded
-     * span per update; consume it instead of reloading the pack. A staging
-     * from a previous scene generation is not a completion for this one: drop
-     * it and load normally rather than publishing into a rewound arena. */
-    for (i = 0u; i < NDS_FPC_LOAD_SLOTS; i++)
-    {
-        if ((sNdsPreviewPackLoads[i].state == NDS_FPC_STATE_STAGED) &&
-            (sNdsPreviewPackLoads[i].fkind == (s16)fkind))
-        {
-            if (sNdsPreviewPackLoads[i].generation == sNdsRelocSceneGeneration)
-            {
-                return ndsPreviewPackLoadPublish(&sNdsPreviewPackLoads[i]);
-            }
-            ndsPreviewPackLoadFree(&sNdsPreviewPackLoads[i]);
-        }
-    }
-    load = ndsRelocPreviewFighterLoadBegin(fkind);
-    if (load == NULL) { return FALSE; }
-    do
-    {
-        step = ndsRelocPreviewFighterLoadStep(load, 0u, NULL);
-    } while (step == NDS_PREVIEW_PACK_STEP_IN_PROGRESS);
-    if (step != NDS_PREVIEW_PACK_STEP_DONE)
-    {
-        ndsRelocPreviewFighterLoadCancel(load, fkind);
-        return FALSE;
-    }
-    return ndsPreviewPackLoadPublish(load);
+    if (begun != 2) { return begun; }
+    ndsPreviewPackLoadRead(&load, fkind);
+    ndsPreviewPackLoadRegister(&load, fkind);
+    fighter = ndsPreviewKindData(fkind);
+    *fighter->p_file_main = load.data + load.sections[0].data_offset;
+    *fighter->p_file_model = load.data + load.sections[1].data_offset;
+    gNdsPreviewPackLoadCount++;
+    gNdsPreviewPackDataBytes += load.allocation;
+    return 2; /* Newly loaded, so the source particle bank must be initialized. */
 }
 
 #if NDS_COMPACT_BATTLE_FIGHTERS
@@ -1622,19 +1315,6 @@ void ndsRelocReleasePreviewFighter(s32 fkind)
     {
         return;
     }
-    /* Every retire and cancel path in the character-select transaction reaches
-     * here, so this is the one place that cannot be skipped: a handle whose
-     * data allocation is about to be reset must not stay staged, or the next
-     * acquire of this kind would publish into a freed arena. */
-    for (i = 0u; i < NDS_FPC_LOAD_SLOTS; i++)
-    {
-        if ((sNdsPreviewPackLoads[i].state != NDS_FPC_STATE_FREE) &&
-            (sNdsPreviewPackLoads[i].fkind == (s16)fkind))
-        {
-            ndsPreviewPackLoadFree(&sNdsPreviewPackLoads[i]);
-        }
-    }
-    i = 0u;
     owner = (u8)(fkind + 1);
     while (i < sNdsRelocLoadedFileCount)
     {

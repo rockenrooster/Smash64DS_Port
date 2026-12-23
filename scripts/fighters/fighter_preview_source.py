@@ -24,11 +24,11 @@ import generate_nds_native_owners as owners  # noqa: E402
 import p4_admission  # noqa: E402
 import p4_contents  # noqa: E402
 import p4_native_owner  # noqa: E402
-import p4_source_pack  # noqa: E402
 import remix_rom  # noqa: E402
 
 REPO = _paths.REPO_ROOT
-DECOMP = REPO / 'decomp/BattleShip-main/decomp/src'
+BATTLESHIP = REPO / 'decomp/BattleShip-main'
+DECOMP = BATTLESHIP / 'decomp/src'
 SELECT_BASE = 0x40          # NDS_P4_SEL_BASE: an added fighter's preview kind is this plus his content id
 JOINT_COMMON_START = 4      # nFTPartsJointCommonStart
 METAL_MARIO = 13            # nFTKindMMario
@@ -47,6 +47,26 @@ NO_SCRIPT = 0x80000000
 
 class SourceError(SystemExit):
     pass
+
+
+def ftdata_row(name):
+    """(Main file id, Model file id, o_attributes) of dFT<name>Data."""
+    text = (DECOMP / 'ft/ftdata.c').read_text(encoding="utf-8", errors="replace")
+    m = re.search(r"FTData\s+dFT" + name + r"Data\s*=\s*\{(.*?)\};", text, re.S)
+    if m is None:
+        raise SourceError(f"ftdata.c: no dFT{name}Data")
+    words = [w.strip() for w in m.group(1).split(",") if w.strip()]
+    main_sym, model_sym = words[0].lstrip("&"), words[3].lstrip("&")
+    at = words.index(f"&dFT{name}MotionDescs")
+    attributes = int(words[at - 1], 0)
+    symbols = {}
+    for line in (BATTLESHIP / 'tools/reloc_data_symbols.us.txt').read_text(encoding="utf-8").splitlines():
+        sm = re.match(r"(\w+)\s*=\s*(0x[0-9a-fA-F]+);", line.strip())
+        if sm:
+            symbols[sm.group(1)] = int(sm.group(2), 16)
+    if main_sym not in symbols or model_sym not in symbols:
+        raise SourceError(f"dFT{name}Data: {main_sym}/{model_sym} not in the symbol table")
+    return symbols[main_sym], symbols[model_sym], attributes
 
 
 class Files(p4_admission.Closure):
@@ -150,9 +170,9 @@ class Fighter:
         self.layout = ft_layout.layout()
         if content is None:
             self.name, self.detail, self.parent = CAST[kind].lower(), 0, kind
-            self.main, self.model, self.attributes = p4_source_pack.ftdata_row(CAST[kind])
-            index = remix_rom.battleship_o2r_index(p4_source_pack.YAMLS)
-            paths = {fid: p4_source_pack.O2R / index[fid][0] / index[fid][1] for fid in (self.main, self.model)}
+            self.main, self.model, self.attributes = ftdata_row(CAST[kind])
+            index = remix_rom.battleship_o2r_index(BATTLESHIP / 'yamls/us')
+            paths = {fid: BATTLESHIP / 'BattleShip_o2r' / index[fid][0] / index[fid][1] for fid in (self.main, self.model)}
             self.costumes = self.cast_costumes()
             self.clips = self.cast_clips()
             self.export = None

@@ -1367,9 +1367,9 @@ void ndsMNPlayersVSPreviewFrame(void)
         }
     }
     /* BattleShip hides an NA/null fighter object immediately, and an empty
-     * frame shows none: BG0 is off without a fighter. */
-    ndsPlatformSet3DLayerEnabled(
-        (gNdsPlayersVSPreviewVisibleMask != 0u) ? TRUE : FALSE);
+     * frame shows none. BG0 stays on for the next one: to turn it on takes a
+     * second retrace (ndsPlatformEndFrame), in the middle of the hand's way. */
+    ndsPlatformSet3DLayerEnabled(TRUE);
     ndsFighterPreviewDraw(fighters);
     gNdsPlayersVSPreviewDrawCount++;
 #if NDS_PLAYTEST_LINES

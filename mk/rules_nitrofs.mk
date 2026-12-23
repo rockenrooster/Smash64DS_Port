@@ -592,7 +592,7 @@ $(NDS_FIGHTER_PREVIEWS): $(NDS_FTANIM_STREAM_ASSET) $(NDS_P4_ANIM_STREAM) \
 			fighter_production_manifest.json) \
 		$(addprefix $(PROJECT_ROOT)/scripts/stages/,stage_preview_material.py stage_preview_model.py) \
 		$(addprefix $(PROJECT_ROOT)/scripts/p4/,p4_admission.py p4_contents.py p4_native_owner.py \
-			p4_source_pack.py ft_layout.py remix_rom.py contents.json)
+			ft_layout.py remix_rom.py contents.json)
 	@mkdir -p $(dir $@)
 	python "$(PROJECT_ROOT)/scripts/fighters/generate_fighter_previews.py" --output "$@" \
 		--clips "$(NDS_FTANIM_STREAM_ASSET)" $(if $(NDS_P4_ANIM_STREAM),"$(NDS_P4_ANIM_STREAM)") \

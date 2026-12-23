@@ -1902,27 +1902,6 @@ ndsRendererHardwareReleaseTexture(
     return entry;
 }
 
-/* The stage select's preview warms each stage it shows the way a loaded
- * stage packet does (stage_warm: eviction skips the entry for the scene), so
- * its next stage would find the VRAM held by the stages before it and never
- * finish warming. The preview releases them when it drops a stage. */
-NDS_RENDERER_COLD void ndsRendererHardwareReleaseStageWarmTextures(void)
-{
-    u32 i;
-
-    for (i = 0u; i < NDS_RENDERER_HW_TEXTURE_CACHE_COUNT; i++)
-    {
-        NDSRendererHardwareTextureCacheEntry *entry =
-            &sNdsRendererHardwareTextureCache[i];
-
-        if ((entry->name != 0) && (entry->stage_warm != 0u) &&
-            (entry->pinned == 0u) && (entry->admitted == 0u))
-        {
-            (void)ndsRendererHardwareReleaseTexture(entry);
-        }
-    }
-}
-
 /* P01. The ground Thunder Jolt's three A5I3 coverage names are dedicated GL
  * names, not cache entries, so the sweep below cannot reach them. Defined in
  * src/nds/nds_native_pikachu_thunderground_coverage.inc. */
@@ -2001,92 +1980,6 @@ static s32 ndsRendererHardwareEvictTexture(
      * single 4,096-byte A3I5 upload (its render tile is 64x64) then had
      * nothing to evict and fell to the hard-alpha path or failed outright. */
     return ndsNativeThunderGroundReleaseOneCoverageTexture();
-}
-
-volatile u32 gNdsRendererTextureRangeReleaseCalls;
-volatile u32 gNdsRendererTextureRangeReleaseEntries;
-
-/* A FREED IMAGE'S CACHE ENTRY OUTLIVES THE IMAGE, AND THE KEY IS ITS ADDRESS.
- *
- * ndsRendererHardwareTextureKey::image, ::tlut_image and ::texel1_image are
- * POINTERS, and TextureKeyEqual is a memcmp of the whole key. So an entry
- * built from a character-select preview's bytes stays in the cache after that
- * preview is retired and its arena is reset, holding VRAM and -- worse --
- * staying eligible for a hit. The next preview's pack is allocated out of the
- * same resettable arena, so a later fighter's image can land at the same
- * address with the same format, size and tile window and take that entry as
- * its own, drawing the retired fighter's texels.
- *
- * ndsMNPlayersVSPreviewRetireResidentBlock already does exactly this for owner
- * images through ndsRendererNativeReleaseOwnerImagesInRange, and says why in
- * its comment: clear the aliases before the arena can reuse the bytes, so a
- * stale draw fails closed instead of following freed RAM. The hardware texture
- * cache is the one alias that was left behind. This is its twin.
- *
- * It also relieves the pressure that makes the character select the worst case
- * for this pool: it is the only screen that draws up to four different
- * fighters' textures in one frame with no pinned corpus, and both the eviction
- * sweep and AllocTexture refuse any entry touched in the current frame. With
- * retired previews still occupying slots, whether a takeable victim exists
- * depends on browsing history -- which is what an intermittent symptom that
- * tracks hover order looks like.
- *
- * Pinned and static entries are never touched: those are the generated corpus
- * and the deliberately retained residents, and neither lives in a preview
- * arena. */
-NDS_RENDERER_COLD u32 ndsRendererHardwareReleaseTexturesInRange(const void *base, size_t size)
-{
-    uintptr_t start;
-    uintptr_t end;
-    u32 released = 0u;
-    u32 i;
-
-    if ((base == NULL) || (size == 0u))
-    {
-        return 0u;
-    }
-    start = (uintptr_t)base;
-    end = start + (uintptr_t)size;
-    if (end < start)
-    {
-        return 0u;
-    }
-    NDS_DIAG(gNdsRendererTextureRangeReleaseCalls++);
-    for (i = NDS_RENDERER_HW_TEXTURE_STATIC_COUNT;
-         i < NDS_RENDERER_HW_TEXTURE_CACHE_COUNT; i++)
-    {
-        NDSRendererHardwareTextureCacheEntry *entry =
-            &sNdsRendererHardwareTextureCache[i];
-        const NDSRendererHardwareTextureIdent *key;
-        uintptr_t image;
-        uintptr_t tlut;
-        uintptr_t texel1;
-
-        if ((entry->name == 0) || (entry->pinned != 0u))
-        {
-            continue;
-        }
-        /* Dynamic slots only: a static slot's key belongs to the generated
-         * corpus, which no preview arena can own. The identity keeps the three
-         * pointer words exactly. */
-        key = ndsRendererHardwareEntryIdent(entry);
-        if (key == NULL)
-        {
-            continue;
-        }
-        image = (uintptr_t)key->image;
-        tlut = (uintptr_t)key->tlut_image;
-        texel1 = (uintptr_t)key->texel1_image;
-        if (((image >= start) && (image < end)) ||
-            ((tlut >= start) && (tlut < end)) ||
-            ((texel1 >= start) && (texel1 < end)))
-        {
-            (void)ndsRendererHardwareReleaseTexture(entry);
-            released++;
-        }
-    }
-    NDS_DIAG(gNdsRendererTextureRangeReleaseEntries += released);
-    return released;
 }
 
 #if NDS_VRAM_CENSUS_LIVE

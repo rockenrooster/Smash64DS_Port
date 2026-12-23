@@ -4,10 +4,10 @@
 
 $(OUTPUT).nds: $(NDS_NITROFS_NATIVE_STAGE_BLOB_FILES)
 
-ifneq ($(filter 1,$(NDS_1P_GAME) $(NDS_MENU_SHELL)),)
-# Source-derived Main/Model data for all twelve character-select previews.
-# 1P and VS CSS share the same native compact format; VS keeps at most four
-# packs live in resettable slot arenas instead of raw full fighter closures.
+ifeq ($(NDS_1P_GAME)/$(NDS_MENU_SHELL),1/0)
+# Source-derived Main/Model data for the twelve previews of the source's own
+# 1P select. The menu shell's selects draw theirs from fighters/previews.bin
+# (rules_nitrofs.mk NDS_FIGHTER_PREVIEWS).
 # Generate outside NitroFS so intermediate metadata never enters the ROM.
 NDS_PREVIEW_CORE_DIR := $(PROJECT_ROOT)/$(BUILD)/preview-core
 NDS_PREVIEW_CORE_NAMES := 00.fpc 01.fpc 02.fpc 03.fpc 04.fpc 05.fpc 06.fpc 07.fpc 08.fpc 09.fpc 10.fpc 11.fpc

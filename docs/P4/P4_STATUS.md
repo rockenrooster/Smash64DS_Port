@@ -1085,11 +1085,9 @@ presentation of METAL:
 - **Character select** (`scripts/p4/p4_css.py` KINDS): Remix's portrait
   (portrait_offsets.METAL), name (name_texture.METAL) and Mario Bros. logo
   baked as gate art after the contents', the source's call
-  (nSYAudioVoiceAnnounceMMario, FGM.asm names.METAL_MARIO). His preview is a
-  select pack of his source Main and Model (`scripts/p4/p4_source_pack.py`,
-  the content pack builder on BattleShip's O2R files, kind 13, 6,560 B) drawn
-  by the campaign's MMario owner image; only the VS select loads it
-  (`reloc_preview_pack.c`). His selected pose is Mario's (Remix's
+  (nSYAudioVoiceAnnounceMMario, FGM.asm names.METAL_MARIO). His preview is
+  baked with everybody's (`scripts/fighters/generate_fighter_previews.py`).
+  His selected pose is Mario's (Remix's
   selection_action_table: Win3). The source's menu scale table stops at the
   twelve: his read ran past it to a near-zero scale and left the panel empty;
   he takes Mario's row, as Remix's move_table_12 does.
