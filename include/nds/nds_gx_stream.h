@@ -37,6 +37,7 @@
 #define NDS_GX_CMD_TEXCOORD      0x22u
 #define NDS_GX_CMD_VTX16         0x23u
 #define NDS_GX_CMD_VTX10         0x24u
+#define NDS_GX_CMD_VTX_XY        0x25u
 #define NDS_GX_CMD_POLY_ATTR     0x29u
 #define NDS_GX_CMD_TEXIMAGE      0x2au
 #define NDS_GX_CMD_PLTT          0x2bu

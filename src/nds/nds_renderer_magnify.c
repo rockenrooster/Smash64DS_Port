@@ -37,8 +37,8 @@ void ndsRendererMagnifySetViewport(s32 x0, s32 y0, s32 x1, s32 y1)
 }
 
 /* A corner of the frame, a DS screen point in pixels at Q12: x and y in NDC
- * (4096 = 1.0), as VTX_16 packs them. ARM: Thumb divides by a call. */
-static u32 __attribute__((noinline, target("arm")))
+ * (4096 = 1.0) in one word, as VTX_16 and VTX_XY take them. */
+static inline __attribute__((always_inline)) u32
 ndsRendererMagnifyCorner(s32 x_q12, s32 y_q12)
 {
     s32 x = (x_q12 >> 7) - 4096;
@@ -49,25 +49,98 @@ ndsRendererMagnifyCorner(s32 x_q12, s32 y_q12)
     return (u32)(u16)x | ((u32)(u16)y << 16);
 }
 
-static void __attribute__((noinline)) ndsRendererMagnifyVertex(u32 xy, v16 z)
+/* A run of polygons: the End of the one before, its state, its corners. All lie at
+ * one depth, so the first brings z and the others keep it (VTX_XY), four in a
+ * word. Returns the place behind it. */
+static u32 *__attribute__((noinline, target("arm")))
+ndsRendererMagnifyRun(u32 *out, u32 poly_fmt, u32 color, u32 type, v16 z,
+                      const u32 *corners, u32 count)
 {
-    NDS_GX_VERTEX16(xy, (u32)(u16)z);
+    *out++ = NDS_GX_CMD_END | (NDS_GX_CMD_POLY_ATTR << 8) |
+        (NDS_GX_CMD_COLOR << 16) | (NDS_GX_CMD_BEGIN << 24);
+    *out++ = poly_fmt;
+    *out++ = color;
+    *out++ = type;
+    *out++ = NDS_GX_CMD_VTX16;
+    *out++ = *corners++;
+    *out++ = (u32)(u16)z;
+    for (count--; count != 0u; )
+    {
+        u32 n = (count < 4u) ? count : 4u;
+
+        *out++ = (NDS_GX_CMD_VTX_XY * 0x01010101u) >> ((4u - n) * 8u);
+        count -= n;
+        while (n-- != 0u)
+        {
+            *out++ = *corners++;
+        }
+    }
+    return out;
 }
 
-static void __attribute__((noinline))
-ndsRendererMagnifyBegin(u32 alpha, u32 poly_id, u32 color, u32 type)
+/* A run's words, and a bubble's: the disc's 32 corners, the rim's 34, the
+ * arrow's 3. */
+#define NDS_RENDERER_MAGNIFY_RUN_WORDS(corners) \
+    (7u + ((corners) - 1u) + (((corners) + 2u) / 4u))
+#define NDS_RENDERER_MAGNIFY_WORDS \
+    (NDS_RENDERER_MAGNIFY_RUN_WORDS(32u) + NDS_RENDERER_MAGNIFY_RUN_WORDS(34u) + \
+     NDS_RENDERER_MAGNIFY_RUN_WORDS(3u))
+
+static u32 __attribute__((noinline, target("arm")))
+ndsRendererMagnifyWords(const NDSRendererMagnifyFrame *f, u32 *words)
 {
-    ndsRendererHardwareSetPolyFmt(POLY_ALPHA(alpha) | POLY_CULL_NONE |
-                                  POLY_ID(poly_id));
-    glColor(color);
-    glBegin(type);
+    const u32 centre = ndsRendererMagnifyCorner(f->x_q12, f->y_q12);
+    u32 band[34];               /* disc, rim, disc.. once round, the first again */
+    u32 fan[32];
+    u32 *out = words;
+    u32 k;
+
+    for (k = 0u; k < 16u; k++)
+    {
+        const s16 *const c = sNdsRendererMagnifyCircle[k];
+
+        band[k * 2u] = ndsRendererMagnifyCorner(
+            f->x_q12 + ((f->radius_x_q12 * c[0]) >> 12),
+            f->y_q12 - ((f->radius_y_q12 * c[1]) >> 12));
+        band[(k * 2u) + 1u] = ndsRendererMagnifyCorner(
+            f->x_q12 + ((f->rim_x_q12 * c[0]) >> 12),
+            f->y_q12 - ((f->rim_y_q12 * c[1]) >> 12));
+    }
+    band[32] = band[0];
+    band[33] = band[1];
+    /* The fill: eight convex quads fanned from the centre. */
+    for (k = 0u; k < 32u; k += 4u)
+    {
+        fan[k] = centre;
+        fan[k + 1u] = band[k];
+        fan[k + 2u] = band[k + 2u];
+        fan[k + 3u] = band[k + 4u];
+    }
+    out = ndsRendererMagnifyRun(
+        out, POLY_ALPHA(31u) | POLY_CULL_NONE | POLY_ID(NDS_RENDERER_MAGNIFY_POLY_ID),
+        f->fill_rgb15, GL_QUAD, NDS_RENDERER_MAGNIFY_FRAME_Z, fan, 32u);
+    /* The rim: a translucent band in the player's colour, the source's
+     * soft alpha edge (G_RM_AA_XLU_SURF over BLENDPEDECALA). */
+    out = ndsRendererMagnifyRun(
+        out, POLY_ALPHA(NDS_RENDERER_MAGNIFY_RIM_ALPHA) | POLY_CULL_NONE |
+                 POLY_ID(NDS_RENDERER_MAGNIFY_RIM_POLY_ID),
+        f->rim_rgb15, GL_QUAD_STRIP, NDS_RENDERER_MAGNIFY_FRAME_Z, band, 34u);
+    /* The arrow toward the fighter, opaque in the player's colour. */
+    for (k = 0u; k < 3u; k++)
+    {
+        fan[k] = ndsRendererMagnifyCorner(f->arrow_q12[k][0], f->arrow_q12[k][1]);
+    }
+    out = ndsRendererMagnifyRun(
+        out, POLY_ALPHA(31u) | POLY_CULL_NONE | POLY_ID(NDS_RENDERER_MAGNIFY_POLY_ID),
+        f->arrow_rgb15, GL_TRIANGLE, NDS_RENDERER_MAGNIFY_ARROW_Z, fan, 3u);
+    return (u32)(out - words);
 }
 
 void ndsRendererDrawMagnifyFrames(const NDSRendererMagnifyFrame *frames,
                                   u32 count)
 {
+    u32 words[NDS_RENDERER_MAGNIFY_WORDS];
     u32 i;
-    u32 k;
 
     if ((frames == NULL) || (count == 0u))
     {
@@ -84,56 +157,9 @@ void ndsRendererDrawMagnifyFrames(const NDSRendererMagnifyFrame *frames,
     glBindTexture(GL_TEXTURE_2D, 0);
     for (i = 0u; i < count; i++)
     {
-        const NDSRendererMagnifyFrame *f = &frames[i];
-        const u32 centre = ndsRendererMagnifyCorner(f->x_q12, f->y_q12);
-        u32 fill[17];           /* once round, the first corner again */
-        u32 rim[17];
-
-        for (k = 0u; k < 17u; k++)
-        {
-            const s16 *c = sNdsRendererMagnifyCircle[k & 15u];
-
-            fill[k] = ndsRendererMagnifyCorner(
-                f->x_q12 + ((f->radius_x_q12 * c[0]) >> 12),
-                f->y_q12 - ((f->radius_y_q12 * c[1]) >> 12));
-            rim[k] = ndsRendererMagnifyCorner(
-                f->x_q12 + ((f->rim_x_q12 * c[0]) >> 12),
-                f->y_q12 - ((f->rim_y_q12 * c[1]) >> 12));
-        }
-        /* The fill: eight convex quads fanned from the centre. */
-        ndsRendererMagnifyBegin(31u, NDS_RENDERER_MAGNIFY_POLY_ID,
-                                f->fill_rgb15, GL_QUAD);
-        for (k = 0u; k < 16u; k += 2u)
-        {
-            ndsRendererMagnifyVertex(centre, NDS_RENDERER_MAGNIFY_FRAME_Z);
-            ndsRendererMagnifyVertex(fill[k], NDS_RENDERER_MAGNIFY_FRAME_Z);
-            ndsRendererMagnifyVertex(fill[k + 1u], NDS_RENDERER_MAGNIFY_FRAME_Z);
-            ndsRendererMagnifyVertex(fill[k + 2u], NDS_RENDERER_MAGNIFY_FRAME_Z);
-        }
-        glEnd();
-        /* The rim: a translucent band in the player's colour, the source's
-         * soft alpha edge (G_RM_AA_XLU_SURF over BLENDPEDECALA). */
-        ndsRendererMagnifyBegin(NDS_RENDERER_MAGNIFY_RIM_ALPHA,
-                                NDS_RENDERER_MAGNIFY_RIM_POLY_ID,
-                                f->rim_rgb15, GL_QUAD_STRIP);
-        for (k = 0u; k < 17u; k++)
-        {
-            ndsRendererMagnifyVertex(fill[k], NDS_RENDERER_MAGNIFY_FRAME_Z);
-            ndsRendererMagnifyVertex(rim[k], NDS_RENDERER_MAGNIFY_FRAME_Z);
-        }
-        glEnd();
-        /* The arrow toward the fighter, opaque in the player's colour. */
-        ndsRendererMagnifyBegin(31u, NDS_RENDERER_MAGNIFY_POLY_ID,
-                                f->arrow_rgb15, GL_TRIANGLE);
-        for (k = 0u; k < 3u; k++)
-        {
-            ndsRendererMagnifyVertex(
-                ndsRendererMagnifyCorner(f->arrow_q12[k][0],
-                                         f->arrow_q12[k][1]),
-                NDS_RENDERER_MAGNIFY_ARROW_Z);
-        }
-        glEnd();
+        ndsGxsCopy(words, ndsRendererMagnifyWords(&frames[i], words));
     }
+    glEnd();
     glColor(RGB15(31, 31, 31));
     ndsRendererHardwareInvalidateGXState(NDS_RENDERER_GX_STATE_ALL);
     sNdsRendererHardwareBoundTextureName = 0u;

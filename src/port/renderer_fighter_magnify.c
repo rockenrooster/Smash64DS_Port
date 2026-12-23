@@ -69,7 +69,10 @@ static s32 ndsFighterMagnifyClamp(s32 v, s32 lo, s32 hi)
  * 600 x P11 / w x (viewport height / 2) / 18, w = D x |P23|. */
 static s32 ndsFighterMagnifyScaleQ12(CObj *camera)
 {
-    NDSRendererMatrix20p12 persp;
+    const NDSRendererAdapterCameraCacheEntry *const entry =
+        ndsRendererAdapterFrameCameraEntry(camera);
+    const NDSRendererMatrix20p12 *persp;
+    NDSRendererMatrix20p12 built;
     u16 norm = 0u;
     s64 dx = ndsFighterMagnifyQ(camera->vec.eye.x, 4u) - ndsFighterMagnifyQ(camera->vec.at.x, 4u);
     s64 dy = ndsFighterMagnifyQ(camera->vec.eye.y, 4u) - ndsFighterMagnifyQ(camera->vec.at.y, 4u);
@@ -78,18 +81,26 @@ static s32 ndsFighterMagnifyScaleQ12(CObj *camera)
     s64 w_q12;
     s64 scale;
 
-    ndsRendererAdapterCameraPerspFast(&persp, &norm, camera->projection.persp.fovy,
-                                      camera->projection.persp.aspect,
-                                      camera->projection.persp.near,
-                                      camera->projection.persp.far,
-                                      camera->projection.persp.scale);
-    w_q12 = (persp.m[2][3] < 0) ? -(s64)persp.m[2][3] : (s64)persp.m[2][3];
+    if ((entry != NULL) && (entry->particle.valid != FALSE))
+    {
+        persp = &entry->particle.projection;    /* this frame's, made already */
+    }
+    else
+    {
+        ndsRendererAdapterCameraPerspFast(&built, &norm, camera->projection.persp.fovy,
+                                          camera->projection.persp.aspect,
+                                          camera->projection.persp.near,
+                                          camera->projection.persp.far,
+                                          camera->projection.persp.scale);
+        persp = &built;
+    }
+    w_q12 = (persp->m[2][3] < 0) ? -(s64)persp->m[2][3] : (s64)persp->m[2][3];
     if ((d_q4 == 0) || (w_q12 == 0))
     {
         return NDS_FIGHTER_MAGNIFY_MAX_SCALE_Q12;
     }
     /* Q12: P11 and P23 are Q12, D is Q4 (the x16). */
-    scale = ndsHwMathDivideFast((s64)600 * persp.m[1][1] *
+    scale = ndsHwMathDivideFast((s64)600 * persp->m[1][1] *
                                       (gGMCameraStruct.viewport_height / 2) * 4096 * 16,
                                   d_q4 * w_q12 * 18);
     return (s32)((scale > NDS_FIGHTER_MAGNIFY_MAX_SCALE_Q12) ?
@@ -99,7 +110,8 @@ static s32 ndsFighterMagnifyScaleQ12(CObj *camera)
 /* ifCommonPlayerMagnifyGetPosition: the bubble at the screen edge on the line
  * toward the fighter's projected point (px, py at any scale; source pixels
  * from the viewport centre, y up); the result at Q12. */
-static void ndsFighterMagnifyPosition(s32 px, s32 py, s32 scale_q12, s32 *x, s32 *y)
+static inline __attribute__((always_inline)) void
+ndsFighterMagnifyPosition(s32 px, s32 py, s32 scale_q12, s32 *x, s32 *y)
 {
     const s32 margin = 20 * scale_q12;
     const s32 half_w = (gGMCameraStruct.viewport_width / 2) * 4096;
@@ -131,29 +143,87 @@ static void ndsFighterMagnifyPosition(s32 px, s32 py, s32 scale_q12, s32 *x, s32
     }
 }
 
-/* Source pixels about the viewport centre (y up) at Q12 -> DS pixels (y
- * down) at Q12, the battle 3D's mapping: 300 x 220 onto 256 x 192. */
-static s32 ndsFighterMagnifyScreenX(s32 x_q12)
+/* Source pixels at Q12 (under 2^25) -> DS pixels at Q12, toward zero, the battle
+ * 3D's mapping: 300 x 220 onto 256 x 192. Any other viewport (How to Play's is 150
+ * high) is divided by. In ARM code, where a constant divides without a call. */
+static inline __attribute__((always_inline)) s32 ndsFighterMagnifyPixelsX(s32 x_q12)
 {
-    return (128 << 12) + (s32)ndsHwMathDivideFast((s64)x_q12 * 256,
-                                                     gGMCameraStruct.viewport_width);
+    const s32 width = gGMCameraStruct.viewport_width;
+
+    return (width == 300) ? ((x_q12 * 64) / 75) :
+        (s32)ndsHwMathDivideFast((s64)x_q12 * 256, width);
 }
 
-static s32 ndsFighterMagnifyScreenY(s32 y_q12)
+static inline __attribute__((always_inline)) s32 ndsFighterMagnifyPixelsY(s32 y_q12)
 {
-    return (96 << 12) - (s32)ndsHwMathDivideFast((s64)y_q12 * 192,
-                                                    gGMCameraStruct.viewport_height);
+    const s32 height = gGMCameraStruct.viewport_height;
+
+    return (height == 220) ? ((y_q12 * 48) / 55) :
+        (s32)ndsHwMathDivideFast((s64)y_q12 * 192, height);
 }
 
-/* A length in frame texels x 10 at the magnify scale -> DS pixels at Q12. */
-static s32 ndsFighterMagnifyLengthX(s32 scale_q12, s32 texels_x10)
+/* What the glasses of a frame share: the source's scale, and half the fighter's
+ * box, the disc and its rim in DS pixels at Q12. */
+typedef struct NDSFighterMagnifyLens
 {
-    return ndsFighterMagnifyScreenX((s32)(((s64)scale_q12 * texels_x10) / 10)) - (128 << 12);
+    s32 scale_q12;              /* 0: not worked out yet */
+    s32 box[2];
+    s32 fill[2];
+    s32 rim[2];
+} NDSFighterMagnifyLens;
+
+/* Frame texels x 10 at the magnify scale (3 at most). */
+static inline __attribute__((always_inline)) void
+ndsFighterMagnifyLength(s32 *to, s32 scale_q12, s32 texels_x10)
+{
+    const s32 length = (scale_q12 * texels_x10) / 10;
+
+    to[0] = ndsFighterMagnifyPixelsX(length);
+    to[1] = ndsFighterMagnifyPixelsY(length);
 }
 
-static s32 ndsFighterMagnifyLengthY(s32 scale_q12, s32 texels_x10)
+static void __attribute__((noinline, target("arm")))
+ndsFighterMagnifyLensFill(NDSFighterMagnifyLens *lens, s32 scale_q12)
 {
-    return (96 << 12) - ndsFighterMagnifyScreenY((s32)(((s64)scale_q12 * texels_x10) / 10));
+    lens->scale_q12 = scale_q12;
+    ndsFighterMagnifyLength(lens->box, scale_q12, NDS_FIGHTER_MAGNIFY_BOX_HALF_X10);
+    ndsFighterMagnifyLength(lens->fill, scale_q12, NDS_FIGHTER_MAGNIFY_FILL_X10);
+    ndsFighterMagnifyLength(lens->rim, scale_q12, NDS_FIGHTER_MAGNIFY_RIM_X10);
+}
+
+/* Where a bubble and its arrow are: the arrow is turned to atan2(py, px) - 90
+ * degrees and scaled by magnify_scale / 2, about the bubble's centre. */
+static void __attribute__((noinline, target("arm")))
+ndsFighterMagnifyPlace(NDSRendererMagnifyFrame *f, const NDSFighterMagnifyLens *lens,
+                       s32 px, s32 py)
+{
+    /* ifCommonPlayerMagnifyProcDisplay's: the display list's triangle, tip
+     * (0, 40) and base (+/-6, 26) in source pixels. */
+    static const s8 arrow[3][2] = { { 0, 40 }, { 6, 26 }, { -6, 26 } };
+    const s64 len = ndsHwMathSqrt64Fast((u64)(((s64)px * px) + ((s64)py * py)));
+    const s32 ux = (len > 0) ? (s32)ndsHwMathDivideFast((s64)px * 4096, len) : 0;
+    const s32 uy = (len > 0) ? (s32)ndsHwMathDivideFast((s64)py * 4096, len) : 4096;
+    s32 bx;
+    s32 by;
+    u32 k;
+
+    ndsFighterMagnifyPosition(px, py, lens->scale_q12, &bx, &by);
+    f->x_q12 = (128 << 12) + ndsFighterMagnifyPixelsX(bx);
+    f->y_q12 = (96 << 12) - ndsFighterMagnifyPixelsY(by);
+    f->radius_x_q12 = lens->fill[0];
+    f->radius_y_q12 = lens->fill[1];
+    f->rim_x_q12 = lens->rim[0];
+    f->rim_y_q12 = lens->rim[1];
+    for (k = 0u; k < 3u; k++)
+    {
+        const s32 mx = arrow[k][0];
+        const s32 my = arrow[k][1];
+        const s32 ox = (s32)(((s64)((mx * uy) + (my * ux)) * lens->scale_q12) >> 13);
+        const s32 oy = (s32)(((s64)((my * uy) - (mx * ux)) * lens->scale_q12) >> 13);
+
+        f->arrow_q12[k][0] = (128 << 12) + ndsFighterMagnifyPixelsX(bx + ox);
+        f->arrow_q12[k][1] = (96 << 12) - ndsFighterMagnifyPixelsY(by + oy);
+    }
 }
 
 static u16 ndsFighterMagnifyRgb15(u32 r, u32 g, u32 b)
@@ -177,8 +247,10 @@ static void ndsFighterMagnifyProjection(const DObj *topn)
     m->m[0][0] = (s32)((k * 4096) / NDS_FIGHTER_MAGNIFY_ORTHO_HALF);
     m->m[1][1] = m->m[0][0];
     m->m[2][2] = (s32)-k;
-    m->m[3][0] = (s32)((-(s64)tx * k * 4096) / NDS_FIGHTER_MAGNIFY_ORTHO_HALF);
-    m->m[3][1] = (s32)((-((s64)ty + 300) * k * 4096) / NDS_FIGHTER_MAGNIFY_ORTHO_HALF);
+    m->m[3][0] = (s32)ndsHwMathDivideFast(-(s64)tx * k * 4096,
+                                       NDS_FIGHTER_MAGNIFY_ORTHO_HALF);
+    m->m[3][1] = (s32)ndsHwMathDivideFast(-((s64)ty + 300) * k * 4096,
+                                       NDS_FIGHTER_MAGNIFY_ORTHO_HALF);
     m->m[3][2] = (s32)(((s64)tz + NDS_FIGHTER_MAGNIFY_Z_CENTRE) * k);
     m->m[3][3] = (s32)(k * 4096);
 }
@@ -203,11 +275,8 @@ static unsigned int ndsFighterMagnifySubmitOnHotStack(void *arg)
 
 static void ndsFighterMagnifyDrawAll(void)
 {
-    /* ifCommonPlayerMagnifyProcDisplay's arrow: the display list's triangle,
-     * tip (0, 40) and base (+/-6, 26) in source pixels. */
-    static const s8 arrow[3][2] = { { 0, 40 }, { 6, 26 }, { -6, 26 } };
     NDSRendererMagnifyFrame frames[GMCOMMON_PLAYERS_MAX];
-    s32 scale = 0;
+    NDSFighterMagnifyLens lens;
     u32 count = 0u;
     u32 slot;
 
@@ -217,15 +286,13 @@ static void ndsFighterMagnifyDrawAll(void)
     {
         return;
     }
+    lens.scale_q12 = 0;
     for (slot = 0u; slot < GMCOMMON_PLAYERS_MAX; slot++)
     {
         GObj *fighter_gobj = ndsFighterManagerLiveGObj(slot);
         FTStruct *fp;
         NDSRendererMagnifyFrame *f;
-        s32 px, py, bx, by, cx, cy, hx, hy, ux, uy;
-        s64 len;
         u32 color_id;
-        u32 k;
 
         if (fighter_gobj == NULL)
         {
@@ -238,25 +305,22 @@ static void ndsFighterMagnifyDrawAll(void)
         {
             continue;
         }
-        if (scale == 0)
+        if (lens.scale_q12 == 0)
         {
-            scale = ndsFighterMagnifyScaleQ12(CObjGetStruct(gGMCameraGObj));
+            ndsFighterMagnifyLensFill(&lens, ndsFighterMagnifyScaleQ12(
+                                                 CObjGetStruct(gGMCameraGObj)));
         }
-        px = ndsFighterMagnifyQ(fp->magnify_pos.x, 4u);
-        py = ndsFighterMagnifyQ(fp->magnify_pos.y, 4u);
-        ndsFighterMagnifyPosition(px, py, scale, &bx, &by);
-        cx = ndsFighterMagnifyScreenX(bx);
-        cy = ndsFighterMagnifyScreenY(by);
+        f = &frames[count++];
+        ndsFighterMagnifyPlace(f, &lens, ndsFighterMagnifyQ(fp->magnify_pos.x, 4u),
+                               ndsFighterMagnifyQ(fp->magnify_pos.y, 4u));
 
         /* The fighter, in the disc's inscribed square. */
-        hx = ndsFighterMagnifyLengthX(scale, NDS_FIGHTER_MAGNIFY_BOX_HALF_X10);
-        hy = ndsFighterMagnifyLengthY(scale, NDS_FIGHTER_MAGNIFY_BOX_HALF_X10);
         ndsFighterMagnifyProjection(fp->joints[nFTPartsJointTopN]);
         ndsRendererMagnifySetViewport(
-            ndsFighterMagnifyClamp((cx - hx + 2048) >> 12, 0, 255),
-            ndsFighterMagnifyClamp((cy - hy + 2048) >> 12, 0, 191),
-            ndsFighterMagnifyClamp((cx + hx + 2048) >> 12, 0, 255),
-            ndsFighterMagnifyClamp((cy + hy + 2048) >> 12, 0, 191));
+            ndsFighterMagnifyClamp((f->x_q12 - lens.box[0] + 2048) >> 12, 0, 255),
+            ndsFighterMagnifyClamp((f->y_q12 - lens.box[1] + 2048) >> 12, 0, 191),
+            ndsFighterMagnifyClamp((f->x_q12 + lens.box[0] + 2048) >> 12, 0, 255),
+            ndsFighterMagnifyClamp((f->y_q12 + lens.box[1] + 2048) >> 12, 0, 191));
         sNdsFighterMagnifyFp = fp;
         ndsFtrLeanPacketAgain((u32)fp->nds_slot);
         (void)ndsDtcmHotStackRun(ndsFighterMagnifySubmitOnHotStack,
@@ -266,14 +330,7 @@ static void ndsFighterMagnifyDrawAll(void)
         fp->is_magnify_show = TRUE;
         gNdsFighterMagnifyDraws++;
 
-        /* The bubble's frame. */
-        f = &frames[count++];
-        f->x_q12 = cx;
-        f->y_q12 = cy;
-        f->radius_x_q12 = ndsFighterMagnifyLengthX(scale, NDS_FIGHTER_MAGNIFY_FILL_X10);
-        f->radius_y_q12 = ndsFighterMagnifyLengthY(scale, NDS_FIGHTER_MAGNIFY_FILL_X10);
-        f->rim_x_q12 = ndsFighterMagnifyLengthX(scale, NDS_FIGHTER_MAGNIFY_RIM_X10);
-        f->rim_y_q12 = ndsFighterMagnifyLengthY(scale, NDS_FIGHTER_MAGNIFY_RIM_X10);
+        /* The bubble's colours. */
         color_id = (gSCManagerBattleState != NULL) ?
             (u32)gSCManagerBattleState->players[fp->player].color : 0u;
         if (color_id >= NDS_FIGHTER_MAGNIFY_COLORS)
@@ -288,21 +345,6 @@ static void ndsFighterMagnifyDrawAll(void)
             ndsFighterMagnifyRgb15(gMPCollisionGroundData->fog_color.r,
                                    gMPCollisionGroundData->fog_color.g,
                                    gMPCollisionGroundData->fog_color.b) : 0u;
-        /* The arrow turned to atan2(py, px) - 90 degrees and scaled by
-         * magnify_scale / 2, about the bubble's centre. */
-        len = ndsHwMathSqrt64Fast((u64)(((s64)px * px) + ((s64)py * py)));
-        ux = (len > 0) ? (s32)ndsHwMathDivideFast((s64)px * 4096, len) : 0;
-        uy = (len > 0) ? (s32)ndsHwMathDivideFast((s64)py * 4096, len) : 4096;
-        for (k = 0u; k < 3u; k++)
-        {
-            s64 mx = arrow[k][0];
-            s64 my = arrow[k][1];
-            s32 ox = (s32)((((mx * uy) + (my * ux)) * scale) >> 13);
-            s32 oy = (s32)((((my * uy) - (mx * ux)) * scale) >> 13);
-
-            f->arrow_q12[k][0] = ndsFighterMagnifyScreenX(bx + ox);
-            f->arrow_q12[k][1] = ndsFighterMagnifyScreenY(by + oy);
-        }
     }
     if (count != 0u)
     {

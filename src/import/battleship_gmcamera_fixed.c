@@ -761,3 +761,11 @@ void __attribute__((target("arm"))) grWallpaperCalcPersp(SObj *wallpaper_sobj)
     wallpaper_sobj->pos.x = ndsFixedToF32(pos_x, 16u);
     wallpaper_sobj->pos.y = ndsFixedToF32(pos_y, 16u);
 }
+
+/* The source draws a fighter out of the picture here, in the glass. This target does
+ * it after the frame's fighters (renderer_fighter_magnify.c), and the pass only asked
+ * the four of them again whether they had been drawn: 3K ticks (2026-12-23). */
+void gmCameraPlayerMagnifyProcDisplay(GObj *camera_gobj)
+{
+    (void)camera_gobj;
+}
