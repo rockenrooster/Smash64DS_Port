@@ -111,8 +111,7 @@ SECTIONS {
         :battleship_ftboss_status_4.o (.text .text.* .rodata .rodata.*)
         :battleship_wpbossbullet.o (.text .text.* .rodata .rodata.*)
         :battleship_ftboss.o (.data.dFTBossSpecialStatusDescs
-            .data.dFTBossWaitRandomArrayLookup .data.dFTBossWaitRandomNoGround
-            .data.dFTBossWaitRandomGround .data.dFTBossWaitRandomStatusLookup
+            .data.ftbosswait .data.dFTBossWaitRandomStatusLookup
             .data.dFTBossWaitRandomStatusIDs)
         :battleship_wpbossbullet.o (.data.dWPBossBulletNormalWeaponDesc
             .data.dWPBossBulletHardWeaponDesc)

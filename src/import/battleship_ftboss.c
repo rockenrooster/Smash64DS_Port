@@ -73,7 +73,27 @@ void ftCommonAppearProcUpdate(GObj *fighter_gobj);
 
 #include "../../decomp/BattleShip-main/decomp/src/ft/ftchar/ftboss/ftbosscommon.c"
 #include "../../decomp/BattleShip-main/decomp/src/ft/ftchar/ftboss/ftbossdefault.c"
+/* Master Hand's first attack comes from in front of a table. He starts with
+ * status_id -1 (ftmanager.c), and ftBossWaitDecideStatusComputer reads
+ * dFTBossWaitRandomArrayLookup[status_id * 3 + random]: on the N64 the end of
+ * dFTBossWaitRandomNoGround, so 3, 10 or 1. 10 is past both tables that it
+ * indexes next: Ground[10] is the { 2, 3 } inside ArrayLookup, NoGround[10] lies
+ * in the zeros behind it (the file's padding, then a vector of
+ * ftkirbyspecialn.c's), and so do the three bytes his second choice takes for
+ * 10. From then on he stays inside the tables.
+ * GCC puts a file's tables the other way round. Here the three bytes were part
+ * of a function's address: his first three choices changed with every build,
+ * and one that is no attack makes him wait another round (in a build of the
+ * version released on 2026-12-18 a quarter of the first). From the fourth on,
+ * when status_id_guard has forced a 2, he was himself.
+ * So: one section, the source's order, and the zeros
+ * (scripts/fighters/test_boss_first_attack.py). */
+#define NDS_BOSS_WAIT_TABLES __attribute__((section(".data.ftbosswait"), no_reorder))
+extern u8 dFTBossWaitRandomGround[4][2] NDS_BOSS_WAIT_TABLES;
+extern u8 dFTBossWaitRandomNoGround[4][2] NDS_BOSS_WAIT_TABLES;
+extern u8 dFTBossWaitRandomArrayLookup[12] NDS_BOSS_WAIT_TABLES;
 #include "../../decomp/BattleShip-main/decomp/src/ft/ftchar/ftboss/ftbosswait.c"
+u8 gNdsFTBossWaitZeros[24] NDS_BOSS_WAIT_TABLES = { 0u };
 #include "../../decomp/BattleShip-main/decomp/src/ft/ftchar/ftboss/ftbossmove.c"
 #include "../../decomp/BattleShip-main/decomp/src/ft/ftchar/ftboss/ftbossappear.c"
 #include "../../decomp/BattleShip-main/decomp/src/ft/ftchar/ftboss/ftbossdeadcenter.c"
