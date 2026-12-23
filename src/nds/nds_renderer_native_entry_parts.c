@@ -161,6 +161,14 @@ const NDSEntryPart *ndsRendererEntryPartFind(const void *dl, u32 *known)
         &sNdsEntryParts[sNdsEntryPartOf[way]];
 }
 
+s32 ndsRendererEntryPartsRoom(void)
+{
+    return ((sNdsEntryPartsHeap != gNdsTaskmanHeapGeneration + 1u) ||
+            ((sNdsEntryPartsUsed + 6u <= NDS_ENTRY_PART_COUNT) &&
+             (sNdsEntryPartGroupsUsed + 24u <= NDS_ENTRY_PART_GROUPS) &&
+             (sNdsEntryPartWaysUsed < NDS_ENTRY_PART_WAYS / 2u))) ? TRUE : FALSE;
+}
+
 /* The words a group resolves to for these colours, through the executor's own
  * helpers. */
 typedef struct NDSEntryPartProbe
@@ -261,6 +269,7 @@ NDS_RENDERER_COLD static s32 ndsRendererEntryPartGroup(
                          (othermode->a & writes->a);
     stats->othermode_l = (source->othermode_l & ~writes->b) |
                          (othermode->b & writes->b);
+    part->othermode_in |= ~writes->b;
     ndsRendererRecordSetCombine(stats, combine->a, combine->b);
     memset(out, 0, sizeof(*out));
 

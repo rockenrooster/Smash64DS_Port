@@ -1338,7 +1338,14 @@ static void ndsP4CrashEntryCase(FTStruct *fp)
     ndsP4EntryMakeEffect(&sNdsP4CrashEntryDesc, &fp->entry_pos);
 }
 
+static void ndsP4CrashEntryPrepare(FTStruct *fp)
+{
+    (void)fp;
+    ndsEFManagerPrepareEffect(&sNdsP4CrashEntryDesc);
+}
+
 const NDSP4Overrides gNdsP4CrashOverrides = {
+    .entry_prepare = ndsP4CrashEntryPrepare,
     .entry_case = ndsP4CrashEntryCase,
     .before_physics_map = ndsP4CrashBeforePhysicsMap,
     .grabbable = ndsP4CrashGrabbable,

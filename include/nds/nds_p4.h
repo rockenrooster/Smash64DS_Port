@@ -175,8 +175,8 @@ typedef struct NDSP4Overrides
      * entry_script names, on its own files (Bowser's Clown Copter in the
      * Falcon Flyer's case). */
     void (*entry_case)(FTStruct *fp);
-    /* The match loads, and the file below is in: what entry_case makes of it
-     * is made ready (its effect's scripts). */
+    /* The match loads, and the file below is in: what the entrance makes is
+     * made ready (ndsEFManagerPrepareEffect). */
     void (*entry_prepare)(FTStruct *fp);
     /* 1-4: the special file only entry_case draws (Sonic's Tails plane,
      * 75 KB), which a match loads at the entry when the heap can spare it
@@ -890,8 +890,11 @@ extern volatile u32 gNdsP4EntryDeferDeclines;
  * file is not resident or no effect slot is free. */
 struct EFDesc;
 GObj *ndsP4EntryMakeEffect(struct EFDesc *desc, const Vec3f *pos);
-/* battleship_efmanager.c: an effect's scripts, made native ahead of it. */
+/* battleship_efmanager.c: an effect's scripts, made native ahead of it, and what
+ * its first draw would learn of its lists; for a kind of the original cast, what
+ * its entrance makes. */
 void ndsEFManagerPrepareEffect(const struct EFDesc *desc);
+void ndsEFManagerPrepareEntry(s32 fkind);
 /* ftMainProcPhysicsMap after the map proc (battleship_ftmain.c): the
  * content's after_proc_map, at the cost of one load for everyone else. */
 void ndsP4AfterProcMapSlow(GObj *fighter_gobj);

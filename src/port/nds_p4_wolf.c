@@ -282,7 +282,14 @@ static GObj *ndsP4WolfEntryWolfenMakeEffect(FTStruct *fp, Vec3f *pos, s32 lr)
     return effect_gobj;
 }
 
+static void ndsP4WolfEntryPrepare(FTStruct *fp)
+{
+    (void)fp;
+    ndsEFManagerPrepareEffect(&sNdsP4WolfEntryWolfenEffectDesc);
+}
+
 const NDSP4Overrides gNdsP4WolfOverrides = {
+    .entry_prepare = ndsP4WolfEntryPrepare,
     .fox_reflector = ndsP4WolfReflectorMakeEffect,
     .fox_entry_arwing = ndsP4WolfEntryWolfenMakeEffect,
 };

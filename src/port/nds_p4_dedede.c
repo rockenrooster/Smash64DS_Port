@@ -2981,6 +2981,12 @@ static void ndsP4DededeEntryCase(FTStruct *fp)
     efManagerKirbyEntryStarMakeEffect(&fp->entry_pos, fp->status_vars.common.entry.lr);
 }
 
+static void ndsP4DededeEntryPrepare(FTStruct *fp)
+{
+    (void)fp;
+    ndsEFManagerPrepareEntry(nFTKindKirby);
+}
+
 /* Dedede.jump_multiplier_table, jumps 3-6 (jump_fix_2): the aerial jumps'
  * heights through Kirby's multi-jump branches (jump_fix_1, 3, 4 and 5). */
 static const f32 sNdsP4DededeJumpVelocities[4] = { 68.0F, 58.0F, 52.0F, 0.0F };
@@ -2996,6 +3002,7 @@ const NDSP4Overrides gNdsP4DededeOverrides = {
     .kirby_copy_inhale_status = ndsP4DededeKirbyCopyInhaleStatus,
     .kirby_on_custom_reflect = ndsP4DededeOnCustomReflect,
     .entry_case = ndsP4DededeEntryCase,
+    .entry_prepare = ndsP4DededeEntryPrepare,
     .colanim_end = ndsP4DededeColAnimEnd,
     .kirby_colanim_end = ndsP4DededeColAnimEnd,
 };

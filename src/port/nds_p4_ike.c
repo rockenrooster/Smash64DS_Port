@@ -32,6 +32,7 @@
 #endif
 
 void ndsP4RoyEntryCase(FTStruct *fp);
+void ndsP4RoyEntryPrepare(FTStruct *fp);
 void gcSetAnimSpeed(GObj *gobj, f32 anim_speed);
 void ftPhysicsApplyGroundFrictionOrTransN(GObj *fighter_gobj);
 
@@ -988,6 +989,7 @@ static const u16 sNdsP4IkeStatusReplace[] = {
 
 const NDSP4Overrides gNdsP4IkeOverrides = {
     .entry_case = ndsP4RoyEntryCase,
+    .entry_prepare = ndsP4RoyEntryPrepare,
     .update_damage = ndsP4IkeUpdateDamage,
     .status_replace = sNdsP4IkeStatusReplace,
     .before_physics_map = ndsP4IkeBeforePhysicsMap,

@@ -589,7 +589,14 @@ static void ndsP4BowserEntryCase(FTStruct *fp)
     ndsP4BowserEntryCopterMakeEffect(&fp->entry_pos, fp->status_vars.common.entry.lr);
 }
 
+static void ndsP4BowserEntryPrepare(FTStruct *fp)
+{
+    (void)fp;
+    ndsEFManagerPrepareEffect(&sNdsP4BowserEntryCopterEffectDesc);
+}
+
 const NDSP4Overrides gNdsP4BowserOverrides = {
+    .entry_prepare = ndsP4BowserEntryPrepare,
     .entry_case = ndsP4BowserEntryCase,
     .throw_f_kirby_status = BOWSER_STATUS_FTHROW,
     .after_proc_map = ndsP4BowserAfterProcMap,

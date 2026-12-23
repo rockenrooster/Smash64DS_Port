@@ -1224,6 +1224,50 @@ s32 ndsStageGCDrawAllLoopIsNdlEffect(void *display_gobj_ptr)
         TRUE : FALSE;
 }
 
+/* The geometry mode a battle's effect is drawn under. */
+#define NDS_STAGE_EFFECT_GEOMETRY \
+    (NDS_RENDERER_GEOM_RESET_MODE | NDS_RENDERER_GEOM_LIGHTING | \
+     NDS_RENDERER_GEOM_ZBUFFER)
+
+/* An effect the match will make: what its first draw would learn of one DObj's
+ * lists, 11K ticks a list and an entrance's craft has up to 18, from the tables
+ * the DObj and its MObjs will be made of. What the draw finds otherwise it learns
+ * again. Not for a display proc that sets a mode of its own. */
+NDS_COLD void ndsStageGCDrawAllLoopPrepareNdlEffect(
+    void (*proc_display)(GObj *), void *dv, MObjSub *const *mobjsubs)
+{
+    MObj mobjs[2];
+    GObj gobj;
+    DObj dobj;
+    MObj **next = &dobj.mobj;
+    u32 kind;
+    u32 i;
+
+    memset(&gobj, 0, sizeof(gobj));
+    memset(&dobj, 0, sizeof(dobj));
+    memset(mobjs, 0, sizeof(mobjs));
+    gobj.id = nGCCommonKindEffect;
+    gobj.proc_display = proc_display;
+    kind = ndsStageGCDrawAllLoopPlainProcKind(&gobj);
+    if ((kind == 0u) || (dv == NULL))
+    {
+        return;
+    }
+    dobj.parent_gobj = &gobj;
+    dobj.dv = dv;
+    for (i = 0u; (mobjsubs != NULL) && (mobjsubs[i] != NULL); i++)
+    {
+        if ((i == ARRAY_COUNT(mobjs)) ||
+            (ndsRelocCopyMObjSubForAttachment(&mobjs[i].sub, mobjsubs[i]) < 0))
+        {
+            return;
+        }
+        *next = &mobjs[i];
+        next = &mobjs[i].next;
+    }
+    ndsRendererAdapterFxLearnAhead(&dobj, kind, NDS_STAGE_EFFECT_GEOMETRY);
+}
+
 /* The recording, the scan of what the proc wrote and the stage's state reset
  * around it cost an effect more than its short way does. FALSE, with nothing
  * drawn, for one without a short way: its proc is called. */
@@ -1262,9 +1306,7 @@ s32 ndsStageGCDrawAllLoopSubmitNdlEffect(void *camera_gobj_ptr,
     sNdsStageGCDrawAllLoopCurrentDisplayLinkID = gobj->dl_link_id;
     ndsRendererAdapterSkipDisplayProc(color_mask, prim_color, env_color);
     drawn = ndsRendererAdapterSubmitEffectShort(
-        DObjGetStruct(gobj), kind, camera_gobj_ptr,
-        NDS_RENDERER_GEOM_RESET_MODE | NDS_RENDERER_GEOM_LIGHTING |
-            NDS_RENDERER_GEOM_ZBUFFER);
+        DObjGetStruct(gobj), kind, camera_gobj_ptr, NDS_STAGE_EFFECT_GEOMETRY);
     if (gNdsStageGCDrawAllLoopHardwareTriangleCount != triangles)
     {
         ndsStageGCDrawAllLoopRecordNdlEffectSubmit(
