@@ -3181,46 +3181,52 @@ sb32 ndsP4GuardSkipsDObj(const DObj *dobj)
  * lock to ignore: Roy's guard); and is_use_animlocks stays FALSE, the plain
  * parts matrices the content's clips are made for (the source's lock rows
  * take the scale-compensating NCS path). */
-static void ndsP4AnimLocksRest(FTStruct *fp)
+void ndsP4AnimLocksRestNow(FTStruct *fp)
 {
-    const FTCommonPart *part;
-    u32 *animlock;
-    u32 flags0;
-    u32 flags1;
+    const FTCommonPart *part = &fp->attr->commonparts_container->commonparts[0];
+    u32 flags0 = fp->attr->animlock[0];
+    u32 flags1 = fp->attr->animlock[1];
     u32 current;
     s32 i;
 
+    /* ftParamSetAnimLocks' walk, so the same joints. */
+    for (i = nFTPartsJointCommonStart; (flags0 != 0u) || (flags1 != 0u); i++)
+    {
+        current = (i < (ARRAY_COUNT(fp->joints) - 1)) ? flags0 : flags1;
+        if ((current & 0x80000000u) && (fp->joints[i] != NULL))
+        {
+            fp->joints[i]->rotate.vec.f =
+                part->dobjdesc[i - nFTPartsJointCommonStart].rotate;
+        }
+        if (i < (ARRAY_COUNT(fp->joints) - 1))
+        {
+            flags0 <<= 1;
+        }
+        else
+        {
+            flags1 <<= 1;
+        }
+    }
+    ftParamSetAnimLocks(fp);
+}
+
+/* The clip that the status has begun may still be on its way from the card, and
+ * nobody has asked for the body yet: its joints take their rest behind the pose, when
+ * that is made. (Asked for here, it waited for the card in the middle of the tick, 67K
+ * ticks for a clip of Ike's or Palutena's that was not in memory; 2026-12-23.) */
+static void ndsP4AnimLocksRest(FTStruct *fp)
+{
     if (fp->anim_desc.flags.is_use_animlocks)
     {
+        (void)ndsFtPoseThenRest(fp->fighter_gobj, FALSE);
         ftParamClearAnimLocks(fp);
     }
     else if ((fp->attr != NULL) && (fp->attr->animlock != NULL) &&
-             (fp->attr->commonparts_container != NULL))
+             (fp->attr->commonparts_container != NULL) &&
+             (ndsFtPoseThenRest(fp->fighter_gobj, TRUE) == FALSE))
     {
         ndsFtPoseLook(fp->fighter_gobj);
-        part = &fp->attr->commonparts_container->commonparts[0];
-        animlock = fp->attr->animlock;
-        flags0 = animlock[0];
-        flags1 = animlock[1];
-        /* ftParamSetAnimLocks' walk, so the same joints. */
-        for (i = nFTPartsJointCommonStart; (flags0 != 0u) || (flags1 != 0u); i++)
-        {
-            current = (i < (ARRAY_COUNT(fp->joints) - 1)) ? flags0 : flags1;
-            if ((current & 0x80000000u) && (fp->joints[i] != NULL))
-            {
-                fp->joints[i]->rotate.vec.f =
-                    part->dobjdesc[i - nFTPartsJointCommonStart].rotate;
-            }
-            if (i < (ARRAY_COUNT(fp->joints) - 1))
-            {
-                flags0 <<= 1;
-            }
-            else
-            {
-                flags1 <<= 1;
-            }
-        }
-        ftParamSetAnimLocks(fp);
+        ndsP4AnimLocksRestNow(fp);
     }
     fp->is_use_animlocks = FALSE;
 }

@@ -221,6 +221,7 @@ static inline void ndsFtPoseForget(NdsFtPose *pose)
 static void ndsFtPoseEmpty(NdsFtPose *pose)
 {
     ndsFtPoseForget(pose);
+    pose->rests = 0u;
     pose->late = 0u;
     pose->bound = 0u;
     pose->attach_pending = 0u;
@@ -1936,12 +1937,26 @@ ndsFtPoseWholeF32(s32 n)
 
 /* ---- the body, when it is looked at (include/nds/nds_ft_pose.h) ---------- */
 
+/* The order that ndsFtPoseThenRest left. */
+static void ndsFtPoseRest(NdsFtPose *pose)
+{
+    if (pose->rests != 0u)
+    {
+        pose->rests = 0u;
+        ndsP4AnimLocksRestNow(ftGetStruct(pose->gobj));
+    }
+}
+
 /* What is owed of this pose, made now: what the last update would have left. */
 static void __attribute__((noinline)) ndsFtPoseSettleUp(NdsFtPose *pose)
 {
     f32 *kept = pose->kept;
     f32 written = 0.0F;
 
+    if (pose->rests == NDS_FT_POSE_REST_UNDER)
+    {
+        ndsFtPoseRest(pose);
+    }
     if (kept != NULL)
     {
         written = *kept;
@@ -1953,6 +1968,7 @@ static void __attribute__((noinline)) ndsFtPoseSettleUp(NdsFtPose *pose)
     }
     if (pose->owed == 0u)
     {
+        ndsFtPoseRest(pose);
         return;
     }
     ndsFtPoseForget(pose);
@@ -1965,6 +1981,8 @@ static void __attribute__((noinline)) ndsFtPoseSettleUp(NdsFtPose *pose)
     {
         ndsFtPoseSettle(pose, 1u);
     }
+    /* Before what status code has written over it since. */
+    ndsFtPoseRest(pose);
     if (kept != NULL)
     {
         *kept = written;
@@ -1984,6 +2002,10 @@ ndsFtPoseAgain(NdsFtPose *pose, u32 owes, u32 steady)
     {
         ndsFtPoseSettleUp(pose);
     }
+    else if (pose->rests != 0u)
+    {
+        pose->rests = NDS_FT_POSE_REST_UNDER;
+    }
 }
 
 static NdsFtPose *ndsFtPoseOwedBy(const GObj *gobj)
@@ -1999,6 +2021,19 @@ static NdsFtPose *ndsFtPoseOwedBy(const GObj *gobj)
         }
     }
     return NULL;
+}
+
+sb32 ndsFtPoseThenRest(const GObj *gobj, sb32 rests)
+{
+    NdsFtPose *pose = ndsFtPoseFind(gobj);
+
+    if (pose == NULL)
+    {
+        return FALSE;
+    }
+    pose->rests = ((rests != FALSE) && (ndsFtPoseOwedBy(gobj) != NULL)) ?
+        NDS_FT_POSE_REST_OVER : 0u;
+    return (pose->rests != 0u) ? TRUE : FALSE;
 }
 
 void ndsFtPoseLookSlow(const GObj *gobj)
@@ -2070,6 +2105,7 @@ void ndsFtPoseForgo(const GObj *gobj)
     if (pose != NULL)
     {
         ndsFtPoseForget(pose);
+        pose->rests = 0u;
         pose->late = 0u;
     }
 }

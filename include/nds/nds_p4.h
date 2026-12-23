@@ -816,6 +816,9 @@ FTStatusDesc *ndsP4SpecialStatusDescs(const FTStruct *fp,
                                       const FTStatusDesc *parent);
 /* ftMainSetStatus epilogue: the content's on_status hook. */
 void ndsP4AfterSetStatus(GObj *fighter_gobj, s32 status_id);
+/* The locked joints of a fighter with anim_locks_rest at rest, over the pose they have
+ * (nds_ft_pose.c calls it behind one that was owed). */
+void ndsP4AnimLocksRestNow(FTStruct *fp);
 /* ftMainSetStatus: the status the content sets up in place of status_id
  * (NDSP4Overrides.status_replace), or status_id. */
 s32 ndsP4ReplaceStatus(const FTStruct *fp, s32 status_id);

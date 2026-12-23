@@ -232,10 +232,16 @@ typedef struct NdsFtPose
     f32 *kept;                          /* a body float that status code wrote
                                          * on top of the pose owed, or NULL */
     f32 kept_was;                       /* what it was before */
+    u8 rests;                           /* NDS_FT_POSE_REST_*: the locked joints
+                                         * go to rest (ndsFtPoseThenRest) */
 } __attribute__((aligned(32))) NdsFtPose;
 /* An ID past the fighter's DObjDesc rows; a DObj without FTParts. */
 #define NDS_FT_POSE_EXTRA 1u
 #define NDS_FT_POSE_PARTLESS 2u
+/* Behind the pose that is owed; or before it, another update having come since the order:
+ * that one's values go over the rest, where its clip has any for those joints. */
+#define NDS_FT_POSE_REST_OVER 1u
+#define NDS_FT_POSE_REST_UNDER 2u
 /* The joints' first commands; and their scripts. */
 #define NDS_FT_POSE_LATE_START 1u
 #define NDS_FT_POSE_LATE_TABLE 2u
@@ -378,6 +384,12 @@ static inline void ndsFtPoseLookJoint(const DObj *joint)
         ndsFtPoseLookJointSlow(joint);
     }
 }
+
+/* The fighter's locked joints are to take their rest over the pose his new clip
+ * begins with (ndsP4AnimLocksRest). TRUE: that pose is still owed, and they do when it
+ * is made (ndsP4AnimLocksRestNow); FALSE: there is none, the caller does it. `rests`
+ * FALSE takes the order back. */
+sb32 ndsFtPoseThenRest(const GObj *gobj, sb32 rests);
 
 /* Status code is about to write `*at`, a float of a body joint, whatever it is
  * now: the pose owed leaves it alone. */

@@ -70,7 +70,11 @@ static void ndsGuardSourcePlayAnimEventsAll(GObj *fighter_gobj)
 #define gcAddDObjAnimJoint(dobj, anim_joint, anim_frame)                 \
     do                                                                   \
     {                                                                    \
-        s32 nds_guard_pose_result =                                      \
+        s32 nds_guard_pose_result;                                       \
+                                                                         \
+        /* Over the pose that GuardOn's clip begins with. */             \
+        ndsFtPoseLook((dobj)->parent_gobj);                              \
+        nds_guard_pose_result =                                          \
             ndsShieldPoseTryApplySingle((dobj), (anim_frame));           \
                                                                          \
         /* GuardOn's figatree plays on; this joint is the shield's. */   \
@@ -209,6 +213,9 @@ static void ndsP4GuardRun(GObj *fighter_gobj, void (*body)(GObj *))
 
     if (fp->nds_p4_content != 0u)
     {
+        /* A pose that is owed is made with all his joints in their places: some may
+         * have an order behind it (ndsFtPoseThenRest). */
+        ndsFtPoseLook(fighter_gobj);
         for (i = nFTPartsJointCommonStart;
              (i < (s32)ARRAY_COUNT(fp->joints)) && (count < 4); i++)
         {
