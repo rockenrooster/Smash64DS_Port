@@ -156,6 +156,7 @@ static void ndsSCVSBattleLoadCommonFiles(void)
 {
     u32 count = ARRAY_COUNT(dGMCommonFileIDs);
 
+    ndsSCVSBattleReadAhead();
     if (dGMCommonFileIDs[count - 1u] == (u32)&llIFCommonAnnounceCommonFileID)
     {
         u32 letters = (u32)lbRelocGetAllocSize(&dGMCommonFileIDs[count - 1u], 1u);
@@ -170,9 +171,6 @@ static void ndsSCVSBattleLoadCommonFiles(void)
     }
     lbRelocLoadFilesExtern(dGMCommonFileIDs, count, gGMCommonFiles,
         syTaskmanMalloc(lbRelocGetAllocSize(dGMCommonFileIDs, count), 0x10));
-    /* Behind IFCommonGameStatus, which is taken apart in the heap's free bytes
-     * (ndsRelocLoadIfGameStatusCompact). */
-    ndsSCVSBattleReadAhead();
 }
 #pragma push_macro("lbRelocLoadFilesListed")
 #undef lbRelocLoadFilesListed

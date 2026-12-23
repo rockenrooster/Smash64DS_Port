@@ -99,17 +99,7 @@ s32 ndsRendererHardwarePrepareIFCommonA3I5Atlas(
 #define NDS_IFCOMMON_OVERLAY_SPEC_COUNT 16u
 #define NDS_IFCOMMON_HASH_SEED 0x49464f41u
 
-#define NDS_FX_HIT_SPARK_CAPACITY 16u
-#define NDS_FX_HIT_SPARK_CELL_BYTES 512u
-#define NDS_FX_HIT_SPARK_FRAME_COUNT 44u
-#define NDS_FX_HIT_SPARK_LIGHT_FRAMES 8u
-#define NDS_FX_HIT_SPARK_LIGHT_LIFETIME 17u
-#define NDS_FX_HIT_SPARK_HEAVY_OFFSET 32u
-#define NDS_FX_HIT_SPARK_HEAVY_FRAMES 3u
-#define NDS_FX_HIT_SPARK_HEAVY_LIFETIME 6u
-#define NDS_FX_HIT_SPARK_SCREEN_SCALE 1.6F
 
-#include "generated/fx_hit_sparks.generated.inc"
 
 extern Mtx44f gGMCameraMatrix;
 extern GObj *gGMCameraGObj;
@@ -249,17 +239,6 @@ typedef struct NDSIFCommonNativeAsset
     NDSIFCommonNativeTile tiles[NDS_IFCOMMON_MAX_TILES];
 } NDSIFCommonNativeAsset;
 
-typedef struct NDSFxHitSpark
-{
-    Vec3f pos;
-    Vec3f vel;
-    f32 scale;
-    s16 size;
-    u8 age;
-    u8 player;
-    u8 is_heavy;
-    u8 active;
-} NDSFxHitSpark;
 
 #define TILE(sx, sy, sw, sh, cw, ch, px, py) \
     { (sx), (sy), (sw), (sh), (cw), (ch), (px), (py) }
@@ -484,9 +463,6 @@ static u16 sNdsIFCommonMatrixInverse[32];
 static u32 sNdsIFCommonFrameNeedsCommit;
 static u32 sNdsIFCommonCloudTextureNames[NDS_IFCOMMON_CLOUD_ATLAS_COUNT];
 static u32 sNdsIFCommonTrafficTextureName;
-static NDSFxHitSpark sNdsFxHitSparks[
-    NDS_FX_HIT_SPARK_CAPACITY];
-static u16 *sNdsFxHitSparkGfx;
 
 /* P2-2p8 Phase 3 (A7): the file this state points at is the compact image
  * (src/port/reloc_backend_assets.c) -- the GO and end letters' pixels are not
@@ -494,7 +470,6 @@ static u16 *sNdsFxHitSparkGfx;
  * stream is the whole end bank (NDS_IFCOMMON_END_BANK_BYTES) as the VRAM bake
  * would leave it, run-length coded in halfwords: a control word 0x8000 | n
  * copies the next n words, n (1..0x7fff) writes n zero words. */
-static u32 sNdsIFCommonCompact;
 static const u16 *sNdsIFCommonEndBaked[2];
 static u32 sNdsIFCommonEndBakedWords[2];
 volatile u32 gNdsIFCommonEndBakedBytes;
@@ -584,17 +559,10 @@ volatile u32 gNdsFxDrawTicks;
 volatile u32 gNdsFxFrameTicks;
 volatile u32 gNdsFxMaxFrameTicks;
 volatile u32 gNdsFxEngagementMask;
-volatile u32 gNdsFxHitSparkSpawnCount;
-volatile u32 gNdsFxHitSparkUpdateCount;
-volatile u32 gNdsFxHitSparkDrawCount;
-volatile u32 gNdsFxHitSparkDropCount;
 volatile u32 gNdsFxFlashDrawCount;
-volatile u32 gNdsFxArenaRejectCount;
-volatile u32 gNdsFxArenaBootSize;
 volatile u32 gNdsFxObjVramBytes;
 volatile u32 gNdsFxObjVramRemaining;
 
-static void ndsFxHitSparksDraw(void);
 static s32 ndsIFCommonRoundFloatHalfUp(f32 value);
 static f32 ndsIFCommonBattleScreenX(f32 projected_x);
 static f32 ndsIFCommonBattleScreenY(f32 projected_y);
@@ -816,49 +784,6 @@ static inline u32 ndsIFCommonBlendTexels(u32 t00, u32 t10, u32 t01, u32 t11,
                  ((sum + (weight / 2u)) / weight)) << shift;
     }
     return rgba | alpha;
-}
-
-/* `count` pixels of an RGBA32 picture at 0.8, from (x, y) on, in the DS's
- * direct colour. Halfwords: `out` may be VRAM. */
-static void NDS_IFCOMMON_BAKE_CODE ndsIFCommonBakeGoRow(
-    const NDSIFCommonSource *source, u32 x, u32 y, u32 count, u16 *out)
-{
-    const u32 y_q8 = (y * 320u) + 32u;
-    const u32 upper_y = y_q8 >> 8;
-    const u32 lower_y = ((upper_y + 1u) < source->height) ?
-        (upper_y + 1u) : upper_y;
-    const u32 *upper;
-    const u32 *lower;
-    u32 flip_upper;
-    u32 flip_lower;
-    u32 x_q8 = (x * 320u) + 32u;
-
-    if (upper_y >= source->height)
-    {
-        return;
-    }
-    upper = (const u32 *)(const void *)source->row[upper_y];
-    lower = (const u32 *)(const void *)source->row[lower_y];
-    flip_upper = source->flip[upper_y];
-    flip_lower = source->flip[lower_y];
-    for (; count != 0u; count--, x_q8 += 320u, out++)
-    {
-        const u32 left = x_q8 >> 8;
-        const u32 right = ((left + 1u) < source->width) ? (left + 1u) : left;
-        u32 rgba;
-
-        if (left >= source->width)
-        {
-            break;
-        }
-        rgba = ndsIFCommonBlendTexels(
-            upper[left ^ flip_upper], upper[right ^ flip_upper],
-            lower[left ^ flip_lower], lower[right ^ flip_lower],
-            x_q8 & 0xffu, y_q8 & 0xffu, NDS_IFCOMMON_GO_ALPHA_THRESHOLD);
-        *out = (rgba == 0u) ? 0u :
-            ndsIFCommonPackRgb15((u8)(rgba >> 24), (u8)(rgba >> 16),
-                                 (u8)(rgba >> 8));
-    }
 }
 
 static s32 ndsIFCommonReadI4(const Sprite *sprite,

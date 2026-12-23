@@ -212,18 +212,6 @@ $(NDS_DRAW_HOT_FRAGMENT): FORCE
 	} > "$$tmp"; \
 	if test -f "$@" && cmp -s "$$tmp" "$@"; then rm "$$tmp"; else mv "$$tmp" "$@"; fi
 
-# The .inc carries only the sheet's path, size and hash; the 22,528 bytes
-# themselves are the NitroFS payload, produced by the same invocation.
-$(NDS_FX_HIT_SPARKS_INC) $(NDS_FX_HIT_SPARKS_ASSET) &: \
-		$(PROJECT_ROOT)/scripts/2d_vfx/generate_fx_hit_sparks.py \
-		$(BATTLESHIP_O2R)/particles/efcommon_particle_scb \
-		$(BATTLESHIP_O2R)/particles/efcommon_particle_txb
-	python "$(PROJECT_ROOT)/scripts/2d_vfx/generate_fx_hit_sparks.py"
-
-$(NITROFS_DIR)/effects/efcommon_hitspark.rgb5a1.bin: $(NDS_FX_HIT_SPARKS_ASSET)
-	@mkdir -p $(dir $@)
-	@cp $< $@
-
 # R2-07: the packed EFCommon particle bank. The reachable-script set is derived
 # from the P1 effect seams in generate_fx_effect_census.py plus the bank's
 # own spawn graph, so both scripts and efmanager.c are prerequisites. The header

@@ -14,8 +14,14 @@ struct GObj;
 struct sprite;
 
 void ndsIFCommonNativeOamInit(void);
-s32 ndsIFCommonNativeOamPrepareGameStatus(void *file_data,
-                                           size_t file_size);
+/* The countdown's file (src/port/reloc_backend_force_load.c reads it): before
+ * it, each of its three packed OBJ banks (GO, TIME UP, GAME SET), and the image
+ * that stays; `map` turns an offset of the extracted file into one of it. */
+void ndsIFCommonNativeOamBeginGameStatus(void);
+s32 ndsIFCommonNativeOamTakeStream(u32 index, const u16 *stream, u32 words);
+s32 ndsIFCommonNativeOamEndGameStatus(
+    const void *image, size_t bytes,
+    s32 (*map)(u32 source_offset, u32 bytes, u32 *out_offset));
 /* Prepare the source-selected ending in its own bank; GO can still be live. */
 s32 ndsIFCommonNativeOamPrepareAnnouncement(u32 game_set);
 /* GO's and the end letters' tiles for the frame queue, NULL while GO may still
@@ -28,18 +34,6 @@ s32 ndsIFCommonNativeOamBakePlayerTag(const struct sprite *sprite);
 /* Bake IFCommonItem's 9x7 I4 pickup arrow into its fixed native OBJ cell. */
 s32 ndsIFCommonNativeOamBakeItemArrow(const struct sprite *sprite);
 s32 ndsIFCommonNativeOamPrepareClouds(void);
-/* P2-2p8 Phase 3 (A7): the compact IFCommonGameStatus handshake with the
- * loader (src/port/reloc_backend_assets.c). Payload ranges the image may
- * drop; both end messages pre-baked; retained pointers moved to the image
- * (`compact` FALSE when the whole file was only moved). */
-#define NDS_IFCOMMON_END_BANK_IMAGE_BYTES 20736u
-s32 ndsIFCommonNativeOamIsPreparedFile(const void *file_data);
-u32 ndsIFCommonNativeOamLetterPayloads(u32 *offsets, u32 *bytes, u32 max);
-s32 ndsIFCommonNativeOamBakeEndVariants(u16 *scratch, u16 *code,
-                                        u32 code_capacity_words);
-s32 ndsIFCommonNativeOamRebaseGameStatus(
-    const void *old_base, size_t old_size, void *new_base, size_t new_size,
-    s32 (*map)(u32 source_offset, u32 bytes, u32 *out_offset), u32 compact);
 void ndsIFCommonNativeOamDiscardTextures(void);
 /* TRUE while this file's assets occupy main OBJ VRAM and OAM. P2-1c's UI kit
  * asks before claiming the same bank in a menu scene: the packing here bumps
@@ -63,9 +57,6 @@ void ndsIFCommonTrainingEnd(void);
 #define NDS_FX_ENGAGED_SPRITES (1u << 0)
 #define NDS_FX_ENGAGED_FLASH (1u << 1)
 
-void ndsFxHitSparkSpawn(const Vec3f *pos, s32 player, s32 size,
-                            sb32 is_static, sb32 is_heavy);
-void ndsFxEffectsUpdate(void);
 void ndsFxEffectsEngage(u32 mask);
 
 extern volatile u32 gNdsIFCommonNativeOamPrepareCount;
@@ -107,12 +98,7 @@ extern volatile u32 gNdsFxDrawTicks;
 extern volatile u32 gNdsFxFrameTicks;
 extern volatile u32 gNdsFxMaxFrameTicks;
 extern volatile u32 gNdsFxEngagementMask;
-extern volatile u32 gNdsFxHitSparkSpawnCount;
-extern volatile u32 gNdsFxHitSparkUpdateCount;
-extern volatile u32 gNdsFxHitSparkDrawCount;
-extern volatile u32 gNdsFxHitSparkDropCount;
 extern volatile u32 gNdsFxFlashDrawCount;
-extern volatile u32 gNdsFxArenaRejectCount;
 extern volatile u32 gNdsFxObjVramBytes;
 extern volatile u32 gNdsFxObjVramRemaining;
 

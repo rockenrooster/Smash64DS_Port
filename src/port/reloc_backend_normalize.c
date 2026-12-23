@@ -2729,16 +2729,6 @@ static s32 ndsRelocNormalizeBattleInterfaceSprites(
             return FALSE;
         }
     }
-    if (loaded->asset_id == NDS_RELOC_ASSET_IF_COMMON_GAME_STATUS)
-    {
-        if (ndsIFCommonNativeOamPrepareGameStatus(
-                loaded->data, loaded->data_size) == FALSE)
-        {
-            /* Preparation is an optimization seam.  The relocated source
-             * asset remains valid and the exact BG3 SObj compositor is the
-             * required fallback if OBJ capacity or conversion rejects it. */
-        }
-    }
     return TRUE;
 }
 

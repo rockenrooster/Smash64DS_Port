@@ -204,7 +204,6 @@ static void ndsRunMarioFoxProofUpdate(volatile u32 *counter)
     u32 phase_start = start;
 #endif
 
-    ndsFxEffectsUpdate();
     ndsSeamSceneUpdate();
 #if NDS_TICK_HUD
     {

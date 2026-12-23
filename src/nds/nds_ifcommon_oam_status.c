@@ -8,8 +8,9 @@
  * for all 25 assets so traffic/cloud/GO/end matching keeps working, without
  * allocating or baking indexed OBJ cells. End letters additionally check
  * the exact source RGBA32 extents. */
-static s32 ndsIFCommonBindGameStatusMetadata(const void *file_data,
-                                             size_t file_size)
+static s32 ndsIFCommonBindGameStatusMetadata(
+    const void *file_data, size_t file_size,
+    s32 (*map)(u32 source_offset, u32 bytes, u32 *out_offset))
 {
     u32 asset_index;
     u32 letter;
@@ -21,10 +22,15 @@ static s32 ndsIFCommonBindGameStatusMetadata(const void *file_data,
         const NDSIFCommonAssetSpec *spec =
             &sNdsIFCommonAssetSpecs[asset_index];
         NDSIFCommonNativeAsset *asset = &sNdsIFCommonAssets[asset_index];
-        const Sprite *sprite = (const Sprite *)((const u8 *)file_data +
-                                                spec->offset);
+        const Sprite *sprite;
+        u32 at;
 
-        if ((spec->offset + sizeof(*sprite) > file_size) ||
+        if (map(spec->offset, sizeof(*sprite), &at) == FALSE)
+        {
+            return FALSE;
+        }
+        sprite = (const Sprite *)((const u8 *)file_data + at);
+        if ((at + sizeof(*sprite) > file_size) ||
             (ndsIFCommonRangeValid(file_data, file_size, sprite->bitmap,
                                    (size_t)(u16)sprite->nbitmaps *
                                        sizeof(Bitmap)) == FALSE))
@@ -59,35 +65,16 @@ static s32 ndsIFCommonBindGameStatusMetadata(const void *file_data,
     return TRUE;
 }
 
-/* Direct-only tile bake into a fixed VRAM base. GO keeps its existing
- * prefiltered pixels; end letters use the same 0.8 RGBA prefilter at the
- * final DS grid. No palette, no indexed path.
- *
- * `dest` is where the pixels go: OBJ VRAM itself, or (P2-2p8 A7) a RAM image
- * of an OBJ bank whose first halfword stands for VRAM offset `origin`, laid
- * out byte-for-byte as the VRAM bake would lay it out. `set_tiles` records
- * the tile layout the draw path reads; `fill` writes the pixels. The VRAM
- * bake is (SPRITE_GFX, 0, TRUE, TRUE) and stays exactly what it was. */
-static s32 ndsIFCommonBakeDirectAssetTo(u32 asset_index,
-                                        const void *file_data,
-                                        size_t file_size, u32 vram_base,
-                                        u16 *dest, u32 origin,
-                                        u32 set_tiles, u32 fill)
+/* Where the draw path finds a letter's tiles: one behind the other from
+ * `vram_base` on, as generate_game_status.py laid their pixels out. */
+static s32 ndsIFCommonLayTiles(u32 asset_index, u32 vram_base)
 {
-    const NDSIFCommonAssetSpec *spec =
-        &sNdsIFCommonAssetSpecs[asset_index];
+    const NDSIFCommonAssetSpec *spec = &sNdsIFCommonAssetSpecs[asset_index];
     NDSIFCommonNativeAsset *asset = &sNdsIFCommonAssets[asset_index];
-    const Sprite *sprite = asset->sprite;
-    u32 to_vram = (dest == (u16 *)SPRITE_GFX) ? TRUE : FALSE;
-    NDSIFCommonSource source;
-    u32 tile_index;
     u32 cursor = vram_base;
+    u32 tile_index;
 
-    if ((sprite == NULL) || (spec->tile_count > NDS_IFCOMMON_MAX_TILES) ||
-        (vram_base < origin) ||
-        ((fill != FALSE) &&
-         (ndsIFCommonOpenSource(&source, sprite, file_data, file_size,
-                                32u) == FALSE)))
+    if ((asset->sprite == NULL) || (spec->tile_count > NDS_IFCOMMON_MAX_TILES))
     {
         return FALSE;
     }
@@ -95,56 +82,18 @@ static s32 ndsIFCommonBakeDirectAssetTo(u32 asset_index,
     {
         const NDSIFCommonTileSpec *tile_spec = &spec->tiles[tile_index];
         NDSIFCommonNativeTile *tile = &asset->tiles[tile_index];
-        u32 bytes = (u32)tile_spec->cell_width *
-                    (u32)tile_spec->cell_height * sizeof(u16);
-        u32 y;
+        const u32 bytes = (u32)tile_spec->cell_width *
+                          (u32)tile_spec->cell_height * sizeof(u16);
 
-        if (((tile_spec->source_x + tile_spec->content_width) >
-             asset->width) ||
-            ((tile_spec->source_y + tile_spec->content_height) >
-             asset->height) ||
-            ((tile_spec->pad_x + tile_spec->content_width) >
-             tile_spec->cell_width) ||
-            ((tile_spec->pad_y + tile_spec->content_height) >
-             tile_spec->cell_height) ||
-            ((cursor + bytes) > NDS_IFCOMMON_OBJ_VRAM_BYTES))
+        if ((cursor + bytes) > NDS_IFCOMMON_OBJ_VRAM_BYTES)
         {
             return FALSE;
         }
-        if ((u32)ndsIFCommonSpriteSize(tile_spec->cell_width,
-                                       tile_spec->cell_height) == 0u)
-        {
-            return FALSE;
-        }
-        if (set_tiles != FALSE)
-        {
-            tile->gfx = (u16 *)((u8 *)SPRITE_GFX + cursor);
-            tile->size = ndsIFCommonSpriteSize(tile_spec->cell_width,
-                                               tile_spec->cell_height);
-            tile->color_format = SpriteColorFormat_Bmp;
-            tile->spec = *tile_spec;
-        }
-        if (fill != FALSE)
-        {
-            u16 *pixels = (u16 *)((u8 *)dest + (cursor - origin));
-
-            if (to_vram != FALSE)
-            {
-                dmaFillHalfWords(0u, pixels, bytes);
-            }
-            else
-            {
-                memset(pixels, 0, bytes);
-            }
-            for (y = 0u; y < tile_spec->content_height; y++)
-            {
-                ndsIFCommonBakeGoRow(
-                    &source, tile_spec->source_x,
-                    (u32)tile_spec->source_y + y, tile_spec->content_width,
-                    &pixels[(((u32)tile_spec->pad_y + y) *
-                             tile_spec->cell_width) + tile_spec->pad_x]);
-            }
-        }
+        tile->gfx = (u16 *)((u8 *)SPRITE_GFX + cursor);
+        tile->size = ndsIFCommonSpriteSize(tile_spec->cell_width,
+                                           tile_spec->cell_height);
+        tile->color_format = SpriteColorFormat_Bmp;
+        tile->spec = *tile_spec;
         cursor += bytes;
         gNdsIFCommonNativeOamPrepareTiles++;
     }
@@ -152,12 +101,42 @@ static s32 ndsIFCommonBakeDirectAssetTo(u32 asset_index,
     return TRUE;
 }
 
-static s32 ndsIFCommonBakeDirectAsset(u32 asset_index, const void *file_data,
-                                      size_t file_size, u32 vram_base)
+/* A bank as the build packed it: a run of zeros by its length, others with bit
+ * 15 and their halfwords. TRUE when it filled the bank exactly. */
+static s32 ndsIFCommonUnpack(const u16 *stream, u32 words, u32 vram_base,
+                             u32 bank_bytes)
 {
-    return ndsIFCommonBakeDirectAssetTo(asset_index, file_data, file_size,
-                                        vram_base, (u16 *)SPRITE_GFX, 0u,
-                                        TRUE, TRUE);
+    u16 *out = (u16 *)((u8 *)SPRITE_GFX + vram_base);
+    const u32 out_words = bank_bytes / sizeof(u16);
+    u32 at = 0u;
+    u32 i = 0u;
+
+    while ((i < words) && (at < out_words))
+    {
+        const u32 control = stream[i++];
+        u32 count = control & 0x7fffu;
+
+        if ((count == 0u) || ((at + count) > out_words) ||
+            (((control & 0x8000u) != 0u) && ((i + count) > words)))
+        {
+            return FALSE;
+        }
+        if ((control & 0x8000u) != 0u)
+        {
+            while (count-- != 0u)
+            {
+                out[at++] = stream[i++];
+            }
+        }
+        else
+        {
+            while (count-- != 0u)
+            {
+                out[at++] = 0u;
+            }
+        }
+    }
+    return ((at == out_words) && (i == words)) ? TRUE : FALSE;
 }
 
 static s32 ndsIFCommonEndAssetActive(u32 asset_index)
@@ -187,257 +166,6 @@ static s32 ndsIFCommonEndAssetActive(u32 asset_index)
 void ndsFxEffectsEngage(u32 mask)
 {
     gNdsFxEngagementMask |= mask;
-}
-
-static s32 ndsFxEffectsArenaValid(void)
-{
-    if ((gNdsFxArenaBootSize == 0u) &&
-        (gNdsTaskmanArenaChosenSize != 0u))
-    {
-        gNdsFxArenaBootSize = gNdsTaskmanArenaChosenSize;
-    }
-    if ((gNdsFxArenaBootSize == 0u) ||
-        (gNdsTaskmanArenaChosenSize != gNdsFxArenaBootSize))
-    {
-        gNdsFxArenaRejectCount = 1u;
-        return FALSE;
-    }
-    return TRUE;
-}
-
-/* THIS WHOLE SPRITE HIT-SPARK PATH IS UNREACHABLE IN THE SHIPPING ROM, and the
- * clamp below is what proved it the expensive way.
- *
- * Its only external entry is the weak `efManagerDamageNormalLightMakeEffect` /
- * `...HeavyMakeEffect` in reloc_backend_source_shims.c, and
- * `battleship_efmanager.c` provides STRONG definitions of both names under
- * NDS_SOURCE_EFFECTS_PARTICLE, which defaults to 1 and is not overridden by
- * any target. The linker takes the strong ones. Disassembly of the published
- * ROM, 2026-08-03:
- *
- *   020941c8 <efManagerDamageNormalLightMakeEffect>:
- *     bl 209224c <ndsBaseEFManagerDamageNormalLightMakeEffect>
- *
- * -- straight to the source implementation, never here. `ndsFxHitSparkSpawn`
- * is reached only from this file's own heavy-spark death, which nothing starts,
- * so gNdsFxHitSparkSpawnCount is structurally 0.
- *
- * BUGS.md's *"orange ball ... looks too big"* row was answered here with the 2.2
- * ceiling below and the owner re-filed it unchanged, because the effect the
- * owner sees is drawn by the source particle path. The scale there is
- * source-exact and was re-derived twice: efmanager.c:2175 ramps light to 4.9x
- * at 40 damage and the heavy maker (efmanager.c:2197) sets no scale at all --
- * both exactly what the port does. What was wrong is the IMAGE: a 32x32 spark
- * box-averaged into a 16x16 atlas cell reads as a soft round blob, and
- * magnified 4.9x that is an orange ball. The cell is source resolution now.
- *
- * Left in place rather than deleted because NDS_TASK39_FX_SPRITES gates more
- * than this one path and a deletion is a separate, wider change. Do not tune
- * this constant again -- nothing reads it. */
-#define NDS_FX_HIT_SPARK_SCALE_MAX 2.2F
-
-volatile u32 gNdsFxHitSparkScaleClampCount;
-
-void ndsFxHitSparkSpawn(const Vec3f *pos, s32 player, s32 size,
-                            sb32 is_static, sb32 is_heavy)
-{
-    u32 index;
-    NDSFxHitSpark *spark = NULL;
-
-    if ((pos == NULL) || (sNdsFxHitSparkGfx == NULL) ||
-        (ndsFxEffectsArenaValid() == FALSE))
-    {
-        NDS_DIAG(gNdsFxHitSparkDropCount++);
-        return;
-    }
-    for (index = 0u; index < NDS_FX_HIT_SPARK_CAPACITY; index++)
-    {
-        if (sNdsFxHitSparks[index].active == FALSE)
-        {
-            spark = &sNdsFxHitSparks[index];
-            break;
-        }
-    }
-    if (spark == NULL)
-    {
-        NDS_DIAG(gNdsFxHitSparkDropCount++);
-        return;
-    }
-
-    *spark = (NDSFxHitSpark){0};
-    spark->pos = *pos;
-    spark->player = (u8)((u32)player & 3u);
-    spark->size = (s16)size;
-    spark->is_heavy = (is_heavy != FALSE) ? TRUE : FALSE;
-    spark->active = TRUE;
-    if (spark->is_heavy != FALSE)
-    {
-        spark->scale = 1.0F;
-    }
-    else
-    {
-        f32 angle;
-        f32 velocity = (is_static != FALSE) ? 0.0F :
-            ((syUtilsRandFloat() * 38.0F) + 12.0F);
-
-        angle = syUtilsRandFloat() * 6.28318530718F;
-        spark->vel.x = __cosf(angle) * velocity;
-        spark->vel.y = __sinf(angle) * velocity;
-        spark->scale = (size < 10) ?
-            (((10 - size) * -0.05F) + 1.0F) :
-            (((size - 10) * 0.13F) + 1.0F);
-        /* THE ORANGE BALL. `size` is damage and clamps at 40 upstream, so this
-         * ramp reaches (40-10)*0.13 + 1.0 = 4.9x -- nearly five times the
-         * sprite -- on a 256x192 screen. That is the owner's *"orange ball
-         * visual effect that looks too big"* on side-A hits: a forward tilt is
-         * normal-element and light, so it lands here, and HEAVY_ENV tints
-         * player 1's spark RED (generate_fx_hit_sparks.py:30), which is the
-         * orange.
-         *
-         * Note the heavy branch above is a flat 1.0, so before this the LIGHT
-         * spark could draw five times the size of the HEAVY one -- the ramp was
-         * never bounded, only the damage feeding it was.
-         *
-         * There is no source number to derive a ceiling from: the N64 draws
-         * particles here, not sprites, so the sprite's size is a port choice
-         * and the owner is its oracle. 2.2 keeps a big hit clearly bigger than
-         * a small one while staying near the heavy spark's own scale. */
-        if (spark->scale > NDS_FX_HIT_SPARK_SCALE_MAX)
-        {
-            spark->scale = NDS_FX_HIT_SPARK_SCALE_MAX;
-            NDS_DIAG(gNdsFxHitSparkScaleClampCount++);
-        }
-    }
-    gNdsFxHitSparkSpawnCount++;
-    ndsFxEffectsEngage(NDS_FX_ENGAGED_SPRITES);
-}
-
-void ndsFxEffectsUpdate(void)
-{
-    u32 index;
-
-    if (ndsFxEffectsArenaValid() == FALSE)
-    {
-        return;
-    }
-    for (index = 0u; index < NDS_FX_HIT_SPARK_CAPACITY; index++)
-    {
-        NDSFxHitSpark *spark = &sNdsFxHitSparks[index];
-        u32 lifetime;
-
-        if (spark->active == FALSE)
-        {
-            continue;
-        }
-        spark->pos.x += spark->vel.x;
-        spark->pos.y += spark->vel.y;
-        spark->age++;
-        NDS_DIAG(gNdsFxHitSparkUpdateCount++);
-        lifetime = (spark->is_heavy != FALSE) ?
-            NDS_FX_HIT_SPARK_HEAVY_LIFETIME :
-            NDS_FX_HIT_SPARK_LIGHT_LIFETIME;
-        if (spark->age >= lifetime)
-        {
-            if (spark->is_heavy != FALSE)
-            {
-                Vec3f pos = spark->pos;
-                s32 player = spark->player;
-                s32 size = spark->size;
-
-                spark->active = FALSE;
-                ndsFxEffectCensusRecord(
-                    NDS_FX_EF_MANAGER_DAMAGE_NORMAL_LIGHT_MAKE_EFFECT,
-                    NDS_FX_SUBSTITUTE);
-                ndsFxHitSparkSpawn(&pos, player, size, FALSE, FALSE);
-            }
-            else
-            {
-                spark->active = FALSE;
-            }
-        }
-    }
-}
-
-/* Stream the hit-spark sheet from NitroFS straight into OBJ VRAM.
- *
- * It used to be a linked 22,528-byte array DMA'd in one shot. That array was
- * five whole steps of the boot-time taskman arena search (4,096 each), spent on
- * bytes that are read exactly once and then live in VRAM for the rest of the
- * run -- and it is what left NDS_PARTICLE_RUNTIME=1 with no arena to boot
- * into. The generator was already writing the identical payload to
- * assets/effects/, so this reads that instead.
- *
- * One frame cell at a time, through a stack buffer, with explicit 32-bit
- * stores. Two DS-specific reasons, both of which have bitten this project:
- * DMA cannot source from DTCM, where libnds puts the stack, so dmaCopyWords
- * from a local is silently wrong; and VRAM rejects 8-bit writes, so a memcpy
- * whose tail degrades to byte stores would corrupt the sheet rather than fail.
- * A u32 loop is immune to both. 44 cells at load time costs nothing. */
-void ndsFsLock(void);
-void ndsFsUnlock(void);
-
-static s32 ndsFxPrepareHitSparksUnlocked(u32 *vram_cursor)
-{
-    u32 bytes = NDS_FX_HIT_SPARK_ASSET_BYTES;
-    u32 cell[NDS_FX_HIT_SPARK_CELL_BYTES / sizeof(u32)];
-    FILE *file;
-    u32 offset;
-
-    _Static_assert(NDS_FX_HIT_SPARK_ASSET_BYTES ==
-                       NDS_FX_HIT_SPARK_CELL_BYTES *
-                           NDS_FX_HIT_SPARK_FRAME_COUNT,
-                   "Task 39 hit-spark payload size drifted");
-    *vram_cursor = (*vram_cursor +
-                    (NDS_IFCOMMON_OBJ_GFX_ALIGNMENT - 1u)) &
-                   ~(NDS_IFCOMMON_OBJ_GFX_ALIGNMENT - 1u);
-    if ((*vram_cursor + bytes) > NDS_IFCOMMON_OBJ_VRAM_BYTES)
-    {
-        return FALSE;
-    }
-    file = fopen(NDS_FX_HIT_SPARK_ASSET_PATH, "rb");
-    if (file == NULL)
-    {
-        gNdsFxObjVramBytes = 0u;
-        return FALSE;
-    }
-    sNdsFxHitSparkGfx =
-        (u16 *)((u8 *)SPRITE_GFX + *vram_cursor);
-    for (offset = 0u; offset < bytes;
-         offset += NDS_FX_HIT_SPARK_CELL_BYTES)
-    {
-        u32 *dst = (u32 *)(void *)((u8 *)sNdsFxHitSparkGfx + offset);
-        u32 word;
-
-        if (fread(cell, 1u, sizeof(cell), file) != sizeof(cell))
-        {
-            fclose(file);
-            sNdsFxHitSparkGfx = NULL;
-            gNdsFxObjVramBytes = 0u;
-            return FALSE;
-        }
-        for (word = 0u; word < (u32)(sizeof(cell) / sizeof(cell[0])); word++)
-        {
-            dst[word] = cell[word];
-        }
-    }
-    fclose(file);
-    *vram_cursor += bytes;
-    gNdsFxObjVramBytes = bytes;
-    gNdsFxObjVramRemaining =
-        NDS_IFCOMMON_OBJ_VRAM_BYTES - *vram_cursor;
-    return TRUE;
-}
-
-static s32 ndsFxPrepareHitSparks(u32 *vram_cursor)
-{
-    s32 result;
-
-    ndsFsLock();
-    gNdsCardOptional++;
-    result = ndsFxPrepareHitSparksUnlocked(vram_cursor);
-    gNdsCardOptional--;
-    ndsFsUnlock();
-    return result;
 }
 
 /* Drop the retained texture NAMES when the VRAM behind them is dropped.
@@ -495,13 +223,6 @@ void ndsIFCommonNativeOamDiscardTextures(void)
     sNdsIFCommonAnnounceActive = FALSE;
     sNdsIFCommonAnnounceGameSet = NDS_IFCOMMON_ANNOUNCE_TIME_UP;
 
-    /* And the Task 39 hit-spark sheet, which is not a texture name at all but a
-     * raw VRAM address -- (u8 *)SPRITE_GFX + vram_cursor, handed out by the same
-     * OBJ VRAM packing the prepare above redoes from scratch. Both draw sites
-     * guard on `!= NULL` only, so a stale pointer is indistinguishable from a
-     * live one and the sparks keep sampling whatever now occupies that offset. */
-    memset(sNdsFxHitSparks, 0, sizeof(sNdsFxHitSparks));
-    sNdsFxHitSparkGfx = NULL;
     ndsIFCommonResetPlayerTags();
     ndsIFCommonResetItemArrow();
 
@@ -554,8 +275,6 @@ void ndsIFCommonNativeOamInit(void)
     sNdsIFCommonPreparedFileSize = 0u;
     sNdsIFCommonAnnounceActive = FALSE;
     sNdsIFCommonAnnounceGameSet = NDS_IFCOMMON_ANNOUNCE_TIME_UP;
-    memset(sNdsFxHitSparks, 0, sizeof(sNdsFxHitSparks));
-    sNdsFxHitSparkGfx = NULL;
     ndsIFCommonResetPlayerTags();
     ndsIFCommonResetCommonLetters();
     gNdsFxSpawnTicks = 0u;
@@ -564,13 +283,7 @@ void ndsIFCommonNativeOamInit(void)
     gNdsFxFrameTicks = 0u;
     gNdsFxMaxFrameTicks = 0u;
     gNdsFxEngagementMask = 0u;
-    gNdsFxHitSparkSpawnCount = 0u;
-    gNdsFxHitSparkUpdateCount = 0u;
-    gNdsFxHitSparkDrawCount = 0u;
-    gNdsFxHitSparkDropCount = 0u;
     gNdsFxFlashDrawCount = 0u;
-    gNdsFxArenaRejectCount = 0u;
-    gNdsFxArenaBootSize = gNdsTaskmanArenaChosenSize;
     gNdsFxObjVramBytes = 0u;
     gNdsFxObjVramRemaining = NDS_IFCOMMON_OBJ_VRAM_BYTES;
     /* The battle's first OBJ write: a held frame's OBJs (the 1P intro's,
@@ -585,13 +298,16 @@ void ndsIFCommonNativeOamInit(void)
 /* Fixed GO slot bases inside the GO bank. G 7168 + O 7168 + ! 3072. */
 static const u32 sNdsIFCommonGoSlotBases[3] = { 0u, 7168u, 14336u };
 
-s32 ndsIFCommonNativeOamPrepareGameStatus(void *file_data,
-                                           size_t file_size)
-{
-    u32 start;
-    u32 vram_cursor;
-    u32 go_index;
+/* Of the sub screen's spare bytes (ndsIFCommonEndBakeStore). */
+__attribute__((used)) volatile u32 gNdsIFCommonEndBakedSpareBytes;
 
+/* A battle's countdown file comes in (ndsRelocLoadIfGameStatus, which reads
+ * it): first this, then its three streams, then the image that stays. The held
+ * frame (the 1P intro's banners, the SSS) still reads bank E, so GO's tiles
+ * showed through its sprites (owner 2026-10-01: intro banners full of blue
+ * blocks): the hold ends here, and the cover stands until the battle presents. */
+void ndsIFCommonNativeOamBeginGameStatus(void)
+{
     _Static_assert(NDS_IFCOMMON_GO_BANK_BYTES == 17408u,
                    "GO bank size drifted");
     _Static_assert(NDS_IFCOMMON_END_BANK_BYTES == 20736u,
@@ -599,27 +315,9 @@ s32 ndsIFCommonNativeOamPrepareGameStatus(void *file_data,
     _Static_assert(NDS_IFCOMMON_USED_BYTES <= NDS_IFCOMMON_OBJ_VRAM_BYTES,
                    "fixed banks exceed OBJ VRAM");
 
-    if ((file_data == NULL) ||
-        (file_size < NDS_IFCOMMON_GAME_STATUS_SIZE))
-    {
-        gNdsIFCommonNativeOamPrepareFailCount++;
-        return FALSE;
-    }
-    if ((sNdsIFCommonPrepared != FALSE) &&
-        (sNdsIFCommonPreparedFile == file_data))
-    {
-        return TRUE;
-    }
-    /* This bake runs while the battle's files load -- before the OAM init
-     * below it, which used to be the hold's only end on this path. The held
-     * frame (the 1P intro's banners, the SSS) still reads bank E, so baking
-     * the GO, spark and end tiles into it showed them through the held
-     * sprites (owner 2026-10-01: intro banners full of blue blocks). End the
-     * hold first; the cover stands until the battle presents. */
     ndsPlatformTransitionThaw();
-
-    start = cpuGetTiming();
     gNdsIFCommonNativeOamPrepareCount++;
+    gNdsIFCommonNativeOamPrepareTicks = 0u;
     gNdsIFCommonNativeOamPrepareAssets = 0u;
     gNdsIFCommonNativeOamPrepareTiles = 0u;
     gNdsIFCommonNativeOamPrepareBytes = 0u;
@@ -644,53 +342,77 @@ s32 ndsIFCommonNativeOamPrepareGameStatus(void *file_data,
     sNdsIFCommonEndLent = FALSE;
     sNdsIFCommonAnnounceActive = FALSE;
     sNdsIFCommonAnnounceGameSet = NDS_IFCOMMON_ANNOUNCE_TIME_UP;
-    /* A new load is the full file again; the previous scene's compact image
-     * and baked streams died with its heap. */
-    sNdsIFCommonCompact = FALSE;
+    /* The last scene's end banks died with its heap. */
     sNdsIFCommonEndBaked[0] = NULL;
     sNdsIFCommonEndBaked[1] = NULL;
     sNdsIFCommonEndBakedWords[0] = 0u;
     sNdsIFCommonEndBakedWords[1] = 0u;
+    gNdsIFCommonEndBakedBytes = 0u;
+    gNdsIFCommonEndBakedSpareBytes = 0u;
+}
 
-    if (ndsIFCommonBindGameStatusMetadata(file_data, file_size) == FALSE)
+static u16 *ndsIFCommonEndBakeStore(u32 words);
+
+/* `index` 0: GO, unpacked to its bank. 1 and 2: TIME UP and GAME SET, kept as
+ * they are until the match ends (ndsIFCommonNativeOamPrepareAnnouncement). */
+s32 ndsIFCommonNativeOamTakeStream(u32 index, const u16 *stream, u32 words)
+{
+    volatile u16 *kept;
+    u32 i;
+
+    if (index == 0u)
     {
-        gNdsIFCommonNativeOamPrepareFailCount++;
-        gNdsIFCommonNativeOamPrepareTicks = cpuGetTiming() - start;
-        gNdsIFCommonNativeOamLastFallbackReason =
-            nNDSIFCommonFallbackBadAsset;
+        return ndsIFCommonUnpack(stream, words, NDS_IFCOMMON_GO_BANK_BASE,
+                                 NDS_IFCOMMON_GO_BANK_BYTES);
+    }
+    kept = ndsIFCommonEndBakeStore(words);
+    if (kept == NULL)
+    {
+        NDS_DIAG(gNdsIFCommonEndBakedFailCount++);
         return FALSE;
     }
-    for (go_index = 0u; go_index < 3u; go_index++)
+    /* Halfword stores (VRAM drops byte stores): volatile keeps the compiler
+     * from turning the loop into memcpy. */
+    for (i = 0u; i < words; i++)
     {
-        if (ndsIFCommonBakeDirectAsset(go_index, file_data, file_size,
-                                       NDS_IFCOMMON_GO_BANK_BASE +
-                                           sNdsIFCommonGoSlotBases[
-                                               go_index]) == FALSE)
+        kept[i] = stream[i];
+    }
+    sNdsIFCommonEndBaked[index - 1u] = (u16 *)kept;
+    sNdsIFCommonEndBakedWords[index - 1u] = words;
+    NDS_DIAG(gNdsIFCommonEndBakedBytes += words * sizeof(u16));
+    return TRUE;
+}
+
+/* The image is in place and has its pointers. `map` turns an offset of the
+ * extracted file into one of the image. */
+s32 ndsIFCommonNativeOamEndGameStatus(
+    const void *image, size_t bytes,
+    s32 (*map)(u32 source_offset, u32 bytes, u32 *out_offset))
+{
+    u32 go;
+
+    if (ndsIFCommonBindGameStatusMetadata(image, bytes, map) == FALSE)
+    {
+        goto failed;
+    }
+    for (go = 0u; go < 3u; go++)
+    {
+        if (ndsIFCommonLayTiles(go, NDS_IFCOMMON_GO_BANK_BASE +
+                                        sNdsIFCommonGoSlotBases[go]) == FALSE)
         {
-            gNdsIFCommonNativeOamPrepareFailCount++;
-            gNdsIFCommonNativeOamPrepareTicks = cpuGetTiming() - start;
-            gNdsIFCommonNativeOamLastFallbackReason =
-                nNDSIFCommonFallbackBadAsset;
-            return FALSE;
+            goto failed;
         }
     }
-    vram_cursor = NDS_IFCOMMON_SPARK_BANK_BASE;
-    if (ndsFxPrepareHitSparks(&vram_cursor) == FALSE)
-    {
-        gNdsIFCommonNativeOamPrepareFailCount++;
-        gNdsIFCommonNativeOamPrepareTicks = cpuGetTiming() - start;
-        gNdsIFCommonNativeOamLastFallbackReason =
-            nNDSIFCommonFallbackBadAsset;
-        return FALSE;
-    }
-
     sNdsIFCommonPrepared = TRUE;
-    sNdsIFCommonPreparedFile = file_data;
-    sNdsIFCommonPreparedFileSize = file_size;
+    sNdsIFCommonPreparedFile = image;
+    sNdsIFCommonPreparedFileSize = bytes;
     gNdsIFCommonNativeOamPrepareBytes = NDS_IFCOMMON_USED_BYTES;
-    gNdsIFCommonNativeOamPrepareTicks = cpuGetTiming() - start;
     gNdsIFCommonNativeOamPrepareSuccessCount++;
     return TRUE;
+failed:
+    gNdsIFCommonNativeOamPrepareFailCount++;
+    gNdsIFCommonNativeOamLastFallbackReason = nNDSIFCommonFallbackBadAsset;
+    return FALSE;
 }
 
 /* A battle announces GO once, and nothing draws its tiles again: half a second
@@ -749,9 +471,7 @@ s32 ndsIFCommonNativeOamPrepareAnnouncement(u32 game_set)
         return FALSE;
     }
     if ((sNdsIFCommonPrepared == FALSE) ||
-        (sNdsIFCommonPreparedFile == NULL) ||
-        ((sNdsIFCommonCompact == FALSE) &&
-         (sNdsIFCommonPreparedFileSize < NDS_IFCOMMON_GAME_STATUS_SIZE)))
+        (sNdsIFCommonPreparedFile == NULL))
     {
         gNdsIFCommonNativeOamPrepareFailCount++;
         gNdsIFCommonNativeOamLastFallbackReason =
@@ -769,127 +489,41 @@ s32 ndsIFCommonNativeOamPrepareAnnouncement(u32 game_set)
     ndsIFCommonResetCommonLetters();
     slots = (game_set != FALSE) ? sNdsIFCommonGameSetSlots :
                                   sNdsIFCommonTimeUpSlots;
-    if (sNdsIFCommonCompact != FALSE)
-    {
-        /* The letters' pixels are not resident: lay the tiles out exactly as
-         * the bake below would, then expand the pre-baked bank image. */
-        const u16 *stream = sNdsIFCommonEndBaked[game_set];
-        u32 words = sNdsIFCommonEndBakedWords[game_set];
-        u16 *out = (u16 *)((u8 *)SPRITE_GFX + NDS_IFCOMMON_END_BANK_BASE);
-        u32 out_words = NDS_IFCOMMON_END_BANK_BYTES / sizeof(u16);
-        u32 at = 0u;
-        u32 i = 0u;
-
-        for (slot = 0u; slot < 6u; slot++)
-        {
-            if ((stream == NULL) ||
-                (ndsIFCommonBakeDirectAssetTo(
-                     slots[slot].asset_index, sNdsIFCommonPreparedFile,
-                     sNdsIFCommonPreparedFileSize,
-                     NDS_IFCOMMON_END_BANK_BASE + slots[slot].bank_offset,
-                     (u16 *)SPRITE_GFX, 0u, TRUE, FALSE) == FALSE))
-            {
-                stream = NULL;
-                break;
-            }
-        }
-        while ((stream != NULL) && (i < words) && (at < out_words))
-        {
-            u32 control = stream[i++];
-            u32 count = control & 0x7fffu;
-
-            if ((count == 0u) || ((at + count) > out_words))
-            {
-                stream = NULL;
-                break;
-            }
-            if ((control & 0x8000u) != 0u)
-            {
-                if ((i + count) > words)
-                {
-                    stream = NULL;
-                    break;
-                }
-                while (count-- != 0u)
-                {
-                    out[at++] = stream[i++];
-                }
-            }
-            else
-            {
-                while (count-- != 0u)
-                {
-                    out[at++] = 0u;
-                }
-            }
-        }
-        if ((stream == NULL) || (at != out_words) || (i != words))
-        {
-            for (slot = 0u; slot < 6u; slot++)
-            {
-                NDSIFCommonNativeAsset *dead =
-                    &sNdsIFCommonAssets[slots[slot].asset_index];
-                u32 dead_tile;
-
-                for (dead_tile = 0u; dead_tile < NDS_IFCOMMON_MAX_TILES;
-                     dead_tile++)
-                {
-                    dead->tiles[dead_tile].gfx = NULL;
-                }
-            }
-            sNdsIFCommonAnnounceActive = FALSE;
-            NDS_DIAG(gNdsIFCommonEndBakedFailCount++);
-            gNdsIFCommonNativeOamPrepareFailCount++;
-            gNdsIFCommonNativeOamPrepareTicks += cpuGetTiming() - start;
-            gNdsIFCommonNativeOamLastFallbackReason =
-                nNDSIFCommonFallbackBadAsset;
-            return FALSE;
-        }
-        NDS_DIAG(gNdsIFCommonEndBakedDecodeCount++);
-        sNdsIFCommonAnnounceActive = TRUE;
-        sNdsIFCommonAnnounceGameSet = game_set;
-        gNdsIFCommonNativeOamPrepareTicks += cpuGetTiming() - start;
-        gNdsIFCommonNativeOamPrepareSuccessCount++;
-        return TRUE;
-    }
     for (slot = 0u; slot < 6u; slot++)
     {
-        u32 asset_index = slots[slot].asset_index;
-        NDSIFCommonNativeAsset *asset = &sNdsIFCommonAssets[asset_index];
-        u32 tile;
-
-        for (tile = 0u; tile < NDS_IFCOMMON_MAX_TILES; tile++)
+        if (ndsIFCommonLayTiles(slots[slot].asset_index,
+                                NDS_IFCOMMON_END_BANK_BASE +
+                                    slots[slot].bank_offset) == FALSE)
         {
-            asset->tiles[tile].gfx = NULL;
-        }
-        if (ndsIFCommonBakeDirectAsset(
-                asset_index, sNdsIFCommonPreparedFile,
-                sNdsIFCommonPreparedFileSize,
-                NDS_IFCOMMON_END_BANK_BASE + slots[slot].bank_offset) ==
-            FALSE)
-        {
-            u32 clear;
-
-            for (clear = 0u; clear <= slot; clear++)
-            {
-                NDSIFCommonNativeAsset *dead =
-                    &sNdsIFCommonAssets[slots[clear].asset_index];
-                u32 dead_tile;
-
-                for (dead_tile = 0u; dead_tile < NDS_IFCOMMON_MAX_TILES;
-                     dead_tile++)
-                {
-                    dead->tiles[dead_tile].gfx = NULL;
-                }
-            }
-            sNdsIFCommonAnnounceActive = FALSE;
-            gNdsIFCommonNativeOamPrepareFailCount++;
-            gNdsIFCommonNativeOamPrepareTicks += cpuGetTiming() - start;
-            gNdsIFCommonNativeOamLastFallbackReason =
-                nNDSIFCommonFallbackBadAsset;
-            return FALSE;
+            break;
         }
     }
+    if ((slot != 6u) || (sNdsIFCommonEndBaked[game_set] == NULL) ||
+        (ndsIFCommonUnpack(sNdsIFCommonEndBaked[game_set],
+                           sNdsIFCommonEndBakedWords[game_set],
+                           NDS_IFCOMMON_END_BANK_BASE,
+                           NDS_IFCOMMON_END_BANK_BYTES) == FALSE))
+    {
+        for (slot = 0u; slot < 6u; slot++)
+        {
+            NDSIFCommonNativeAsset *dead =
+                &sNdsIFCommonAssets[slots[slot].asset_index];
+            u32 tile;
+
+            for (tile = 0u; tile < NDS_IFCOMMON_MAX_TILES; tile++)
+            {
+                dead->tiles[tile].gfx = NULL;
+            }
+        }
+        sNdsIFCommonAnnounceActive = FALSE;
+        NDS_DIAG(gNdsIFCommonEndBakedFailCount++);
+        gNdsIFCommonNativeOamPrepareFailCount++;
+        gNdsIFCommonNativeOamPrepareTicks += cpuGetTiming() - start;
+        gNdsIFCommonNativeOamLastFallbackReason =
+            nNDSIFCommonFallbackBadAsset;
+        return FALSE;
+    }
+    NDS_DIAG(gNdsIFCommonEndBakedDecodeCount++);
     sNdsIFCommonAnnounceActive = TRUE;
     sNdsIFCommonAnnounceGameSet = game_set;
     gNdsIFCommonNativeOamPrepareTicks += cpuGetTiming() - start;
@@ -902,9 +536,7 @@ s32 ndsIFCommonNativeOamPrepareClouds(void)
     u32 start;
 
     if ((sNdsIFCommonPrepared == FALSE) ||
-        (sNdsIFCommonPreparedFile == NULL) ||
-        ((sNdsIFCommonCompact == FALSE) &&
-         (sNdsIFCommonPreparedFileSize < NDS_IFCOMMON_GAME_STATUS_SIZE)))
+        (sNdsIFCommonPreparedFile == NULL))
     {
         gNdsIFCommonNativeOamPrepareCloudFailureStage = 1u;
         gNdsIFCommonNativeOamPrepareFailCount++;
@@ -946,160 +578,6 @@ s32 ndsIFCommonNativeOamPrepareClouds(void)
 
 extern void *syTaskmanMalloc(size_t size, u32 align);
 
-static u32 ndsIFCommonPayloadBytes(const Sprite *sprite, const Bitmap *bitmap)
-{
-    u32 texels = (u32)(u16)bitmap->width_img * (u32)(u16)bitmap->actualHeight;
-
-    switch (sprite->bmsiz)
-    {
-    case G_IM_SIZ_4b: return (texels + 1u) / 2u;
-    case G_IM_SIZ_8b: return texels;
-    case G_IM_SIZ_16b: return texels * 2u;
-    case G_IM_SIZ_32b: return texels * 4u;
-    default: return 0u;
-    }
-}
-
-/* Ranges (offset from the prepared file, bytes) the compact image may drop:
- * every bitmap payload of an asset with OBJ tiles -- the GO and end letters,
- * whose pixels are baked here and never read again. Returns 0 (keep the
- * whole file) if any range is out of the file, exceeds `max`, or shares a
- * byte with a payload whose asset keeps its pixels (lamps, rod, frame: the
- * cloud and traffic atlases read them after this point). */
-u32 ndsIFCommonNativeOamLetterPayloads(u32 *offsets, u32 *bytes, u32 max)
-{
-    const u8 *base = (const u8 *)sNdsIFCommonPreparedFile;
-    size_t size = sNdsIFCommonPreparedFileSize;
-    u32 count = 0u;
-    u32 pass;
-
-    if ((sNdsIFCommonPrepared == FALSE) || (base == NULL) ||
-        (sNdsIFCommonCompact != FALSE))
-    {
-        return 0u;
-    }
-    for (pass = 0u; pass < 2u; pass++)
-    {
-        u32 asset_index;
-
-        for (asset_index = 0u; asset_index < NDS_IFCOMMON_ASSET_COUNT;
-             asset_index++)
-        {
-            const Sprite *sprite = sNdsIFCommonAssets[asset_index].sprite;
-            u32 letter =
-                (sNdsIFCommonAssetSpecs[asset_index].tile_count != 0u) ?
-                    TRUE : FALSE;
-            u32 b;
-
-            if (sprite == NULL)
-            {
-                return 0u;
-            }
-            if ((pass == 0u) != (letter != FALSE))
-            {
-                continue;
-            }
-            for (b = 0u; b < (u32)(u16)sprite->nbitmaps; b++)
-            {
-                const Bitmap *bitmap = &sprite->bitmap[b];
-                u32 payload = ndsIFCommonPayloadBytes(sprite, bitmap);
-                uintptr_t at = (uintptr_t)bitmap->buf - (uintptr_t)base;
-                u32 i;
-
-                if ((bitmap->buf == NULL) || (payload == 0u))
-                {
-                    continue;
-                }
-                if ((at >= size) || (payload > (size - at)))
-                {
-                    return 0u;
-                }
-                if (pass == 0u)
-                {
-                    for (i = 0u; i < count; i++)
-                    {
-                        if ((offsets[i] == (u32)at) && (bytes[i] == payload))
-                        {
-                            break;
-                        }
-                    }
-                    if (i < count)
-                    {
-                        continue;
-                    }
-                    if (count >= max)
-                    {
-                        return 0u;
-                    }
-                    offsets[count] = (u32)at;
-                    bytes[count] = payload;
-                    count++;
-                    continue;
-                }
-                for (i = 0u; i < count; i++)
-                {
-                    if (((u32)at < (offsets[i] + bytes[i])) &&
-                        (offsets[i] < ((u32)at + payload)))
-                    {
-                        return 0u;
-                    }
-                }
-            }
-        }
-    }
-    return count;
-}
-
-static u32 ndsIFCommonRleEncode(const u16 *in, u32 n, u16 *out, u32 cap)
-{
-    u32 i = 0u;
-    u32 o = 0u;
-
-    while (i < n)
-    {
-        if (in[i] == 0u)
-        {
-            u32 run = 0u;
-
-            while (((i + run) < n) && (in[i + run] == 0u) && (run < 0x7fffu))
-            {
-                run++;
-            }
-            if (o >= cap)
-            {
-                return 0u;
-            }
-            out[o++] = (u16)run;
-            i += run;
-        }
-        else
-        {
-            u32 start = i;
-            u32 literal = 0u;
-
-            /* A lone zero between texels stays literal: a zero run costs a
-             * control word either way. */
-            while ((i < n) && (literal < 0x7fffu))
-            {
-                if ((in[i] == 0u) && (((i + 1u) >= n) || (in[i + 1u] == 0u)))
-                {
-                    break;
-                }
-                i++;
-                literal++;
-            }
-            if ((o + 1u + literal) > cap)
-            {
-                return 0u;
-            }
-            out[o++] = (u16)(0x8000u | literal);
-            memcpy(&out[o], &in[start], literal * sizeof(u16));
-            o += literal;
-        }
-    }
-    return o;
-}
-
 /* Where an end stream is kept (2026-10-18). Bank H is the sub screen's BG0
  * console (nds_platform.c consoleInit: 4bpp font tiles from its char base,
  * one 2 KB map at its map base), and the bytes between the font's last tile
@@ -1109,9 +587,8 @@ static u32 ndsIFCommonRleEncode(const u16 *in, u32 n, u16 *out, u32 cap)
  * stream that does not fit takes the scene heap, as it did. */
 #define NDS_IFCOMMON_END_SPARE_BANK_BASE 0x06200000u
 #define NDS_IFCOMMON_END_SPARE_BANK_BYTES 0x8000u
-__attribute__((used)) volatile u32 gNdsIFCommonEndBakedSpareBytes;
 
-static u16 *ndsIFCommonEndBakeStore(u32 words, u32 *spare_used)
+static u16 *ndsIFCommonEndBakeStore(u32 words)
 {
     PrintConsole *console = consoleSelect(NULL);
     u32 bytes = ((words * (u32)sizeof(u16)) + 3u) & ~3u;
@@ -1129,139 +606,18 @@ static u16 *ndsIFCommonEndBakeStore(u32 words, u32 *spare_used)
              (((uintptr_t)console->fontCharOffset +
                (uintptr_t)console->font.numChars) * 32u);
         hi = (uintptr_t)console->fontBgMap;
-        at = ((lo + 3u) & ~(uintptr_t)3u) + *spare_used;
+        at = ((lo + 3u) & ~(uintptr_t)3u) + gNdsIFCommonEndBakedSpareBytes;
         if ((lo >= NDS_IFCOMMON_END_SPARE_BANK_BASE) && (hi > lo) &&
             (hi <= (NDS_IFCOMMON_END_SPARE_BANK_BASE +
                     NDS_IFCOMMON_END_SPARE_BANK_BYTES)) &&
             ((at + bytes) <= hi))
         {
-            *spare_used += bytes;
             gNdsIFCommonEndBakedSpareBytes += bytes;
             return (u16 *)at;
         }
     }
     return (u16 *)syTaskmanMalloc(bytes, 4u);
 }
-
-/* Bake TIME UP (0) and GAME SET (1) into RAM images of the end bank, exactly
- * as ndsIFCommonNativeOamPrepareAnnouncement would bake them into OBJ VRAM,
- * and keep them run-length coded (ndsIFCommonEndBakeStore). `scratch` holds
- * one bank image; `code` holds the worst-case stream. Must run while the
- * full file is still the prepared file. */
-s32 ndsIFCommonNativeOamBakeEndVariants(u16 *scratch, u16 *code,
-                                        u32 code_capacity_words)
-{
-    u32 game_set;
-    u32 spare_used = 0u;
-
-    if ((sNdsIFCommonPrepared == FALSE) || (sNdsIFCommonCompact != FALSE) ||
-        (scratch == NULL) || (code == NULL))
-    {
-        return FALSE;
-    }
-    gNdsIFCommonEndBakedBytes = 0u;
-    for (game_set = 0u; game_set < 2u; game_set++)
-    {
-        const NDSIFCommonEndSlot *slots =
-            (game_set != 0u) ? sNdsIFCommonGameSetSlots :
-                               sNdsIFCommonTimeUpSlots;
-        u32 slot;
-        u32 words;
-        u16 *resident;
-
-        memset(scratch, 0, NDS_IFCOMMON_END_BANK_BYTES);
-        for (slot = 0u; slot < 6u; slot++)
-        {
-            if (ndsIFCommonBakeDirectAssetTo(
-                    slots[slot].asset_index, sNdsIFCommonPreparedFile,
-                    sNdsIFCommonPreparedFileSize,
-                    NDS_IFCOMMON_END_BANK_BASE + slots[slot].bank_offset,
-                    scratch, NDS_IFCOMMON_END_BANK_BASE, FALSE, TRUE) ==
-                FALSE)
-            {
-                NDS_DIAG(gNdsIFCommonEndBakedFailCount++);
-                return FALSE;
-            }
-        }
-        words = ndsIFCommonRleEncode(
-            scratch, NDS_IFCOMMON_END_BANK_BYTES / sizeof(u16), code,
-            code_capacity_words);
-        resident = (words != 0u) ?
-            ndsIFCommonEndBakeStore(words, &spare_used) : NULL;
-        if (resident == NULL)
-        {
-            NDS_DIAG(gNdsIFCommonEndBakedFailCount++);
-            return FALSE;
-        }
-        /* Halfword stores (VRAM drops byte stores): volatile keeps the
-         * compiler from turning the loop into memcpy. */
-        for (slot = 0u; slot < words; slot++)
-        {
-            ((volatile u16 *)resident)[slot] = code[slot];
-        }
-        sNdsIFCommonEndBaked[game_set] = resident;
-        sNdsIFCommonEndBakedWords[game_set] = words;
-        NDS_DIAG(gNdsIFCommonEndBakedBytes += words * sizeof(u16));
-    }
-    return TRUE;
-}
-
-/* The loader copied the file into its compact image: move every retained
- * pointer into it. `map` turns a source offset (and a byte count that must
- * stay contiguous) into a compact offset. All-or-nothing. */
-s32 ndsIFCommonNativeOamIsPreparedFile(const void *file_data)
-{
-    return ((sNdsIFCommonPrepared != FALSE) &&
-            (sNdsIFCommonPreparedFile == file_data)) ? TRUE : FALSE;
-}
-
-s32 ndsIFCommonNativeOamRebaseGameStatus(
-    const void *old_base, size_t old_size, void *new_base, size_t new_size,
-    s32 (*map)(u32 source_offset, u32 bytes, u32 *out_offset), u32 compact)
-{
-    const Sprite *sprites[NDS_IFCOMMON_ASSET_COUNT];
-    u32 asset_index;
-
-    if ((sNdsIFCommonPrepared == FALSE) ||
-        (sNdsIFCommonPreparedFile != old_base) || (map == NULL) ||
-        (new_base == NULL))
-    {
-        return FALSE;
-    }
-    for (asset_index = 0u; asset_index < NDS_IFCOMMON_ASSET_COUNT;
-         asset_index++)
-    {
-        const Sprite *sprite = sNdsIFCommonAssets[asset_index].sprite;
-        uintptr_t at = (uintptr_t)sprite - (uintptr_t)old_base;
-        u32 mapped;
-
-        if ((sprite == NULL) || (at >= old_size) ||
-            (map((u32)at, sizeof(Sprite), &mapped) == FALSE) ||
-            ((mapped + sizeof(Sprite)) > new_size))
-        {
-            return FALSE;
-        }
-        sprites[asset_index] =
-            (const Sprite *)((const u8 *)new_base + mapped);
-    }
-    for (asset_index = 0u; asset_index < NDS_IFCOMMON_ASSET_COUNT;
-         asset_index++)
-    {
-        NDSIFCommonNativeAsset *asset = &sNdsIFCommonAssets[asset_index];
-
-        asset->sprite = sprites[asset_index];
-        /* The loader already re-seated the Sprite's own bitmap pointer. */
-        asset->bitmap = sprites[asset_index]->bitmap;
-    }
-    sNdsIFCommonPreparedFile = new_base;
-    sNdsIFCommonPreparedFileSize = new_size;
-    sNdsIFCommonCompact = (compact != FALSE) ? TRUE : FALSE;
-    return TRUE;
-}
-
-_Static_assert(NDS_IFCOMMON_END_BANK_IMAGE_BYTES ==
-                   NDS_IFCOMMON_END_BANK_BYTES,
-               "the loader's end-bank scratch must match the bank");
 
 #if NDS_1P_GAME
 static void ndsIFCommonTrainingFrameBegin(void);
@@ -1308,7 +664,6 @@ void ndsIFCommonNativeOamBeginFrame(void)
     gNdsIFCommonNativeOamFrameCloudDrawCount = 0u;
     NDS_DIAG(gNdsIFCommonNativeOamLastFallbackReason =
         nNDSIFCommonFallbackNone);
-    ndsFxHitSparksDraw();
 }
 
 static s32 ndsIFCommonAssetForSObj(const SObj *sobj)
@@ -1371,96 +726,6 @@ static s32 ndsIFCommonMatrixForScale(u16 inverse)
     sNdsIFCommonMatrixInverse[matrix_index] = inverse;
     oamRotateScale(&oamMain, (int)matrix_index, 0, inverse, inverse);
     return (s32)matrix_index;
-}
-
-static void ndsFxHitSparksDraw(void)
-{
-    u32 index;
-
-    if ((sNdsFxHitSparkGfx == NULL) || (gGMCameraGObj == NULL) ||
-        (CObjGetStruct(gGMCameraGObj) == NULL) ||
-        (ndsFxEffectsArenaValid() == FALSE))
-    {
-        return;
-    }
-    for (index = 0u; index < NDS_FX_HIT_SPARK_CAPACITY; index++)
-    {
-        NDSFxHitSpark *spark = &sNdsFxHitSparks[index];
-        Vec3f pos;
-        f32 projected_x;
-        f32 projected_y;
-        f32 scale;
-        u32 scale_q16;
-        u32 frame;
-        u16 inverse;
-        s32 matrix_index;
-        s32 center_x;
-        s32 center_y;
-        s32 size_double;
-
-        if (spark->active == FALSE)
-        {
-            continue;
-        }
-        if (sNdsIFCommonNextOamID < 0)
-        {
-            NDS_DIAG(gNdsFxHitSparkDropCount++);
-            break;
-        }
-        pos = spark->pos;
-        func_ovl2_800EB924(CObjGetStruct(gGMCameraGObj),
-                           gGMCameraMatrix, &pos,
-                           &projected_x, &projected_y);
-        center_x = ndsIFCommonRoundFloatHalfUp(
-            ndsIFCommonBattleScreenX(projected_x));
-        center_y = ndsIFCommonRoundFloatHalfUp(
-            ndsIFCommonBattleScreenY(projected_y));
-        if ((center_x < -16) || (center_x > 272) ||
-            (center_y < -16) || (center_y > 208))
-        {
-            continue;
-        }
-
-        scale = spark->scale * NDS_FX_HIT_SPARK_SCREEN_SCALE;
-        scale_q16 = (u32)((scale * 65536.0F) + 0.5F);
-        if (scale_q16 == 0u)
-        {
-            continue;
-        }
-        inverse = (u16)(((1u << 24) + (scale_q16 / 2u)) / scale_q16);
-        matrix_index = ndsIFCommonMatrixForScale(inverse);
-        if (matrix_index < 0)
-        {
-            NDS_DIAG(gNdsFxHitSparkDropCount++);
-            continue;
-        }
-        if (spark->is_heavy != FALSE)
-        {
-            frame = NDS_FX_HIT_SPARK_HEAVY_OFFSET +
-                ((u32)spark->player * NDS_FX_HIT_SPARK_HEAVY_FRAMES) +
-                (((u32)spark->age * NDS_FX_HIT_SPARK_HEAVY_FRAMES) /
-                 NDS_FX_HIT_SPARK_HEAVY_LIFETIME);
-        }
-        else
-        {
-            frame = ((u32)spark->player *
-                     NDS_FX_HIT_SPARK_LIGHT_FRAMES) +
-                (((u32)spark->age * NDS_FX_HIT_SPARK_LIGHT_FRAMES) /
-                 NDS_FX_HIT_SPARK_LIGHT_LIFETIME);
-        }
-        size_double = (scale_q16 > (1u << 16)) ? TRUE : FALSE;
-        oamSet(&oamMain, sNdsIFCommonNextOamID,
-               center_x - (size_double ? 16 : 8),
-               center_y - (size_double ? 16 : 8),
-               0, 15, SpriteSize_16x16, SpriteColorFormat_Bmp,
-               sNdsFxHitSparkGfx +
-                   (frame * (NDS_FX_HIT_SPARK_CELL_BYTES / 2u)),
-               matrix_index, size_double, false, false, false, false);
-        sNdsIFCommonNextOamID--;
-        sNdsIFCommonFrameNeedsCommit = TRUE;
-        gNdsIFCommonNativeOamFrameObjectCount++;
-        NDS_DIAG(gNdsFxHitSparkDrawCount++);
-    }
 }
 
 #if NDS_SHIP_TELEMETRY

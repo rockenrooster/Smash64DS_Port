@@ -550,7 +550,6 @@ nds_sqrtf.o: CFLAGS += -marm
 
 scene_backend.o: $(SCENE_BACKEND_SLICES) $(NDS_SCENE_HARNESS_CONFIG)
 scene_harness.o battleship_grinishie_scale.o: $(NDS_SCENE_HARNESS_CONFIG)
-nds_ifcommon_oam.o: $(NDS_FX_HIT_SPARKS_INC)
 
 $(NDS_BATTLESHIP_IMPORT_OVERLAY_STAMP): \
 		$(NDS_BATTLESHIP_IMPORT_OVERLAY_GENERATOR) \

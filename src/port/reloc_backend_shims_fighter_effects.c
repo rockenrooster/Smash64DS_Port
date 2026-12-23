@@ -1070,7 +1070,7 @@ efManagerDamageNormalLightMakeEffect(Vec3f *pos, s32 player, s32 size,
     ndsFxEffectCensusRecord(
         NDS_FX_EF_MANAGER_DAMAGE_NORMAL_LIGHT_MAKE_EFFECT,
         NDS_FX_SUBSTITUTE);
-    ndsFxHitSparkSpawn(pos, player, size, is_static, FALSE);
+    (void)pos; (void)player; (void)size; (void)is_static;
     return NULL;
 }
 
@@ -1081,7 +1081,7 @@ efManagerDamageNormalHeavyMakeEffect(Vec3f *pos, s32 player, s32 size)
     ndsFxEffectCensusRecord(
         NDS_FX_EF_MANAGER_DAMAGE_NORMAL_HEAVY_MAKE_EFFECT,
         NDS_FX_SUBSTITUTE);
-    ndsFxHitSparkSpawn(pos, player, size, FALSE, TRUE);
+    (void)pos; (void)player; (void)size;
     return NULL;
 }
 
@@ -1095,7 +1095,7 @@ efManagerDamageNormalHeavyMakeEffect(Vec3f *pos, s32 player, s32 size)
  * at ftmain.c:2715. A side-A attack is normal-element and never arrives here.
  *
  * The scale left alone at the source-derived value. The owner filed an orange
- * ball on side-A hits; normal-element hits go to ndsFxHitSparkSpawn under
+ * ball on side-A hits; normal-element hits go to the source particles under
  * NDS_TASK39_FX_SPRITES, which is where that row has to be answered. */
 __attribute__((weak)) LBParticle *efManagerDamageFireMakeEffect(Vec3f *pos,
                                                                s32 size)
