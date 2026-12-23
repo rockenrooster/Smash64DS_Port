@@ -461,13 +461,14 @@ static u32 gNdsTaskmanHeapGeneration, sNdsStageGxGeneration = 9;
 static u32 gNdsStageProgLoads, gNdsStageProgBytes, gNdsStageProgSegments, gNdsStageProgDeclines, gNdsStageProgReason;
 static u32 sNdsStageGxBodyBytes, sNdsStageGxExtraBytes, sNdsStageGxPatchCount, sNdsStageGxPatchAt;
 static u8 *sNdsStageGxBody; static void *sNdsStageGxExtra;
+static u32 gNdsCardOptional;  /* a load that fails to read it goes on (nds_card_errors.c) */
 NDSStageGxProgram gNdsStageGxProgram;
 static const char *ndsStageGxPath(void) { return "x"; }
 static u32 ndsStageGxSourceHash(void) { return SOURCE_HASH; }
 static s32 ndsRelocAssetStreamOpen(NdsRelocAssetStream *s, const char *p) { (void)p; s->file = file; return TRUE; }
 static s32 ndsRelocAssetStreamRead(NdsRelocAssetStream *s, u32 at, void *dst, u32 n) {
-    assert(s->file && at + n <= file_bytes); memcpy(dst, file + at, n); return TRUE; }
-static void ndsRelocAssetStreamClose(NdsRelocAssetStream *s) { s->file = NULL; }
+    assert(s->file && at + n <= file_bytes && gNdsCardOptional == 1); memcpy(dst, file + at, n); return TRUE; }
+static void ndsRelocAssetStreamClose(NdsRelocAssetStream *s) { s->file = NULL; assert(gNdsCardOptional == 1); }
 static void DC_FlushRange(const void *p, u32 n) { assert(((uintptr_t)p & 31) == 0 && (n & 31) == 0); flushed += n; }
 static u8 arena[1 << 17] __attribute__((aligned(32)));
 static u8 *ndsStageGxAllocBody(u32 bytes) { if (bytes > limit) return NULL; memset(arena, 0xEE, sizeof(arena)); return arena; }

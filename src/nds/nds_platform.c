@@ -17,6 +17,7 @@
 #include <nds/nds_battle_hud.h>
 #include <nds/nds_controller.h>
 #include <nds/nds_effects.h>
+#include <nds/nds_card_errors.h>
 #include <nds/nds_freeze_diagnostics.h>
 #include <nds/nds_ifcommon_oam.h>
 #include <nds/nds_menu_shell.h>
@@ -4094,6 +4095,7 @@ void ndsPlatformEndFrame(void)
     }
     /* The scene's own frame: its load (the long freeze budget) is over. */
     NDS_FREEZE_DIAGNOSTICS_FRAME();
+    ndsCardPictureShown();
     /* A present path that releases its cover without the explicit call
      * still starts the music its scene asked for during the load. */
     if (ndsPlatformSceneLoading() == FALSE)

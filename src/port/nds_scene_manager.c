@@ -8,6 +8,7 @@
 
 #include <string.h>
 #include <gr/ground.h>
+#include <nds/nds_card_errors.h>
 #include <nds/nds_cold.h>
 #include <nds/nds_freeze_diagnostics.h>
 #include <nds/nds_os.h>
@@ -282,6 +283,7 @@ void ndsSceneManagerEnter(const void *arena_start, u32 arena_size)
      * for 2.4 s, the 1P Polygon Team stage's for 3.4 s): the freeze report's
      * long budget until then. */
     NDS_FREEZE_DIAGNOSTICS_SCENE_LOAD();
+    ndsCardSceneLoads();
     sNdsSceneManagerDepth++;
 
     /* The stage state union is scene-scoped: each stage's InitAll sets the

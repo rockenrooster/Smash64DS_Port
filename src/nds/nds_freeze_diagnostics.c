@@ -18,6 +18,7 @@
 #include <nds/nds_audio_bgm.h>
 #include <nds/nds_audio_fgm.h>
 #include <nds/nds_audio_storage.h>
+#include <nds/nds_card_errors.h>
 #include <nds/nds_cold.h>
 #include <nds/nds_freeze_diagnostics.h>
 #include <nds/nds_startup.h>
@@ -437,6 +438,10 @@ static NDS_COLD void ndsFreezeDiagnosticsRenderStall(u32 resumed)
         ndsFreezeDiagnosticsPutHex(20u, 15u,
             ndsFreezeDiagnosticsWeak(&gNdsSyMallocOverflowCallerLR), 8u);
     }
+    else if (gNdsCardRefusals != 0u)
+    {
+        ndsFreezeDiagnosticsPutText(20u, 0u, NDS_CARD_LINE);
+    }
     ndsFreezeDiagnosticsPutText(18u, 0u, "Please photo this screen.");
     /* Rows 19 and 21: the last geometry-FIFO stall the renderer cleared --
      * how many, GXSTAT, DMA0CNT, POWCNT1, DISP3DCNT, DISPCNT, VCOUNT and
@@ -495,6 +500,10 @@ static NDS_COLD void ndsFreezeDiagnosticsRenderException(ExcptContext *context,
         ndsFreezeDiagnosticsPutHex(report_row, 13u, second, 1u);
         ndsFreezeDiagnosticsPutText(report_row, 14u, " ");
         ndsFreezeDiagnosticsPutHex(report_row, 15u, context->r[second], 8u);
+    }
+    if (gNdsCardRefusals != 0u)
+    {
+        ndsFreezeDiagnosticsPutText(14u, 0u, NDS_CARD_LINE);
     }
     ndsFreezeDiagnosticsPutIdentity();
 }

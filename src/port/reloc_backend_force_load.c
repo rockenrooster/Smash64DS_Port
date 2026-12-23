@@ -14,14 +14,20 @@ NDS_COLD void ndsRelocFinishSceneSetup(void)
     }
 }
 
+/* What a motion begins with: where each joint's script lies. A fighter has
+ * fewer joints than this has words. */
+#define NDS_RELOC_MOTION_TABLE_BYTES 256u
+
 /* `asset_id` is a fighter's clip (ndsRelocIsFighterAnimID) and `heap` is not
- * NULL: the callers ask first. */
+ * NULL: the callers ask first. NULL: no motion, and `heap` holds one in which
+ * no joint has a script, so the fighter keeps the pose he has. */
 static void *ndsRelocForceLoadFighterAObj16File(u32 token, u32 asset_id,
                                                 void *heap)
 {
     NDSRelocAssetHeader header;
     NDSRelocLoadedFile *loaded;
     size_t asset_size;
+    u32 stream_size = 0u;
     void *packed;
 
     /* Slice 1 phase 7's denominator. Without it every K0 row could read zero
@@ -150,8 +156,7 @@ static void *ndsRelocForceLoadFighterAObj16File(u32 token, u32 asset_id,
              * another asks the table. */
             if ((cached == NULL) && (ndsRelocAssetGetPath(asset_id) == NULL))
             {
-                ndsRelocRecordExternalFixupFail(asset_id);
-                return NULL;
+                goto fail;
             }
         }
         if (cached != NULL)
@@ -191,6 +196,12 @@ static void *ndsRelocForceLoadFighterAObj16File(u32 token, u32 asset_id,
                 }
             }
             ndsAnimClipLandTo((const u8 *)cached->payload + cached->size);
+            /* One that the card did not give has left the cache. */
+            cached = ndsAnimCacheFind(asset_id);
+            if (cached == NULL)
+            {
+                goto fail;
+            }
             /* K0 line 6, "raw animation-file cache copies". */
             NDS_K0_MARK(gNdsK0AfterGoCacheCopies, asset_id);
             ndsRelocPrepareFighterAnimHeapOverwrite(asset_id, heap);
@@ -260,8 +271,6 @@ static void *ndsRelocForceLoadFighterAObj16File(u32 token, u32 asset_id,
         gNdsAnimCacheMisses++;
     }
     {
-        u32 stream_size = 0u;
-
         ndsRelocPrepareFighterAnimHeapOverwrite(asset_id, heap);
         if (ndsRelocAssetLoadFighterStreamClip(asset_id, heap,
                                                 &stream_size) != FALSE)
@@ -357,6 +366,13 @@ static void *ndsRelocForceLoadFighterAObj16File(u32 token, u32 asset_id,
     return heap;
 
 fail:
+    ndsRelocPrepareFighterAnimHeapOverwrite(asset_id, heap);
+    /* As much of it as has been written, a stream clip's part too. */
+    if (asset_size < stream_size) asset_size = stream_size;
+    if (asset_size < NDS_RELOC_MOTION_TABLE_BYTES)
+    {
+        asset_size = NDS_RELOC_MOTION_TABLE_BYTES;
+    }
     memset(heap, 0, asset_size);
     ndsRelocRecordExternalFixupFail(asset_id);
     return NULL;

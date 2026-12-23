@@ -433,7 +433,9 @@ static s32 ndsFxPrepareHitSparks(u32 *vram_cursor)
     s32 result;
 
     ndsFsLock();
+    gNdsCardOptional++;
     result = ndsFxPrepareHitSparksUnlocked(vram_cursor);
+    gNdsCardOptional--;
     ndsFsUnlock();
     return result;
 }

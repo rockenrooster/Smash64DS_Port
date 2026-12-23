@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include <nds/battle_static_textures.h>
+#include <nds/nds_card_errors.h>
 #include <nds/nds_effects.h>
 #include <nds/nds_fox_gun.h>
 #include <nds/nds_gbi_decode.h>
@@ -2135,20 +2136,32 @@ static inline int ndsRendererHardwareFencedGlDeleteTextures(int count,
     return glDeleteTextures(count, names);
 }
 
+/* A scene can load without a texture (nds_card_errors.c): these three read
+ * with gNdsCardOptional set. */
 static FILE *ndsRendererHardwareFencedTextureFopen(const char *path,
                                                    const char *mode)
 {
+    FILE *file;
+
     ndsRendererHardwareRecordBattleTextureFence(
         NDS_RENDERER_BATTLE_TEXTURE_FENCE_FILE_IO);
-    return fopen(path, mode);
+    gNdsCardOptional++;
+    file = fopen(path, mode);
+    gNdsCardOptional--;
+    return file;
 }
 
 NDS_RENDERER_COLD static int ndsRendererHardwareFencedTextureFseek(FILE *file, long offset,
                                                  int origin)
 {
+    int result;
+
     ndsRendererHardwareRecordBattleTextureFence(
         NDS_RENDERER_BATTLE_TEXTURE_FENCE_FILE_IO);
-    return fseek(file, offset, origin);
+    gNdsCardOptional++;
+    result = fseek(file, offset, origin);
+    gNdsCardOptional--;
+    return result;
 }
 
 static long ndsRendererHardwareFencedTextureFtell(FILE *file)
@@ -2161,9 +2174,14 @@ static long ndsRendererHardwareFencedTextureFtell(FILE *file)
 NDS_RENDERER_COLD static size_t ndsRendererHardwareFencedTextureFread(
     void *destination, size_t size, size_t count, FILE *file)
 {
+    size_t read;
+
     ndsRendererHardwareRecordBattleTextureFence(
         NDS_RENDERER_BATTLE_TEXTURE_FENCE_FILE_IO);
-    return fread(destination, size, count, file);
+    gNdsCardOptional++;
+    read = fread(destination, size, count, file);
+    gNdsCardOptional--;
+    return read;
 }
 
 NDS_RENDERER_COLD static int ndsRendererHardwareFencedTextureFclose(FILE *file)

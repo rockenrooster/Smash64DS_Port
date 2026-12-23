@@ -2095,7 +2095,10 @@ static const NDSAnimCacheEntry *ndsAnimDirectReadEntry(u32 asset_id)
     NDSFtAnimStreamSpan clip;
     u8 *slot;
 
+    /* No clip leaves the ring for one that the card has refused: the miss path
+     * reads that to the fighter's heap, if its place may be asked for. */
     if ((ndsRelocAssetFighterStreamClipSpan(asset_id, &clip) == FALSE) ||
+        (ndsCardSuspects(clip.sector, clip.span) != 0u) ||
         (ndsAnimCacheArenaEnsure() == FALSE) ||
         (sNdsAnimCacheArenaRawOnly == FALSE))
     {
@@ -2153,6 +2156,7 @@ static const NDSAnimCacheEntry *ndsAnimDirectReadEntry(u32 asset_id)
  * flight: the ARM7 mailbox holds 32 (FGM fills use 16, a sync read and its
  * resends 4). */
 #include <nds/nds_audio_storage.h>
+#include <nds/nds_card_errors.h>
 #include <nds/generated/nds_clip_successors.generated.h>
 
 #define NDS_ANIM_PREFETCH_SLOTS 2u
@@ -2215,8 +2219,18 @@ static void ndsAnimLandingWait(NDSAnimPrefetch *p, u32 need)
                                                 p->span) == FALSE))
     {
         /* The card does not give it: no joint has a script, every stream
-         * ends. */
+         * ends. The next fetch looks for it again. */
         memset(p->slot, 0, p->span);
+        if (p->generation == gNdsTaskmanHeapGeneration)
+        {
+            NDSAnimCacheEntry *entry = ndsAnimCacheFind(p->asset_id);
+
+            if ((entry != NULL) &&
+                (entry->payload == (void *)(p->slot + p->head)))
+            {
+                ndsAnimCacheRemoveEntry((u32)(entry - sNdsAnimCache));
+            }
+        }
     }
     p->busy = 0u;
     gNdsAnimLandings--;
@@ -2643,7 +2657,8 @@ static sb32 ndsAnimPrefetchIssue(u32 next)
     {
         return FALSE;
     }
-    if (ndsRelocAssetFighterStreamClipSpan(next, &clip) == FALSE)
+    if ((ndsRelocAssetFighterStreamClipSpan(next, &clip) == FALSE) ||
+        (ndsCardSuspects(clip.sector, clip.span) != 0u))
     {
         NDS_DIAG(gNdsAnimPrefetchRefused++);
         NDS_DIAG(gNdsAnimPrefetchRefusedWhy[0]++);

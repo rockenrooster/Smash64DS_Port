@@ -17,6 +17,7 @@
 #include <nds/nds_audio_fgm.h>
 #include <nds/nds_bgm_ipc.h>
 #include <nds/nds_audio_storage.h>
+#include <nds/nds_card_errors.h>
 #include <nds/nds_freeze_diagnostics.h>
 
 #define NDS_AUDIO_FGM_PATH "nitro:/audio/fgm_phase_pack_ima.bin"
@@ -1319,17 +1320,27 @@ static s32 ndsAudioFgmReadRange(u32 offset, void *dst, u32 bytes)
     return TRUE;
 }
 
-/* An entry's IMA body, from the pack that holds it. */
+/* An entry's IMA body, from the pack that holds it. A scene can load without a
+ * sound. */
 static s32 ndsAudioFgmReadEntryBody(const NDSAudioFgmPackEntry *entry, void *dst)
 {
+    s32 read;
+
+    gNdsCardOptional++;
     if ((entry->flags & NDS_AUDIO_FGM_FLAG_P4) != 0u)
     {
-        return ((sNdsAudioFgmRomReady != FALSE) &&
+        read = ((sNdsAudioFgmRomReady != FALSE) &&
                 (nitroromReadFile(sNdsAudioFgmRom, sNdsAudioFgmP4FileId,
                                   entry->data_offset, dst,
                                   entry->data_bytes) != false)) ? TRUE : FALSE;
     }
-    return ndsAudioFgmReadRange(entry->data_offset, dst, entry->data_bytes);
+    else
+    {
+        read = ndsAudioFgmReadRange(entry->data_offset, dst,
+                                    entry->data_bytes);
+    }
+    gNdsCardOptional--;
+    return read;
 }
 
 #if defined(NDS_LAB_FOURCPU_WORDS) && NDS_LAB_FOURCPU_WORDS

@@ -33,6 +33,7 @@ void ndsFsUnlock(void)
 
 #include <nds/generated/nds_fighter_production.generated.h>
 #include <nds/nds_audio_storage.h>
+#include <nds/nds_card_errors.h>
 #include <nds/nds_platform.h>
 #include <nds/nds_reloc_assets.h>
 #include <nds/nds_frontend_overlay.h>
@@ -1070,6 +1071,18 @@ static u32 ndsRelocAnimDirAssetForName(const char *name, u32 len)
 
 static s32 ndsRelocAssetOpenFighterStream(void);
 
+/* A read for a motion. A scene can load without it (nds_card_errors.c). */
+static bool ndsRelocReadMotion(NitroRom *rom, u16 file_id, u32 offset,
+                               void *to, u32 bytes)
+{
+    bool read;
+
+    gNdsCardOptional++;
+    read = nitroromReadFile(rom, file_id, offset, to, bytes);
+    gNdsCardOptional--;
+    return read;
+}
+
 static void ndsRelocAnimDirBuild(void)
 {
     NDSRelocAnimDirReader reader;
@@ -1440,8 +1453,11 @@ void ndsRelocAssetsInit(void)
     if (nitroFSInit(NULL))
     {
         gNdsRelocAssetInitResult = NDS_RELOC_ASSET_INIT_PASS;
+        /* What these two do not list is found all the same. */
+        gNdsCardOptional++;
         ndsRelocAnimDirBuild();
         ndsRelocP4DirBuild(nitroromGetSelf());
+        gNdsCardOptional--;
         /* Its resident directory is read in 256 B chunks: do that on the
          * boot stack, not inside the first frame that streams a clip. */
         (void)ndsRelocAssetOpenFighterStream();
@@ -2188,6 +2204,14 @@ static const NDSFtAnimStreamEntry *ndsRelocAssetP4StreamPageRow(u32 at)
                 (sNdsFtAnimP4Page[i] + within);
         }
     }
+    /* No page is given up for one that the card does not give. */
+    if (ndsCardRests(nitroromGetFileOffset(sNdsFtAnimP4StreamRom,
+                                           sNdsFtAnimP4StreamFileId) +
+                         (sector * NDS_FTANIM_P4_PAGE_BYTES),
+                     NDS_FTANIM_P4_PAGE_BYTES) != 0u)
+    {
+        return NULL;
+    }
     if (sNdsFtAnimP4PageCount < NDS_FTANIM_P4_PAGES)
     {
         u8 *page = ndsVSBattleOverlayTryAlloc(NDS_FTANIM_P4_PAGE_BYTES, 32u);
@@ -2219,9 +2243,9 @@ static const NDSFtAnimStreamEntry *ndsRelocAssetP4StreamPageRow(u32 at)
     {
         bytes = NDS_FTANIM_P4_PAGE_BYTES;
     }
-    if (nitroromReadFile(sNdsFtAnimP4StreamRom, sNdsFtAnimP4StreamFileId,
-                         sector * NDS_FTANIM_P4_PAGE_BYTES,
-                         sNdsFtAnimP4Page[slot], bytes) == false)
+    if (ndsRelocReadMotion(sNdsFtAnimP4StreamRom, sNdsFtAnimP4StreamFileId,
+                           sector * NDS_FTANIM_P4_PAGE_BYTES,
+                           sNdsFtAnimP4Page[slot], bytes) == false)
     {
         return NULL;
     }
@@ -2256,10 +2280,18 @@ static s32 ndsRelocAssetOpenP4Stream(void)
         return FALSE;
     }
     file_size = nitroromGetFileSize(rom, (u16)file_id);
-    if ((file_size < sizeof(*header)) ||
-        (nitroromReadFile(rom, (u16)file_id, 0u, header,
-                          sizeof(*header)) == false) ||
-        (header->magic != NDS_FTANIM_STREAM_MAGIC) ||
+    if (file_size < sizeof(*header))
+    {
+        return FALSE;
+    }
+    if (ndsRelocReadMotion(rom, (u16)file_id, 0u, header,
+                           sizeof(*header)) == false)
+    {
+        /* The card's fault, not the pack's: the next motion asks again. */
+        sNdsFtAnimP4StreamState = 0u;
+        return FALSE;
+    }
+    if ((header->magic != NDS_FTANIM_STREAM_MAGIC) ||
         (header->version != NDS_FTANIM_STREAM_VERSION) ||
         (header->blob_bytes != file_size) ||
         (header->first_id > header->last_id))
@@ -2311,10 +2343,10 @@ static s32 ndsRelocAssetP4StreamEntry(u32 asset_id,
             {
                 sNdsFtAnimP4RowMemoId[way] = 0u;
                 if ((asset_id > 0xffffu) ||
-                    (nitroromReadFile(sNdsFtAnimP4StreamRom,
-                                      sNdsFtAnimP4StreamFileId, at,
-                                      &sNdsFtAnimP4RowMemo[way],
-                                      sizeof(NDSFtAnimStreamEntry)) == false))
+                    (ndsRelocReadMotion(sNdsFtAnimP4StreamRom,
+                                        sNdsFtAnimP4StreamFileId, at,
+                                        &sNdsFtAnimP4RowMemo[way],
+                                        sizeof(NDSFtAnimStreamEntry)) == false))
                 {
                     return FALSE;
                 }
@@ -2346,8 +2378,8 @@ static s32 ndsRelocAssetLoadP4StreamClip(u32 asset_id, void *dst,
     {
         return TRUE;
     }
-    if (nitroromReadFile(sNdsFtAnimP4StreamRom, sNdsFtAnimP4StreamFileId,
-                         entry.offset, dst, entry.size) == false)
+    if (ndsRelocReadMotion(sNdsFtAnimP4StreamRom, sNdsFtAnimP4StreamFileId,
+                           entry.offset, dst, entry.size) == false)
     {
         gNdsRelocAssetFighterStreamFailures++;
         return FALSE;
@@ -2399,9 +2431,9 @@ s32 ndsRelocAssetLoadFighterStreamClip(u32 asset_id, void *dst,
                 (row * sizeof(NDSFtAnimStreamEntry));
             NDSFtAnimStreamEntry read;
 
-            if (nitroromReadFile(sNdsFtAnimStreamRom,
-                                 sNdsFtAnimStreamFileId, row_offset, &read,
-                                 sizeof(read)) == false)
+            if (ndsRelocReadMotion(sNdsFtAnimStreamRom,
+                                   sNdsFtAnimStreamFileId, row_offset, &read,
+                                   sizeof(read)) == false)
             {
                 gNdsRelocAssetFighterStreamFailures++;
                 return FALSE;
@@ -2425,9 +2457,9 @@ s32 ndsRelocAssetLoadFighterStreamClip(u32 asset_id, void *dst,
         {
             u32 read_start = (u32)tickGetCount();
 
-            if (nitroromReadFile(sNdsFtAnimStreamRom,
-                                 sNdsFtAnimStreamFileId, entry.offset, dst,
-                                 entry.size) == false)
+            if (ndsRelocReadMotion(sNdsFtAnimStreamRom,
+                                   sNdsFtAnimStreamFileId, entry.offset, dst,
+                                   entry.size) == false)
             {
                 gNdsRelocAssetFighterStreamFailures++;
                 return FALSE;
@@ -2557,11 +2589,14 @@ s32 ndsRelocAssetReadFighterStreamClipSpan(u32 asset_id, void *dst, u32 span)
         return FALSE;
     }
     read_start = (u32)tickGetCount();
+    gNdsCardOptional++;
     if (nitroromRead(sNdsFtAnimStreamRom, clip.sector, dst, span) == false)
     {
+        gNdsCardOptional--;
         gNdsRelocAssetFighterStreamFailures++;
         return FALSE;
     }
+    gNdsCardOptional--;
     NDS_DIAG(gNdsRelocAssetFighterStreamReadTicks64 += (u32)tickGetCount() - read_start);
     ndsRelocAssetNoteFighterStreamRead(clip.size);
     return TRUE;
@@ -2799,12 +2834,15 @@ static s32 ndsRelocAssetLoadIntoZeroedHeapUnlocked(u32 asset_id, void *dst, u32 
     return TRUE;
 }
 
+/* A motion's own file: a scene can load without it. */
 s32 ndsRelocAssetLoadIntoZeroedHeap(u32 asset_id, void *dst, u32 align, size_t *out_alloc_size, NDSRelocAssetHeader *out_header)
 {
     s32 result;
 
     ndsFsLock();
+    gNdsCardOptional++;
     result = ndsRelocAssetLoadIntoZeroedHeapUnlocked(asset_id, dst, align, out_alloc_size, out_header);
+    gNdsCardOptional--;
     ndsFsUnlock();
     return result;
 }

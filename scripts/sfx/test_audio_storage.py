@@ -39,6 +39,27 @@ def function(source, name):
     return source[m.start():end]
 
 
+# A card that is well (nds_card_errors.c, whose own test is test_card_errors.py).
+CARD = r"""
+#define UNUSED __attribute__((unused))
+static UNUSED uint32_t gNdsCardPlaces;
+static uint32_t card_refused, card_rests, card_waits;
+static UNUSED void ndsCardRefused(uint32_t offset, uint32_t bytes, uint32_t took)
+{ (void)offset; (void)bytes; assert((took != 0u) == (gNdsCardPlaces != 0u)); card_refused++; }
+static UNUSED void ndsCardGave(uint32_t offset, uint32_t bytes) { (void)offset; (void)bytes; }
+static UNUSED uint32_t ndsCardRests(uint32_t offset, uint32_t bytes)
+{ (void)offset; (void)bytes; return card_rests; }
+static UNUSED uint32_t card_suspects, gNdsCardOptional;
+static UNUSED uint32_t ndsCardSuspects(uint32_t offset, uint32_t bytes)
+{ (void)offset; (void)bytes; return card_suspects; }
+/* A scene that loads asks again; any other goes on without the file. */
+static UNUSED uint32_t ndsCardWaitForFile(void) { return card_waits ? card_waits-- : 0u; }
+/* The ARM7 is at a read: silence is not a lost request. */
+static uint32_t card_busy;
+static UNUSED int ndsAudioStorageIdles(void) { return card_busy ? card_busy--, 0 : 1; }
+"""
+
+
 def test_request_bounds_and_reply_identity():
     run_c(r'''
 #include <assert.h>
@@ -278,6 +299,11 @@ static int ndsAudioStorageCall(uint32_t operation, uint32_t offset, void *dst, u
     memcpy(dst, rom_data + offset, bytes);
     return 1;
 }
+/* A row of several sectors, which is asked for once. */
+static int ndsAudioStorageReadSync(uint32_t offset, void *dst, uint32_t bytes, uint32_t tries) {
+    assert(tries == 1 && dst == sStorageKept);
+    return ndsAudioStorageCall(NDS_AUDIO_STORAGE_READ_CARD, offset, dst, bytes);
+}
 static bool read_card(uint32_t offset, void *dst, uint32_t bytes) __attribute__((unused));
 '''
 
@@ -303,7 +329,7 @@ static __attribute__((unused)) uint8_t *low_memory(void) {
 
 def reader_program(main):
     source = (ROOT / "src/nds/nds_audio_storage.c").read_text()
-    return (READER_FIXTURE + storage_constants(source) + READER_PEER
+    return (READER_FIXTURE + CARD + storage_constants(source) + READER_PEER
             + function(source, "ndsAudioStorageDirectBytes") + "\n"
             + function(source, "ndsAudioStorageKeep") + "\n"
             + function(source, "ndsAudioStorageReadCard") + "\n"
@@ -409,6 +435,17 @@ int main(void) {
                 else assert(!sStorageKeptBytes && !sStorageMutex);
             }
         }
+    bad_sector = 0;
+    /* No row where the card has refused something: the wanted sector alone. */
+    drop(); card_suspects = 1;
+    assert(read_card(20 * 512 + 9, buffer, 60) && calls == 1 && sStorageKeptBytes == 512);
+    card_suspects = 0;
+    /* In a load the refused part is asked for again, and only that one. */
+    drop(); fail_at = 2; card_waits = 1; memset(buffer, 0xa5, 65536);
+    assert(read_card(0, buffer, 65536) && calls == 3 && !card_waits);
+    assert(!sStorageMutex && !memcmp(buffer, rom_data, 65536));
+    drop(); fail_at = 0; card_waits = 1; bad_sector = 9;
+    assert(!read_card(9 * 512 + 5, buffer, 40) && calls == 4 && !card_waits && !sStorageKeptBytes);
     bad_sector = 0;
     assert(gNdsAudioStorageBounceBytes > 0 && gNdsAudioStorageBytes > 65536);
     return 0;
@@ -574,7 +611,7 @@ static uint32_t gNdsAudioStorageWaitMaxFrame, gNdsAudioStorageWaitMaxOffset;
 static uint32_t gNdsAudioStorageWaitMaxBytes, gNdsFrameCounter;
 /* READ_CARD leaves this handshake for the queued async reader. */
 static unsigned read_sync_calls;
-static int ndsAudioStorageReadSync(uint32_t offset, void *dst, uint32_t bytes)
+static int ndsAudioStorageReadWanted(uint32_t offset, void *dst, uint32_t bytes)
 { (void)offset; (void)dst; (void)bytes; read_sync_calls++; return 1; }
 static uint32_t tickGetCount(void) { return ticks += 7u; }
 static uint8_t output[64] __attribute__((aligned(32)));
@@ -719,7 +756,7 @@ static void pxiSend(PxiChannel channel, uint32_t imm) {
         NDS_AUDIO_STORAGE_GAME_CHANNEL : NDS_AUDIO_STORAGE_CHANNEL) && flushes == 2);
     last_packet = imm; ++sends;
 }
-''' + function(source, "ndsAudioStorageReadQueue") + "\n" +
+''' + CARD + function(source, "ndsAudioStorageReadQueue") + "\n" +
           function(source, "ndsAudioStorageReadAsync") + "\n" +
           function(source, "ndsAudioStorageReadLanding") + "\n" +
           function(source, "ndsAudioStorageReadAsyncPoll") + r'''
@@ -740,6 +777,9 @@ int main(void) {
     sCardRomReady = 0;
     assert(!ndsAudioStorageReadAsync(&line, 0, (void *)0x02001000, 64));
     sCardRomReady = 1;
+    card_rests = 1;
+    assert(!ndsAudioStorageReadAsync(&line, 0, (void *)0x02001000, 64));
+    card_rests = 0;
     assert(sends == 0 && flushes == 0);
 
     assert(ndsAudioStorageReadAsync(&line, 0x4000, (void *)0x02001000, 8192));
@@ -766,6 +806,7 @@ int main(void) {
         ndsAudioStorageReply(line.sequence + 1u, NDS_AUDIO_STORAGE_OK);
     assert(ndsAudioStorageReadAsyncPoll(&line) == -1);
     assert(gNdsAudioStorageFailures == 2 && gNdsAudioStorageAsyncRequests == 3);
+    assert(card_refused == 2);
 
     /* A landing is the same request under its own operation. */
     flushes = 0;
@@ -812,7 +853,7 @@ static void start(uint32_t bytes, uint32_t part, uint32_t at, uint32_t status)
     now = 100; step = part; reply_at = at;
     reply = NDS_AUDIO_STORAGE_ASYNC_DONE | ndsAudioStorageReply(7, status);
 }
-''' + function(source, "ndsAudioStorageLandingWait") + "\n"
+''' + CARD + function(source, "ndsAudioStorageLandingWait") + "\n"
     run_c(peer + r'''
 int main(void) {
     /* A part at a time, and only as long as it takes. */
@@ -838,7 +879,15 @@ int main(void) {
     assert(gNdsAudioStorageFailures == 2 && gNdsAudioStorageResends == 0);
     start(4096, 0, 0, 0);
     assert(ndsAudioStorageLandingWait(&line, 32, now) == -1);
-    assert(now >= 5100 && gNdsAudioStorageResends == 1);
+    assert(now >= 5100 && gNdsAudioStorageResends == 1 && card_refused == 2);
+    /* Silence while the ARM7 is still at a read: it is waited for. */
+    start(4096, 0, 9000, NDS_AUDIO_STORAGE_OK); card_busy = 1u << 20;
+    assert(ndsAudioStorageLandingWait(&line, 4096, now) == 4096 && now == 9000);
+    assert(gNdsAudioStorageResends == 1);
+    /* On a card that has refused something, a refused landing was waited for. */
+    gNdsCardPlaces = 1;
+    start(4096, 1024, 102, NDS_AUDIO_STORAGE_IO_ERROR);
+    assert(ndsAudioStorageLandingWait(&line, 4096, now) == -1 && card_refused == 3);
     return 0;
 }
 ''')

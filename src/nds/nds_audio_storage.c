@@ -15,6 +15,7 @@
 #include <sys/stat.h>
 #include <dvm.h>
 #include <nds/nds_audio_storage.h>
+#include <nds/nds_card_errors.h>
 
 _Static_assert(PxiChannel_User0 == NDS_AUDIO_STORAGE_CHANNEL,
                "A8 storage PXI channel changed");
@@ -255,6 +256,13 @@ static uint32_t ndsAudioStorageNextSequence(void)
     return sequence;
 }
 
+/* The ARM7 has nothing to read: a request it has not answered was lost. */
+static int ndsAudioStorageIdles(void)
+{
+    DC_InvalidateRange(&sStorageHealth, sizeof(sStorageHealth));
+    return sStorageHealth.current == 0u;
+}
+
 /* P3 freeze report (owner hardware, 2026-10-07): a synchronous card read
  * sent with pxiSendAndReceive was never answered -- the game thread waited in
  * pxiEndReceive with both PXI FIFOs empty, so the ARM7 had taken the word
@@ -264,11 +272,15 @@ static uint32_t ndsAudioStorageNextSequence(void)
  * writes into the request line, and the game thread polls that line; a read
  * not answered within half a second is sent again on the next line, three
  * times at most (gNdsAudioStorageResends), and the last send is waited for.
+ * Not while the ARM7 is at a read, ours or one before it: a card may need
+ * seconds to refuse one, and would refuse it four times over.
  * The ARM7 answers the game's reads in order, so no earlier send can land after
  * the one that returns. A dropped request is answered by its resend; a stalled
- * service keeps the report counting, which tells the two apart. */
+ * service keeps the report counting, which tells the two apart.
+ *
+ * A read the card refuses is asked for `tries` times in all. */
 static int ndsAudioStorageReadSync(uint32_t offset, void *destination,
-                                   uint32_t bytes)
+                                   uint32_t bytes, uint32_t tries)
 {
     uint32_t wait_start = (uint32_t)tickGetCount();
     uint32_t waited;
@@ -317,16 +329,17 @@ static int ndsAudioStorageReadSync(uint32_t offset, void *destination,
                 gNdsAudioStorageStaleReplies++;
             }
             if (((attempt + 1u) < NDS_STORAGE_SYNC_LINES) &&
-                (((uint32_t)tickGetCount() - sent) >= NDS_STORAGE_RESEND_TICKS))
+                (((uint32_t)tickGetCount() - sent) >=
+                 NDS_STORAGE_RESEND_TICKS) && ndsAudioStorageIdles())
             {
                 break;
             }
         }
         if ((done == (NDS_AUDIO_STORAGE_ASYNC_DONE |
                       ndsAudioStorageReply(sequence, NDS_AUDIO_STORAGE_OK))) ||
-            ((done != 0u) && (attempt >= 2u)))
+            ((done != 0u) && ((attempt + 1u) >= tries)))
         {
-            /* Answered, or refused three times running (a real error). */
+            /* Answered, or refused as often as it may ask (a real error). */
             break;
         }
         gNdsAudioStorageResends++;
@@ -350,6 +363,24 @@ static int ndsAudioStorageReadSync(uint32_t offset, void *destination,
     return 1;
 }
 
+/* A read whose bytes are wanted: nds_card_errors.c says how often it may ask,
+ * twice on a card that is well, and is told what came of it. */
+static int ndsAudioStorageReadWanted(uint32_t offset, void *destination,
+                                     uint32_t bytes)
+{
+    const uint32_t tries = ndsCardTries(offset, bytes);
+    const uint32_t start = (uint32_t)tickGetCount();
+
+    if (tries == 0u) return 0;
+    if (ndsAudioStorageReadSync(offset, destination, bytes, tries))
+    {
+        ndsCardGave(offset, bytes);
+        return 1;
+    }
+    ndsCardRefused(offset, bytes, ((uint32_t)tickGetCount() - start) | 1u);
+    return 0;
+}
+
 static int ndsAudioStorageCall(uint32_t operation, uint32_t offset,
                                void *destination, uint32_t bytes)
 {
@@ -358,7 +389,7 @@ static int ndsAudioStorageCall(uint32_t operation, uint32_t offset,
 
     if (operation == NDS_AUDIO_STORAGE_READ_CARD)
     {
-        return ndsAudioStorageReadSync(offset, destination, bytes);
+        return ndsAudioStorageReadWanted(offset, destination, bytes);
     }
     sequence = (sStorageSequence + 1u) & 0xffffu;
     if (sequence == 0u) sequence = 1u;
@@ -437,6 +468,7 @@ static int ndsAudioStorageKeep(uint32_t offset, uint32_t bytes)
         uint32_t size = (offset - first + bytes + NDS_STORAGE_SECTOR - 1u) &
                         ~(NDS_STORAGE_SECTOR - 1u);
         const int one = (size <= NDS_STORAGE_SECTOR);
+        int read;
 
         if (size > sizeof(sStorageKept)) size = sizeof(sStorageKept);
         if (size > rom_bytes - first)
@@ -445,8 +477,22 @@ static int ndsAudioStorageKeep(uint32_t offset, uint32_t bytes)
             size = (rom_bytes - first + 31u) & ~31u;
             first = rom_bytes - size;
         }
-        if (ndsAudioStorageCall(NDS_AUDIO_STORAGE_READ_CARD, first,
-                                sStorageKept, size))
+        if (one)
+            read = ndsAudioStorageCall(NDS_AUDIO_STORAGE_READ_CARD, first,
+                                       sStorageKept, size);
+        else
+        {
+            /* A row is asked for once, and none where the card has refused
+             * something before. Nobody waits for what lies behind the wanted
+             * sector: each of those may be asked for once more. */
+            read = (ndsCardSuspects(first, size) == 0u);
+            if (read)
+            {
+                read = ndsAudioStorageReadSync(first, sStorageKept, size, 1u);
+                if (!read) ndsCardRefused(first, size, 0u);
+            }
+        }
+        if (read)
         {
             sStorageKeptOffset = first;
             sStorageKeptBytes = size;
@@ -499,12 +545,19 @@ static bool ndsAudioStorageReadCard(void *unused, uint32_t offset,
                     want += NDS_STORAGE_SECTOR;
                 ok = ndsAudioStorageKeep(offset, want < left ?
                                          want : sizeof(sStorageKept));
-                if (!ok) break;
+            }
+            else
+                ok = ndsAudioStorageCall(NDS_AUDIO_STORAGE_READ_CARD, offset,
+                                         (void *)out, part);
+            if (!ok)
+            {
+                /* A scene cannot load without its files: it waits for them. */
+                if (ndsCardWaitForFile() == 0u) break;
+                ok = 1;
                 continue;
             }
-            ok = ndsAudioStorageCall(NDS_AUDIO_STORAGE_READ_CARD, offset,
-                                     (void *)out, part);
-            if (!ok) break;
+            /* Kept: the next turn takes them from there. */
+            if (part == 0u) continue;
         }
         gNdsAudioStorageReads++;
         gNdsAudioStorageBytes += part;
@@ -546,11 +599,17 @@ int ndsAudioStorageFindFile(const char *path)
         if (sStorageNamesPage != page + 1u)
         {
             if (sStorageNamesBad == page + 1u) break;
+            int read;
+
             sStorageNamesPage = 0u;
             gNdsAudioStorageNameReads++;
-            if (!ndsAudioStorageCall(NDS_AUDIO_STORAGE_READ_CARD,
-                                     sStorageNamesOffset + page * NDS_STORAGE_SECTOR,
-                                     sStorageNames, sizeof(sStorageNames)))
+            /* Without it a name is found all the same: no load waits for it. */
+            gNdsCardOptional++;
+            read = ndsAudioStorageCall(NDS_AUDIO_STORAGE_READ_CARD,
+                                       sStorageNamesOffset + page * NDS_STORAGE_SECTOR,
+                                       sStorageNames, sizeof(sStorageNames));
+            gNdsCardOptional--;
+            if (!read)
             {
                 sStorageNamesBad = page + 1u;
                 break;
@@ -614,7 +673,8 @@ static int ndsAudioStorageReadQueue(NdsAudioStorageRequest *request,
         (bytes > NDS_AUDIO_STORAGE_MAX_READ) ||
         (((address | bytes) & 31u) != 0u) || (address > UINT32_MAX) ||
         !ndsAudioStorageMainRange((uint32_t)address, bytes) ||
-        (rom_offset > sRomBytes) || (bytes > sRomBytes - rom_offset))
+        (rom_offset > sRomBytes) || (bytes > sRomBytes - rom_offset) ||
+        (ndsCardRests(rom_offset, bytes) != 0u))
     {
         return 0;
     }
@@ -640,7 +700,8 @@ static int ndsAudioStorageReadQueue(NdsAudioStorageRequest *request,
 /* Queue one read and return at once; the ARM7 writes its reply into the
  * request's own line (NDS_AUDIO_STORAGE_READ_CARD_ASYNC). The caller owns
  * `request` (one aligned line) and the destination lines until the poll says
- * done. `rom_offset` is ROM-absolute. -> 1 queued, 0 refused (nothing sent). */
+ * done. `rom_offset` is ROM-absolute. -> 1 queued, 0 refused (nothing sent), as
+ * while the place rests. */
 int ndsAudioStorageReadAsync(NdsAudioStorageRequest *request,
                              uint32_t rom_offset, void *destination,
                              uint32_t bytes)
@@ -711,6 +772,10 @@ int32_t ndsAudioStorageLandingWait(NdsAudioStorageRequest *request,
                                                    NDS_AUDIO_STORAGE_OK))))
         {
             gNdsAudioStorageFailures++;
+            /* On a card that has refused something lately this was the one try
+             * (ndsCardTries); else the caller reads them once more. */
+            ndsCardRefused(request->offset, bytes, (gNdsCardPlaces != 0u) ?
+                (((uint32_t)tickGetCount() - start) | 1u) : 0u);
             landed = -1;
             break;
         }
@@ -730,7 +795,7 @@ int32_t ndsAudioStorageLandingWait(NdsAudioStorageRequest *request,
         {
             break;
         }
-        if (age >= NDS_STORAGE_RESEND_TICKS)
+        if ((age >= NDS_STORAGE_RESEND_TICKS) && ndsAudioStorageIdles())
         {
             gNdsAudioStorageResends++;
             landed = -1;
@@ -742,6 +807,7 @@ int32_t ndsAudioStorageLandingWait(NdsAudioStorageRequest *request,
     {
         gNdsAudioStorageReads++;
         gNdsAudioStorageBytes += bytes;
+        ndsCardGave(request->offset, bytes);
     }
     return landed;
 }
@@ -762,12 +828,14 @@ int ndsAudioStorageReadAsyncPoll(NdsAudioStorageRequest *request)
                                       NDS_AUDIO_STORAGE_OK)))
     {
         gNdsAudioStorageFailures++;
+        ndsCardRefused(request->offset, request->bytes, 0u);
         return -1;
     }
     DC_InvalidateRange((void *)(uintptr_t)request->destination,
                        request->bytes);
     gNdsAudioStorageReads++;
     gNdsAudioStorageBytes += request->bytes;
+    ndsCardGave(request->offset, request->bytes);
     return 1;
 }
 
@@ -830,7 +898,9 @@ NitroRom *__wrap_nitroromGetSelf(void)
         {
             sCardRomReady = 1;
             gNdsAudioStorageCardRoute = argv0 ? 2u : 1u;
+            gNdsCardOptional++;
             ndsAudioStorageOpenNames(&sCardRom);
+            gNdsCardOptional--;
             rom = &sCardRom;
         }
         else if (opened)

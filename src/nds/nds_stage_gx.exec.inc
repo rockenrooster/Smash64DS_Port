@@ -299,6 +299,8 @@ NDS_RENDERER_COLD u32 ndsStageGxLoad(u32 extra_bytes, void **extra)
         *extra = sNdsStageGxExtra;
         return gNdsStageGxProgram.segment_mask;
     }
+    /* Without it the stage draws uncompiled. */
+    gNdsCardOptional++;
     if (!ndsRelocAssetStreamOpen(&stream, path) ||
         !ndsRelocAssetStreamRead(&stream, 0u, &h, sizeof(h))) { goto failed; }
     reason = 2u;
@@ -383,6 +385,7 @@ NDS_RENDERER_COLD u32 ndsStageGxLoad(u32 extra_bytes, void **extra)
     reason = 5u;
     if (!ndsStageGxWriteMaterials(&stream)) { goto failed; }
     ndsRelocAssetStreamClose(&stream);
+    gNdsCardOptional--;
     gNdsStageProgLoads++;
     gNdsStageProgBytes = bytes;
     gNdsStageProgSegments = mask;
@@ -390,6 +393,7 @@ NDS_RENDERER_COLD u32 ndsStageGxLoad(u32 extra_bytes, void **extra)
     return mask;
 failed:
     ndsRelocAssetStreamClose(&stream);
+    gNdsCardOptional--;
     gNdsStageGxProgram.segment_mask = 0u;
     gNdsStageProgDeclines++;
     gNdsStageProgReason = reason;

@@ -154,7 +154,7 @@ u16 ndsVideoResolveBrightnessValue(u32 blackout, u32 fade_level)
 }
 
 /* The lower screen can be read whatever cover or fade lies on it: the game
- * stands still for a message (the freeze report). The next
+ * stands still for a message (nds_card_errors.c, the freeze report). The next
  * commit puts it back as it was. */
 void ndsVideoLightLowerScreen(void)
 {

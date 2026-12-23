@@ -15,6 +15,7 @@
 #include <nds/dma.h>
 #include <nds/timers.h>
 #include <PR/sp.h>
+#include <nds/nds_card_errors.h>
 #include <nds/nds_ifcommon_oam.h>
 #include <nds/nds_platform.h>
 #include <nds/nds_p5.h>

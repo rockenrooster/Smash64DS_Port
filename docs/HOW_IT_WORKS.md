@@ -150,6 +150,9 @@ N64 cartridge's 16 MB), so it cannot all be in RAM. During a match the port keep
 flashcart's file system, and the ARM7 reads animation data ahead so that the ARM9 rarely waits. Rarely is not never: in
 the final 96-match test set, late animation reads made 6 frames late ([STABILITY_AUDIT.md](STABILITY_AUDIT.md)).
 
+A card can also refuse a read. The match then goes on without that motion or sound and asks for it again later, a scene
+that loads waits for its file, and the lower screen says `CARD READ ERROR: CHECK CARD/ROM` (`src/nds/nds_card_errors.c`).
+
 **This is the main design limit of the port.** It keeps the N64 game's structure and makes up the difference by
 precomputing, which trades CPU time for memory and card reads.
 
