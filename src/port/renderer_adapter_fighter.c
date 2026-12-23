@@ -681,7 +681,9 @@ void gcDrawMObjForDObj(DObj *dobj, Gfx **dls)
  * gDPSetFogColor is a macro the import shim owns. The shim calls
  * ndsFighterDisplayContractHeadBoundary from it, one-shot per capture.
  *
- * On a hit the walk is collapsed rather than skipped: gNdsFtrDrawMemoSkipRoot
+ * On a hit the walk is collapsed rather than skipped, and since 2026-12-23 on
+ * most misses too, ndsFighterDisplayWalk having filled the contract:
+ * gNdsFtrDrawMemoSkipRoot
  * is pointed at this fighter's live root DObj, and the shim's DObjGetStruct
  * hands ftDisplayMainDrawAll an empty HIDDEN stub instead. Nothing in the live
  * tree is written, and ftDisplayMainDrawDefault(stub) is a flag test and a
@@ -757,7 +759,8 @@ static u32 sNdsFtrDrawMemoSlotIndex;
  * too, so both caches share the same writer-side invalidation generation. */
 static u32 sNdsFighterStatusGeneration[GMCOMMON_PLAYERS_MAX];
 /* 0 = not a candidate, 1 = armed and awaiting the head boundary, 2 = the
- * boundary fired and the key is built, so the result is cacheable. */
+ * boundary fired and the key is built, so the result is cacheable, 3 = it fired
+ * and is not, 4 = as 1 for a capture that is never kept (an entrance). */
 static u32 sNdsFtrDrawMemoState;
 static u32 sNdsFtrDrawMemoHit;
 static u32 sNdsFtrDrawMemoKey[NDS_FTR_DRAW_MEMO_KEY_WORDS];
@@ -859,6 +862,154 @@ static void ndsFtrDrawMemoBuildKey(u32 *k, const FTStruct *fp,
     k[15] = (u32)fp->display_mode;
 }
 
+/* THE WALK, for a fighter drawn by his own parts and nothing more (2026-12-23).
+ * ftDisplayMainDrawDefault's order and tests (ftdisplaymain.c:757-846) over the
+ * live tree, and each list noted as ndsFighterDisplayContractSelectDL notes it
+ * between the shims of its joint: with the joint, or, the first of a pair, with
+ * the joint and its parent's matrix. 37 joints took the source's recursion 11K
+ * ticks, and whatever gives a fighter another hand or face needs a walk.
+ * FALSE: he wears an accessory, is drawn as his bones, or has more lists than
+ * the contract holds; the source walks then, from an empty contract. */
+#define NDS_FTR_WALK_PASS 0x0c080000u       /* G_RM_PASS */
+#define NDS_FTR_WALK_FOG 0xc4000000u        /* G_RM_FOG_PRIM_A */
+static u32 __attribute__((noinline))
+ndsFighterDisplayWalk(const FTStruct *fp, const DObj *dobj, u32 sky_fog_alpha)
+{
+    NDSFighterDisplayContract *const contract = &sNdsFighterDisplayContract;
+    const u32 fogged = NDS_FTR_WALK_FOG | ((sky_fog_alpha == 0xffu) ?
+        G_RM_AA_ZB_OPA_SURF2 : G_RM_AA_ZB_XLU_SURF2);
+    NDSRendererNativeFighterPreamble preamble;
+    u32 n = 0u;
+
+    if (fp->colanim.skeleton_id != 0)
+    {
+        return FALSE;
+    }
+    preamble.geometry_mode = contract->geometry_mode;
+    preamble.cycle_type = contract->cycle_type;
+    preamble.prim_color = contract->prim_color;
+    preamble.env_color = contract->env_color;
+    preamble.light_dir_x = 0;
+    preamble.light_dir_y = 0;
+    preamble.light_dir_z = 0;
+    preamble.flags = NDS_RENDERER_NATIVE_PREAMBLE_VALID;
+    if (contract->light_valid != 0u)
+    {
+        preamble.light_dir_x = contract->light.l.dir[0];
+        preamble.light_dir_y = contract->light.l.dir[1];
+        preamble.light_dir_z = contract->light.l.dir[2];
+        preamble.flags |= NDS_RENDERER_NATIVE_PREAMBLE_LIGHT_VALID;
+    }
+    for (;;)
+    {
+        const DObj *next = NULL;
+
+        if ((dobj->flags & DOBJ_FLAG_HIDDEN) == 0)
+        {
+            const FTParts *const parts = ftGetParts(dobj);
+
+            next = dobj->child;
+            if (parts != NULL)
+            {
+                const u32 pair = parts->flags & 0xfu;
+                u32 list;
+
+                if (parts->gobj != NULL)
+                {
+                    return FALSE;
+                }
+                for (list = 0u; (pair < 2u) && (list <= pair) &&
+                     (dobj->dv != NULL) &&
+                     ((dobj->flags & DOBJ_FLAG_NOTEXTURE) == 0); list++)
+                {
+                    const Gfx *const dl = (pair != 0u) ? dobj->dls[list] :
+                                                         dobj->dl;
+                    NDSFighterDisplayContractEvent *event;
+
+                    if (dl == NULL)
+                    {
+                        continue;
+                    }
+                    if ((contract->skip_empty_dl != 0u) &&
+                        ((((const u32 *)dl)[0] >> 24) == 0xdfu) &&
+                        (((const u32 *)dl)[1] == 0u))
+                    {
+                        continue;
+                    }
+                    if (n == NDS_FIGHTER_DL_ALL_DRAW_MAX_SELECTED)
+                    {
+                        return FALSE;
+                    }
+                    event = &contract->events[n];
+                    event->dl = dl;
+                    event->dobj = (DObj *)dobj;
+                    event->matrix_dobj = (DObj *)dobj;
+                    event->material_dobj = (DObj *)dobj;
+                    if (list != pair)
+                    {
+                        event->matrix_dobj =
+                            (dobj->parent != DOBJ_PARENT_NULL) ? dobj->parent :
+                                                                 NULL;
+                        event->material_dobj = NULL;
+                    }
+                    preamble.render_mode =
+                        ((parts->flags & FTPARTS_FLAG_NOFOG) != 0) ?
+                            (NDS_FTR_WALK_PASS | G_RM_AA_ZB_OPA_SURF2) : fogged;
+                    sNdsFighterDisplayContractPreambles[n++] = preamble;
+                }
+            }
+        }
+        /* Its children, then what follows it, or the first of its parents that
+         * is followed. */
+        if (next != NULL)
+        {
+            if (next->sib_prev != NULL)
+            {
+                return FALSE;
+            }
+            dobj = next;
+            continue;
+        }
+        while (dobj->sib_next == NULL)
+        {
+            dobj = dobj->parent;
+            if ((dobj == NULL) || (dobj == DOBJ_PARENT_NULL))
+            {
+                contract->event_count = n;
+                if ((n != 0u) && (gNdsFighterDisplayContractSelectedCount == 0u))
+                {
+                    gNdsFighterDisplayContractCycleType = preamble.cycle_type;
+                    gNdsFighterDisplayContractRenderMode =
+                        sNdsFighterDisplayContractPreambles[0].render_mode;
+                }
+                gNdsFighterDisplayContractSelectedCount += n;
+                return TRUE;
+            }
+        }
+        dobj = dobj->sib_next;
+    }
+}
+
+#if NDS_TICK_HUD
+/* Lab (gNdsFtrSteadyVerify): what the walk noted, as one word, for the same after
+ * the source's. */
+extern volatile u32 gNdsFtrSteadyVerify;
+static u32 sNdsFtrWalkHash;
+volatile u32 gNdsFtrWalkVerified[3];    /* compared, that differ, left to it */
+
+static u32 ndsFighterDisplayWalkHash(void)
+{
+    const u32 n = sNdsFighterDisplayContract.event_count;
+    u32 h = (2166136261u ^ n) * 16777619u;
+
+    h = (h ^ ndsFtrDrawMemoMixBytes(sNdsFighterDisplayContract.events,
+             n * sizeof(sNdsFighterDisplayContract.events[0]))) * 16777619u;
+    h = (h ^ ndsFtrDrawMemoMixBytes(sNdsFighterDisplayContractPreambles,
+             n * sizeof(sNdsFighterDisplayContractPreambles[0]))) * 16777619u;
+    return (h != 0u) ? h : 1u;
+}
+#endif
+
 /* Called from src/import/battleship_ftdisplaymain.c's gDPSetFogColor, i.e. from
  * ftDisplayMainProcDisplay's last contract-visible head action. One-shot: the
  * walk's own ftDisplayMainDecideFogDraw reaches the same macro and must not
@@ -868,10 +1019,11 @@ void ndsFighterDisplayContractHeadBoundary(u32 sky_fog_alpha, u32 is_shade_fog,
                                            u32 display_mode_master)
 {
     const FTStruct *fp = sNdsFtrDrawMemoFp;
+    const u32 state = sNdsFtrDrawMemoState;
     const NDSFtrDrawMemoSlot *slot;
-    u32 i;
+    u32 i = 0u;
 
-    if (sNdsFtrDrawMemoState != 1u)
+    if ((state != 1u) && (state != 4u))
     {
         return;
     }
@@ -880,23 +1032,42 @@ void ndsFighterDisplayContractHeadBoundary(u32 sky_fog_alpha, u32 is_shade_fog,
     {
         return;
     }
-    ndsFtrDrawMemoBuildKey(sNdsFtrDrawMemoKey, fp,
-                           (const void *)sNdsFtrDrawMemoGObj->obj,
-                           sky_fog_alpha, is_shade_fog);
-    sNdsFtrDrawMemoState = 2u;
-    slot = &sNdsFtrDrawMemo[sNdsFtrDrawMemoSlotIndex];
-    if (slot->valid == 0u)
+    if (state == 1u)
     {
-        return;
-    }
-    for (i = 0u; i < NDS_FTR_DRAW_MEMO_KEY_WORDS; i++)
-    {
-        if (slot->key[i] != sNdsFtrDrawMemoKey[i])
+        ndsFtrDrawMemoBuildKey(sNdsFtrDrawMemoKey, fp,
+                               (const void *)sNdsFtrDrawMemoGObj->obj,
+                               sky_fog_alpha, is_shade_fog);
+        sNdsFtrDrawMemoState = 2u;
+        slot = &sNdsFtrDrawMemo[sNdsFtrDrawMemoSlotIndex];
+        while ((slot->valid != 0u) && (i < NDS_FTR_DRAW_MEMO_KEY_WORDS) &&
+               (slot->key[i] == sNdsFtrDrawMemoKey[i]))
         {
-            return;
+            i++;
         }
     }
-    sNdsFtrDrawMemoHit = 1u;
+    if (i == NDS_FTR_DRAW_MEMO_KEY_WORDS)
+    {
+        sNdsFtrDrawMemoHit = 1u;
+    }
+    else
+    {
+        if (ndsFighterDisplayWalk(fp, sNdsFtrDrawMemoGObj->obj,
+                                  sky_fog_alpha) == FALSE)
+        {
+#if NDS_TICK_HUD
+            gNdsFtrWalkVerified[2]++;
+#endif
+            return;
+        }
+#if NDS_TICK_HUD
+        if (gNdsFtrSteadyVerify != 0u)
+        {
+            sNdsFtrWalkHash = ndsFighterDisplayWalkHash();
+            sNdsFighterDisplayContract.event_count = 0u;
+            return;                         /* the source's own, over it */
+        }
+#endif
+    }
     sNdsFtrDrawMemoStub.flags = DOBJ_FLAG_HIDDEN;
     sNdsFtrDrawMemoStub.parent_gobj = sNdsFtrDrawMemoGObj;
     gNdsFtrDrawMemoSkipRoot = (void *)sNdsFtrDrawMemoGObj->obj;
@@ -910,6 +1081,15 @@ static void ndsFtrDrawMemoFinish(void)
 
     gNdsFtrDrawMemoSkipRoot = gNdsFtrDrawMemoStubRoot;
     sNdsFtrLeanMemoFromSlot = 0u;
+#if NDS_TICK_HUD
+    if (sNdsFtrWalkHash != 0u)
+    {
+        gNdsFtrWalkVerified[0]++;
+        gNdsFtrWalkVerified[1] +=
+            (sNdsFtrWalkHash != ndsFighterDisplayWalkHash()) ? 1u : 0u;
+        sNdsFtrWalkHash = 0u;
+    }
+#endif
     if (sNdsFtrDrawMemoState != 2u)
     {
         sNdsFtrDrawMemoState = 0u;
@@ -1443,7 +1623,7 @@ static void ndsFighterDisplayContractCapture(GObj *fighter_gobj)
     sNdsFtrDrawMemoFp = fp;
     sNdsFtrDrawMemoGObj = fighter_gobj;
     sNdsFtrDrawMemoHit = 0u;
-    sNdsFtrDrawMemoState = memo;
+    sNdsFtrDrawMemoState = (memo != 0u) ? 1u : 4u;
     sNdsFtrDrawMemoSlotIndex = (fp != NULL) ? (u32)fp->nds_slot : 0u;
     ndsBaseFTDisplayMainProcDisplay(fighter_gobj);
     if ((sNdsFtrDrawMemoState == 2u) && (battle != FALSE))
@@ -2752,12 +2932,6 @@ __attribute__((used)) volatile u32 gNdsFtrDeclineIndex;
 __attribute__((used)) volatile u32 gNdsFtrDeclineAssetId;
 __attribute__((used)) volatile u32 gNdsFtrDeclineDetail;
 __attribute__((used)) volatile u32 gNdsFtrRootProgramsTried;
-/* The live (asset, root offset) vector the plan resolver last examined. */
-__attribute__((used)) volatile u32 gNdsFtrPlanVectorCount;
-__attribute__((used)) volatile u32 gNdsFtrPlanVectorAsset[
-    NDS_FIGHTER_DL_ALL_DRAW_MAX_SELECTED];
-__attribute__((used)) volatile u32 gNdsFtrPlanVectorOffset[
-    NDS_FIGHTER_DL_ALL_DRAW_MAX_SELECTED];
 
 static sb32 ndsFighterNativeLoadedFileAllowed(
     u32 owner_slot, u32 expected_asset_id,
@@ -2824,32 +2998,6 @@ static NDSFighterDrawPlanResult ndsFighterDrawPlanResolve(
         gNdsFtrDeclineSelected = collection->selected_count;
         return nNDSFighterDrawPlanSelected;
     }
-    /* The whole live vector, not just the entry that refused.
-     *
-     * A mixed-file program is defined by (asset, root offset) for EVERY
-     * selected DObj: the one offending entry names the donor but not the
-     * position the donor occupies, and the resolver returns at the first
-     * refusal, so the workspace holds nothing past it. Kirby's copied-Fox
-     * furniture needs that vector to be baked (2026-09-21). */
-    for (i = 0u; i < collection->selected_count; i++)
-    {
-        const NDSFighterDisplayContractEvent *witness_event =
-            (sNdsFighterDisplayContractPlayback != FALSE) ?
-                &sNdsFighterDisplayReplayEvents[collection->indices[i]] : NULL;
-        const Gfx *witness_dl =
-            (witness_event != NULL) ? witness_event->dl :
-                                      collection->dobjs[i]->dl;
-        NDSRelocLoadedFile *witness_file =
-            ndsRelocFindLoadedFileContaining(witness_dl, sizeof(*witness_dl));
-
-        gNdsFtrPlanVectorAsset[i] =
-            (witness_file != NULL) ? witness_file->asset_id : 0xffffffffu;
-        gNdsFtrPlanVectorOffset[i] =
-            ((witness_file != NULL) && (witness_file->data != NULL)) ?
-                ndsRelocNativeRootOffset(witness_file, witness_dl) :
-                0xffffffffu;
-    }
-    gNdsFtrPlanVectorCount = collection->selected_count;
     for (i = 0u; i < collection->selected_count; i++)
     {
         const NDSFighterDisplayContractEvent *event =

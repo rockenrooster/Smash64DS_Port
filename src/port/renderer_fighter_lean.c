@@ -441,6 +441,7 @@ static void ndsFtrLeanInvalidate(u32 slot, u32 lists)
         inst->walk = 0u;
         inst->walk_next = 0u;
         memset(inst->walk_memo, 0, sizeof(inst->walk_memo));
+        inst->joint_count = 0u;
     }
     inst->valid = 0u;
     inst->rebind = 0u;
@@ -714,6 +715,7 @@ ndsFtrLeanBuildJoints(NDSFtrLeanInstance *inst, DObj *root,
     u32 j;
     u32 b;
 
+    inst->joint_count = 0u;
     if ((root == NULL) || (root == DOBJ_PARENT_NULL) ||
         (binding_count == 0u) || (binding_count > NDS_FTR_LEAN_ROOT_MAX))
     {
@@ -812,6 +814,55 @@ ndsFtrLeanBuildJoints(NDSFtrLeanInstance *inst, DObj *root,
     }
     inst->joint_count = (u8)kept;
     return (kept != 0u) ? TRUE : FALSE;
+}
+
+/* TRUE when the instance's table is the one ndsFtrLeanBuildJoints would make for
+ * its new plan: the same joints carry the roots, under the same parents. Most
+ * events give a joint another list and move none (2026-12-23: 8.5K ticks an event
+ * to find that out by making the table again). A joint that a hidden part took
+ * the place of has its class: every joint of a fighter is made with the one
+ * transform (0x4B: ftmanager.c:762, ftmain.c:4198). */
+static s32 __attribute__((noinline))
+ndsFtrLeanJointsStand(const NDSFtrLeanInstance *inst, const DObj *root,
+                      u32 count)
+{
+    DObj *const *const bindings = inst->matrix_dobjs;
+    u32 bound = 0u;
+    u32 i;
+
+    if ((inst->joint_count == 0u) || (inst->root != root) ||
+        (inst->heap_gen != gNdsTaskmanHeapGeneration))
+    {
+        return FALSE;
+    }
+    for (i = 0u; i < inst->joint_count; i++)
+    {
+        const NDSFtrLeanJoint *const joint = &inst->joints[i];
+
+        if (joint->dobj->parent != joint->parent)
+        {
+            return FALSE;
+        }
+        if (joint->binding != 0xffu)
+        {
+            if ((joint->binding >= count) ||
+                (bindings[joint->binding] != joint->dobj))
+            {
+                return FALSE;
+            }
+            bound |= 1u << joint->binding;
+        }
+    }
+    if (inst->alias_dst != 0xffu)
+    {
+        if ((inst->alias_dst >= count) || (inst->alias_src >= count) ||
+            (bindings[inst->alias_dst] != bindings[inst->alias_src]))
+        {
+            return FALSE;
+        }
+        bound |= 1u << inst->alias_dst;
+    }
+    return (bound == ((1u << count) - 1u)) ? TRUE : FALSE;
 }
 
 /* ndsFtrLeanBuildJoints' alias root draws under its source root's world: its
@@ -1196,7 +1247,10 @@ _Static_assert((offsetof(MObj, texture_id_curr) - offsetof(MObj, sub) ==
                     32u * sizeof(u32)),
                "a material's picture words");
 
-static u32 ndsFtrLeanMaterialContent(const MObj *mobj, u32 *geometry)
+/* (ARM and by hand off -Os: 52 materials an event for two fighters, 325 ticks
+ * each in Thumb.) */
+static u32 __attribute__((noinline, target("arm"), optimize("O2")))
+ndsFtrLeanMaterialContent(const MObj *mobj, u32 *geometry)
 {
     const u32 *w = (const u32 *)(const void *)&mobj->sub;
     u32 h = 2166136261u;
@@ -1988,6 +2042,8 @@ listed:
     inst->rr_key = rr_key;
     inst->rerecord = 0u;
     if ((reuse_plan == FALSE) &&
+        (ndsFtrLeanJointsStand(inst, fp->joints[nFTPartsJointTopN], count) ==
+         FALSE) &&
         (ndsFtrLeanBuildJoints(inst, fp->joints[nFTPartsJointTopN],
                                inst->matrix_dobjs, count) == FALSE))
     {
