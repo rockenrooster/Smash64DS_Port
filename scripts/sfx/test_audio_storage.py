@@ -247,7 +247,7 @@ READER_FIXTURE = r'''
 #endif
 static uint8_t rom_data[262147];
 static uint32_t sRomBytes = sizeof(rom_data);
-static unsigned sStorageMutex, calls, fail_at, transfers;
+static unsigned sStorageMutex, calls, fail_at, transfers, bad_sector;
 static uint32_t gNdsAudioStorageReads, gNdsAudioStorageBytes, gNdsAudioStorageBounceBytes;
 /* The destination of the read under way: the caller owns nothing around it. */
 static uintptr_t own_begin, own_end;
@@ -273,7 +273,8 @@ static int ndsAudioStorageCall(uint32_t operation, uint32_t offset, void *dst, u
         if (part > left) part = left;
         ++transfers; at += part; left -= part;
     }
-    if (++calls == fail_at) return 0;
+    if (++calls == fail_at) { memset(dst, 0x77, bytes / 2); return 0; }
+    if (bad_sector && offset < (bad_sector + 1) * 512 && offset + bytes > bad_sector * 512) { memset(dst, 0x77, bytes / 2); return 0; }
     memcpy(dst, rom_data + offset, bytes);
     return 1;
 }
@@ -392,8 +393,23 @@ int main(void) {
     drop(); fail_at = 2;
     assert(!read_card(0, buffer, 65536) && calls == 2 && !sStorageMutex);
     drop(); fail_at = 1;
-    assert(!read_card(100, buffer, 50) && !sStorageKeptBytes && !sStorageMutex);
-    fail_at = 0; assert(read_card(100, buffer, 50) && calls == 2 && !memcmp(buffer, rom_data + 100, 50));
+    assert(read_card(100, buffer, 50) && calls == 2 && sStorageKeptBytes == 512);
+    assert(!memcmp(buffer, rom_data + 100, 50) && !sStorageMutex);
+    fail_at = 0;
+    // A bad sector costs only what lies in it, before, behind and in a long run
+    // of small reads; what was read around it is right.
+    bad_sector = 9;
+    for (unsigned size = 60; size <= 700; size += 160)
+        for (unsigned round = 0; round < 2; ++round) {
+            drop();
+            for (unsigned from = 5 * 512; from + size <= 14 * 512; from += round ? size : 512) {
+                const bool good = from + size <= 9 * 512 || from >= 10 * 512;
+                assert(read_card(from, buffer + 32, size) == good);
+                if (good) assert(!memcmp(buffer + 32, rom_data + from, size));
+                else assert(!sStorageKeptBytes && !sStorageMutex);
+            }
+        }
+    bad_sector = 0;
     assert(gNdsAudioStorageBounceBytes > 0 && gNdsAudioStorageBytes > 65536);
     return 0;
 }
@@ -444,10 +460,14 @@ int main(void) {
     assert(ndsAudioStorageFindFile("stages/sector.gx") == -1);
     assert(ndsAudioStorageFindFile("reloc/p4") == -1);
     assert(ndsAudioStorageFindFile("") == -1 && !sStorageMutex);
-    /* A page that could not be read finds nothing and is not kept. */
+    /* A page that could not be read finds nothing, is not kept and is not asked
+     * for again: the name table's walk finds its names. The others go on. */
     sStorageNamesPage = 0; fail_at = ++calls + 1;
-    assert(ndsAudioStorageFindFile("/stages/sector.gxp") == -1 && !sStorageNamesPage);
-    fail_at = 0; assert(ndsAudioStorageFindFile("/stages/sector.gxp") == 901 && !sStorageMutex);
+    assert(ndsAudioStorageFindFile("/stages/sector.gxp") == -1 && !sStorageNamesPage && sStorageNamesBad);
+    fail_at = 0; calls = 0;
+    assert(ndsAudioStorageFindFile("/stages/sector.gxp") == -1 && !calls && !sStorageMutex);
+    assert(ndsAudioStorageFindFile("names.bin") == 900 && calls);
+    sStorageNamesBad = 0; assert(ndsAudioStorageFindFile("/stages/sector.gxp") == 901);
     return 0;
 }
 '''))

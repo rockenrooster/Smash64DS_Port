@@ -86,6 +86,7 @@ static NdsStorageName sStorageNames[NDS_STORAGE_NAMES_PER_PAGE]
 static uint32_t sStorageNamesOffset; /* of its first page, 0: no table */
 static uint32_t sStorageNamesPages;
 static uint32_t sStorageNamesPage; /* the one that is here + 1, 0: none */
+static uint32_t sStorageNamesBad;  /* one the card refused + 1: not asked again */
 volatile uint32_t gNdsAudioStorageNameReads;
 static uint32_t sStorageSequence;
 static NitroRom sCardRom;
@@ -423,28 +424,37 @@ static uint32_t ndsAudioStorageDirectBytes(uint32_t offset, uintptr_t out,
 }
 
 /* Keep the sectors that the `bytes` from `offset` on lie in, as far as there
- * is room. */
+ * is room. If the card refuses them, only the one with `offset`: a bad sector
+ * must not take its good neighbours with it. */
 static int ndsAudioStorageKeep(uint32_t offset, uint32_t bytes)
 {
     const uint32_t rom_bytes = sRomBytes;
-    uint32_t first = offset & ~(NDS_STORAGE_SECTOR - 1u);
-    uint32_t size = (offset - first + bytes + NDS_STORAGE_SECTOR - 1u) &
-                    ~(NDS_STORAGE_SECTOR - 1u);
 
-    if (size > sizeof(sStorageKept)) size = sizeof(sStorageKept);
-    if (size > rom_bytes - first)
-    {
-        /* The ROM may end inside a line: whole lines up to its last byte. */
-        size = (rom_bytes - first + 31u) & ~31u;
-        first = rom_bytes - size;
-    }
     sStorageKeptBytes = 0u;
-    if (!ndsAudioStorageCall(NDS_AUDIO_STORAGE_READ_CARD, first, sStorageKept,
-                             size))
-        return 0;
-    sStorageKeptOffset = first;
-    sStorageKeptBytes = size;
-    return 1;
+    for (;;)
+    {
+        uint32_t first = offset & ~(NDS_STORAGE_SECTOR - 1u);
+        uint32_t size = (offset - first + bytes + NDS_STORAGE_SECTOR - 1u) &
+                        ~(NDS_STORAGE_SECTOR - 1u);
+        const int one = (size <= NDS_STORAGE_SECTOR);
+
+        if (size > sizeof(sStorageKept)) size = sizeof(sStorageKept);
+        if (size > rom_bytes - first)
+        {
+            /* The ROM may end inside a line: whole lines up to its last byte. */
+            size = (rom_bytes - first + 31u) & ~31u;
+            first = rom_bytes - size;
+        }
+        if (ndsAudioStorageCall(NDS_AUDIO_STORAGE_READ_CARD, first,
+                                sStorageKept, size))
+        {
+            sStorageKeptOffset = first;
+            sStorageKeptBytes = size;
+            return 1;
+        }
+        if (one) return 0;
+        bytes = 1u;
+    }
 }
 
 static bool ndsAudioStorageReadCard(void *unused, uint32_t offset,
@@ -535,12 +545,16 @@ int ndsAudioStorageFindFile(const char *path)
 
         if (sStorageNamesPage != page + 1u)
         {
+            if (sStorageNamesBad == page + 1u) break;
             sStorageNamesPage = 0u;
             gNdsAudioStorageNameReads++;
             if (!ndsAudioStorageCall(NDS_AUDIO_STORAGE_READ_CARD,
                                      sStorageNamesOffset + page * NDS_STORAGE_SECTOR,
                                      sStorageNames, sizeof(sStorageNames)))
+            {
+                sStorageNamesBad = page + 1u;
                 break;
+            }
             sStorageNamesPage = page + 1u;
         }
         for (i = 0u; (i < NDS_STORAGE_NAMES_PER_PAGE) &&
@@ -572,6 +586,7 @@ static void ndsAudioStorageOpenNames(NitroRom *rom)
 
     sStorageNamesOffset = 0u;
     sStorageNamesPage = 0u;
+    sStorageNamesBad = 0u;
     if ((file < 0) || (file >= rom->num_files)) return;
     bytes = nitroromGetFileSize(rom, (uint16_t)file);
     if ((bytes < 2u * NDS_STORAGE_SECTOR) ||
