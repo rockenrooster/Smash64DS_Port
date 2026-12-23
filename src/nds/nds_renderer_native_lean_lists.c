@@ -2191,13 +2191,7 @@ ndsFtrLeanMatShade(NDSFtrLeanMat *m, const NDSNativeEpoch *epoch,
             /* Lean lists carry a tinted site's colour in its tile bind, which
              * ndsFtrLeanPatchTintTiles re-points: the site re-derives as the
              * no-material raw light it is (prim-independent), like any other
-             * site. Slice 6: reserved[0] names it tinted, as the recorder's
-             * site does, so ApplyTint fails closed where the old path's
-             * replay does (any root's prim moved) and the lean patch mirrors
-             * the re-record that follows (see ndsFtrLeanPacketPatch). */
-            site->reserved[0] = (tinted != 0u) ? 1u : 0u;
-            site->reserved[1] = 0u;
-            site->reserved[2] = 0u;
+             * site. */
             site->light_color_1 = stats->light_color_1;
             site->light_color_2 = stats->light_color_2;
             site->material_color = (tinted != 0u) ? 0u : material_color;
@@ -3318,10 +3312,6 @@ ndsFtrLeanMaterialize(u32 battle_slot, u32 entry, const u32 *key,
         ndsFtrLeanWordCapacity();
     u32 no_copy = (((entry & NDS_FTR_LEAN_ENTRY_NOCOPY) != 0u) ||
                    (gNdsFtrLeanRootCopyOff != 0u)) ? TRUE : FALSE;
-    /* Slice 6: the fence the old path's key would carry for this record --
-     * built before its execute, so before any bind below uploads. */
-    u32 record_fence = sNdsRendererHardwareTextureKeyGeneration ^
-        (sNdsRendererRuntimeTextureCacheEvictCount << 16);
 
     sNdsFtrLeanLastVtxFail = 0u;
     if ((sNdsFtrLeanPlan.for_slot != battle_slot) ||
@@ -3816,10 +3806,6 @@ ndsFtrLeanMaterialize(u32 battle_slot, u32 entry, const u32 *key,
                          (packet->tint_bind_overflow != 0u))) ? 1u : 0u;
     es->fence = sNdsRendererHardwareTextureKeyGeneration ^
         (sNdsRendererRuntimeTextureCacheEvictCount << 16);
-    /* Slice 6: the lean list's own key words are unused (the entry state
-     * holds its key); key[5] is the fence of its last (virtual) record, as the
-     * old path's packet keys it -- see ndsFtrLeanPacketPatch. */
-    packet->key[5] = record_fence;
     es->all_pinned = 1u;
     for (i = 0u; i < (u32)packet->texture_count; i++)
     {

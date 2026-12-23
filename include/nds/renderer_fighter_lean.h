@@ -575,17 +575,6 @@ void ndsFtrLeanNoteKeyMiss(u32 battle_slot, const u32 *key);
  * patch site is re-derived before its first submit. TRUE when it was not the
  * active entry. */
 u32 ndsFtrLeanEntryActivate(u32 battle_slot, u32 code);
-/* An entry switch stands for the re-record the old path made when its
- * packet's key moved: re-derive the active list's shade words over this
- * draw's prims at the live modulate, and name it, so the per-frame ApplyTint
- * evolves them from there. */
-/* The packet recorder's key (the recorder was deleted 2026-10-05) over the
- * lean inputs, less the tint-tile set generation: when it moves, or the slot
- * was invalidated, a held list takes a fresh record's shade derivation
- * (ndsFtrLeanEntryResetShade), as the recorder's timing did. */
-u32 ndsFtrLeanRerecordKey(u32 ident, const u32 *key,
-                          const NDSRendererNativeFighterRoot *inputs,
-                          u32 input_count);
 /* Slice 5: what the per-draw patch reads, without the shared production
  * inputs (the adapter refreshed ~13 fields of every root of that shared
  * workspace per draw, 1.3-2.7K ticks, for the four fields below): the draw's
@@ -604,8 +593,6 @@ typedef struct NDSFtrLeanPatchView
 } NDSFtrLeanPatchView;
 #define NDS_FTR_LEAN_VIEW_PRE(view, root) \
     (&(view)->preambles[(view)->event_index[(root)]])
-void ndsFtrLeanEntryResetShade(u32 battle_slot,
-                               const NDSFtrLeanPatchView *view);
 /* Plan the list ndsFtrLeanMaterialize makes next, with the same arguments:
  * which held blocks it takes. Returns the roots whose material rows it reads
  * (bit i: root i); the others' need not be built. */
