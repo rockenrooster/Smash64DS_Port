@@ -7,10 +7,10 @@ NDS_COLD void ndsRelocFinishSceneSetup(void)
     if ((gNdsSceneManagerCurrIsBattle != 0u) &&
         (sNdsAnimCacheSetupGeneration != gNdsTaskmanHeapGeneration))
     {
-        /* VS already warms at its source BGM seam. Other battle constructors
-         * reach the same cache preparation before their first update/draw. */
+        /* A versus match has said so where its music starts. The clips
+         * themselves come behind the last large allocations, in every battle
+         * scene (ndsHostBattlePrepare). */
         ndsAnimCachePreloadMatch();
-        (void)ndsAnimCachePreloadFinish();
     }
 }
 
@@ -731,16 +731,22 @@ NDS_COLD void *lbRelocGetForceStatusBufferFile(u32 id)
  * whole, baked those and dropped them again. Now the build does: here GO's OBJ bank
  * is unpacked, the two end banks are kept packed, and the rest, 21 KB, gets its
  * pointers. ndsRelocGetFileData maps an offset of the extracted file through the
- * spans. Everything passes through the image's own memory, once. */
+ * spans.
+ *
+ * The sizes and tables have a sum of their own, and nothing is allocated or
+ * written by them before it is right: a wrong size would have a second, right
+ * reading go beyond the block the first one asked for. What follows them passes
+ * through the image's own memory, once. */
 #define NDS_RELOC_IF_PATH "nitro:/menus/game_status.bin"
-#define NDS_RELOC_IF_MAGIC 0x31534647u /* "GFS1" */
+#define NDS_RELOC_IF_MAGIC 0x32534647u /* "GFS2" */
 #define NDS_RELOC_IF_SPANS_MAX 48u
 #define NDS_RELOC_IF_SLOTS_MAX 96u
 
 typedef struct NDSRelocIfHead
 {
     u32 magic;
-    u32 sum;                            /* of the words behind it */
+    u32 tables_sum;                     /* from image_bytes to the last slot */
+    u32 sum;                            /* of what follows the slots */
     u32 image_bytes;
     u32 source_bytes;
     u32 spans;
@@ -790,98 +796,116 @@ static NDS_COLD s32 ndsRelocIfRead(NdsRelocAssetStream *stream, void *to,
     return TRUE;
 }
 
-/* The image, or NULL when the card did not give what was built. */
-static NDS_COLD void *ndsRelocIfLoadOnce(u8 **image, NDSRelocIfHead *head)
+typedef struct NDSRelocIfLoad
 {
+    NDSRelocIfHead head;
+    u16 slots[NDS_RELOC_IF_SLOTS_MAX][2]; /* a pointer's place, its target */
+    u8 *image;                          /* once its size is known to be right */
+    u32 begun;                          /* GO's bank is being written */
+} NDSRelocIfLoad;
+
+/* FALSE when the card did not give what was built. */
+static NDS_COLD s32 ndsRelocIfLoadOnce(NDSRelocIfLoad *load)
+{
+    NDSRelocIfHead *const head = &load->head;
     NdsRelocAssetStream stream;
-    u16 slots[NDS_RELOC_IF_SLOTS_MAX][2];
     u64 sum = 0u;
     s32 good = FALSE;
     u32 i;
 
     if (ndsRelocAssetStreamOpen(&stream, NDS_RELOC_IF_PATH) == FALSE)
     {
-        return NULL;
+        return FALSE;
     }
     if ((ndsRelocAssetStreamReadNext(&stream, head, sizeof(*head)) == FALSE) ||
         (head->magic != NDS_RELOC_IF_MAGIC) ||
         (head->spans > NDS_RELOC_IF_SPANS_MAX) ||
-        (head->slots > NDS_RELOC_IF_SLOTS_MAX) ||
-        ((head->image_bytes & 3u) != 0u) ||
-        (head->image_bytes > head->source_bytes))
+        (head->slots > NDS_RELOC_IF_SLOTS_MAX))
     {
         goto done;
     }
     sum = ndsWordSumAdd(sum, &head->image_bytes,
-                        (sizeof(*head) / sizeof(u32)) - 2u);
-    if (*image == NULL)
-    {
-        *image = syTaskmanMalloc(NDS_RELOC_ALIGN(head->image_bytes), 0x10);
-    }
-    if ((*image == NULL) ||
-        (ndsRelocIfRead(&stream, sNdsRelocIfSpans,
+                        (sizeof(*head) / sizeof(u32)) - 3u);
+    if ((ndsRelocIfRead(&stream, sNdsRelocIfSpans,
                         head->spans * sizeof(sNdsRelocIfSpans[0]), &sum) ==
          FALSE) ||
-        (ndsRelocIfRead(&stream, slots, head->slots * sizeof(slots[0]),
-                        &sum) == FALSE))
+        (ndsRelocIfRead(&stream, load->slots,
+                        head->slots * sizeof(load->slots[0]), &sum) == FALSE) ||
+        (ndsWordSumValue(sum) != head->tables_sum))
     {
         goto done;
     }
     sNdsRelocIfSpanCount = head->spans;
+    if (load->image == NULL)
+    {
+        load->image = syTaskmanMalloc(NDS_RELOC_ALIGN(head->image_bytes), 0x10);
+    }
+    sum = 0u;
     for (i = 0u; i < 3u; i++)
     {
         const u32 bytes = ((head->words[i] + 1u) & ~1u) * sizeof(u16);
 
         if ((bytes > head->image_bytes) ||
-            (ndsRelocIfRead(&stream, *image, bytes, &sum) == FALSE) ||
-            (ndsIFCommonNativeOamTakeStream(i, (const u16 *)(void *)*image,
-                                            head->words[i]) == FALSE))
+            (ndsRelocIfRead(&stream, load->image, bytes, &sum) == FALSE))
+        {
+            goto done;
+        }
+        if (load->begun == FALSE)
+        {
+            load->begun = TRUE;
+            ndsIFCommonNativeOamBeginGameStatus();
+        }
+        if (ndsIFCommonNativeOamTakeStream(
+                i, (const u16 *)(void *)load->image, head->words[i]) == FALSE)
         {
             goto done;
         }
     }
-    if ((ndsRelocIfRead(&stream, *image, head->image_bytes, &sum) == FALSE) ||
-        (ndsWordSumValue(sum) != head->sum))
-    {
-        goto done;
-    }
-    for (i = 0u; i < head->slots; i++)
-    {
-        ndsRelocWriteNativePointer(*image + slots[i][0] * sizeof(u32),
-            (slots[i][1] == 0xffffu) ? NULL :
-                *image + slots[i][1] * sizeof(u32));
-    }
-    good = TRUE;
+    good = ((ndsRelocIfRead(&stream, load->image, head->image_bytes, &sum) !=
+             FALSE) &&
+            (ndsWordSumValue(sum) == head->sum)) ? TRUE : FALSE;
 done:
     ndsRelocAssetStreamClose(&stream);
-    return (good != FALSE) ? *image : NULL;
+    return good;
 }
 
 static NDS_COLD void *ndsRelocLoadIfGameStatus(u32 token, u32 asset_id, u32 bit)
 {
-    NDSRelocIfHead head;
+    NDSRelocIfLoad load;
     NDSRelocAssetHeader header;
     NDSRelocLoadedFile *loaded;
-    u8 *image = NULL;
+    u32 i;
 
-    ndsIFCommonNativeOamBeginGameStatus();
-    if (ndsRelocIfLoadOnce(&image, &head) == NULL)
+    load.image = NULL;
+    load.begun = FALSE;
+    if (ndsRelocIfLoadOnce(&load) == FALSE)
     {
         /* Once more, and from the card. */
         ndsAudioStorageForget();
-        ndsIFCommonNativeOamBeginGameStatus();
-        if (ndsRelocIfLoadOnce(&image, &head) == NULL)
+        if (ndsRelocIfLoadOnce(&load) == FALSE)
         {
             ndsCardWrong();
             return NULL;
         }
     }
+    for (i = 0u; i < load.head.slots; i++)
+    {
+        const u32 slot = (u32)load.slots[i][0] * sizeof(u32);
+        const u32 target = (u32)load.slots[i][1] * sizeof(u32);
+
+        if ((slot < load.head.image_bytes) &&
+            ((target < load.head.image_bytes) || (load.slots[i][1] == 0xffffu)))
+        {
+            ndsRelocWriteNativePointer(load.image + slot,
+                (load.slots[i][1] == 0xffffu) ? NULL : load.image + target);
+        }
+    }
     memset(&header, 0, sizeof(header));
     header.file_id = asset_id;
-    header.data_size = head.image_bytes;
+    header.data_size = load.head.image_bytes;
     header.reloc_intern_offset = 0xffffu;
     header.reloc_extern_offset = 0xffffu;
-    loaded = ndsRelocRegisterLoadedFile(asset_id, bit, image, &header);
+    loaded = ndsRelocRegisterLoadedFile(asset_id, bit, load.image, &header);
     if (loaded == NULL)
     {
         return NULL;
@@ -890,11 +914,15 @@ static NDS_COLD void *ndsRelocLoadIfGameStatus(u32 token, u32 asset_id, u32 bit)
     loaded->external_fixups_applied = TRUE;
     loaded->format_fixups_applied = TRUE;
     loaded->reserved[0] = NDS_RELOC_IF_COMPACT_MARK;
-    ndsRelocAddStatusBufferFile(token, image);
-    /* Without it the countdown is drawn by the sprite compositor. */
-    (void)ndsIFCommonNativeOamEndGameStatus(image, head.image_bytes,
-                                            ndsRelocIfCompactMap);
-    return image;
+    ndsRelocAddStatusBufferFile(token, load.image);
+    /* What was built fits these tables (test_game_status.py); the letters' own
+     * pixels are not here, so nothing else could draw them. */
+    if (ndsIFCommonNativeOamEndGameStatus(load.image, load.head.image_bytes,
+                                          ndsRelocIfCompactMap) == FALSE)
+    {
+        ndsCardWrong();
+    }
+    return load.image;
 }
 
 NDS_COLD size_t lbRelocGetAllocSize(u32 *ids, u32 len)

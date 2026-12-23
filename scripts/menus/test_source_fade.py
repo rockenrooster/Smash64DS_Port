@@ -266,6 +266,9 @@ void *gcAddGObjProcess(GObj *gobj, void (*proc)(GObj *), u8 kind, u32 pri)
     return NULL;
 }
 void gcEjectGObj(GObj *gobj) { tEjected = gobj; tEjectCalls++; }
+/* What a load reads ahead (nds_load_ahead.c) ends before its first picture. */
+u32 tLoadEnds;
+void ndsLoadAheadEnd(void) { tLoadEnds++; }
 '''
 
 HOST_MAIN = r'''
@@ -289,6 +292,7 @@ extern u32 tDispCalls;
 extern GObj *tProcGObj; extern void (*tProcFunc)(GObj *);
 extern u8 tProcKind; extern u32 tProcPrio;
 extern GObj *tEjected; extern u32 tEjectCalls;
+extern u32 tLoadEnds;
 
 static int sFailures = 0;
 #define CHECK(cond, ...) do { \
@@ -428,6 +432,11 @@ int main(void)
           "blackout alone is full");
     CHECK(ndsVideoResolveBrightnessValue(0u, 99u) == (u16)((2u << 14) | 16u),
           "resolve clamps");
+
+    ndsVideoSetTransitionBlackout(TRUE);
+    CHECK(tLoadEnds == 0u, "a load reads on while the screens are dark");
+    ndsVideoSetTransitionBlackout(FALSE);
+    CHECK(tLoadEnds == 1u, "nothing is read ahead under the first picture");
 
     if (sFailures == 0) { printf("ALL PASS\n"); return 0; }
     printf("%d FAILURES\n", sFailures);

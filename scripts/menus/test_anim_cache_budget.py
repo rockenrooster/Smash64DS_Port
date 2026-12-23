@@ -141,6 +141,7 @@ def elastic_bytes(slack):
 
 
 ELASTIC_FULL = elastic_bytes(KEEP_FREE + STANDALONE)
+READ_AHEAD = 128 * 1024
 ELASTIC_SLACKS = (ELASTIC_FLOOR + ELASTIC_MIN + 32, ELASTIC_FLOOR + ELASTIC_MIN + 33,
                   ELASTIC_FLOOR + ELASTIC_MIN + 63, ELASTIC_FLOOR + ELASTIC_MIN + 64,
                   ELASTIC_MAX + ELASTIC_FLOOR + 32, ELASTIC_MAX + ELASTIC_FLOOR + 32 + 4096)
@@ -258,6 +259,12 @@ static u8 *ndsAnimCacheElasticYield(u8 *need_top) { return need_top; }
 static void ndsTaskmanElasticRegister(void *base, u8 *(*yield)(u8 *need_top))
 {
     (void)yield; sElasticBase = base; sElasticRegisters++;
+}
+/* What a load is read ahead into, at the heap's end (nds_load_ahead.c). */
+static u32 sReadAheadBytes;
+static void *ndsTaskmanElasticTop(void)
+{
+    return (u8 *)gSYTaskmanGeneralHeap.end - sReadAheadBytes;
 }
 /* No content plays here (nds_p4.c). */
 static u32 ndsP4MatchContent(s32 player) { (void)player; return 0u; }
@@ -418,6 +425,7 @@ static void reset_state(void)
     gNdsAnimCacheElasticCarves = 0u;
     sElasticBase = NULL;
     sElasticRegisters = 0u;
+    sReadAheadBytes = 0u;
     memset(sProvider, 0, sizeof(sProvider));
     sProviderCount = 0u;
     memset(sLoaded, 0, sizeof(sLoaded));
@@ -574,6 +582,19 @@ static void scenario_pack_kept_and_standalone_full(void)
     CHECK(syTaskmanMalloc({MARIO_TREE}u, NDS_RELOC_ALIGN_BYTES) != NULL);
     CHECK((uintptr_t)sNdsAnimCacheArena -
           (uintptr_t)gSYTaskmanGeneralHeap.ptr >= {ELASTIC_FLOOR}u);
+
+    /* While the load is read ahead, the block ends below that memory. */
+    reset_state();
+    sBattle.players[0].fkind = nFTKindMario;
+    sBattle.players[0].pkind = nFTPlayerKindMan;
+    provider_add(sIdMario, {MARIO_TREE}u, 0);
+    set_heap({MARIO_TREE + KEEP_FREE + STANDALONE + READ_AHEAD}u, 0u);
+    sReadAheadBytes = {READ_AHEAD}u;
+    sNdsAnimCacheSetupGeneration = gNdsTaskmanHeapGeneration;
+    CHECK(ndsAnimCacheArenaEnsure() == TRUE);
+    CHECK(sNdsAnimCacheArenaBytes == {ELASTIC_FULL}u);
+    CHECK((uintptr_t)sNdsAnimCacheArena + sNdsAnimCacheArenaBytes <=
+          (uintptr_t)ndsTaskmanElasticTop());
 
     /* Fox-only roster with room for pack + tree + floor: pack kept, and the
      * pack's region is carved FIRST (used == reserve at reservation time). */
@@ -764,22 +785,37 @@ static void scenario_no_fit_no_allocator(void)
     CHECK(sMallocCalls == 0u);
     CHECK(gNdsAnimCacheArenaReserveFailCount == 1u);
 
-    /* Floor guard: trees fit but leave no KEEP_FREE. */
+    /* The trees fit but leave no KEEP_FREE beside a block: none is allocated,
+     * and the free bytes are lent, so that the match has a cache at all. */
     reset_state();
     sBattle.players[0].fkind = nFTKindFox;
     sBattle.players[0].pkind = nFTPlayerKindMan;
     provider_add(sIdFox, {FOX_TREE}u, 0);
     set_heap({FOX_TREE + KEEP_FREE}u, 0u);
     sNdsAnimCacheSetupGeneration = gNdsTaskmanHeapGeneration;
-    CHECK(ndsAnimCacheArenaEnsure() == FALSE);
+    CHECK(ndsAnimCacheArenaEnsure() == TRUE);
     CHECK(sMallocCalls == 0u);
+    CHECK(sNdsAnimCacheArenaElastic == TRUE && sNdsAnimCacheArenaRawOnly == TRUE);
+    CHECK(sNdsAnimCacheArenaBytes == {elastic_bytes(KEEP_FREE)}u);
+    CHECK(gNdsAnimCacheArenaReserveFailCount == 0u);
 
-    /* Trees + floor fit but round down to a zero cache: still no malloc. */
+    /* Trees + floor fit but would round down to a zero block: the same. */
     reset_state();
     sBattle.players[0].fkind = nFTKindFox;
     sBattle.players[0].pkind = nFTPlayerKindMan;
     provider_add(sIdFox, {FOX_TREE}u, 0);
     set_heap({FOX_TREE + KEEP_FREE + 15}u, 0u);
+    sNdsAnimCacheSetupGeneration = gNdsTaskmanHeapGeneration;
+    CHECK(ndsAnimCacheArenaEnsure() == TRUE);
+    CHECK(sMallocCalls == 0u);
+    CHECK(sNdsAnimCacheArenaBytes == {elastic_bytes(KEEP_FREE + 15)}u);
+
+    /* Not even the lent block's minimum is there: a decline, and it latches. */
+    reset_state();
+    sBattle.players[0].fkind = nFTKindFox;
+    sBattle.players[0].pkind = nFTPlayerKindMan;
+    provider_add(sIdFox, {FOX_TREE}u, 0);
+    set_heap({FOX_TREE + ELASTIC_FLOOR}u, 0u);
     sNdsAnimCacheSetupGeneration = gNdsTaskmanHeapGeneration;
     CHECK(ndsAnimCacheArenaEnsure() == FALSE);
     CHECK(sMallocCalls == 0u);

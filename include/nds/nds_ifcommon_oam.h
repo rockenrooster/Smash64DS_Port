@@ -92,14 +92,7 @@ extern volatile u32 gNdsIFCommonNativeOamFrameCloudDrawCount;
 extern volatile u32 gNdsIFCommonNativeOamFrameSemanticHash;
 extern volatile u32 gNdsIFCommonNativeOamLastFallbackReason;
 extern volatile u32 gNdsIFCommonNativeOamCommitCount;
-extern volatile u32 gNdsFxSpawnTicks;
-extern volatile u32 gNdsFxUpdateTicks;
-extern volatile u32 gNdsFxDrawTicks;
-extern volatile u32 gNdsFxFrameTicks;
-extern volatile u32 gNdsFxMaxFrameTicks;
 extern volatile u32 gNdsFxEngagementMask;
 extern volatile u32 gNdsFxFlashDrawCount;
-extern volatile u32 gNdsFxObjVramBytes;
-extern volatile u32 gNdsFxObjVramRemaining;
 
 #endif

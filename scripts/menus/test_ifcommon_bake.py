@@ -1,5 +1,6 @@
 """The HUD's pictures as the battle's loading makes them (nds_ifcommon_oam.c),
-against their definition: every texel looked up by itself.
+against their definition: every texel looked up by itself. (GO and the letters of
+the end messages are made by the build: test_game_status.py.)
 
 The compiled functions are the game's own. The definition below is what they were
 until 2026-12-23: a search for the bitmap, the shuffle and the word order at each
@@ -29,7 +30,6 @@ typedef uint32_t u32; typedef uint16_t u16; typedef uint8_t u8; typedef int32_t 
 #define G_IM_SIZ_8b 1
 #define NDS_IFCOMMON_SOURCE_ROWS 96u
 #define NDS_IFCOMMON_BAKE_CODE
-#define NDS_IFCOMMON_GO_ALPHA_THRESHOLD 112u
 #define NDS_IFCOMMON_CLOUD_ATLAS_HEIGHT 128u
 #define NDS_IFCOMMON_MAX_TILES 9u
 typedef struct { s16 width, width_img, s, t; void *buf; s16 actualHeight, LUToffset; } Bitmap;
@@ -133,22 +133,7 @@ int main(void)
     {
         Sprite s; NDSIFCommonSource src; u8 out[4];
         const u32 width = 17 + rnd(56), height = 9 + rnd(66);
-        if (round % 4 == 0)
-        {   /* GO and the end letters */
-            u32 dw = (width * 4 + 4) / 5, dh = (height * 4 + 4) / 5, sx = rnd(9);
-            picture(&s, 32, width, height); assert(ndsIFCommonOpenSource(&src, &s, file, sizeof(file), 32));
-            for (y = 0; y < dh + 1; y++)
-            {
-                u16 row[96]; memset(row, 0, sizeof(row)); ndsIFCommonBakeGoRow(&src, sx, y, dw + 1 - sx, row);
-                for (x = sx; x < dw + 1; x++)
-                {
-                    u16 want = 0;
-                    if (pixel08(&s, 32, NULL, x, y, out) && out[3] >= 112) want = ndsIFCommonPackRgb15(out[0], out[1], out[2]);
-                    assert(row[x - sx] == want); checked++; drawn += want != 0;
-                }
-            }
-        }
-        else if (round % 4 == 1)
+        if (round % 4 == 1)
         {   /* a light, and a contour at twice the size */
             const u32 kind = rnd(2); static u8 atlas[256 * 128]; u8 texels[256]; u32 i, some = 0;
             NDSIFCommonCloudSpec c = { .kind = kind, .palette_index = 1 + rnd(4), .source_x = rnd(6), .source_y = rnd(3) };
@@ -187,7 +172,7 @@ int main(void)
             }
         }
         /* a picture that leaves the file is refused */
-        if (round % 4 == 0) { maps[s.nbitmaps - 1].buf = file + sizeof(file) - 4; assert(!ndsIFCommonOpenSource(&src, &s, file, sizeof(file), 32)); }
+        if (round % 4 == 1) { maps[s.nbitmaps - 1].buf = file + sizeof(file) - 4; assert(!ndsIFCommonOpenSource(&src, &s, file, sizeof(file), 8)); }
     }
     printf("%u %u\n", checked, drawn);
     return 0;
@@ -205,8 +190,7 @@ def test_the_pictures_are_the_definition_s(tmp_path):
         r'typedef struct NDSIFCommonAssetSpec\b', r'typedef struct NDSIFCommonSource\b',
         r'typedef struct NDSIFCommonTrafficSource\b')]
     functions = [function(text, n) for n in (
-        'ndsIFCommonPackRgb15', 'ndsIFCommonRangeValid', 'ndsIFCommonOpenSource', 'ndsIFCommonBlendTexels',
-        'ndsIFCommonBakeGoRow')]
+        'ndsIFCommonPackRgb15', 'ndsIFCommonRangeValid', 'ndsIFCommonOpenSource', 'ndsIFCommonBlendTexels')]
     lamps = [function(text, n) for n in (
         'ndsIFCommonOpenTrafficSource', 'ndsIFCommonTrafficTexel', 'ndsIFCommonSampleTraffic', 'ndsIFCommonSampleAxis',
         'ndsIFCommonBakeCloud')]

@@ -553,15 +553,8 @@ volatile u32 gNdsIFCommonNativeOamFrameCloudDrawCount;
 volatile u32 gNdsIFCommonNativeOamFrameSemanticHash;
 volatile u32 gNdsIFCommonNativeOamLastFallbackReason;
 volatile u32 gNdsIFCommonNativeOamCommitCount;
-volatile u32 gNdsFxSpawnTicks;
-volatile u32 gNdsFxUpdateTicks;
-volatile u32 gNdsFxDrawTicks;
-volatile u32 gNdsFxFrameTicks;
-volatile u32 gNdsFxMaxFrameTicks;
 volatile u32 gNdsFxEngagementMask;
 volatile u32 gNdsFxFlashDrawCount;
-volatile u32 gNdsFxObjVramBytes;
-volatile u32 gNdsFxObjVramRemaining;
 
 static s32 ndsIFCommonRoundFloatHalfUp(f32 value);
 static f32 ndsIFCommonBattleScreenX(f32 projected_x);

@@ -108,6 +108,13 @@ s32 ndsRelocAssetStreamOpen(NdsRelocAssetStream *stream, const char *path)
     return TRUE;
 }
 
+static int sHostKeptWrong;
+
+void ndsAudioStorageForget(void)
+{
+    sHostKeptWrong = 0;
+}
+
 s32 ndsRelocAssetStreamRead(NdsRelocAssetStream *stream, u32 offset, void *dst,
                             u32 bytes)
 {
@@ -127,7 +134,8 @@ s32 ndsRelocAssetStreamRead(NdsRelocAssetStream *stream, u32 offset, void *dst,
     {
         return FALSE;
     }
-    /* BLOB_WRONG_READS=N: the card gives the first N bodies with a wrong byte. */
+    /* BLOB_WRONG_READS=N: the card gives the first N bodies with a wrong byte,
+     * and what is kept of a wrong one stays wrong until it is forgotten. */
     if (offset != 0u)
     {
         static int wrong = -1;
@@ -136,9 +144,14 @@ s32 ndsRelocAssetStreamRead(NdsRelocAssetStream *stream, u32 offset, void *dst,
         {
             wrong = (getenv("BLOB_WRONG_READS") != NULL) ? atoi(getenv("BLOB_WRONG_READS")) : 0;
         }
-        if (wrong > 0)
+        if (sHostKeptWrong != 0)
+        {
+            ((u8 *)dst)[bytes / 2u] ^= 0x10u;
+        }
+        else if (wrong > 0)
         {
             wrong--;
+            sHostKeptWrong = 1;
             ((u8 *)dst)[bytes / 2u] ^= 0x10u;
         }
     }

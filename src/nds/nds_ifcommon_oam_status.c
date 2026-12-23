@@ -277,15 +277,8 @@ void ndsIFCommonNativeOamInit(void)
     sNdsIFCommonAnnounceGameSet = NDS_IFCOMMON_ANNOUNCE_TIME_UP;
     ndsIFCommonResetPlayerTags();
     ndsIFCommonResetCommonLetters();
-    gNdsFxSpawnTicks = 0u;
-    gNdsFxUpdateTicks = 0u;
-    gNdsFxDrawTicks = 0u;
-    gNdsFxFrameTicks = 0u;
-    gNdsFxMaxFrameTicks = 0u;
     gNdsFxEngagementMask = 0u;
     gNdsFxFlashDrawCount = 0u;
-    gNdsFxObjVramBytes = 0u;
-    gNdsFxObjVramRemaining = NDS_IFCOMMON_OBJ_VRAM_BYTES;
     /* The battle's first OBJ write: a held frame's OBJs (the 1P intro's,
      * nds_source2d.c) still read bank E and the OAM, so the hold ends here
      * (ndsPlatformTransitionThaw), before the init and the atlas bakes. */
@@ -302,10 +295,11 @@ static const u32 sNdsIFCommonGoSlotBases[3] = { 0u, 7168u, 14336u };
 __attribute__((used)) volatile u32 gNdsIFCommonEndBakedSpareBytes;
 
 /* A battle's countdown file comes in (ndsRelocLoadIfGameStatus, which reads
- * it): first this, then its three streams, then the image that stays. The held
- * frame (the 1P intro's banners, the SSS) still reads bank E, so GO's tiles
- * showed through its sprites (owner 2026-10-01: intro banners full of blue
- * blocks): the hold ends here, and the cover stands until the battle presents. */
+ * it): this when GO's tiles are at hand, then the three streams, then the image
+ * that stays. The held frame (the 1P intro's banners, the SSS) still reads bank
+ * E, so GO's tiles showed through its sprites (owner 2026-10-01: intro banners
+ * full of blue blocks): the hold ends here, not sooner, and the cover stands
+ * until the battle presents. */
 void ndsIFCommonNativeOamBeginGameStatus(void)
 {
     _Static_assert(NDS_IFCOMMON_GO_BANK_BYTES == 17408u,
@@ -365,7 +359,12 @@ s32 ndsIFCommonNativeOamTakeStream(u32 index, const u16 *stream, u32 words)
         return ndsIFCommonUnpack(stream, words, NDS_IFCOMMON_GO_BANK_BASE,
                                  NDS_IFCOMMON_GO_BANK_BYTES);
     }
-    kept = ndsIFCommonEndBakeStore(words);
+    /* A second reading of the file: to where the first one's lies. */
+    kept = sNdsIFCommonEndBaked[index - 1u];
+    if (kept == NULL)
+    {
+        kept = ndsIFCommonEndBakeStore(words);
+    }
     if (kept == NULL)
     {
         NDS_DIAG(gNdsIFCommonEndBakedFailCount++);

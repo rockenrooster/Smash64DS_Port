@@ -476,13 +476,16 @@ static u8 *sNdsStageGxBody; static void *sNdsStageGxExtra;
 static u32 gNdsCardOptional;  /* a load that fails to read it goes on (nds_card_errors.c) */
 NDSStageGxProgram gNdsStageGxProgram;
 static const char *ndsStageGxPath(void) { return "x"; }
-/* The card gives one byte wrong, `wrong_times` times. */
-static u32 wrong_at, wrong_times, notices;
+/* The card gives one byte wrong, `wrong_times` times; what is kept of a wrong
+ * reading stays wrong until it is forgotten. */
+static u32 wrong_at, wrong_times, notices, kept_wrong;
+static void ndsAudioStorageForget(void) { kept_wrong = 0; }
 static void ndsCardNotice(void) { notices++; }
 static s32 ndsRelocAssetStreamOpen(NdsRelocAssetStream *s, const char *p) { (void)p; s->file = file; return TRUE; }
 static s32 ndsRelocAssetStreamRead(NdsRelocAssetStream *s, u32 at, void *dst, u32 n) {
     assert(s->file && at + n <= file_bytes && gNdsCardOptional == 1); memcpy(dst, file + at, n);
-    if (wrong_times && wrong_at - at < n) { ((u8 *)dst)[wrong_at - at] ^= 4; wrong_times--; }
+    if ((kept_wrong || wrong_times) && wrong_at - at < n) {
+        ((u8 *)dst)[wrong_at - at] ^= 4; if (!kept_wrong) { wrong_times--; kept_wrong = 1; } }
     return TRUE; }
 static void ndsRelocAssetStreamClose(NdsRelocAssetStream *s) { s->file = NULL; assert(gNdsCardOptional == 1); }
 static void DC_FlushRange(const void *p, u32 n) { assert(((uintptr_t)p & 31) == 0 && (n & 31) == 0); flushed += n; }
@@ -532,7 +535,7 @@ int main(int argc, char **argv) {
                             sizeof(*h) + h->table_bytes + 4u * rows[0].first_word };
     for (u32 i = 0; i < 4; i++) {
         void *extra = NULL;
-        limit = sizeof(arena); gNdsTaskmanHeapGeneration++; notices = 0;
+        limit = sizeof(arena); gNdsTaskmanHeapGeneration++; notices = kept_wrong = 0;
         wrong_at = places[i & 1]; wrong_times = i < 2 ? 1u : 2u;
         assert(ndsStageGxLoad(100, &extra) == (i < 2 ? all : 0u));
         assert(!wrong_times && notices == (i < 2 ? 0u : 1u) && gNdsCardOptional == 0);

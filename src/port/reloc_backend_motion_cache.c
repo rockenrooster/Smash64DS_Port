@@ -1173,8 +1173,9 @@ static u8 *ndsAnimCacheElasticYield(u8 *need_top)
 static sb32 ndsAnimCacheArenaCarveElastic(size_t available,
                                            u32 fighter_bytes)
 {
-    uintptr_t top = (uintptr_t)ndsTaskmanElasticTop() & ~(uintptr_t)31u;
-    const size_t lent = (uintptr_t)gSYTaskmanGeneralHeap.end - top;
+    const uintptr_t end = (uintptr_t)ndsTaskmanElasticTop();
+    const uintptr_t top = end & ~(uintptr_t)31u;
+    const size_t lent = (uintptr_t)gSYTaskmanGeneralHeap.end - end;
     u32 bytes;
 
     available = (available > lent) ? available - lent : 0u;
@@ -1286,10 +1287,14 @@ static sb32 ndsAnimCacheArenaEnsure(void)
     {
         return ndsAnimCacheArenaCarveElastic(available, fighter_bytes);
     }
+    /* No room for a block of its own beside what it must keep free: the free
+     * bytes themselves, lent. A decline here would latch, and the match would
+     * play without any cache. */
     if ((fighter_bytes > available) ||
-        (NDS_ANIM_CACHE_ARENA_KEEP_FREE >= available - fighter_bytes))
+        (NDS_ANIM_CACHE_ARENA_KEEP_FREE + NDS_RELOC_ALIGN_BYTES >
+         available - fighter_bytes))
     {
-        return ndsAnimCacheArenaReserveDecline();
+        return ndsAnimCacheArenaCarveElastic(available, fighter_bytes);
     }
     available -= fighter_bytes + NDS_ANIM_CACHE_ARENA_KEEP_FREE;
     /* Give the fighters right of way. The pack is a performance optimisation
@@ -1315,10 +1320,6 @@ static sb32 ndsAnimCacheArenaEnsure(void)
     if ((reserve == 0u) && (arena_bytes > available))
     {
         arena_bytes = (u32)available & ~(NDS_RELOC_ALIGN_BYTES - 1u);
-    }
-    if (arena_bytes == 0u)
-    {
-        return ndsAnimCacheArenaReserveDecline();
     }
     if (ndsSyMallocWouldFit(&gSYTaskmanGeneralHeap,
                             (size_t)arena_bytes + fighter_bytes +
@@ -1573,8 +1574,10 @@ static sb32 ndsBattlePackResidencyStep(void)
 
         /* The reserve exists only inside a live arena, so take ownership first.
          * This is also where the lazy reservation happens -- after source fighter
-         * setup, at the first preload step, never before battle allocations. */
-        if (ndsAnimCacheArenaEnsure() == FALSE)
+         * setup, at the first preload step, never before battle allocations.
+         * It may be a block without room for the pack. */
+        if ((ndsAnimCacheArenaEnsure() == FALSE) ||
+            (sNdsAnimCacheArenaRawOnly != FALSE))
         {
             ndsBattlePackResidencyFail();
             return FALSE;
@@ -2845,10 +2848,11 @@ static sb32 ndsAnimWarmAssetMatchesRoster(u32 asset_id)
         }
         /* A content's kind is its parent's, its clips are its own: of the 106
          * here, read for Crash, Sonic, Mr. Game & Watch and Palutena, 3,600
-         * pictures asked for 5 (2026-12-23). */
+         * pictures asked for 5 (2026-12-23). It wants none of them and does
+         * not count, as with the pack (ndsBattlePackCarveWorthIt): a Mario
+         * beside it still has his. */
         if (ndsP4MatchContent(i) != 0u)
         {
-            distinct++;
             continue;
         }
         fkind = (u32)gSCManagerBattleState->players[i].fkind;

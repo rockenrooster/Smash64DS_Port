@@ -894,6 +894,7 @@ void syTaskmanRunTask(struct SYTaskFunction *tfunc)
                 ndsAudioAssetLoadFenced();
             }
             ndsFighterMarioFoxNaturalMotionPrepare();
+            (void)ndsAnimCachePreloadFinish();
             if ((is_battle_playable != 0u) &&
                 (use_realtime_presentation == 0u))
             {

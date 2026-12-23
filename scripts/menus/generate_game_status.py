@@ -11,8 +11,9 @@ src/nds/nds_ifcommon_oam.c, and every rule of the baking is the one there
 (ndsIFCommonBakeGoRow, ndsIFCommonRleEncode, and ndsRelocIfBuildSpans of
 src/port/reloc_backend_force_load.c).
 
-    words   magic, sum of the words behind this one, image bytes, source bytes,
-            spans, slots, halfwords of GO, of TIME UP, of GAME SET
+    words   magic, sum of the words from the fourth to the last slot, sum of what
+            follows the slots, image bytes, source bytes, spans, slots,
+            halfwords of GO, of TIME UP, of GAME SET
     spans   source offset, image offset, bytes
     slots   a pointer's place in the image and what it points to there, both in
             words (u16); FFFF for NULL
@@ -32,7 +33,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 from nds_word_sum import word_sum, words  # noqa: E402
 
-MAGIC = 0x31534647  # "GFS1"
+MAGIC = 0x32534647  # "GFS2"
+SPANS_MOST, SLOTS_MOST = 48, 96         # NDS_RELOC_IF_SPANS_MAX, NDS_RELOC_IF_SLOTS_MAX
 GO_SLOTS = (0, 7168, 14336)
 GO_BYTES, END_BYTES = 17408, 20736
 LEAST = 112             # NDS_IFCOMMON_GO_ALPHA_THRESHOLD
@@ -207,14 +209,22 @@ def build(data: bytes) -> bytes:
         for index, at in messages[name]:
             letter(src, *table[index], bank, at)
         streams.append(encode(bank))
-    body = struct.pack("<7I", len(kept), src.size, len(spans), len(slots), *map(len, streams))
-    body += b"".join(struct.pack("<3I", *span) for span in spans)
-    body += b"".join(struct.pack("<2H", a // 4, 0xFFFF if b is None else b // 4) for a, b in slots)
-    assert all(a % 4 == 0 and (b or 0) % 4 == 0 for a, b in slots) and len(kept) % 4 == 0
-    for stream in streams:
-        body += struct.pack(f"<{len(stream)}H", *stream) + bytes(2 * (len(stream) & 1))
-    body += kept
-    return struct.pack("<2I", MAGIC, word_sum(words(body))) + body
+    return pack_file(kept, src.size, spans, slots, streams)
+
+
+def pack_file(kept: bytes, source_bytes: int, spans: list, slots: list, streams: list[list[int]]) -> bytes:
+    """The file. What the game takes on trust because the sums say so is held to it here."""
+    ends = [place + size for _, place, size in spans]
+    if not (len(kept) % 4 == 0 and len(spans) <= SPANS_MOST and len(slots) <= SLOTS_MOST and max(ends) <= len(kept)
+            and all(a % 4 == 0 and 0 <= a < len(kept) for a, _ in slots)
+            and all(b is None or b % 4 == 0 and 0 <= b < min(len(kept), 0xFFFF * 4) for _, b in slots)
+            and all(2 * (len(stream) + 1) <= len(kept) for stream in streams)):
+        raise SystemExit("GAME_STATUS: the image, its tables and the streams do not fit each other")
+    tables = struct.pack("<7I", len(kept), source_bytes, len(spans), len(slots), *map(len, streams))
+    tables += b"".join(struct.pack("<3I", *span) for span in spans)
+    tables += b"".join(struct.pack("<2H", a // 4, 0xFFFF if b is None else b // 4) for a, b in slots)
+    body = b"".join(struct.pack(f"<{len(stream)}H", *stream) + bytes(2 * (len(stream) & 1)) for stream in streams) + kept
+    return struct.pack("<3I", MAGIC, word_sum(words(tables)), word_sum(words(body))) + tables + body
 
 
 def main() -> int:
