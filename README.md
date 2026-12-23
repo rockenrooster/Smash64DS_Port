@@ -228,8 +228,8 @@ your save keeps them.
 
 - **Missing:** the opening movie (the game starts at the title screen), the demo the title screen plays when you
   leave it alone, and How to Play.
-- **30 frames per second** instead of the N64's 60. The DS is much less powerful than the N64, and the busiest moments
-  can still slow down a little.
+- **Not every moment runs at 60 frames per second.** Matches do, as on the N64, also with four players. The DS is much
+  less powerful, though, and in the busiest moments a picture can stay a little longer.
 - **Loading** between screens takes a little longer than on the N64, and longer still from a slow SD card.
 - **Known bugs:** menu sounds on the character and stage selects lag a little; hit sounds can crackle in busy
   matches. The full list is in [docs/BUGS.md](docs/BUGS.md).
