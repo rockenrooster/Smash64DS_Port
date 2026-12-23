@@ -3693,8 +3693,10 @@ ndsFtrLeanMaterialize(u32 battle_slot, u32 entry, const u32 *key,
                 }
 #endif
                 /* A state's first draw: its block outlives this list. (A
-                 * slot's first lists walk everything, and hold it.) */
-                if ((sNdsFtrLeanPlan.donor_count != 0u) &&
+                 * slot's first lists walk everything, and hold it.) Not one
+                 * whose walk was declined halfway: the next list would copy
+                 * it. */
+                if ((reason == 0u) && (sNdsFtrLeanPlan.donor_count != 0u) &&
                     (walked <= NDS_FTR_LEAN_BLOCK_STORE_MAX))
                 {
                     ndsFtrLeanBlockStore(packet, root_index, rec,
