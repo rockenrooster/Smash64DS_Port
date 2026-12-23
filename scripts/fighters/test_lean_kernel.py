@@ -32,6 +32,7 @@ typedef int64_t s64; typedef uint64_t u64; typedef float f32;
 typedef struct { union { struct { f32 x, y, z; } f; } vec; } Vec;
 typedef struct DObj { struct DObj *parent; Vec translate, rotate, scale; } DObj;
 typedef struct { s32 m[4][4]; } NDSRendererMatrix20p12;
+static s64 ndsHwMathDivideFast(s64 numerator, s64 denominator) { return numerator / denominator; }
 '''
 MAIN = r'''
 #include <stdio.h>

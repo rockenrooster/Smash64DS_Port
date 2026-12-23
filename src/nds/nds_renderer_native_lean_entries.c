@@ -826,24 +826,9 @@ static u32 ndsFtrLeanSameShape(const NDSFighterPacket *a,
     }
     for (i = 0u; i < a->root_count; i++)
     {
-        const NDSFighterPacketRoot *x = &a->roots[i];
-        const NDSFighterPacketRoot *y = &b->roots[i];
-        u32 j;
-
-        if ((x->seed_index != y->seed_index) ||
-            (x->local_count != y->local_count) ||
-            (x->parent_slot != y->parent_slot) ||
-            (x->store_slot != y->store_slot) ||
-            (x->seed_is_identity != y->seed_is_identity))
+        if (a->roots[i].seed_index != b->roots[i].seed_index)
         {
             return FALSE;
-        }
-        for (j = 0u; j < NDS_FIGHTER_PACKET_LOCAL_MAX; j++)
-        {
-            if (x->local_index[j] != y->local_index[j])
-            {
-                return FALSE;
-            }
         }
     }
     for (i = 0u; i < a->site_count; i++)
@@ -1507,7 +1492,6 @@ ndsFtrLeanShapeHash(const NDSFighterPacket *p, const NDSFtrLeanEntryState *es)
 {
     u32 h = 2166136261u;
     u32 i;
-    u32 j;
 
 #define NDS_FTR_LEAN_SHAPE(v_) (h = (h ^ (u32)(v_)) * 16777619u)
     NDS_FTR_LEAN_SHAPE(p->word_count);
@@ -1544,17 +1528,7 @@ ndsFtrLeanShapeHash(const NDSFighterPacket *p, const NDSFtrLeanEntryState *es)
     NDS_FTR_LEAN_SHAPE(es->tint_folds);
     for (i = 0u; (i < p->root_count) && (i < NDS_FIGHTER_PACKET_ROOT_MAX); i++)
     {
-        const NDSFighterPacketRoot *x = &p->roots[i];
-
-        NDS_FTR_LEAN_SHAPE(x->seed_index);
-        NDS_FTR_LEAN_SHAPE(x->local_count);
-        NDS_FTR_LEAN_SHAPE(x->parent_slot);
-        NDS_FTR_LEAN_SHAPE(x->store_slot);
-        NDS_FTR_LEAN_SHAPE(x->seed_is_identity);
-        for (j = 0u; j < NDS_FIGHTER_PACKET_LOCAL_MAX; j++)
-        {
-            NDS_FTR_LEAN_SHAPE(x->local_index[j]);
-        }
+        NDS_FTR_LEAN_SHAPE(p->roots[i].seed_index);
     }
     for (i = 0u; (i < p->site_count) && (i < NDS_FIGHTER_PACKET_SITE_MAX); i++)
     {

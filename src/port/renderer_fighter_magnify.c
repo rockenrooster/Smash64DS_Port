@@ -19,7 +19,9 @@
  * the bubble's viewport; then the bubble's disc, rim and arrow
  * (ndsRendererDrawMagnifyFrames). The culled main pass did not draw the
  * fighter, so a frame draws no fighter twice and a magnified fighter costs
- * what it costs on screen.
+ * what it costs on screen: his list is armed for the next draw as there
+ * (renderer_fighter_steady.c, 2026-12-23: 66K and 18K ticks before for two in the
+ * glass, and 5K each to find them out of the picture).
  *
  * DS approximations: the source clips the fighter to the frame image's inner
  * disc through the Z buffer (its first texture rectangle writes the image into
@@ -181,6 +183,24 @@ static void ndsFighterMagnifyProjection(const DObj *topn)
     m->m[3][3] = (s32)(k * 4096);
 }
 
+static unsigned int ndsFighterMagnifySubmitOnHotStack(void *arg)
+{
+    GObj *const fighter_gobj = arg;
+
+#if NDS_TICK_HUD
+    if (gNdsFtrSteadyVerify != 0u)
+    {
+        ndsFtrSteadyVerifyDraw(fighter_gobj);
+        return 0u;
+    }
+#endif
+    if (ndsFtrSteadyDraw(fighter_gobj) == FALSE)
+    {
+        ndsFighterDisplayContractSubmit(fighter_gobj);
+    }
+    return 0u;
+}
+
 static void ndsFighterMagnifyDrawAll(void)
 {
     /* ifCommonPlayerMagnifyProcDisplay's arrow: the display list's triangle,
@@ -239,7 +259,8 @@ static void ndsFighterMagnifyDrawAll(void)
             ndsFighterMagnifyClamp((cy + hy + 2048) >> 12, 0, 191));
         sNdsFighterMagnifyFp = fp;
         ndsFtrLeanPacketAgain((u32)fp->nds_slot);
-        ndsFighterDisplayContractSubmit(fighter_gobj);
+        (void)ndsDtcmHotStackRun(ndsFighterMagnifySubmitOnHotStack,
+                                 fighter_gobj);
         sNdsFighterMagnifyFp = NULL;
         /* The submit's bounds test passed, so the source cleared the flag. */
         fp->is_magnify_show = TRUE;

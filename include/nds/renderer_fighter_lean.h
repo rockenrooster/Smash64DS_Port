@@ -438,6 +438,8 @@ typedef struct NDSFtrLeanJoint
 #define NDS_FTR_LEAN_ACCUM_ONE 0x10000
 typedef s32 (*NDSFtrLeanSlowLocalFn)(DObj *dobj, s32 *accum, s32 *cells,
                                      u32 *has_local);
+/* An accumulated scale's inverse at Q8, of axis 0, 1 or 2. */
+s32 ndsFtrLeanLockInverse(u32 axis, s32 inv);
 
 /* Composes `joint_count` joints. `locks`: fp->is_use_animlocks is set for this
  * draw, so every FighterParts joint takes the source builder with a per-joint

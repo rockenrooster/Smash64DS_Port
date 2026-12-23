@@ -480,35 +480,13 @@ void ndsFtrLeanNoteRebind(u32 player_slot)
  * campaign walks. */
 volatile u32 gNdsFtrLeanLockFail;
 
-/* (s32)((1.0F / inv) * 256.0F) for an accumulated scale `inv` at Q16. A
- * unit scale is 256 exactly; any other is the hardware divide, memoized per
- * axis: a scaled chain's joints mostly carry their parent's accumulated
- * scale on (a scaled root over unit joints), so the value an axis divided
- * by last usually comes back (perf, 2026-10-18: four Bowsers spent 27% of
- * this builder waiting on the divider). */
-static s32 sNdsFtrLeanLockInvIn[3] = { 1 << 16, 1 << 16, 1 << 16 };
-static s32 sNdsFtrLeanLockInvOut[3] = { 256, 256, 256 };
-
-static inline s32 ndsFtrLeanLockInv(u32 axis, s32 inv)
-{
-    if (inv == (1 << 16))
-    {
-        return 256;
-    }
-    if (inv != sNdsFtrLeanLockInvIn[axis])
-    {
-        sNdsFtrLeanLockInvOut[axis] =
-            (s32)ndsHwMathDivideFast((s64)1 << 24, inv);
-        sNdsFtrLeanLockInvIn[axis] = inv;
-    }
-    return sNdsFtrLeanLockInvOut[axis];
-}
-
 /* ARM state (2026-10-06): its 64-bit products were nine __aeabi_lmul calls
  * a joint in Thumb (every Yoshi motion locks). noinline: GCC inlines an ARM
  * function into a Thumb caller and compiles it as Thumb, which kept all nine
- * calls inside ndsFtrLeanSlowLocal. */
-static s32 __attribute__((noinline, target("arm")))
+ * calls inside ndsFtrLeanSlowLocal. Since 2026-12-23 only for the joints that the
+ * kernel's ndsFtrLeanLockJoint, the same arithmetic, leaves: a scale of nothing or
+ * below, a value out of range, a joint without the plain transform. */
+static s32 __attribute__((noinline, cold, optimize("Os"), target("arm")))
 ndsFtrLeanLockLocal(DObj *dobj, s32 *accum, s32 *cells, u32 *has_local)
 {
     s32 inv_x, inv_y, inv_z;
@@ -617,11 +595,9 @@ ndsFtrLeanLockLocal(DObj *dobj, s32 *accum, s32 *cells, u32 *has_local)
     scax_l = vec_x >> 8;
     scay_l = vec_y >> 8;
     scaz_l = vec_z >> 8;
-    /* A unit parent scale (most of a lock chain) divides exactly to 256:
-     * no hardware divide; a repeated one takes its memo. */
-    scax_inv_l = ndsFtrLeanLockInv(0u, inv_x);
-    scay_inv_l = ndsFtrLeanLockInv(1u, inv_y);
-    scaz_inv_l = ndsFtrLeanLockInv(2u, inv_z);
+    scax_inv_l = ndsFtrLeanLockInverse(0u, inv_x);
+    scay_inv_l = ndsFtrLeanLockInverse(1u, inv_y);
+    scaz_inv_l = ndsFtrLeanLockInverse(2u, inv_z);
 
     /* lbCommonMatrixTraRotScaInv's 3x3, row-major at 16.16. */
     cells[0] = (((((cosy * cosz) >> 14) * scax_l) >> 8) * scax_inv_l) >> 8;
@@ -1411,11 +1387,11 @@ ndsFtrLeanRowsBuild(NDSFtrLeanRows *rows, u32 roots)
 }
 
 /* The one fighter whose every list outgrows an entry, at either detail:
- * Palutena, 3,215 words against 3,068. To find that out took a walk over all of
+ * Palutena, 3,698 words against 3,228. To find that out took a walk over all of
  * her, 480K ticks, before the one that counts. (Every fighter played, one on one
- * and four at once, 2026-12-22. A list that outgrows it now and then -- Meta
- * Knight's in his tornado -- finds out by itself, once a battle: it is begun
- * again, and copies what the first walk made.) */
+ * and four at once, 2026-12-22. A list that outgrows it now and then finds out by
+ * itself, once a battle: it is begun again, and copies what the first walk
+ * made.) */
 static inline u32 ndsFtrLeanOwnerIsWide(u32 owner_slot)
 {
 #if NDS_P4_PALUTENA

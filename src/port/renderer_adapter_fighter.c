@@ -694,9 +694,13 @@ void gcDrawMObjForDObj(DObj *dobj, Gfx **dls)
  *  - sFTDisplayMainSkyFogAlpha / sFTDisplayMainIsShadeFog, the two head statics
  *    ftDisplayMainDecideFogDraw reads inside the walk;
  *  - the fp fields the walk and ftDisplayMainDrawAll read directly
- *    (colanim.is_use_color1, colanim.skeleton_id, fkind, shade, costume,
- *    detail_curr, lr, display_mode, attr) and the tree root pointer, so a
- *    rebuilt fighter tree invalidates by construction.
+ *    (colanim.skeleton_id, fkind, shade, costume, detail_curr, lr,
+ *    display_mode, attr) and the tree root pointer, so a rebuilt fighter tree
+ *    invalidates by construction. Not colanim.is_use_color1: it only chooses
+ *    the source's fog colour, which the contract does not hold -- a flash is
+ *    the list's tint (ndsRendererAdapterFighterColorModulate), every draw's own.
+ *    It was here until 2026-12-23, and a flash that comes and goes every few
+ *    ticks walked the parts each time, ~40K ticks a draw instead of 14K.
  * The per-DObj state the walk also reads -- dobj->dl / dls / dv / flags and
  * FTParts flags -- is deliberately not re-hashed every frame. One source path
  * DOES mutate fighter topology, however, and the original memo missed it:
@@ -845,8 +849,7 @@ static void ndsFtrDrawMemoBuildKey(u32 *k, const FTStruct *fp,
     k[8] = (sky_fog_alpha & 0xffffu) | (is_shade_fog << 16);
     k[9] = (u32)(uintptr_t)root;
     k[10] = (u32)(uintptr_t)fp->attr;
-    k[11] = ((u32)(u8)fp->colanim.is_use_color1) |
-            (((u32)(u8)fp->colanim.skeleton_id) << 8) |
+    k[11] = (((u32)(u8)fp->colanim.skeleton_id) << 8) |
             (((u32)(u8)fp->shade) << 16) |
             (((u32)(u8)fp->costume) << 24);
     k[12] = ((u32)(u8)fp->detail_curr) |
@@ -1106,7 +1109,8 @@ static void ndsFtrCameraRefresh(CObj *cobj)
  * head would write what it wrote then: that is put back, and nothing runs.
  *
  * The inputs are every field ftDisplayMainProcDisplay reads on its way to the
- * walk in a battle (ftdisplaymain.c:1079-1213) and the scene light it finds
+ * walk in a battle (ftdisplaymain.c:1079-1213), but for the fog colour's (see
+ * SOUNDNESS above), and the scene light it finds
  * and leaves; what the walk reads is the memo's own business, invalidated by
  * its writers. Anything else -- off screen, invisible, another camera, the
  * magnifier's second draw, an entry -- takes the head.
@@ -1137,8 +1141,7 @@ static void ndsFtrHeadInputs(u32 *in, const FTStruct *fp, const void *root)
     const GMColAnim *anim = &fp->colanim;
 
     _Static_assert(sizeof(Light) == 16u, "the scene light is four words");
-    in[0] = ((anim->is_use_color1 != FALSE) ? 1u : 0u) |
-            ((anim->is_use_color2 != FALSE) ? 2u : 0u) |
+    in[0] = ((anim->is_use_color2 != FALSE) ? 2u : 0u) |
             ((anim->is_use_light != FALSE) ? 4u : 0u) |
             ((fp->is_use_fogcolor != FALSE) ? 8u : 0u) |
             ((sNdsFighterDisplayCurrentLightValid != 0u) ? 16u : 0u) |
@@ -1210,6 +1213,48 @@ static s32 ndsFtrHeadOnScreen(const FTStruct *fp, const CObj *cobj)
     acc[1] = (acc[1] < 0) ? -acc[1] : acc[1];
     acc[2] -= acc[2] >> 8;
     return ((acc[0] <= acc[2]) && (acc[1] <= acc[2])) ? TRUE : FALSE;
+}
+
+/* The test itself (ftdisplaymain.c:1103-1150), for a player the above did not
+ * clear: TRUE when he is out of the picture, with what the source then notes of
+ * him, all that his draw does. The same calls on the same floats: a tick reads
+ * them (ifCommonPlayerArrowsFuncRun). */
+static s32 __attribute__((noinline))
+ndsFtrHeadCull(FTStruct *fp, CObj *cobj)
+{
+    extern sb32 gmCameraCheckTargetInBounds(f32 pos_x, f32 pos_y);
+    const Vec3f *const at = &fp->joints[nFTPartsJointTopN]->translate.vec.f;
+    Vec3f pos = *at;
+    Vec3f dist;
+    f32 x;
+    f32 y;
+
+    pos.y += fp->attr->cam_offset_y;
+    syVectorDiff3D(&dist, &cobj->vec.at, &pos);
+    if (fp->attr->cam_offset_y < syVectorMag3D(&dist))
+    {
+        syVectorNorm3D(&dist);
+        syVectorScale3D(&dist, fp->attr->cam_offset_y);
+        syVectorAdd3D(&pos, &dist);
+    }
+    ndsFighterDisplayContractProjectTarget(cobj, gGMCameraMatrix, &pos, &x, &y);
+    if (gmCameraCheckTargetInBounds(x, y) != FALSE)
+    {
+        return FALSE;
+    }
+    pos = *at;
+    pos.y += 300.0F;
+    ndsFighterDisplayContractProjectTarget(cobj, gGMCameraMatrix, &pos,
+                                           &fp->magnify_pos.x,
+                                           &fp->magnify_pos.y);
+    fp->is_magnify_show = TRUE;
+    if ((gIFCommonPlayerInterface.is_magnify_display != FALSE) &&
+        (fp->is_magnify_ignore == FALSE) && (fp->is_rebirth == FALSE))
+    {
+        gIFCommonPlayerInterface.magnify_mode = 1;
+        ifCommonPlayerArrowsUpdateFlags(x, y);
+    }
+    return TRUE;
 }
 
 static void ndsFtrHeadApply(u32 index)

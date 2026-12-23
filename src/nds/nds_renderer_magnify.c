@@ -36,28 +36,31 @@ void ndsRendererMagnifySetViewport(s32 x0, s32 y0, s32 x1, s32 y1)
                (u8)(SCREEN_HEIGHT - 1 - y0));
 }
 
-/* A DS screen pixel at Q12 -> the NDC vertex unit (4096 = 1.0). */
-static v16 ndsRendererMagnifyX(s32 x_q12)
+/* A corner of the frame, a DS screen point in pixels at Q12: x and y in NDC
+ * (4096 = 1.0), as VTX_16 packs them. ARM: Thumb divides by a call. */
+static u32 __attribute__((noinline, target("arm")))
+ndsRendererMagnifyCorner(s32 x_q12, s32 y_q12)
 {
-    s32 v = ((x_q12 * 32) >> 12) - 4096;
+    s32 x = (x_q12 >> 7) - 4096;
+    s32 y = 4096 - (y_q12 / 96);
 
-    return (v16)((v < -32768) ? -32768 : ((v > 32767) ? 32767 : v));
+    x = (x < -32768) ? -32768 : ((x > 32767) ? 32767 : x);
+    y = (y < -32768) ? -32768 : ((y > 32767) ? 32767 : y);
+    return (u32)(u16)x | ((u32)(u16)y << 16);
 }
 
-static v16 ndsRendererMagnifyY(s32 y_q12)
+static void __attribute__((noinline)) ndsRendererMagnifyVertex(u32 xy, v16 z)
 {
-    s32 v = 4096 - (s32)(((s64)y_q12 * 128) / (3 * 4096));
-
-    return (v16)((v < -32768) ? -32768 : ((v > 32767) ? 32767 : v));
+    NDS_GX_VERTEX16(xy, (u32)(u16)z);
 }
 
-static void ndsRendererMagnifyRimPoint(const NDSRendererMagnifyFrame *f, u32 k,
-                                       s32 rx_q12, s32 ry_q12, v16 *x, v16 *y)
+static void __attribute__((noinline))
+ndsRendererMagnifyBegin(u32 alpha, u32 poly_id, u32 color, u32 type)
 {
-    const s16 *c = sNdsRendererMagnifyCircle[k & 15u];
-
-    *x = ndsRendererMagnifyX(f->x_q12 + (s32)(((s64)rx_q12 * c[0]) >> 12));
-    *y = ndsRendererMagnifyY(f->y_q12 - (s32)(((s64)ry_q12 * c[1]) >> 12));
+    ndsRendererHardwareSetPolyFmt(POLY_ALPHA(alpha) | POLY_CULL_NONE |
+                                  POLY_ID(poly_id));
+    glColor(color);
+    glBegin(type);
 }
 
 void ndsRendererDrawMagnifyFrames(const NDSRendererMagnifyFrame *frames,
@@ -82,51 +85,52 @@ void ndsRendererDrawMagnifyFrames(const NDSRendererMagnifyFrame *frames,
     for (i = 0u; i < count; i++)
     {
         const NDSRendererMagnifyFrame *f = &frames[i];
-        v16 cx = ndsRendererMagnifyX(f->x_q12);
-        v16 cy = ndsRendererMagnifyY(f->y_q12);
-        v16 x0, y0, x1, y1, x2, y2;
+        const u32 centre = ndsRendererMagnifyCorner(f->x_q12, f->y_q12);
+        u32 fill[17];           /* once round, the first corner again */
+        u32 rim[17];
 
+        for (k = 0u; k < 17u; k++)
+        {
+            const s16 *c = sNdsRendererMagnifyCircle[k & 15u];
+
+            fill[k] = ndsRendererMagnifyCorner(
+                f->x_q12 + ((f->radius_x_q12 * c[0]) >> 12),
+                f->y_q12 - ((f->radius_y_q12 * c[1]) >> 12));
+            rim[k] = ndsRendererMagnifyCorner(
+                f->x_q12 + ((f->rim_x_q12 * c[0]) >> 12),
+                f->y_q12 - ((f->rim_y_q12 * c[1]) >> 12));
+        }
         /* The fill: eight convex quads fanned from the centre. */
-        ndsRendererHardwareSetPolyFmt(POLY_ALPHA(31) | POLY_CULL_NONE |
-                                      POLY_ID(NDS_RENDERER_MAGNIFY_POLY_ID));
-        glColor(f->fill_rgb15);
-        glBegin(GL_QUAD);
+        ndsRendererMagnifyBegin(31u, NDS_RENDERER_MAGNIFY_POLY_ID,
+                                f->fill_rgb15, GL_QUAD);
         for (k = 0u; k < 16u; k += 2u)
         {
-            ndsRendererMagnifyRimPoint(f, k, f->radius_x_q12, f->radius_y_q12, &x0, &y0);
-            ndsRendererMagnifyRimPoint(f, k + 1u, f->radius_x_q12, f->radius_y_q12, &x1, &y1);
-            ndsRendererMagnifyRimPoint(f, k + 2u, f->radius_x_q12, f->radius_y_q12, &x2, &y2);
-            glVertex3v16(cx, cy, NDS_RENDERER_MAGNIFY_FRAME_Z);
-            glVertex3v16(x0, y0, NDS_RENDERER_MAGNIFY_FRAME_Z);
-            glVertex3v16(x1, y1, NDS_RENDERER_MAGNIFY_FRAME_Z);
-            glVertex3v16(x2, y2, NDS_RENDERER_MAGNIFY_FRAME_Z);
+            ndsRendererMagnifyVertex(centre, NDS_RENDERER_MAGNIFY_FRAME_Z);
+            ndsRendererMagnifyVertex(fill[k], NDS_RENDERER_MAGNIFY_FRAME_Z);
+            ndsRendererMagnifyVertex(fill[k + 1u], NDS_RENDERER_MAGNIFY_FRAME_Z);
+            ndsRendererMagnifyVertex(fill[k + 2u], NDS_RENDERER_MAGNIFY_FRAME_Z);
         }
         glEnd();
         /* The rim: a translucent band in the player's colour, the source's
          * soft alpha edge (G_RM_AA_XLU_SURF over BLENDPEDECALA). */
-        ndsRendererHardwareSetPolyFmt(POLY_ALPHA(NDS_RENDERER_MAGNIFY_RIM_ALPHA) |
-                                      POLY_CULL_NONE |
-                                      POLY_ID(NDS_RENDERER_MAGNIFY_RIM_POLY_ID));
-        glColor(f->rim_rgb15);
-        glBegin(GL_QUAD_STRIP);
-        for (k = 0u; k <= 16u; k++)
+        ndsRendererMagnifyBegin(NDS_RENDERER_MAGNIFY_RIM_ALPHA,
+                                NDS_RENDERER_MAGNIFY_RIM_POLY_ID,
+                                f->rim_rgb15, GL_QUAD_STRIP);
+        for (k = 0u; k < 17u; k++)
         {
-            ndsRendererMagnifyRimPoint(f, k, f->radius_x_q12, f->radius_y_q12, &x0, &y0);
-            ndsRendererMagnifyRimPoint(f, k, f->rim_x_q12, f->rim_y_q12, &x1, &y1);
-            glVertex3v16(x0, y0, NDS_RENDERER_MAGNIFY_FRAME_Z);
-            glVertex3v16(x1, y1, NDS_RENDERER_MAGNIFY_FRAME_Z);
+            ndsRendererMagnifyVertex(fill[k], NDS_RENDERER_MAGNIFY_FRAME_Z);
+            ndsRendererMagnifyVertex(rim[k], NDS_RENDERER_MAGNIFY_FRAME_Z);
         }
         glEnd();
         /* The arrow toward the fighter, opaque in the player's colour. */
-        ndsRendererHardwareSetPolyFmt(POLY_ALPHA(31) | POLY_CULL_NONE |
-                                      POLY_ID(NDS_RENDERER_MAGNIFY_POLY_ID));
-        glColor(f->arrow_rgb15);
-        glBegin(GL_TRIANGLE);
+        ndsRendererMagnifyBegin(31u, NDS_RENDERER_MAGNIFY_POLY_ID,
+                                f->arrow_rgb15, GL_TRIANGLE);
         for (k = 0u; k < 3u; k++)
         {
-            glVertex3v16(ndsRendererMagnifyX(f->arrow_q12[k][0]),
-                         ndsRendererMagnifyY(f->arrow_q12[k][1]),
-                         NDS_RENDERER_MAGNIFY_ARROW_Z);
+            ndsRendererMagnifyVertex(
+                ndsRendererMagnifyCorner(f->arrow_q12[k][0],
+                                         f->arrow_q12[k][1]),
+                NDS_RENDERER_MAGNIFY_ARROW_Z);
         }
         glEnd();
     }

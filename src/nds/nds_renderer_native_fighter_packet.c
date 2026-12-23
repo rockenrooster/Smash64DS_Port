@@ -687,7 +687,7 @@ typedef struct NDSFtrLeanVariant
             ((textures) * sizeof(NDSFighterPacketTexture)) + 3u) / 4u))
 
 /* WIDE LISTS LEARN TOO (2026-10-18). A list past an entry's half (Palutena's
- * 3,215 words against 3,068) takes the whole region, so no other entry can
+ * 3,698 words against 3,228) takes the whole region, so no other entry can
  * hold a fresh materialization to learn a variant from, and every flip of
  * her blink texture materialized her list again: four Palutenas, 82 a match
  * at ~600K cycles each, all of them in the P95 tail. The region keeps room
