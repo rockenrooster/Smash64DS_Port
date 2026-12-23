@@ -683,6 +683,9 @@ typedef struct NDSFtrLeanSteadyList
 } NDSFtrLeanSteadyList;
 u32 ndsFtrLeanPacketSteadyArm(u32 battle_slot, NDSFtrLeanSteadyList *list);
 u32 ndsFtrLeanPacketSteady(u32 battle_slot, const NDSFtrLeanSteadyList *list);
+/* The active list shows the pictures its materials fold to (`material_key`, an entry
+ * key's first word): TRUE when it holds them as one of its records. */
+u32 ndsFtrLeanPacketPictures(u32 battle_slot, u32 material_key);
 u32 ndsFtrLeanPacketSteadyTint(
     u32 battle_slot, const NDSFtrLeanSteadyList *list,
     const NDSRendererNativeFighterPreamble *preambles, const u8 *event_index,
