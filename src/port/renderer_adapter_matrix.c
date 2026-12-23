@@ -416,157 +416,15 @@ NDS_COLD u32 ndsFighterColorModulate(const FTStruct *fp)
     return ndsRendererAdapterFighterColorModulate(fp);
 }
 
-static NDSRendererNativeMaterial
-    sNdsRendererAdapterNativeOwnerMaterials[
-        NDS_FIGHTER_DL_ALL_DRAW_MAX_SELECTED]
-        [NDS_RENDERER_ADAPTER_NATIVE_MATERIAL_MAX];
 #if NDS_TICK_HUD
 volatile u32 gNdsRendererAdapterOwnerSelectedRootsHighWater;
 volatile u32 gNdsRendererAdapterOwnerMaterialsPerRootHighWater;
 #endif
-static s32 sNdsRendererAdapterNativeOwnerTextureCurr[
-    NDS_FIGHTER_DL_ALL_DRAW_MAX_SELECTED]
-    [NDS_RENDERER_ADAPTER_NATIVE_MATERIAL_MAX];
-static s32 sNdsRendererAdapterNativeOwnerTextureNext[
-    NDS_FIGHTER_DL_ALL_DRAW_MAX_SELECTED]
-    [NDS_RENDERER_ADAPTER_NATIVE_MATERIAL_MAX];
-static u32 sNdsRendererAdapterNativeOwnerTextureCounts[
-    NDS_FIGHTER_DL_ALL_DRAW_MAX_SELECTED];
-/* One 16-byte identity+input key per entry of the materials array above, so a
- * material whose inputs have not moved keeps the block already sitting there.
- * See ndsRendererAdapterPrepareNativeMaterials for the census that says this is
- * every material every frame. 2,048 bytes; the array it guards is 12,800.
- *
- * TWO hashes, because the full one costs 520 cycles a call and runs 37 times a
- * frame -- 10,829 ticks a frame to confirm nothing changed 59,362 times and
- * catch 0 real changes. `MObjSub` is 120 bytes of material descriptor and the
- * builder reads most of it, so narrowing the hash to the builder's READ set was
- * measured flat: the read set is the struct. Narrowing it to the ANIMATABLE set
- * is a different cut. Exactly nine words move during a match, and they are
- * contiguous in two runs:
- *
- *   MObj+0x58..0x6F  primcolor, prim_l/prim_m, envcolor, blendcolor,
- *                    light1color, light2color -- the five tracks
- *                    gcPlayMObjMatAnim writes, plus the prim level byte
- *   MObj+0x80..0x8B  texture_id_curr, texture_id_next, lfrac, palette_id
- *
- * Everything else in `MObjSub` -- fmt, siz, sprites, palettes, the UV and block
- * fields -- is asset data decoded at load, and `(mobj, heap_generation)` already
- * keys that: a taskman rewind bumps the generation and refuses every skip.
- *
- * That premise was not asserted, it was MEASURED. Slice 17 shipped a fail-closed
- * half -- a second key holding the whole 34-word hash, re-checked on every
- * fourth frame, with `gNdsMatKeyMissStatic` counting any disagreement. Over a
- * 60-second match that check ran ~14,848 times and disagreed **0** times, on top
- * of the cycle-98 census's zero material variants. The scaffold itself measured
- * +3,342 FTR -- a volatile frame-counter load and a branch per entry, plus a
- * 16-byte key -- so it is gone and its result is written down here instead. */
-typedef struct NDSRendererAdapterMaterialKey
-{
-    const MObj *mobj;
-    u32 heap_generation;
-    u32 hash;
-} NDSRendererAdapterMaterialKey;
-
-static NDSRendererAdapterMaterialKey sNdsRendererAdapterNativeOwnerMaterialKeys[
-    NDS_FIGHTER_DL_ALL_DRAW_MAX_SELECTED]
-    [NDS_RENDERER_ADAPTER_NATIVE_MATERIAL_MAX];
-
-/* ...and which ROW of those two arrays a given material DObj owns.
- *
- * The row used to be the selected-root index `i`, which rotates between frames.
- * With the input key in place the engagement counters said so exactly: of
- * 30,606 rebuilds, **30,606 were `keys[count].mobj != mobj` and not one was an
- * input change**. The block was always correct and always filed under the wrong
- * row. A material DObj is stable for the fighter's life, so hash it to a row
- * and keep it there; distinct DObjs get distinct rows by linear probing, and
- * two roots that genuinely share a material DObj share its row and its block,
- * which is right. Cleared on a taskman-heap rewind because these are arena
- * pointers -- the key's own heap_generation would already refuse a stale skip,
- * so this is about not leaking rows to dead DObjs. 36 bytes. */
-#define NDS_FIGHTER_DL_ALL_DRAW_MAX_SELECTED_LOG2 5u
-_Static_assert((1u << NDS_FIGHTER_DL_ALL_DRAW_MAX_SELECTED_LOG2) ==
-                   NDS_FIGHTER_DL_ALL_DRAW_MAX_SELECTED,
-               "material row hash assumes a power-of-two row count");
-_Static_assert(NDS_FIGHTER_DL_ALL_DRAW_MAX_SELECTED <= 32u,
-               "material row claim mask must cover every material row");
-
-static DObj *sNdsRendererAdapterMaterialRowOwner[
-    NDS_FIGHTER_DL_ALL_DRAW_MAX_SELECTED];
-static u32 sNdsRendererAdapterMaterialRowGeneration;
-/* Rows are a persistent per-DObj cache across fighter draws, but one native
- * owner submission must never alias two DIFFERENT live material DObjs onto the
- * same row.  Once Mario/Fox mirrors made more than one instance of a kind live,
- * the persistent table could become completely occupied by older fighters; the
- * old full-table fallback then returned the hashed row even when another root
- * in the CURRENT fighter had already claimed it.  Material preparation happens
- * for every root before submission, so the later root overwrote the earlier
- * root's material block and produced the mixed-costume colours seen on mirrors.
- *
- * Keep the cache (and its measured gameplay win), but track the rows claimed by
- * this one owner preparation.  A full table may evict an OLD fighter's row; it
- * may not evict a row the current fighter still needs for this submission. */
-static u32 sNdsRendererAdapterMaterialRowClaimMask;
-/* A row was claimed or filled since the table was last cleared. */
-static u32 sNdsRendererAdapterMaterialRowsUsed;
-static u8 sNdsRendererAdapterNativeOwnerMaterialRows[
-    NDS_FIGHTER_DL_ALL_DRAW_MAX_SELECTED];
-
-/* Costume / parts replacement is a materially different lifetime from the
- * ordinary per-frame material animation the key below was designed for.
- *
- * BattleShip's ftParamInitAllParts removes every MObj and immediately creates
- * replacement MObjs from the newly selected costume. objman.c returns removed
- * MObjs to a free list, so the replacement is allowed to receive the SAME MObj
- * address in the SAME taskman heap generation. The hot material key deliberately
- * hashes only the nine fields that animate during a match; if those happen to
- * match too, `(mobj, heap_generation, anim_hash)` cannot distinguish the old
- * costume from the new one and would replay the old immutable texture/material
- * block. Fighter destruction/recreation on the CSS has the same address-reuse
- * lifetime.
- *
- * These events are menu/setup-time rare. Clear the tiny stable-row table and
- * the key identities at that authoritative lifetime seam instead of adding a
- * generation compare to every material on every gameplay frame. This also
- * reclaims rows owned by DObjs from a fighter that the CSS just destroyed.
- *
- * (A match changes hands and faces all the time, and its fighters' lists seldom
- * take a row: a table nobody has used since is clear as it is.) */
-static void ndsFighterRendererInvalidateMaterialRows(void)
-{
-    u32 row;
-
-    if ((sNdsRendererAdapterMaterialRowsUsed == 0u) &&
-        (sNdsRendererAdapterMaterialRowGeneration == gNdsTaskmanHeapGeneration))
-    {
-        sNdsRendererAdapterMaterialRowClaimMask = 0u;
-        return;
-    }
-    sNdsRendererAdapterMaterialRowsUsed = 0u;
-    for (row = 0u; row < NDS_FIGHTER_DL_ALL_DRAW_MAX_SELECTED; row++)
-    {
-        u32 material;
-
-        sNdsRendererAdapterMaterialRowOwner[row] = NULL;
-        for (material = 0u;
-             material < NDS_RENDERER_ADAPTER_NATIVE_MATERIAL_MAX;
-             material++)
-        {
-            sNdsRendererAdapterNativeOwnerMaterialKeys[row][material].mobj = NULL;
-        }
-    }
-    sNdsRendererAdapterMaterialRowGeneration = gNdsTaskmanHeapGeneration;
-    sNdsRendererAdapterMaterialRowClaimMask = 0u;
-}
-
 void ndsFighterRendererInvalidateMaterialCachesForSlot(u32 slot)
 {
-    /* Material rows remain global because source free-list reuse can move an
-     * MObj address between fighters.  The recorded GX stream cannot: packets
-     * are keyed by source player slot, so only the fighter whose DObj/MObj graph
-     * was replaced needs to re-record. Invalid slots fail safe in the renderer. */
+    /* Lists are keyed by source player slot: only the fighter whose DObj/MObj
+     * graph was replaced is touched. Invalid slots fail safe in the renderer. */
     ndsRendererFighterPacketInvalidateSlot(slot);
-    ndsFighterRendererInvalidateMaterialRows();
     /* P2-2p8 Phase 1 slice 1 (H6): the lean list's MObj bindings are stale. */
     ndsFtrLeanNoteRebind(slot);
 }
@@ -576,20 +434,6 @@ static NDSRendererMatrix20p12
     sNdsRendererAdapterNativeOwnerModelviews[
         NDS_FIGHTER_DL_ALL_DRAW_MAX_SELECTED];
 
-/* The seam-correct source hierarchy retains more precision than GX Q20.12.
- * Translation uses s64 so stage position cannot consume the integer range. */
-#define NDS_RENDERER_ADAPTER_SOURCE_WORLD_FRAC_BITS 20u
-#define NDS_RENDERER_ADAPTER_SOURCE_LOCAL_FRAC_BITS 16u
-#define NDS_RENDERER_ADAPTER_SOURCE_TO_DS_SHIFT \
-    (NDS_RENDERER_ADAPTER_SOURCE_WORLD_FRAC_BITS - \
-     NDS_RENDERER_ADAPTER_MTX_FRAC_BITS)
-
-typedef struct NDSRendererAdapterSourceWorld
-{
-    s32 basis[3][3];
-    s64 translation[3];
-} NDSRendererAdapterSourceWorld;
-
 typedef struct NDSRendererAdapterNativeOwnerWorkspace
 {
     NDSRelocLoadedFile *loaded[
@@ -598,46 +442,10 @@ typedef struct NDSRendererAdapterNativeOwnerWorkspace
         NDS_FIGHTER_DL_ALL_DRAW_MAX_SELECTED];
     DObj *material_dobjs[
         NDS_FIGHTER_DL_ALL_DRAW_MAX_SELECTED];
-    const NDSRendererMatrix20p12 *modelviews[
-        NDS_FIGHTER_DL_ALL_DRAW_MAX_SELECTED];
-    NDSRendererMatrix20p12 composed_matrices[
-        NDS_FIGHTER_DL_ALL_DRAW_MAX_SELECTED];
     NDSRendererConfig production_configs[
         NDS_FIGHTER_DL_ALL_DRAW_MAX_SELECTED];
     NDSRendererNativeFighterRoot production_roots[
         NDS_FIGHTER_DL_ALL_DRAW_MAX_SELECTED];
-    DObj *hierarchy_joints[NDS_RENDERER_NATIVE_FIGHTER_JOINT_MAX];
-    u8 hierarchy_parents[NDS_RENDERER_NATIVE_FIGHTER_JOINT_MAX];
-    u8 hierarchy_bindings[NDS_RENDERER_NATIVE_FIGHTER_JOINT_MAX];
-    /* Source-world compose and the alternate hierarchy route are mutually
-     * exclusive owner-preparation paths. Overlay their per-joint matrices so
-     * seam precision does not shrink the already-tight battle arena. */
-    union
-    {
-        NDSRendererMatrix20p12 hierarchy_locals[
-            NDS_RENDERER_NATIVE_FIGHTER_JOINT_MAX];
-        NDSRendererAdapterSourceWorld source_worlds[
-            NDS_RENDERER_NATIVE_FIGHTER_JOINT_MAX];
-    } hierarchy_storage;
-    /* Slice 43. Per-binding descriptors for the GX compose, plus the chains
-     * themselves. This does NOT reuse `hierarchy_storage.hierarchy_locals`: that
-     * array is sized at
-     * the joint count, and a binding whose baked parent is 0xff walks to the
-     * DObj root, so Mario's three root-parented bindings re-capture their shared
-     * ancestors and overrun it. */
-    u8 gx_local_first[NDS_FIGHTER_DL_ALL_DRAW_MAX_SELECTED];
-    u8 gx_local_count[NDS_FIGHTER_DL_ALL_DRAW_MAX_SELECTED];
-    u8 gx_parent_slot[NDS_FIGHTER_DL_ALL_DRAW_MAX_SELECTED];
-    u8 gx_store_slot[NDS_FIGHTER_DL_ALL_DRAW_MAX_SELECTED];
-    NDSRendererMatrix20p12 gx_locals[NDS_RENDERER_FIGHTER_GX_LOCAL_MAX];
-    NDSRendererMatrix20p12 gx_seed;
-    u8 gx_seed_is_identity;
-    u8 gx_valid;
-    u8 gx_modelview_mirror_valid;
-    NDSRendererMatrix20p12 hierarchy_projection;
-    NDSRendererMatrix20p12 hierarchy_camera_modelview;
-    NDSRendererConfig hierarchy_config;
-    NDSRendererNativeFighterHierarchy hierarchy;
     u32 root_offsets[NDS_FIGHTER_DL_ALL_DRAW_MAX_SELECTED];
     u32 material_counts[NDS_FIGHTER_DL_ALL_DRAW_MAX_SELECTED];
 } NDSRendererAdapterNativeOwnerWorkspace;

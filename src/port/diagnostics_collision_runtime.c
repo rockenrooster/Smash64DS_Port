@@ -497,11 +497,6 @@ volatile u32 gNdsFtrPreValidateReject;
 volatile u32 gNdsFtrPreWalkSame;
 volatile u32 gNdsFtrPreWalkVariant;
 volatile u32 gNdsFtrPreWalkFirst;
-volatile u32 gNdsFtrPreMatCalls;
-volatile u32 gNdsFtrPreMatSame;
-volatile u32 gNdsFtrPreMatVariant;
-volatile u32 gNdsFtrPreMatNew;
-volatile u32 gNdsFtrPreMatEvict;
 volatile u32 gNdsFtrPreResetTransient;
 volatile u32 gNdsFtrPreResetRuntime;
 /* Task 66: the idle VBlank span, owned by the tick HUD rather than borrowed

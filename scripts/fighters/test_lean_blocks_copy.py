@@ -313,7 +313,7 @@ def program():
     lists = LISTS.read_text(encoding='utf-8')
     preamble = PREAMBLE.read_text(encoding='utf-8')
     macros = [re.search(rf'^#define {name} .*$', text, re.M).group() for text, names in (
-        (preamble, ('NDS_FIGHTER_PACKET_INDEX_NONE', 'NDS_FIGHTER_PACKET_KEY_WORDS', 'NDS_FIGHTER_PACKET_SITE_MAX',
+        (preamble, ('NDS_FIGHTER_PACKET_INDEX_NONE', 'NDS_FIGHTER_PACKET_SITE_MAX',
                     'NDS_FIGHTER_PACKET_TEXGEN_GROUP_MAX', 'NDS_FIGHTER_PACKET_TEXGEN_SITE_MAX',
                     'NDS_FIGHTER_PACKET_TEXTURE_MAX', 'NDS_FIGHTER_PACKET_TINT_BIND_MAX')),
         (lists, ('NDS_FTR_LEAN_ROOT_COPY', 'NDS_FTR_LEAN_ROOT_LIT', 'NDS_FTR_LEAN_ROOT_FENCE', 'NDS_FTR_LEAN_ROOT_RECS')))
