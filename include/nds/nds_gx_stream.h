@@ -229,6 +229,9 @@ void ndsGxsRecordEnd(void);
 /* The chain to come ends its frame: SWAP_BUFFERS follows it, by itself, when the screen
  * is being drawn (nds_gx_stream.c). */
 void ndsGxsRecordSwap(void);
+/* Before a SWAP_BUFFERS written straight to the engine: until the screen is being drawn,
+ * for the same reason. The swap is a retrace away in any case, and this ends before it. */
+void ndsGxsAwaitScreen(void);
 /* The FIFO again, once the last chain has been sent. */
 void ndsGxsDirect(void);
 /* Start the chain; TRUE while it is still on its way; while it or its frame's swap is;

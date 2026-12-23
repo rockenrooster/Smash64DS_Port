@@ -1726,6 +1726,7 @@ static void ndsPlatformTransitionCover(s32 retire_list)
          * list is empty. (A hold's Thaw may come mid-way through the next
          * scene's first frame, whose build list it must not swap in half
          * built -- hiding BG0 alone retires the old list there.) */
+        ndsGxsAwaitScreen();
         glFlush(GL_TRANS_MANUALSORT);
     }
     /* A scene-boundary wait, with no extra logic tick or gameplay present. */
@@ -4321,6 +4322,7 @@ void ndsPlatformEndFrame(void)
 #endif
         }
 #endif
+        ndsGxsAwaitScreen();
         glFlush(GL_TRANS_MANUALSORT);
         /* NO GX WRITER EMITS SPECULAR_EMISSION, so the engine would keep
          * whatever a stray FIFO command left there for every later lit

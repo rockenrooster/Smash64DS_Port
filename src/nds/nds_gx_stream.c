@@ -81,11 +81,11 @@ static inline void ndsGxsTransfer(uint32_t i)
  * engine change over at the next retrace: so GBATEK says, and so does every emulator. A
  * chain starts right behind a retrace, and a short one, as in a match's first hundred
  * pictures, ends in the same blank, where the engine has just changed over; the next ones
- * end on line 214, where it begins to draw. What a console does with the command there is
- * not known (the owner's DS shows black lines in a match's first seconds, 2026-12-23), so
- * it does not get it there: the command is no part of the chain, but goes out when the
- * screen's first line is drawn, or behind a chain that ends later. Nothing waits for it
- * but the next retrace: the buffer and the lists are free when the chain has ended. */
+ * end on line 214, where it begins to draw. The owner's DS showed black lines in a match's
+ * first seconds until it no longer got the command there (2026-12-23; no emulator shows
+ * them): the command is no part of the chain, but goes out when the screen's first line is
+ * drawn, or behind a chain that ends later. Nothing waits for it but the next retrace: the
+ * buffer and the lists are free when the chain has ended. */
 volatile uint32_t gNdsGxsSwapLate __attribute__((used, section(".data"))) = 1u;
 /* Two that take turns: the system clears a task after its call, and one that had started
  * itself again in there would be called at address 0 (calico's _tickTaskIsr). */
@@ -130,6 +130,16 @@ static void ndsGxsSwapTimer(TickTask *task)
     (void)task;
     sGxsSwapTimed = 0u;
     ndsGxsSwap();
+}
+
+void ndsGxsAwaitScreen(void)
+{
+    if (gNdsGxsSwapLate != 0u)
+    {
+        while (REG_VCOUNT >= NDS_GXS_BLANK_LINE)
+        {
+        }
+    }
 }
 
 void ndsGxsRecordSwap(void)

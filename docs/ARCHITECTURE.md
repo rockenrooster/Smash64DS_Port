@@ -106,6 +106,10 @@ model. Source-mandated invisibility is valid; accidental missing parts are not.
 Top-screen gameplay/menu presentation and bottom-screen battle information are
 separate native surfaces. The HUD is game content, not just developer text.
 
+`SWAP_BUFFERS` never goes to the 3D engine on lines 192-262 (`ndsGxsRecordSwap` for a
+recorded frame, `ndsGxsAwaitScreen` before a direct flush), and every vertex list ends
+with `END`. A real DS showed black lines before both held; no emulator does.
+
 ## Assets, compact data and residency
 
 Convert immutable assets offline and prepare scene-specific resources at explicit

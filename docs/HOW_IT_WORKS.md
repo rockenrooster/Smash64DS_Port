@@ -72,8 +72,9 @@ frame uses up the lead its neighbours built. The price is a longer way from a bu
 the game does not run as far ahead as it could: it reads the buttons only a set reserve before the frame has to be
 ready.
 
-The last command of a frame, the swap, is no part of that chain. It follows by itself once the screen is being drawn,
-because nobody has written down what a console does with a swap in the gap in which it has just made one.
+The last command of a frame, the swap, is no part of that chain. It follows by itself once the screen is being drawn.
+Sent in the gap in which the console had just made the last one, it was the likely cause of black lines that a real DS
+showed in a match's first seconds, and that no emulator shows.
 
 The recording takes 32 KB of the heap. A match whose fighters leave no room for that draws its entrances the old way and
 starts to queue once GO! has gone from the screen: the sprite tiles of its letters, and those of TIME UP and GAME SET
