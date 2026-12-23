@@ -468,13 +468,15 @@ NDS_COLD static void *ndsRelocGetPreviewClip(u32 asset_id, void *heap)
 {
     NDSAnimCacheEntry clip;
     const void *file;
+    u32 bytes = 0u;
 
-    memset(&clip, 0, sizeof(clip));
-    file = gNdsFighterPreviewClip(asset_id, heap, &clip.size);
+    file = gNdsFighterPreviewClip(asset_id, heap, &bytes);
     if (file == NULL)
     {
         return NULL;
     }
+    memset(&clip, 0, sizeof(clip));
+    clip.size = bytes;
     clip.payload = (void *)(uintptr_t)file;
     ndsAnimPinsDropHeap(heap);
     file = ndsAnimPinTake(heap, &clip, asset_id);
