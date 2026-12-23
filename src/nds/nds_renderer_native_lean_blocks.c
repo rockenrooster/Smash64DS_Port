@@ -414,6 +414,8 @@ ndsFtrLeanLookWalk(u32 root_index, const NDSRendererNativeFighterRoot *input,
     const NDSNativeRoot *root = sNdsNativeProductionResolvedRoots[root_index];
     const u32 combines = stats->texture_combine_count;
     const u32 blend_color = stats->blend_color;
+    const u32 light_1 = stats->light_color_1;
+    const u32 light_2 = stats->light_color_2;
     static NDSFtrLeanMat m;
     NDSFtrLeanLook *look;
     u32 textures;
@@ -438,6 +440,8 @@ ndsFtrLeanLookWalk(u32 root_index, const NDSRendererNativeFighterRoot *input,
         state);
     stats->texture_combine_count = combines;
     stats->blend_color = blend_color;
+    stats->light_color_1 = light_1;
+    stats->light_color_2 = light_2;
 #if NDS_TICK_HUD
     gNdsFtrLeanBlockCount[4]++;
 #endif
@@ -662,7 +666,9 @@ ndsFtrLeanWalkLooks(u32 missing, const NDSRendererNativeFighterRoot *inputs,
     state->color_modulate = inputs[0].config->color_modulate;
     for (i = 0u; i < input_count; i++)
     {
-        if ((missing & (1u << i)) != 0u)
+        /* (Asked again: five links of Samus's beam show one picture.) */
+        if (((missing & (1u << i)) != 0u) &&
+            (ndsFtrLeanLookFind(sNdsFtrLeanPlan.key[i]) == NULL))
         {
             (void)ndsFtrLeanLookWalk(
                 i, &inputs[i], (inputs[i].asset_base != NULL) ?

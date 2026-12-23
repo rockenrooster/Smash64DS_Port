@@ -57,10 +57,10 @@ def test_layouts():
     assert fields(RUNTIME, r'typedef struct NDSFighterPreviewRow$') == expanded(bake.ROW)
     assert fields(RUNTIME, r'^struct NDSFighterPreviewRoot$') == expanded(bake.ROOT)
     value = {k: int(v, 0) for k, v in re.findall(r'^#define NDS_FIGHTER_PREVIEW_(\w+) (0x[0-9a-f]+|\d+)u?\b', RUNTIME, re.M)}
-    assert (value['MAGIC'], value['VERSION'], value['HEAD_BYTES'], value['HEAD_WORDS'], value['LIST_WORDS'], value['PALETTES'],
-            value['FACES'], value['FACE_SITE']) == (
-        bake.MAGIC, bake.VERSION, bake.HEAD_MAX, bake.HEAD_WORDS, bake.LIST_WORDS_MAX, bake.PALETTES_MAX,
-        bake.FACES_MAX + 1, bake.FACE_SITE)
+    assert (value['MAGIC'], value['VERSION'], value['HEAD_BYTES'], value['HEAD_WORDS'], value['LIST_WORDS'], value['TAIL_WORDS'],
+            value['PALETTES'], value['FACES'], value['FACE_SITE']) == (
+        bake.MAGIC, bake.VERSION, bake.HEAD_MAX, bake.HEAD_WORDS, bake.LIST_WORDS_MAX, bake.TAIL_WORDS,
+        bake.PALETTES_MAX, bake.FACES_MAX + 1, bake.FACE_SITE)
     corners = re.findall(r'NDS_FIGHTER_PREVIEW_CORNER_(\w+)[,\s]', braced(RUNTIME, r'^enum$'))
     assert [getattr(lists, f'CORNER_{c}') for c in corners] == [0, 1, 2]
 
@@ -226,6 +226,104 @@ def test_tint_and_reflection(tmp_path):
                 got = [matrix[3 * k + axis] for k in range(3)]
                 assert all(abs(a - b) <= 2 + scale * 512 / 20000 for a, b in zip(want, got)), (want, got)
             assert [matrix[3 * k + 2] for k in range(3)] == [0, 0, 0]
+
+
+COMPOSE = '''
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32; typedef int32_t s32;
+#define TRUE 1
+#define FALSE 0
+#define GL_MODELVIEW 2
+#define GL_TEXTURE 3
+#define NDS_FIGHTER_PREVIEW_COSTUMES 8u
+/* DEFINES */
+/* STRUCTS */
+typedef struct FTStruct { int unused; } FTStruct;
+typedef struct NDSFighterPreviewSlot
+{
+    u8 row, costume, side, root_count; u16 words; u32 texels;
+    const NDSFighterPreviewRoot *roots[NDS_FIGHTER_PREVIEW_ROOTS];
+    u32 *matrices[NDS_FIGHTER_PREVIEW_ROOTS];
+} NDSFighterPreviewSlot;
+static struct { const u32 *heads; const NDSFighterPreviewRow *rows; NDSFighterPreviewSlot slots[1]; } sPreviews;
+static NDSFighterPreviewRow row;
+static u32 list[NDS_FIGHTER_PREVIEW_LIST_WORDS], head[4u * NDS_FIGHTER_PREVIEW_HEAD_WORDS];
+static u32 *ndsFighterPreviewList(u32 i) { return list + i; }
+static const u8 *ndsFighterPreviewCostume(const NDSFighterPreviewSpan *span, u32 costume)
+{ (void)span; (void)costume; return (const u8 *)head; }
+static u32 ndsFighterPreviewFace(const NDSFighterPreviewSpan *span, const FTStruct *fp, u32 part)
+{ (void)span; (void)fp; (void)part; return 0u; }
+/* FUNCTIONS */
+int main(int argc, char **argv)
+{
+    static u32 words[1u << 16];
+    static NDSFighterPreviewRoot roots[NDS_FIGHTER_PREVIEW_ROOTS];
+    NDSFighterPreviewSpan span;
+    FILE *f = fopen(argv[1], "rb");
+    u32 at = 1u, i;
+
+    if ((argc != 2) || (f == NULL) || (fread(words, 4, 1u << 16, f) == 0u)) return 1;
+    memset(&span, 0, sizeof(span));
+    sPreviews.heads = head; sPreviews.rows = &row;
+    sPreviews.slots[0].root_count = (u8)words[0];
+    for (i = 0u; i < words[0]; i++)
+    {
+        roots[i].count = (u16)words[at]; roots[i].words = &words[at + 1u];
+        sPreviews.slots[0].roots[i] = &roots[i];
+        at += words[at] + 1u;
+    }
+    if (ndsFighterPreviewCompose(0u, &span, NULL) == FALSE) return 2;
+    for (i = NDS_FIGHTER_PREVIEW_HEAD_WORDS; i < sPreviews.slots[0].words; i++) printf("%u ", (unsigned)list[i]);
+    return 0;
+}
+'''
+
+
+def test_a_list_gives_the_texture_matrix_back(baked, tmp_path):
+    """Behind a fighter's last root the texture matrix is the identity, which
+    every other textured list of the game takes it for: a stage's trusts it for
+    a whole match. His own roots leave a reflection's behind."""
+    fighters, data = baked
+    file, engine = reader.File(data), (REPO / 'include/nds/nds_gx_stream.h').read_text(encoding='utf-8')
+    text = COMPOSE.replace('/* DEFINES */', ''.join(
+        re.findall(r'^#define NDS_GX_CMD_MTX_\w+ .*\n', engine, re.M) +
+        re.findall(r'^#define NDS_FIGHTER_PREVIEW_\w+ [^\\\s]+.*\n', RUNTIME, re.M)))
+    text = text.replace('/* STRUCTS */', '\n'.join(
+        [f'typedef struct NDSFighterPreview{n} NDSFighterPreview{n};' for n in ('Root', 'Site', 'Shine', 'Face')] +
+        [braced(RUNTIME, r'typedef struct NDSFighterPreviewRow$', True)] +
+        [braced(RUNTIME, rf'^struct NDSFighterPreview{n}$', True) for n in ('Root', 'Site', 'Shine', 'Face')] +
+        [braced(HEADER, r'typedef struct NDSFighterPreviewSpan$', True)]))
+    program = compiled(tmp_path, 'compose', text.replace('/* FUNCTIONS */', function(RUNTIME, 'ndsFighterPreviewCompose')))
+
+    def left(commands):
+        """The matrix mode and the texture matrix behind them."""
+        mode, texture = lists.MODE_VECTOR, 'identity'
+        for op, values in commands:
+            if op == lists.MTX_MODE:
+                mode = values[0]
+            elif op in (lists.MTX_IDENTITY, lists.MTX_LOAD_4x3) and mode == lists.MODE_TEXTURE:
+                texture = 'identity' if op == lists.MTX_IDENTITY else 'a reflection'
+        return mode, texture
+
+    reflecting = set()
+    for b in fighters:
+        span = file.fighter(b.kind)
+        roots = {}
+        for joint, part in b.root_at:
+            if part != 'access':
+                at, count = bake.ROOT.unpack_from(span.data, b.root_at[joint, part])[:2]
+                roots.setdefault(joint, struct.unpack_from(f'<{count}I', span.data, at))
+        (tmp_path / 'roots.bin').write_bytes(b''.join(struct.pack(f'<{len(r)}I', *r) for r in (
+            (len(roots),), *((len(w), *w) for w in roots.values()))))
+        ran = subprocess.run([str(program), str(tmp_path / 'roots.bin')], capture_output=True, text=True)
+        assert ran.returncode == 0, b.name
+        commands = [c[1:] for c in reader.decode(list(map(int, ran.stdout.split())))]
+        assert left(commands) == (lists.MODE_VECTOR, 'identity'), b.name
+        if left(c[1:] for w in roots.values() for c in reader.decode(w))[1] != 'identity':
+            reflecting.add(b.name)
+    assert any('ink' in name for name in reflecting), reflecting
 
 
 LEAVE = '''

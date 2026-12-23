@@ -43,6 +43,7 @@
 #define NDS_FIGHTER_PREVIEW_ROWS 36u
 #define NDS_FIGHTER_PREVIEW_HEAD_WORDS 22u
 #define NDS_FIGHTER_PREVIEW_LIST_WORDS 3584u
+#define NDS_FIGHTER_PREVIEW_TAIL_WORDS 3u    /* behind a list's last root */
 #define NDS_FIGHTER_PREVIEW_PALETTES 64u
 #define NDS_FIGHTER_PREVIEW_FACES 9u
 #define NDS_FIGHTER_PREVIEW_FACE_SITE 0x8000u
@@ -905,6 +906,19 @@ static s32 ndsFighterPreviewCompose(u32 index,
         }
         at += root->count;
     }
+    if ((u32)(end - at) < NDS_FIGHTER_PREVIEW_TAIL_WORDS)
+    {
+        return FALSE;
+    }
+    /* A reflection leaves its texture matrix behind, no picture of these lists
+     * reads it (shorten, fighter_preview_lists.py). All of the game's do, and a
+     * stage trusts it for a whole match: after a look at Link, Mario fought on a
+     * castle that had lost its pictures. */
+    at[0] = NDS_GX_CMD_MTX_MODE | (NDS_GX_CMD_MTX_IDENTITY << 8) |
+        (NDS_GX_CMD_MTX_MODE << 16);
+    at[1] = GL_TEXTURE;
+    at[2] = GL_MODELVIEW;
+    at += NDS_FIGHTER_PREVIEW_TAIL_WORDS;
     slot->words = (u16)(at - ndsFighterPreviewList(index));
     return TRUE;
 }

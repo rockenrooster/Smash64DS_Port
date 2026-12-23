@@ -55,6 +55,7 @@ BANK_BYTES = 128 * 1024
 VRAM_BYTES = 2 * BANK_BYTES
 PALETTES_MAX = 64                   # of sixteen colours, a slot's (NDS_FIGHTER_PREVIEW_PALETTES)
 LIST_WORDS_MAX = 3584               # NDS_FIGHTER_PREVIEW_LIST_WORDS
+TAIL_WORDS = 3                      # the runtime's, behind the last root (NDS_FIGHTER_PREVIEW_TAIL_WORDS)
 FACES_MAX = 8
 FMT_16, FMT_256 = 3, 4
 OPAQUE = 0x8000
@@ -361,7 +362,7 @@ class Baked:
             key = root.joint, root.part == 'access'
             most[key] = max(most.get(key, 0), n)
         total = HEAD_WORDS + sum(most.values())
-        if total > LIST_WORDS_MAX:
+        if total + TAIL_WORDS > LIST_WORDS_MAX:
             raise BakeError(f'{self.name}: a list of {total} words')
         return total
 

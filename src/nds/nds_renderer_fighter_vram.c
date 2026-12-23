@@ -808,6 +808,7 @@ static s32 ndsFtrAdmitApply(NDSRendererStats *stats, const u32 *w,
 {
     u32 flags = w[0];
     u32 why = 0u;
+    s32 found;
     const void *image = ndsFtrAdmitAddress(w[2] & 0xffffu, w[3], &why);
     const void *tlut = NULL;
 
@@ -858,14 +859,17 @@ static s32 ndsFtrAdmitApply(NDSRendererStats *stats, const u32 *w,
         stats->env_color = w[26];
     }
     /* The draw path proper (resolve, convert, upload, bind: `resolved` NULL),
-     * then the resident lookup the hierarchy preflight uses, for the entry. */
-    if (ndsRendererHardwareResolveOrBindTexture(stats, &sNdsFtrAdmitConfig,
-                                                NULL, NULL, FALSE) == FALSE)
-    {
-        return 0;
-    }
-    return (ndsRendererHardwareResolveResidentTexture(
-                stats, &sNdsFtrAdmitConfig, NULL, resolved) != FALSE) ? 1 : 0;
+     * then the resident lookup the hierarchy preflight uses, for the entry. In
+     * the bracket every fighter's draw has, which is part of the key: without it
+     * an IA8 mask went in that no draw ever found. */
+    ndsRendererHardwareSetTexelAlphaGraded(TRUE);
+    found = ((ndsRendererHardwareResolveOrBindTexture(
+                  stats, &sNdsFtrAdmitConfig, NULL, NULL, FALSE) != FALSE) &&
+             (ndsRendererHardwareResolveResidentTexture(
+                  stats, &sNdsFtrAdmitConfig, NULL, resolved) != FALSE)) ?
+        1 : 0;
+    ndsRendererHardwareSetTexelAlphaGraded(FALSE);
+    return found;
 }
 
 #if NDS_VRAM_CENSUS_LIVE

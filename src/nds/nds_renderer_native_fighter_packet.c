@@ -321,10 +321,11 @@ static inline u32 ndsFighterPacketTexgenRgba(
     return rgba;
 }
 
+/* `worlds`: the roots' own, as the kernel wrote them for this draw. */
 static s32 ndsFighterPacketPatchTexgen(
     NDSFighterPacket *packet,
-    const NDSRendererNativeFighterRoot *inputs,
-    u32 input_count)
+    const NDSRendererMatrix20p12 *worlds,
+    u32 root_count)
 {
     const LookAt *look_at;
     const NDSRendererMatrix20p12 *directions_for = NULL;
@@ -358,30 +359,28 @@ static s32 ndsFighterPacketPatchTexgen(
     {
         const NDSFighterPacketTexgenGroup *group =
             &packet->texgen_groups[group_index];
+        const NDSRendererMatrix20p12 *world = &worlds[group->root];
         u32 first_site;
         u32 site_end;
         u32 site_index;
 
         first_site = group->first_site;
         site_end = first_site + group->site_count;
-        if (((u32)group->root >= input_count) ||
-            (inputs[group->root].modelview_matrix == NULL) ||
+        if (((u32)group->root >= root_count) ||
             (site_end > (u32)packet->texgen_site_count))
         {
             return FALSE;
         }
-        if (inputs[group->root].modelview_matrix != directions_for)
+        if (world != directions_for)
         {
             if ((ndsRendererNativePrepareTexgenDirectionQ15(
-                     &look_at->l[0], inputs[group->root].modelview_matrix,
-                     &lookat_x) == FALSE) ||
+                     &look_at->l[0], world, &lookat_x) == FALSE) ||
                 (ndsRendererNativePrepareTexgenDirectionQ15(
-                     &look_at->l[1], inputs[group->root].modelview_matrix,
-                     &lookat_y) == FALSE))
+                     &look_at->l[1], world, &lookat_y) == FALSE))
             {
                 return FALSE;
             }
-            directions_for = inputs[group->root].modelview_matrix;
+            directions_for = world;
         }
         if (group->reserved[1] != 0u)
         {
@@ -486,12 +485,12 @@ static s32 ndsFighterPacketPatchTexgen(
 #else
 static s32 ndsFighterPacketPatchTexgen(
     NDSFighterPacket *packet,
-    const NDSRendererNativeFighterRoot *inputs,
-    u32 input_count)
+    const NDSRendererMatrix20p12 *worlds,
+    u32 root_count)
 {
     (void)packet;
-    (void)inputs;
-    (void)input_count;
+    (void)worlds;
+    (void)root_count;
     return TRUE;
 }
 
@@ -667,7 +666,7 @@ typedef struct NDSFtrLeanEntryState
  * binds under. A record is learned from a full materialization of its state
  * (in the other entry) against the held list, so its words are that
  * materialization's own. */
-#define NDS_FTR_LEAN_VARIANT_DIFF_MAX 16u
+#define NDS_FTR_LEAN_VARIANT_DIFF_MAX 24u    /* Samus's beam: 6 links, 4 each */
 #define NDS_FTR_LEAN_VARIANT_MAX 8u
 typedef struct NDSFtrLeanVariant
 {
@@ -680,13 +679,15 @@ typedef struct NDSFtrLeanVariant
     u16 index[NDS_FTR_LEAN_VARIANT_DIFF_MAX];
     u32 base[NDS_FTR_LEAN_VARIANT_DIFF_MAX];
     u32 value[NDS_FTR_LEAN_VARIANT_DIFF_MAX];
-    NDSFighterPacketTexture textures[NDS_FIGHTER_PACKET_TEXTURE_MAX];
+    NDSFighterPacketTexture textures[];     /* the list's texture_count */
 } NDSFtrLeanVariant;
-#define NDS_FTR_LEAN_VARIANT_WORDS \
-    ((u32)((sizeof(NDSFtrLeanVariant) + 3u) / 4u))
+/* One record of a list that binds `textures`. */
+#define NDS_FTR_LEAN_VARIANT_WORDS(textures) \
+    ((u32)((sizeof(NDSFtrLeanVariant) + \
+            ((textures) * sizeof(NDSFighterPacketTexture)) + 3u) / 4u))
 
 /* WIDE LISTS LEARN TOO (2026-10-18). A list past an entry's half (Palutena's
- * 3,215 words against 3,084) takes the whole region, so no other entry can
+ * 3,215 words against 3,068) takes the whole region, so no other entry can
  * hold a fresh materialization to learn a variant from, and every flip of
  * her blink texture materialized her list again: four Palutenas, 82 a match
  * at ~600K cycles each, all of them in the P95 tail. The region keeps room
@@ -775,11 +776,16 @@ typedef struct NDSFtrLeanWideHold
  * Land); her high list (4,588, a duel's or a human's) never had room. The
  * copy, its hold block and its mask only live from ndsFtrLeanWideHoldBegin
  * to ndsFtrLeanWideLearn in one draw, so one buffer a heap generation holds
- * them for every slot (sized to the longest list asked for, in 1,024-word
+ * them for every slot (sized to the longest list asked for, in 256-word
  * steps, taken under the spare's floor), and the region keeps its words for
  * records. Without it -- no room on the heap -- the copy sits in the region
- * as before. */
-#define NDS_FTR_LEAN_WIDE_SCRATCH_STEP 1024u
+ * as before.
+ * The held list's packet goes ahead of them (2026-12-23): so the copy is the
+ * donor of the list that is written over it (ndsFtrLeanKeepDonor). */
+#define NDS_FTR_LEAN_WIDE_SCRATCH_STEP 256u
+/* Taken before a slot's first wide list, whose length nobody knows yet: the
+ * longest at low detail (Palutena, 3,698 words). */
+#define NDS_FTR_LEAN_WIDE_FIRST_WORDS 3700u
 static u32 *sNdsFtrLeanWideScratch;
 static u32 sNdsFtrLeanWideScratchWords;
 static u32 sNdsFtrLeanWideScratchGen;
@@ -791,7 +797,8 @@ static u32 sNdsFtrLeanWideScratchGen;
 static NDS_FIGHTER_PACKET_COLD_CODE u32 *ndsFtrLeanWideScratch(u32 count,
                                                                u32 allocate)
 {
-    const u32 need = NDS_FTR_LEAN_WIDE_RELEARN_WORDS(count);
+    const u32 need = NDS_FTR_LEAN_STRUCT_WORDS +
+        NDS_FTR_LEAN_WIDE_RELEARN_WORDS(count);
     u32 words;
     u32 bytes;
     u32 *buffer;
@@ -938,7 +945,8 @@ static NDSFtrLeanVariant *ndsFtrLeanVariantRecord(u32 slot, u32 entry,
         ndsFtrLeanWideCapacity() : ndsFtrLeanWordCapacity();
 
     return (NDSFtrLeanVariant *)(void *)(ndsFtrLeanEntryWords(slot, entry) +
-        capacity - ((record + 1u) * NDS_FTR_LEAN_VARIANT_WORDS));
+        capacity - ((record + 1u) * NDS_FTR_LEAN_VARIANT_WORDS(
+                        ndsFtrLeanEntryPacket(slot, entry)->texture_count)));
 }
 
 /* The active entry's list and state, or NULL. */

@@ -1831,8 +1831,8 @@ typedef struct NDSRendererAdapterNativeOwnerValidationCache
     u32 battle_slot;
     u32 use_low_detail;
     u32 stamp;                  /* LRU: the lookup serial of its last hit */
-    u32 root_offsets[NDS_FIGHTER_DL_ALL_DRAW_MAX_SELECTED];
-    u32 material_counts[NDS_FIGHTER_DL_ALL_DRAW_MAX_SELECTED];
+    /* A root's offset in its file, and its material count from bit 24. */
+    u32 roots[NDS_FIGHTER_DL_ALL_DRAW_MAX_SELECTED];
 } NDSRendererAdapterNativeOwnerValidationCache;
 
 /* The generated tables and relocated owner payload are immutable for one

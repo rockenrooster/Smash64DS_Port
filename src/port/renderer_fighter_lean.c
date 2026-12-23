@@ -31,8 +31,8 @@
  * a plan with more selected roots is never adopted. */
 #define NDS_FTR_LEAN_ROOT_MAX NDS_FIGHTER_ADMISSION_ROOT_MAX
 _Static_assert(NDS_FTR_LEAN_ROOT_MAX < 30u,
-               "bits 30-31 of a modelview-sites mask are NDS_FTR_LEAN_SITES_"
-               "VTX10 and NDS_FTR_LEAN_SITES_INPUTS");
+               "bits 29-30 of a modelview-sites mask are NDS_FTR_LEAN_SITES_"
+               "VTX10H and NDS_FTR_LEAN_SITES_VTX10");
 
 /* Slice 7: the default is an initialiser (NDS_FTR_LEAN_ADMIT_BOOT: admission
  * 2 wherever the lean path is compiled). The ".dtcm.bss" input section is a LOADED one -- the linker
@@ -1075,8 +1075,7 @@ static void ndsFtrLeanRefreshInputs(const NDSFtrLeanInstance *inst,
 
 /* Slice 5: the per-draw patch view (NDSFtrLeanPatchView) -- the draw's replay
  * preambles through the instance's event indices, the colour modulate, P's
- * source projection and the binding worlds; `inputs` only when the caller
- * refreshed the shared production inputs. */
+ * source projection and the binding worlds. */
 /* BUGS.md (owner): a fighter knocked off the top that falls toward the
  * camera must draw over all of the stage. ftCommonDeadUpFallSetStatus puts
  * it on DL link 19, which the battle camera draws last (gmcamera.c), after
@@ -1160,7 +1159,6 @@ ndsFtrLeanFrontProjection(const NDSRendererMatrix20p12 *m, const FTStruct *fp)
 
 static void ndsFtrLeanView(NDSFtrLeanPatchView *view,
                            const NDSFtrLeanInstance *inst, u32 color_modulate,
-                           const NDSRendererNativeFighterRoot *inputs,
                            const FTStruct *fp)
 {
     view->preambles = sNdsFighterDisplayReplayPreambles;
@@ -1173,7 +1171,6 @@ static void ndsFtrLeanView(NDSFtrLeanPatchView *view,
          ndsFtrLeanFrontProjection(&sNdsFtrLeanProjection, fp) :
          &sNdsFtrLeanProjection);
     view->worlds = sNdsFtrLeanWorlds;
-    view->inputs = inputs;
 }
 
 /* Materialize `key`'s list into `*entry` from the plan the event path just
@@ -1413,11 +1410,12 @@ ndsFtrLeanRowsBuild(NDSFtrLeanRows *rows, u32 roots)
     return reason;
 }
 
-/* The one fighter whose lists outgrow an entry, at either detail: Palutena,
- * 3,215 words against 3,084. To find that out took a walk over all of her,
- * 480K ticks, before the one that counts. (Every fighter played, one on one
- * and four at once, 2026-12-22. One that comes to outgrow it still finds out
- * by itself, once a battle.) */
+/* The one fighter whose every list outgrows an entry, at either detail:
+ * Palutena, 3,215 words against 3,068. To find that out took a walk over all of
+ * her, 480K ticks, before the one that counts. (Every fighter played, one on one
+ * and four at once, 2026-12-22. A list that outgrows it now and then -- Meta
+ * Knight's in his tornado -- finds out by itself, once a battle: it is begun
+ * again, and copies what the first walk made.) */
 static inline u32 ndsFtrLeanOwnerIsWide(u32 owner_slot)
 {
 #if NDS_P4_PALUTENA
@@ -1483,6 +1481,7 @@ ndsFtrLeanMaterializeFor(u32 slot, u32 *entry, const u32 *key, u32 count,
         u32 code;
 
         ndsFtrLeanSeedStats(&stats);
+        ndsFtrLeanKeepDonor(slot, wide);
         if (wide != FALSE)
         {
             *entry = 0u;
@@ -1519,6 +1518,7 @@ ndsFtrLeanMaterializeFor(u32 slot, u32 *entry, const u32 *key, u32 count,
         }
         wide = TRUE;                /* Capacity: again, wide */
     }
+    ndsFtrLeanKeepDone();
     if ((wide != FALSE) && (reason == 0u) && (use_low_detail == FALSE))
     {
         inst->wide_high = 1u;
@@ -1860,7 +1860,7 @@ rows:
 #endif
     NDS_FTR_LEAN_EVENT_PART(2u, ev_mark);
     ndsFtrLeanRefreshInputs(inst, color_modulate);
-    ndsFtrLeanView(&view, inst, color_modulate, ws->production_roots, fp);
+    ndsFtrLeanView(&view, inst, color_modulate, fp);
     rr_key = ndsFtrLeanRerecordKey(ident, key, ws->production_roots, count);
     NDS_FTR_LEAN_EVENT_PART(3u, ev_mark);
     code = (force_new != FALSE) ? NDS_FTR_LEAN_ENTRY_NONE :
@@ -2455,22 +2455,8 @@ ndsFtrLeanRun(u32 slot, FTStruct *fp)
         NDS_FTR_LEAN_CTR(gNdsFtrLean.k_kernel_joints[row] +=
                              inst->joint_count);
 
-        /* Slice 5: the patch reads the view, not the shared production
-         * inputs, so they are refreshed per draw only for a texgen list
-         * without a site map (the generic texgen patch reads them:
-         * NDS_FTR_LEAN_SITES_INPUTS) and in the slice 4 cost form
-         * (gNdsFtrLeanSlow bit 256). */
-        if (((slow_mode & NDS_FTR_LEAN_SLOW_REFRESH) != 0u) ||
-            ((sites & NDS_FTR_LEAN_SITES_INPUTS) != 0u))
-        {
-            ndsFtrLeanRefreshInputs(inst, color_modulate);
-            ndsFtrLeanView(&view, inst, color_modulate,
-                sNdsRendererAdapterNativeOwnerWorkspace.production_roots, fp);
-        }
-        else
-        {
-            ndsFtrLeanView(&view, inst, color_modulate, NULL, fp);
-        }
+        /* The patch reads the view, not the shared production inputs. */
+        ndsFtrLeanView(&view, inst, color_modulate, fp);
         /* The global state the old path's draw leaves behind: the owner's
          * root program (Link's texgen tables are selected from it) and the
          * Kirby trio head key it publishes for every fighter. */

@@ -464,6 +464,7 @@ def shorten(commands):
                 held[op] = value
         elif op == MTX_IDENTITY:
             # The end of a reflection: no other texture here reads that matrix.
+            # The game's do: the runtime puts one behind the last root.
             while out[-1][0] == MTX_MODE:
                 out.pop()
             held['identity'] = True
@@ -648,5 +649,5 @@ def empty_list(fighter, at):
     return False
 
 
-PARAMETERS = {MTX_MODE: 1, MTX_STORE: 1, MTX_RESTORE: 1, MTX_LOAD_4x3: 12, COLOR: 1, NORMAL: 1, TEXCOORD: 1, VTX_16: 2,
+PARAMETERS = {MTX_MODE: 1, MTX_STORE: 1, MTX_RESTORE: 1, MTX_IDENTITY: 0, MTX_LOAD_4x3: 12, COLOR: 1, NORMAL: 1, TEXCOORD: 1, VTX_16: 2,
               VTX_10: 1, POLYGON_ATTR: 1, TEXIMAGE: 1, PLTT: 1, DIF_AMB: 1, BEGIN: 1}
