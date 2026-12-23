@@ -31,5 +31,5 @@ Stages:
 -Saffron city: **FIXED** the pokemon garage door hazard is always open. It should close and open periodically. **2026-12-23: seen open and shut in one match.**
 
 Audio:
--CSS and SSS: **audio is delayed (owner report 2026-09-27, latest builds). LOGGED for later; suspects in BUG_NOTES "A1".**
+-CSS and SSS: **audio is delayed (owner report 2026-09-27). 2026-12-23, emulator: menu sounds start in the refresh they are asked for in; a real console has to tell.**
 -In match: **hit effects and audio cues can sound a little glitchy, as if the CPU can't keep up (owner report 2026-09-27). 2026-12-23, emulator: 158 cues in 30 s, none lost, 13 ms late, 31 at most.**
