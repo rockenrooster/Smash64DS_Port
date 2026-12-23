@@ -1937,22 +1937,6 @@ NDS_COLD void *lbRelocGetExternHeapFile(const void *file_id, void *heap)
     return loaded->data;
 }
 
-/* What ndsRelocLoadExternTreeAssetID would take for `asset_id`: 0 when it is
- * already resident. The VS select sizes a content's preview block by it (S15).
- * Not for a fighter Main file: its size walk can load a guard-pose package. */
-NDS_COLD u32 ndsRelocExternTreeAssetBytes(u32 asset_id)
-{
-    u32 seen[NDS_RELOC_EXTERN_FILE_ID_CAPACITY];
-    u32 seen_count = 0u;
-
-    if ((asset_id == NDS_RELOC_ASSET_INVALID) ||
-        (ndsRelocFindLoadedFileByAsset(asset_id) != NULL))
-    {
-        return 0u;
-    }
-    return (u32)ndsRelocExternTreeAllocSize(asset_id, seen, &seen_count);
-}
-
 NDS_COLD s32 ndsRelocLoadExternTreeAssetID(u32 asset_id)
 {
     u32 seen[NDS_RELOC_EXTERN_FILE_ID_CAPACITY];

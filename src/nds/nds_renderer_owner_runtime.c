@@ -1925,27 +1925,3 @@ s32 ndsRendererNativeOwnerImageResident(u32 owner_slot, u32 use_low_detail)
             (sNdsNativeOwnerImage[owner_slot][use_low_detail].heap_generation ==
                  gNdsTaskmanHeapGeneration)) ? TRUE : FALSE;
 }
-
-/* The bytes a resident slot is bound to, NULL when none this scene. */
-const void *ndsRendererNativeOwnerImageBase(u32 owner_slot, u32 use_low_detail)
-{
-    return (ndsRendererNativeOwnerImageResident(owner_slot, use_low_detail) != FALSE) ?
-               sNdsNativeOwnerImage[owner_slot][use_low_detail].base : NULL;
-}
-
-/* Rebind a resident slot to another copy of its own image, so the range
- * holding the first copy can be rewound while fighters still draw from the
- * slot (the character select's Mario and Fox previews: battleship_mnplayersvs.c
- * ndsMNPlayersVSPreviewHandOffOwnerImage). FALSE leaves the slot as it was. */
-s32 ndsRendererNativeRebindOwnerImage(u32 owner_slot, u32 use_low_detail, const void *copy)
-{
-    if ((copy == NULL) ||
-        (ndsRendererNativeOwnerImageResident(owner_slot, use_low_detail) == FALSE) ||
-        (*(const u32 *)copy != (u32)NDS_NATIVE_OWNER_IMAGE_ABI_TAG))
-    {
-        return FALSE;
-    }
-    sNdsNativeOwnerImage[owner_slot][use_low_detail].base = copy;
-    ndsRendererNativeBindOwnerImage(owner_slot, use_low_detail, copy);
-    return TRUE;
-}

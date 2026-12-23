@@ -11,10 +11,11 @@ Scope actually proven here (host cap: 3 FPCs, 2 compiler runs max):
     ndsPreviewRange, ndsPreviewValidateSections, ndsPreviewSectionContains,
     ndsPreviewSection,
     ndsPreviewFileOffset, ndsRelocNativeSourceSize, ndsRelocNativeRootOffset,
-    ndsRelocSceneShowsPreviewFighter, ndsRelocNativeAssetAddress (all from
+    ndsRelocSceneShowsPreviewFighter, ndsRelocNativeAssetAddress,
+    ndsPreviewPackLoadRead with its record (all from
     src/port/reloc_preview_pack.c).
   * stubbed seams (NOT claimed as coverage): ndsPreviewKindIndex (the
-    twelve originals only; no P4 or Metal Mario rows), the NDSPreviewResident /
+    twelve originals only; no P4 rows), the NDSPreviewResident /
     NDSRelocLoadedFile / Gfx / scene types, sNdsPreviewResidents table,
     sNdsRelocSceneGeneration, ndsRelocReadNative32 (portable memcpy),
     ndsRelocFindLoadedFileByData (small table scan), NitroFS FILE I/O,
@@ -26,8 +27,9 @@ Scope actually proven here (host cap: 3 FPCs, 2 compiler runs max):
     asset 319), 05.link (27 spans). Python cross-checks header asset IDs,
     original-vs-compact sizes, and tail sections against the generated
     source maps in the temporary fixture dir; the C harness checks hashes,
-    section validation, span mapping, root identities and normal-file
-    passthrough.
+    section validation, the payload's read with every pointer it relocates,
+    span mapping, root identities and normal-file passthrough; a damaged
+    payload, fixup or span map halts the read.
 
 NOT proven here: the full ndsRelocLoadPreviewFighter FILE/allocator/
 registry/normalizer path, animation loading, and real CSS runtime.
@@ -54,7 +56,7 @@ from pathlib import Path
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, SCRIPT_DIR)
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts" / "menus"))
-from source_test_helpers import function, source  # noqa: E402
+from source_test_helpers import braced, function, source  # noqa: E402
 import generate_preview_core_packs as gen  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -81,12 +83,6 @@ pin(r"header\.fkind != \(u32\)fkind", SRC, "fkind check")
 pin(r"header\.main_asset_id != ndsRelocAssetIDForToken", SRC, "main id check")
 pin(r"header\.model_asset_id != ndsRelocAssetIDForToken", SRC, "model id check")
 pin(r"header\.file_bytes != \(u32\)file_size", SRC, "file size check")
-# The loader hashes incrementally (one chunk a pump step), then compares.
-pin(r"load->hash = ndsPreviewHash\(load->data \+ load->cursor, chunk, load->hash\)"
-    r".*load->hash != load->data_hash", SRC, "data hash check")
-pin(r"load->hash = ndsPreviewHash\(pair, sizeof\(\*pair\), load->hash\)"
-    r".*load->hash != load->fixup_hash", SRC, "fixup hash check")
-pin(r"ndsPreviewHash\(load->spans.*!= load->span_hash", SRC, "span hash check")
 pin(r"0xdf000000u", SRC, "root ENDDL tag")
 pin(r"NDS_PREVIEW_PACK_NULL", SRC, "null target")
 pin(r"NDS_PREVIEW_PACK_MAGIC 0x31435046u", PACK_H, "FPC1 magic")
@@ -99,6 +95,8 @@ def extract_real():
         "range": function(SRC, "ndsPreviewRange"),
         "validate": function(SRC, "ndsPreviewValidateSections"),
         "contains": function(SRC, "ndsPreviewSectionContains"),
+        "record": braced(SRC, r"^struct NDSPreviewPackLoad\b", True),
+        "read": function(SRC, "ndsPreviewPackLoadRead"),
         "section": function(SRC, "ndsPreviewSection"),
         "fileoff": function(SRC, "ndsPreviewFileOffset"),
         "sourcesize": function(SRC, "ndsRelocNativeSourceSize"),
@@ -121,6 +119,7 @@ def extract_real():
 
 
 HARNESS_HEAD = r'''
+#include <setjmp.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -156,6 +155,10 @@ typedef struct NDSPreviewPackSection {
 typedef struct NDSPreviewPackSpan {
     u32 source_offset, data_offset, data_bytes;
 } NDSPreviewPackSpan;
+typedef struct NDSPreviewPackFixup {
+    u32 slot_offset, target_offset;
+} NDSPreviewPackFixup;
+typedef struct NDSPreviewPackLoad NDSPreviewPackLoad;
 typedef struct Gfx { u32 w0; u32 w1; } Gfx;
 
 /* Minimal NDSRelocLoadedFile: every field the extracted bodies touch. */
@@ -180,8 +183,8 @@ typedef struct NDSPreviewResident {
 } NDSPreviewResident;
 
 static NDSPreviewResident sNdsPreviewResidents[12];
-/* Kind-row stub: the twelve originals only (production adds P4 contents and
- * Metal Mario after them). */
+/* Kind-row stub: the twelve originals only (production adds P4 contents
+ * after them). */
 static s32 ndsPreviewKindIndex(s32 kind)
 {
     return ((kind >= 0) && (kind < 12)) ? kind : -1;
@@ -199,6 +202,26 @@ static u32 gNdsSceneManagerCurrIsBattle;
 static u32 ndsRelocReadNative32(const void *addr)
 {
     u32 v; memcpy(&v, addr, sizeof(v)); return v;
+}
+static u32 ndsRelocReadBe32(const void *addr)
+{
+    const u8 *b = addr;
+    return ((u32)b[0] << 24) | ((u32)b[1] << 16) | ((u32)b[2] << 8) | b[3];
+}
+static void ndsRelocWriteNative32(void *addr, u32 value)
+{
+    memcpy(addr, &value, sizeof(value));
+}
+/* The low half of a host pointer: enough to tell where it leads. */
+static void ndsRelocWriteNativePointer(void *addr, const void *target)
+{
+    ndsRelocWriteNative32(addr, (u32)(uintptr_t)target);
+}
+static jmp_buf sHalted;
+static _Noreturn void ndsPreviewPackLoadHalt(u32 reason, u32 kind)
+{
+    (void)kind;
+    longjmp(sHalted, (int)reason);
 }
 /* Registry stub: small table scan for the AssetAddress test only. */
 static NDSRelocLoadedFile *sFindTable[8];
@@ -255,6 +278,36 @@ static int in_sections(NDSPreviewPackSection *secs, u32 n, u32 off)
 }
 
 static const char *NAMES[3] = { "00.fpc", "02.fpc", "05.fpc" };
+
+/* The real read of a pack's bytes `b`, as Begin leaves the file: 0, or why it
+ * halted. */
+static u32 read_pack(const u8 *b, u32 len, NDSPreviewPackLoad *load)
+{
+    NDSPreviewPackHeader h;
+    const char *name = "read.fpc";
+    int reason;
+
+    memcpy(&h, b, sizeof(h));
+    memset(load, 0, sizeof(*load));
+    load->file = fopen(name, "wb+");
+    if ((load->file == NULL) || (fwrite(b, 1, len, load->file) != len)) exit(1);
+    fseek(load->file, 64 + (long)(32u * h.section_count), SEEK_SET);
+    load->data_bytes = h.data_bytes;
+    load->fixup_count = h.fixup_count;
+    load->span_count = h.span_count;
+    load->data_hash = h.data_hash;
+    load->fixup_hash = h.fixup_hash;
+    load->span_hash = h.span_hash;
+    load->section_count = (u8)h.section_count;
+    load->data = malloc(h.data_bytes);
+    load->sections = malloc(32u * h.section_count);
+    memcpy(load->sections, b + 64, 32u * h.section_count);
+    load->spans = malloc(12u * h.span_count + 1u);
+    reason = setjmp(sHalted);
+    if (reason != 0) { fclose(load->file); return (u32)reason; }
+    ndsPreviewPackLoadRead(load, 0);
+    return 0u;
+}
 
 int main(void)
 {
@@ -481,6 +534,37 @@ int main(void)
                 "production helper accepts body slot"); }
         free(b);
     }
+    /* H. The read: every word native, every pointer where the file says, the
+     * spans behind; and one wrong byte anywhere halts it. */
+    for (k = 0u; k < 3u; k++) {
+        u8 *b, *want; u32 len, i, at; NDSPreviewPackHeader h;
+        NDSPreviewPackSection s[4]; NDSPreviewPackLoad load;
+        b = load_file(NAMES[k], &len); parse(b, &h, s);
+        at = 64 + 32 * h.section_count;
+        want = malloc(h.data_bytes);
+        memcpy(want, b + at, h.data_bytes); be_to_native(want, h.data_bytes);
+        CHECK(read_pack(b, len, &load) == 0u, "%s reads", NAMES[k]);
+        for (i = 0u; i < h.fixup_count; i++) {
+            NDSPreviewPackFixup f; u32 value;
+            memcpy(&f, b + at + h.data_bytes + 8 * i, sizeof(f));
+            value = (f.target_offset == NDS_PREVIEW_PACK_NULL) ? 0u :
+                (u32)(uintptr_t)(load.data + f.target_offset);
+            memcpy(want + f.slot_offset, &value, sizeof(value));
+        }
+        CHECK(h.fixup_count > 32u, "%s fills more than a batch", NAMES[k]);
+        CHECK(memcmp(load.data, want, h.data_bytes) == 0, "%s data", NAMES[k]);
+        CHECK(memcmp(load.spans, b + at + h.data_bytes + 8 * h.fixup_count,
+                     12 * h.span_count) == 0, "%s spans", NAMES[k]);
+        { const u32 places[3] = { at + 8u, at + h.data_bytes + 8u * 33u + 4u,
+                                  at + h.data_bytes + 8u * h.fixup_count };
+          for (i = 0u; i < 3u; i++) {
+            b[places[i]] ^= 1u;
+            CHECK(read_pack(b, len, &load) == (5u + i), "%s damage %u",
+                  NAMES[k], i);
+            b[places[i]] ^= 1u; } }
+        CHECK(read_pack(b, len - 4u, &load) == 7u, "%s cut short", NAMES[k]);
+        free(want); free(b);
+    }
     if (sFailures == 0) { printf("ALL PASS\n"); return 0; }
     printf("%d FAILURES\n", sFailures);
     return 1;
@@ -498,6 +582,8 @@ def build_source():
         real["range"],
         real["validate"],
         real["contains"],
+        real["record"],
+        real["read"],
         real["section"],
         real["fileoff"],
         real["sourcesize"],
@@ -625,10 +711,10 @@ class PreviewPackLoaderTest(unittest.TestCase):
                        "ndsRelocNormalizeBattleInterfaceSprites(records[i])",
                        "sNdsRelocSceneGeneration"):
             self.assertIn(needle, SRC, needle)
-        # The publish step hands out the Main and Model sections of the one
-        # relocated pack allocation (ndsPreviewPackLoadPublish).
-        for pattern in (r"\*fighter->p_file_main =\s*\(u8 \*\)data \+ load->sections\[0\]\.data_offset;",
-                        r"\*fighter->p_file_model =\s*\(u8 \*\)data \+ load->sections\[1\]\.data_offset;"):
+        # In the end the Main and Model sections of the one relocated pack
+        # allocation are handed out (ndsRelocLoadPreviewFighterUnlocked).
+        for pattern in (r"\*fighter->p_file_main = load\.data \+ load\.sections\[0\]\.data_offset;",
+                        r"\*fighter->p_file_model = load\.data \+ load\.sections\[1\]\.data_offset;"):
             self.assertRegex(SRC, pattern)
 
 

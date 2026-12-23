@@ -1082,9 +1082,6 @@ export NDS_P4_AUDIO_DIR := $(NDS_P4_GEN)/audio
 export NDS_P4_EXPORT_FILES := $(foreach name,$(NDS_P4_ENABLED),$(NDS_P4_EXPORT)/$(name)/resolved.json)
 NDS_NITROFS_P4_FILES += $(NDS_P4_AUDIO_DIR)/.nitrofs-staged
 NDS_NITROFS_P4_FILES += $(NDS_P4_GEN)/.nitrofs-staged
-# Selectable Metal Mario, the source MMario kind (scripts/p4/p4_css.py KINDS):
-# his VS select preview's pack (rule in scripts/p4/p4_rules.mk).
-NDS_NITROFS_P4_FILES += $(NITROFS_DIR)/fighters/preview/13.fpc
 endif
 
 export NDS_NITROFS_RELOC_FILES := \

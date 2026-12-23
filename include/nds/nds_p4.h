@@ -1145,9 +1145,8 @@ s32 ndsP4PipeTurnKind(const FTStruct *fp);
  * only its low detail, so it loads its low-detail battle pack
  * (fighters/battle/<kind>.fpc, p4_preview_pack.py --battle-out). */
 sb32 ndsP4LowDetailBattle(void);
-/* TRUE on the VS select: a content's preview draws its low detail (owner
- * 2026-10-08, lower content fidelity; a preview panel is 42 pixels wide), from
- * the battle pack and the low owner image. */
+/* TRUE on the character selects: a content's preview has its low detail (owner
+ * 2026-10-08, lower content fidelity; a preview panel is 42 pixels wide). */
 sb32 ndsP4LowDetailSelect(void);
 /* TRUE on the Results podium of a three- or four-fighter match: its contents
  * keep the battle's low detail there too (owner 2026-10-08), from the battle
