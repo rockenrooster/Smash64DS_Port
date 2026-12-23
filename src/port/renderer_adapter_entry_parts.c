@@ -887,3 +887,53 @@ static sb32 ndsRendererAdapterTryEntryPart(DObj *dobj, const Gfx *dl,
     gNdsStageGCDrawAllLoopHardwareZBufferTriangleCount += call.part->triangle_count;
     return TRUE;
 }
+
+/* A root of the packet that a fighter wears or holds (a copied power's hat or
+ * sword), at its joint's matrices: FALSE when it has no short way. No list in
+ * memory stands for it, but its asset and offset do, as an odd address. */
+static sb32 ndsRendererAdapterTrySidecarPart(
+    u32 owner_asset_id, u32 root_offset,
+    const NDSRendererMatrix20p12 *projection,
+    const NDSRendererMatrix20p12 *modelview)
+{
+    const void *const name =
+        (const void *)(uintptr_t)((owner_asset_id << 16) | root_offset | 1u);
+    const NDSEntryPart *part;
+    NDSEntryPartDraw draw;
+    u32 known;
+
+    if ((root_offset > 0xffffu) || (ndsFxLightValid() == FALSE))
+    {
+        return FALSE;
+    }
+    part = ndsRendererEntryPartFind(name, &known);
+    if (known == FALSE)
+    {
+        NDSEntryPartSource source;
+
+        memset(&source, 0, sizeof(source));
+        source.geometry_mode = NDS_RENDERER_GEOM_RESET_MODE;
+        source.light_dir_valid = 1u;
+        source.owner_kind = nGCCommonKindFighter;
+        part = ndsRendererEntryPartMake(name, owner_asset_id, root_offset, &source);
+    }
+    if (part == NULL)
+    {
+        return FALSE;
+    }
+    ndsFxSeeds(&draw);
+    draw.projection = projection;
+    draw.modelview = modelview;
+    draw.materials = NULL;
+    draw.variant = 0u;
+    if (ndsRendererEntryPartReady(part, &draw) == FALSE)
+    {
+        return FALSE;
+    }
+    ndsRendererEntryPartsBegin();
+    ndsRendererEntryPartDraw(part, &draw);
+    ndsRendererEntryPartsEnd();
+    gNdsStageGCDrawAllLoopHardwareTriangleCount += part->triangle_count;
+    gNdsStageGCDrawAllLoopHardwareZBufferTriangleCount += part->triangle_count;
+    return TRUE;
+}

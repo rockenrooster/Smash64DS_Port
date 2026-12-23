@@ -969,6 +969,12 @@ static sb32 ndsRendererAdapterTryNativeEntryEffect(
     return TRUE;
 }
 
+/* renderer_adapter_entry_parts.c */
+static sb32 ndsRendererAdapterTrySidecarPart(
+    u32 owner_asset_id, u32 root_offset,
+    const NDSRendererMatrix20p12 *projection,
+    const NDSRendererMatrix20p12 *modelview);
+
 /* A P4 content's model part drawn beside its body (Wolf's gun): its
  * generated root at the hold joint's matrices, with the fighter display's
  * reset geometry mode (the list sets its own lighting). A refusal is
@@ -984,6 +990,11 @@ static sb32 ndsRendererAdapterSubmitP4SidecarRoot(
     if (joint == NULL)
     {
         return FALSE;
+    }
+    if (ndsRendererAdapterTrySidecarPart(owner_asset_id, root_offset,
+                                         projection, modelview) != FALSE)
+    {
+        return TRUE;
     }
     ndsRendererAdapterEntryEffectSeedStats(joint, &stats);
     memset(&config, 0, sizeof(config));
