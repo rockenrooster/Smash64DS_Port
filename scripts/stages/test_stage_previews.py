@@ -22,6 +22,27 @@ from source_test_helpers import braced, function
 RUNTIME = (REPO / 'src/nds/nds_stage_preview.c').read_text(encoding='utf-8')
 BOB = 40.0  # mnMapsPreviewCameraThreadUpdate (mnmaps.c:1319)
 VISIT = 3   # a stage is seen at the height of the one the screen opened with: here this many rows on
+# Banks A and B while a picture is on the screen: the next one is drawn from line 214 on, by an emulator all at once, and a
+# bank that is away then is a frame without textures. Needs CHECK and the integer types.
+TEXTURE_MEMORY = '''
+static u8 vram[2u * 128u * 1024u];
+static u32 vcount, banks_away, on_screen;
+#define REG_VCOUNT vcount
+#define VRAM_A vram
+enum { VRAM_A_TEXTURE, VRAM_A_LCD, VRAM_B_TEXTURE = 0, VRAM_B_LCD };
+static void vramSetBankA(int lcd) { banks_away = (banks_away & ~1u) | (lcd ? 1u : 0u); }
+static void vramSetBankB(int lcd) { banks_away = (banks_away & ~2u) | (lcd ? 2u : 0u); }
+static void dmaCopyWords(int channel, const void *from, void *to, u32 bytes)
+{
+    CHECK((channel == 3) && (banks_away == 3u) && (bytes != 0u) && !((bytes | (uintptr_t)to) & 3u));
+    CHECK(((u8 *)to >= vram) && (((u8 *)to + bytes) <= (vram + sizeof(vram))));
+    CHECK(!on_screen || (vcount >= 192u));
+    memmove(to, from, bytes);
+    vcount += (bytes + 1599u) / 1600u;
+    CHECK(!on_screen || (vcount <= 214u));
+}
+''' + re.search(r'^#define NDS_TEXTURE_PLACE_FIRST_LINE.*?^}\n', (REPO / 'include/nds/nds_texture_place.h').read_text(encoding='utf-8'),
+                re.S | re.M)[0]
 
 
 @pytest.fixture(scope='module')
@@ -220,6 +241,54 @@ int main(int argc, char **argv)
     read = [{r[3] // bake.BANK_BYTES, (r[3] + r[2] - 1) // bake.BANK_BYTES} for r in rows]
     assert {0} in read and {1} in read  # both cases are there
     assert all(bank in (0, 1) and bank not in banks for bank, banks in zip(taken, read)), (taken, read)
+
+
+def test_textures_go_in_behind_the_retrace(baked, tmp_path):
+    """From whatever line a part of a stage's textures is put in place: whole in
+    the end, and no bank away while a picture is drawn."""
+    program = compiled(tmp_path, 'place', '''
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+typedef uint8_t u8; typedef uint32_t u32; typedef int32_t s32;
+#define TRUE 1
+#define FALSE 0
+#define CHECK(x) do { if (!(x)) { printf("line %d: %s\\n", __LINE__, #x); exit(1); } } while (0)
+''' + TEXTURE_MEMORY + braced(RUNTIME, r'typedef struct NDSStagePreviewRow', True) + '''
+static struct { const NDSStagePreviewRow *rows; u8 *staging; u32 staged, staged_placed, placed[1]; u32 drawn; } sView;
+''' + function(RUNTIME, 'ndsStagePreviewPlaceTextures') + '''
+int main(void)
+{
+    static u8 staging[16384];
+    static NDSStagePreviewRow row = { .texture_place = 98304u };
+    u32 line, bytes, n;
+
+    for (n = 0u; n < sizeof(staging); n++) staging[n] = (u8)((n >> 7) ^ n ^ 1u);
+    sView.rows = &row; sView.staging = staging;
+    for (bytes = 32u; bytes <= sizeof(staging); bytes += 1168u)
+    {
+        for (line = 0u; line < 263u; line++)
+        {
+            const u32 in_time = (line >= 192u) && (line < 213u);
+
+            memset(vram, 0, sizeof(vram));
+            sView.staged = bytes; sView.staged_placed = sView.placed[0] = 0u;
+            on_screen = sView.drawn = TRUE;
+            for (n = 1u, vcount = line; !ndsStagePreviewPlaceTextures(0u) && (n < 20u); n++) vcount = line;
+            CHECK(in_time ? (n <= (1u + (bytes / ((213u - line) * 1024u)))) : (sView.placed[0] == 0u));
+            /* Behind the screen's entry nothing is drawn yet. */
+            on_screen = sView.drawn = FALSE;
+            CHECK(in_time || ndsStagePreviewPlaceTextures(0u));
+            CHECK((sView.placed[0] == bytes) && (banks_away == 0u));
+            CHECK(memcmp(vram + row.texture_place, staging, bytes) == 0 && (vram[row.texture_place + bytes] == 0u));
+        }
+    }
+    return 0;
+}
+''')
+    ran = subprocess.run([str(program)], capture_output=True, text=True)
+    assert ran.returncode == 0, ran.stdout[-2000:]
 
 
 def test_materials_stay_in_their_places(baked):

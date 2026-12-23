@@ -526,6 +526,10 @@ static void ndsMenuShellRun(u32 screen)
             ndsAudioReleaseDeferredBGM();
         }
         ndsPlatformEndFrame();
+        if (screen == NDS_MENU_SHELL_SCREEN_SSS)
+        {
+            ndsStagePreviewRetrace();
+        }
         if (sMenuLeaving != FALSE)
         {
             ndsPlatformTransitionHoldBegin();

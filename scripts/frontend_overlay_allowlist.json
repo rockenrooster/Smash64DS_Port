@@ -1315,6 +1315,11 @@
       "reason": "Called only on NDS_MENU_SHELL_SCREEN_SSS frames, which only ndsMenuShellRunStageSelect enters (the Maps scene, overlay reloaded at its dispatch)."
     },
     {
+      "source_symbol": "nds_menu_shell.c::ndsMenuShellRun",
+      "target_symbol": "ndsStagePreviewRetrace",
+      "reason": "Called only on NDS_MENU_SHELL_SCREEN_SSS frames, which only ndsMenuShellRunStageSelect enters (the Maps scene, overlay reloaded at its dispatch)."
+    },
+    {
       "source_symbol": "nds_menu_shell.c::ndsMenuShellSssMoveTo",
       "target_symbol": "ndsStagePreviewMove",
       "reason": "The stage select's cursor moves, in the Maps scene only (the overlay reloaded at its dispatch after the VS select lent its range)."
