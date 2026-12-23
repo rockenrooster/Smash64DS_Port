@@ -55,7 +55,7 @@
 /* The build's pack decides the table: every enabled content's cues. */
 #include <nds_p4_fgm.generated.h>
 #define NDS_AUDIO_FGM_P4_ENTRY_MAX NDS_P4_FGM_ENTRY_COUNT
-#define NDS_AUDIO_FGM_FLAG_P4 (1u << 15)
+#define NDS_AUDIO_FGM_FLAG_P4 (1u << 2)
 #define NDS_AUDIO_FGM_SAMUS_CHARGE_FIRST nSYAudioFGMSamusSpecialNCharge0
 #define NDS_AUDIO_FGM_SAMUS_CHARGE_LAST nSYAudioFGMSamusSpecialNCharge6
 #define NDS_AUDIO_FGM_SAMUS_CHARGE_AUX_ID 673u
@@ -83,6 +83,26 @@ typedef struct NDSAudioFgmPackEntry {
     u16 envelope_count;
     u16 loop_point_words;
 } NDSAudioFgmPackEntry;
+
+/* What stays of it: half its size, for 1,100 cues that is 17 KB of main RAM. A
+ * pack whose numbers have outgrown a field is refused (ndsAudioFgmKeepEntry; the
+ * tests say so before a build does). */
+typedef struct NDSAudioFgmEntry {
+    u32 data_offset : 24;
+    u32 volume : 7;
+    u32 : 1;
+    u32 sample_count : 18;
+    u32 duration_ticks : 12;
+    u32 loop_point_words : 2;
+    u32 data_bytes : 17;
+    u32 id : 11;
+    u32 flags : 3;              /* the pack's two, NDS_AUDIO_FGM_FLAG_P4 */
+    u32 : 1;
+    u32 frequency : 16;
+    u32 envelope_offset : 10;   /* in the resident table */
+    u32 envelope_count : 5;
+    u32 : 1;
+} NDSAudioFgmEntry;
 
 typedef struct NDSAudioFgmHandle {
     alSoundEffect effect;
@@ -244,7 +264,6 @@ __attribute__((used)) volatile u32 gNdsAudioFgmArenaLimit =
 #define NDS_AUDIO_FGM_ENVELOPE_TABLE_BYTES 512u
 static u8 sNdsAudioFgmEnvelopes[NDS_AUDIO_FGM_ENVELOPE_TABLE_BYTES]
     __attribute__((aligned(4)));
-static u32 sNdsAudioFgmEnvelopeBase;
 /* Each slot's async read lines; the ARM7 writes each reply into its own. */
 static NdsAudioStorageRequest
     sNdsAudioFgmFillRequests[NDS_AUDIO_FGM_CACHE_SLOT_COUNT]
@@ -264,8 +283,7 @@ static NitroRom *sNdsAudioFgmRom;
 static u16 sNdsAudioFgmRomFileId;
 static u8 sNdsAudioFgmRomReady;
 static u16 sNdsAudioFgmNewStartLimit = 0xffffu;
-static NDSAudioFgmPackEntry
-    sNdsAudioFgmEntries[NDS_AUDIO_FGM_ENTRY_COUNT];
+static NDSAudioFgmEntry sNdsAudioFgmEntries[NDS_AUDIO_FGM_ENTRY_COUNT];
 static NDSAudioFgmHandle sNdsAudioFgmHandles[NDS_AUDIO_FGM_HANDLE_COUNT];
 static NDSAudioFgmHandle *sNdsAudioFgmChannelOwners[NDS_AUDIO_FGM_CHANNEL_COUNT];
 static u32 sNdsAudioFgmChannelGenerations[NDS_AUDIO_FGM_CHANNEL_COUNT];
@@ -286,8 +304,7 @@ _Static_assert(NDS_AUDIO_FGM_PACK_HEADER_BYTES == 16u,
                "FGM pack header layout changed");
 _Static_assert(NDS_AUDIO_FGM_PACK_ENTRY_BYTES == 32u,
                "FGM pack entry layout changed");
-/* The DS reads the little-endian pack directly into its resident entries.
- * Pin every field so removing the duplicate raw table cannot reinterpret it. */
+/* The DS reads the little-endian pack's rows as they are. Pin every field. */
 _Static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__ &&
                sizeof(NDSAudioFgmPackEntry) == 32u &&
                offsetof(NDSAudioFgmPackEntry, id) == 0u &&
@@ -303,7 +320,14 @@ _Static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__ &&
                offsetof(NDSAudioFgmPackEntry, envelope_offset) == 24u &&
                offsetof(NDSAudioFgmPackEntry, envelope_count) == 28u &&
                offsetof(NDSAudioFgmPackEntry, loop_point_words) == 30u,
-               "FGM resident entry must match the little-endian pack layout");
+               "FGM entry must match the little-endian pack layout");
+_Static_assert(sizeof(NDSAudioFgmEntry) == 16u, "FGM resident entry grew");
+/* The rows are read where the first cue will be: nothing sounds before. */
+_Static_assert(((NDS_AUDIO_FGM_ENTRY_COUNT * NDS_AUDIO_FGM_PACK_ENTRY_BYTES) <=
+                NDS_AUDIO_FGM_CACHE_BYTES) &&
+               ((NDS_AUDIO_FGM_P4_ENTRY_MAX * NDS_AUDIO_FGM_PACK_ENTRY_BYTES) <=
+                NDS_AUDIO_FGM_CACHE_BYTES),
+               "a pack's rows must fit the arena");
 _Static_assert(NDS_AUDIO_FGM_PACK_DATA_OFFSET ==
                    (16u + (NDS_AUDIO_FGM_ENTRY_COUNT * 32u)),
                "FGM pack header layout changed");
@@ -1166,7 +1190,7 @@ static void ndsAudioFgmBuildIdMap(void)
     sNdsAudioFgmIdMapReady = 1u;
 }
 
-static NDSAudioFgmPackEntry sNdsAudioFgmP4Entries[NDS_AUDIO_FGM_P4_ENTRY_MAX];
+static NDSAudioFgmEntry sNdsAudioFgmP4Entries[NDS_AUDIO_FGM_P4_ENTRY_MAX];
 static u32 sNdsAudioFgmP4Count;
 static u16 sNdsAudioFgmP4FileId;
 /* 1 = loaded; 2 no ROM, 3 no file, 4 short header, 5 bad header,
@@ -1175,7 +1199,7 @@ volatile u32 gNdsAudioFgmP4Result;
 volatile u32 gNdsAudioFgmP4Count;
 
 /* The pack lists its entries by ascending id (checked at load). */
-static NDSAudioFgmPackEntry *ndsAudioFgmFindP4Entry(u16 id)
+static NDSAudioFgmEntry *ndsAudioFgmFindP4Entry(u16 id)
 {
     u32 lo = 0u;
     u32 hi = sNdsAudioFgmP4Count;
@@ -1197,14 +1221,14 @@ static NDSAudioFgmPackEntry *ndsAudioFgmFindP4Entry(u16 id)
         &sNdsAudioFgmP4Entries[lo] : NULL;
 }
 
-static NDSAudioFgmPackEntry *ndsAudioFgmFindEntryDirect(u16 id);
+static NDSAudioFgmEntry *ndsAudioFgmFindEntryDirect(u16 id);
 
 /* A played vanilla id whose program only forks another cue (0x123 forks
  * 287, DeadSlam: Crash's up special landing, owner 2026-10-18) is that cue
  * (scripts/p4/p4_audio.py vanilla_alias, NDS_P4_FGM_ALIAS_ROWS). */
-static NDSAudioFgmPackEntry *ndsAudioFgmFindEntry(u16 id)
+static NDSAudioFgmEntry *ndsAudioFgmFindEntry(u16 id)
 {
-    NDSAudioFgmPackEntry *entry = ndsAudioFgmFindEntryDirect(id);
+    NDSAudioFgmEntry *entry = ndsAudioFgmFindEntryDirect(id);
 
 #if defined(NDS_P4_FGM_ALIAS_ROWS)
     if (entry == NULL)
@@ -1224,7 +1248,7 @@ static NDSAudioFgmPackEntry *ndsAudioFgmFindEntry(u16 id)
     return entry;
 }
 
-static NDSAudioFgmPackEntry *ndsAudioFgmFindEntryDirect(u16 id)
+static NDSAudioFgmEntry *ndsAudioFgmFindEntryDirect(u16 id)
 {
     u32 i;
 
@@ -1322,7 +1346,7 @@ static s32 ndsAudioFgmReadRange(u32 offset, void *dst, u32 bytes)
 
 /* An entry's IMA body, from the pack that holds it. A scene can load without a
  * sound. */
-static s32 ndsAudioFgmReadEntryBody(const NDSAudioFgmPackEntry *entry, void *dst)
+static s32 ndsAudioFgmReadEntryBody(const NDSAudioFgmEntry *entry, void *dst)
 {
     s32 read;
 
@@ -1357,7 +1381,7 @@ static u32 sNdsLabFgmFillSent[NDS_AUDIO_FGM_CACHE_SLOT_COUNT];
 /* Queue the ARM7 read of `entry` into `slot` (32 KiB per part, line-rounded:
  * every capacity is a multiple of 1 KiB). FALSE sends nothing, and the caller
  * falls back to the synchronous read. */
-static s32 ndsAudioFgmFillAsync(u32 index, const NDSAudioFgmPackEntry *entry)
+static s32 ndsAudioFgmFillAsync(u32 index, const NDSAudioFgmEntry *entry)
 {
     NDSAudioFgmCacheSlot *slot = &sNdsAudioFgmCacheSlots[index];
     u32 bytes = (entry->data_bytes + 31u) & ~31u;
@@ -1666,7 +1690,7 @@ void ndsAudioFgmReclaimTail(void)
 }
 
 /* -> the slot holding or filling this cue, or -1. */
-static s32 ndsAudioFgmCacheAcquire(const NDSAudioFgmPackEntry *entry)
+static s32 ndsAudioFgmCacheAcquire(const NDSAudioFgmEntry *entry)
 {
     static u32 serial;
     s32 best = -1;
@@ -1753,7 +1777,7 @@ volatile u32 gNdsAudioFgmDeferredStartCount;
 volatile u32 gNdsAudioFgmDeferredExpireCount;
 
 /* -> TRUE when the cache holds `entry` or the arena could place it now. */
-static s32 ndsAudioFgmCueHasRoom(const NDSAudioFgmPackEntry *entry)
+static s32 ndsAudioFgmCueHasRoom(const NDSAudioFgmEntry *entry)
 {
     u32 offset;
     u32 i;
@@ -1774,7 +1798,7 @@ static s32 ndsAudioFgmCueHasRoom(const NDSAudioFgmPackEntry *entry)
 
 static void ndsAudioFgmRetryDeferred(void)
 {
-    const NDSAudioFgmPackEntry *entry;
+    const NDSAudioFgmEntry *entry;
     u16 id = sNdsAudioFgmDeferredId;
 
     if (id == 0u)
@@ -1804,7 +1828,7 @@ static void ndsAudioFgmRetryDeferred(void)
 
 alSoundEffect *ndsAudioFgmPlayWhenRoom(u16 fgm_id, u8 pan)
 {
-    const NDSAudioFgmPackEntry *entry;
+    const NDSAudioFgmEntry *entry;
 
     /* Releases the cues that have ended before the room is judged. */
     ndsAudioFgmUpdate();
@@ -2070,7 +2094,7 @@ static s32 ndsAudioFgmPlaySample(const void *data, u32 data_bytes, u16 freq,
 static s32 __attribute__((noinline, cold)) ndsAudioFgmRestartHandleSample(
     NDSAudioFgmHandle *handle, u8 volume, u32 now)
 {
-    NDSAudioFgmPackEntry *entry;
+    NDSAudioFgmEntry *entry;
     NDSAudioFgmHandle *completed_handle;
     s32 old_channel;
     s32 channel;
@@ -2158,7 +2182,7 @@ static s32 __attribute__((noinline, cold)) ndsAudioFgmRestartHandleSample(
  * runs it from ndsAudioFgmUpdate once the fill lands, at that update's `now`.
  * FALSE leaves the handle for the caller to release. */
 static s32 ndsAudioFgmStartHandle(NDSAudioFgmHandle *handle,
-                                  const NDSAudioFgmPackEntry *entry, u32 now)
+                                  const NDSAudioFgmEntry *entry, u32 now)
 {
     s32 channel;
     u32 start;
@@ -2246,9 +2270,39 @@ static s32 ndsAudioFgmStartHandle(NDSAudioFgmHandle *handle,
     return TRUE;
 }
 
-static s32 ndsAudioFgmValidateCachedEntry(u32 index)
+/* A row of a pack that has passed its checks, kept. FALSE: it has a number the
+ * resident row has no room for. */
+static s32 ndsAudioFgmKeepEntry(NDSAudioFgmEntry *to,
+                                const NDSAudioFgmPackEntry *from,
+                                u32 envelope_offset, u32 flags)
 {
-    NDSAudioFgmPackEntry *entry = &sNdsAudioFgmEntries[index];
+    memset(to, 0, sizeof(*to));
+    to->data_offset = from->data_offset;
+    to->volume = from->volume;
+    to->sample_count = from->sample_count;
+    to->duration_ticks = from->duration_ticks;
+    to->loop_point_words = from->loop_point_words;
+    to->data_bytes = from->data_bytes;
+    to->id = from->id;
+    to->flags = from->flags | flags;
+    to->frequency = from->frequency;
+    to->envelope_offset = envelope_offset;
+    to->envelope_count = from->envelope_count;
+    return ((to->data_offset == from->data_offset) &&
+            (to->volume == from->volume) &&
+            (to->sample_count == from->sample_count) &&
+            (to->duration_ticks == from->duration_ticks) &&
+            (to->loop_point_words == from->loop_point_words) &&
+            (to->data_bytes == from->data_bytes) && (to->id == from->id) &&
+            (to->flags == (from->flags | flags)) &&
+            (to->envelope_offset == envelope_offset) &&
+            (to->envelope_count == from->envelope_count)) ? TRUE : FALSE;
+}
+
+static s32 ndsAudioFgmValidatePackEntry(const NDSAudioFgmPackEntry *rows,
+                                        u32 index)
+{
+    const NDSAudioFgmPackEntry *const entry = &rows[index];
     u32 prior;
 
     if ((entry->flags & ~(NDS_AUDIO_FGM_FLAG_LOOP |
@@ -2274,7 +2328,7 @@ static s32 ndsAudioFgmValidateCachedEntry(u32 index)
     }
     for (prior = 0u; prior < index; prior++)
     {
-        if (sNdsAudioFgmEntries[prior].id == entry->id)
+        if (rows[prior].id == entry->id)
         {
             return FALSE;
         }
@@ -2394,6 +2448,8 @@ void ndsAudioFgmDiagnosticsReset(void)
 static void ndsAudioFgmLoadP4Pack(void)
 {
     u8 header[NDS_AUDIO_FGM_PACK_HEADER_BYTES];
+    const NDSAudioFgmPackEntry *const rows =
+        (const NDSAudioFgmPackEntry *)(const void *)sNdsAudioFgmCache;
     int file_id;
     u32 bytes;
     u32 count;
@@ -2427,7 +2483,7 @@ static void ndsAudioFgmLoadP4Pack(void)
         (count > NDS_AUDIO_FGM_P4_ENTRY_MAX) ||
         (ndsAudioFgmReadLe32(&header[8]) != bytes) ||
         (nitroromReadFile(sNdsAudioFgmRom, (u16)file_id, sizeof(header),
-                          sNdsAudioFgmP4Entries,
+                          sNdsAudioFgmCache,
                           count * NDS_AUDIO_FGM_PACK_ENTRY_BYTES) == false))
     {
         gNdsAudioFgmP4Result = 5u;
@@ -2435,7 +2491,7 @@ static void ndsAudioFgmLoadP4Pack(void)
     }
     for (i = 0u; i < count; i++)
     {
-        NDSAudioFgmPackEntry *entry = &sNdsAudioFgmP4Entries[i];
+        const NDSAudioFgmPackEntry *const entry = &rows[i];
 
         if ((entry->data_bytes == 0u) || (entry->frequency == 0u) ||
             ((entry->data_offset & 31u) != 0u) ||
@@ -2444,12 +2500,13 @@ static void ndsAudioFgmLoadP4Pack(void)
             (entry->envelope_count != 0u) ||
             ((entry->flags & ~NDS_AUDIO_FGM_FLAG_PAUSE_WITH_GAME) != 0u) ||
             (ndsAudioFgmFindEntry(entry->id) != NULL) ||
-            ((i != 0u) && (entry->id <= sNdsAudioFgmP4Entries[i - 1u].id)))
+            ((i != 0u) && (entry->id <= rows[i - 1u].id)) ||
+            (ndsAudioFgmKeepEntry(&sNdsAudioFgmP4Entries[i], entry, 0u,
+                                  NDS_AUDIO_FGM_FLAG_P4) == FALSE))
         {
             gNdsAudioFgmP4Result = 6u;
             return;
         }
-        entry->flags |= NDS_AUDIO_FGM_FLAG_P4;
     }
     sNdsAudioFgmP4FileId = (u16)file_id;
     sNdsAudioFgmP4Count = count;
@@ -2461,6 +2518,10 @@ void ndsAudioFgmLoadFenced(void)
 {
     FILE *file;
     u8 header[NDS_AUDIO_FGM_PACK_HEADER_BYTES];
+    const NDSAudioFgmPackEntry *const rows =
+        (const NDSAudioFgmPackEntry *)(const void *)sNdsAudioFgmCache;
+    const u32 row_bytes =
+        NDS_AUDIO_FGM_ENTRY_COUNT * NDS_AUDIO_FGM_PACK_ENTRY_BYTES;
     long file_size;
     u32 i;
     u32 sample_end = NDS_AUDIO_FGM_PACK_DATA_OFFSET;
@@ -2502,20 +2563,16 @@ void ndsAudioFgmLoadFenced(void)
         gNdsAudioFgmFormatFailCount++;
         return;
     }
-    if (fread(sNdsAudioFgmEntries, 1, sizeof(sNdsAudioFgmEntries), file) !=
-        sizeof(sNdsAudioFgmEntries))
+    if (fread(sNdsAudioFgmCache, 1, row_bytes, file) != row_bytes)
     {
-        memset(sNdsAudioFgmEntries, 0, sizeof(sNdsAudioFgmEntries));
         fclose(file);
         gNdsAudioFgmReadFailCount++;
         return;
     }
     for (i = 0u; i < NDS_AUDIO_FGM_ENTRY_COUNT; i++)
     {
-        if (ndsAudioFgmValidateCachedEntry(i) == FALSE)
+        if (ndsAudioFgmValidatePackEntry(rows, i) == FALSE)
         {
-            memset(sNdsAudioFgmEntries, 0,
-                   sizeof(sNdsAudioFgmEntries));
             fclose(file);
             gNdsAudioFgmFormatFailCount++;
             return;
@@ -2523,8 +2580,7 @@ void ndsAudioFgmLoadFenced(void)
     }
     for (i = 0u; i < NDS_AUDIO_FGM_ENTRY_COUNT; i++)
     {
-        u32 entry_end = sNdsAudioFgmEntries[i].data_offset +
-                        sNdsAudioFgmEntries[i].data_bytes;
+        u32 entry_end = rows[i].data_offset + rows[i].data_bytes;
 
         if (entry_end > sample_end)
         {
@@ -2534,20 +2590,27 @@ void ndsAudioFgmLoadFenced(void)
     envelope_cursor = sample_end;
     for (i = 0u; i < NDS_AUDIO_FGM_ENTRY_COUNT; i++)
     {
-        const NDSAudioFgmPackEntry *entry = &sNdsAudioFgmEntries[i];
+        const NDSAudioFgmPackEntry *entry = &rows[i];
 
+        if ((entry->envelope_count != 0u) &&
+            (entry->envelope_offset != envelope_cursor))
+        {
+            break;
+        }
+        if (ndsAudioFgmKeepEntry(&sNdsAudioFgmEntries[i], entry,
+                                 (entry->envelope_count != 0u) ?
+                                     envelope_cursor - sample_end : 0u,
+                                 0u) == FALSE)
+        {
+            break;
+        }
         if (entry->envelope_count != 0u)
         {
-            if (entry->envelope_offset != envelope_cursor)
-            {
-                break;
-            }
             envelope_cursor += (u32)entry->envelope_count *
                                NDS_AUDIO_FGM_ENVELOPE_POINT_BYTES;
         }
     }
-    if ((sNdsAudioFgmEntries[0].data_offset !=
-         NDS_AUDIO_FGM_PACK_DATA_OFFSET) ||
+    if ((rows[0].data_offset != NDS_AUDIO_FGM_PACK_DATA_OFFSET) ||
         (i != NDS_AUDIO_FGM_ENTRY_COUNT) ||
         (envelope_cursor != NDS_AUDIO_FGM_PACK_BYTES))
     {
@@ -2574,7 +2637,6 @@ void ndsAudioFgmLoadFenced(void)
         gNdsAudioFgmReadFailCount++;
         return;
     }
-    sNdsAudioFgmEnvelopeBase = sample_end;
 
     /* The production boot path reaches this load fence without ever calling
      * ndsAudioFgmDiagnosticsReset, so the cache slot table must be initialized
@@ -2615,7 +2677,7 @@ void ndsAudioFgmTickEnd(void)
  * now; else ndsAudioFgmUpdate starts it when its fill has landed. FALSE: the
  * cue is lost and its handle free. */
 static s32 ndsAudioFgmVoice(NDSAudioFgmHandle *handle,
-                            const NDSAudioFgmPackEntry *entry)
+                            const NDSAudioFgmEntry *entry)
 {
     const s32 cache_slot =
         (entry != NULL) ? ndsAudioFgmCacheAcquire(entry) : -1;
@@ -2707,7 +2769,7 @@ void ndsAudioFgmUpdate(void)
             {
                 const NDSAudioFgmCacheSlot *slot =
                     &sNdsAudioFgmCacheSlots[(u32)handle->cache_slot];
-                const NDSAudioFgmPackEntry *entry;
+                const NDSAudioFgmEntry *entry;
 
                 if (slot->fill_parts != 0u)
                 {
@@ -2964,7 +3026,7 @@ void ndsAudioFgmPrefetch(const u16 *ids, u32 count, u32 max_frames)
     }
     for (i = 0u; i < count; i++)
     {
-        const NDSAudioFgmPackEntry *entry = ndsAudioFgmFindEntry(ids[i]);
+        const NDSAudioFgmEntry *entry = ndsAudioFgmFindEntry(ids[i]);
 
         if (entry != NULL)
         {
@@ -3107,7 +3169,7 @@ void ndsAudioFgmStop(alSoundEffect *effect)
 
 alSoundEffect *ndsAudioFgmPlayAtPan(u16 fgm_id, u8 pan)
 {
-    NDSAudioFgmPackEntry *entry;
+    NDSAudioFgmEntry *entry;
     NDSAudioFgmHandle *handle = NULL;
     s32 phase_index;
     s32 ko_index;
@@ -3202,8 +3264,7 @@ alSoundEffect *ndsAudioFgmPlayAtPan(u16 fgm_id, u8 pan)
     handle->loops = (((entry->flags & NDS_AUDIO_FGM_FLAG_LOOP) != 0u) ?
                      TRUE : FALSE);
     handle->envelope_points = (entry->envelope_count != 0u) ?
-        &sNdsAudioFgmEnvelopes[entry->envelope_offset -
-                               sNdsAudioFgmEnvelopeBase] : NULL;
+        &sNdsAudioFgmEnvelopes[entry->envelope_offset] : NULL;
     handle->envelope_count = entry->envelope_count;
     handle->envelope_index = 0u;
     handle->channel = -1;

@@ -36,7 +36,19 @@ PACK_MAGIC = b"FGM1"
 PACK_VERSION = 4
 PACK_HEADER = struct.Struct("<4sHHII")
 PACK_ENTRY = struct.Struct("<HHIIIHHBBHIHH")
+# How many bits the DS keeps of an entry's fields (NDSAudioFgmEntry); 0: none of it.
+RESIDENT_BITS = 11, 2, 24, 17, 18, 16, 12, 7, 0, 0, 32, 5, 2
 PACK_ENVELOPE_POINT = struct.Struct("<HBB")
+
+
+def pack_entry(*fields):
+    """An entry of either pack, if the DS has room for its numbers."""
+    for value, bits in zip(fields, RESIDENT_BITS, strict=True):
+        if bits and value >> bits:
+            raise ValueError(f"FGM {fields[0]}: {value} needs more than the {bits} bits of its resident row")
+    return PACK_ENTRY.pack(*fields)
+
+
 FGM_TIMER_MICROSECONDS = 5750
 FGM_OUTPUT_RATE = 32000
 
@@ -10351,7 +10363,7 @@ def build_pack(repo_root: Path) -> tuple[bytes, dict]:
                 point["tick"], point["ds_volume"],
                 int(point.get("event_flags", 0)))
             envelope_cursor += PACK_ENVELOPE_POINT.size
-        entries_blob += PACK_ENTRY.pack(
+        entries_blob += pack_entry(
             record["id"], record["flags"], record["data_offset"],
             len(record["ima"]),
             record["sample_count"], record["frequency"],

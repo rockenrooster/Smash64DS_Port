@@ -629,7 +629,7 @@ def build(staging: Path, contents: list[str], out_dir: Path,
         body += bytes((-len(body)) & 31)
     entries = bytearray()
     for record in records:
-        entries += renderer.PACK_ENTRY.pack(
+        entries += renderer.pack_entry(
             record["id"], record["flags"], record["data_offset"], len(record["ima"]),
             record["sample_count"], record["frequency"], record["duration_ticks"],
             record["volume"], record["pan"], 0, 0, 0, 0)

@@ -18,12 +18,14 @@ class FgmMetadataTest(unittest.TestCase):
         source = (ROOT/'src/nds/nds_audio_fgm.c').read_text()
         header = (ROOT/'include/nds/nds_audio_fgm.h').read_text()
         pack = (ROOT/'assets/audio/fgm_phase_pack_ima.bin').read_bytes()
-        entry = braced(source, r'typedef struct NDSAudioFgmPackEntry\s*\{', True)
+        entry = '\n'.join(braced(source, rf'typedef struct {name}\s*\{{', True)
+                          for name in ('NDSAudioFgmPackEntry', 'NDSAudioFgmEntry'))
         a = source.index('_Static_assert(__BYTE_ORDER__')
         layout = source[a:source.index(';', a)+1]
         functions = '\n'.join(function(source, name) for name in (
             'ndsAudioFgmReadLe16', 'ndsAudioFgmReadLe32',
-            'ndsAudioFgmValidateCachedEntry', 'ndsAudioFgmLoadFenced'))
+            'ndsAudioFgmKeepEntry', 'ndsAudioFgmValidatePackEntry',
+            'ndsAudioFgmLoadFenced'))
         defines = '\n'.join(re.search(r'^#define '+name+r'\s+[^\n]+',
                             header, re.M)[0] for name in (
             'NDS_AUDIO_FGM_ENTRY_COUNT', 'NDS_AUDIO_FGM_PACK_BYTES',
@@ -56,11 +58,11 @@ static const char *pack_path;
         declarations = '\n'.join('static u32 '+name+';' for name in sorted(
             set(re.findall(r'\bgNds\w+', functions))))
         program = prelude + defines + '\n' + entry + '\n' + layout + '\n' + declarations + r'''
-static NDSAudioFgmPackEntry sNdsAudioFgmEntries[NDS_AUDIO_FGM_ENTRY_COUNT];
+static NDSAudioFgmEntry sNdsAudioFgmEntries[NDS_AUDIO_FGM_ENTRY_COUNT];
+static _Alignas(32) u8 sNdsAudioFgmCache[NDS_AUDIO_FGM_CACHE_BYTES];
 static struct { int channel, cache_slot; } sNdsAudioFgmHandles[NDS_AUDIO_FGM_HANDLE_COUNT];
 static FILE *sNdsAudioFgmFile;
 static u8 sNdsAudioFgmEnvelopes[512];
-static u32 sNdsAudioFgmEnvelopeBase;
 static unsigned cache_resets, read_calls, short_read, route_inits;
 static void ndsAudioFgmCacheReset(void) { ++cache_resets; }
 static void ndsAudioFgmDirectRouteInit(void) { ++route_inits; }
@@ -102,8 +104,15 @@ int main(int argc, char **argv) {
     /* Use a file to preserve binary bytes on the Windows host. */
     FILE *out=fopen(argv[2], "wb");
     if (!out) return 7;
-    fwrite(sNdsAudioFgmEntries, 1, sizeof(sNdsAudioFgmEntries), out);
-    fwrite(sNdsAudioFgmEnvelopes, 1, NDS_AUDIO_FGM_PACK_BYTES - sNdsAudioFgmEnvelopeBase, out);
+    /* What a play reads of each cue, and the envelopes. */
+    for (u32 i=0; i<NDS_AUDIO_FGM_ENTRY_COUNT; ++i) {
+        const NDSAudioFgmEntry *e = &sNdsAudioFgmEntries[i];
+        const u32 row[] = { e->id, e->flags, e->data_offset, e->data_bytes,
+            e->sample_count, e->frequency, e->duration_ticks, e->volume,
+            e->envelope_count, e->envelope_offset, e->loop_point_words };
+        fwrite(row, 1, sizeof(row), out);
+    }
+    fwrite(sNdsAudioFgmEnvelopes, 1, sizeof(sNdsAudioFgmEnvelopes), out);
     fclose(out);
     puts("PASS"); return 0;
 }
@@ -125,8 +134,15 @@ int main(int argc, char **argv) {
             run(pack, 'PASS')
             count=struct.unpack_from('<H',pack,6)[0]
             sample_end=max(o+n for o,n in (struct.unpack_from('<II',pack,16+32*i+4) for i in range(count)))
-            # The loader keeps the entry table and the whole envelope tail resident.
-            self.assertEqual(output.read_bytes(),pack[16:16+count*32]+pack[sample_end:])
+            # The loader keeps what a play reads of every entry, and the whole
+            # envelope tail.
+            kept = b''
+            for i in range(count):
+                (fid, flags, at, size, samples, rate, ticks, volume, _, _, envelope,
+                 points, loop) = struct.unpack_from('<HHIIIHHBBHIHH', pack, 16+32*i)
+                kept += struct.pack('<11I', fid, flags, at, size, samples, rate, ticks,
+                                    volume, points, envelope-sample_end if points else 0, loop)
+            self.assertEqual(output.read_bytes(), kept+pack[sample_end:].ljust(512, b'\0'))
             run(pack,'READ',1)
             run(pack,'READ',2)
             run(pack,'READ',3)
@@ -136,6 +152,7 @@ int main(int argc, char **argv) {
                 (18,'H',0x8000), (20,'I',0), (24,'I',3), (28,'I',0),
                 (32,'H',0), (34,'H',0), (36,'B',128), (37,'B',0),
                 (44,'H',33), (46,'H',0xffff),
+                (16,'H',1 << 11), (34,'H',1 << 12), (28,'I',1 << 18),   # no room in the resident row
                 (48,'H',struct.unpack_from('<H',pack,16)[0]),
             ):
                 with self.subTest(offset=offset):
