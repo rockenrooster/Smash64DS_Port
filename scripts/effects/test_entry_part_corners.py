@@ -1,9 +1,12 @@
 """src/nds/nds_renderer_native_entry_parts.c on the host: which matrix, which
 colour and which words a part's corners go out with.
 
-A joint's corners (Palutena's wings, Kirby's trail) lie under two matrices;
-they go out in runs, and each must meet the one its table names. A group has
-one colour in front only when all its corners have that one. And the list that
+A joint's corners (Palutena's wings, Kirby's trail, Mario's pipe) lie under two
+matrices; they go out in runs, and each must meet the one its table names, and
+the light in that one's space where the engine lights them. A group has one
+colour in front only when all its corners have that one. A colour goes on the
+light only where every channel is full or empty. A root goes out half as large
+only when all of its corners fit the engine's 16 bits that way. And the list that
 stays (the Arwing's body) is written again when an image has moved, and only
 then."""
 import subprocess
@@ -18,6 +21,7 @@ from source_test_helpers import braced, function
 
 PARTS = ROOT / 'src/nds/nds_renderer_native_entry_parts.c'
 NAMES = ('ndsRendererEntryPartTakes', 'ndsRendererEntryPartOneColor',
+         'ndsRendererEntryPartPureColor', 'ndsRendererEntryPartHalves',
          'ndsRendererEntryPartJointCorners', 'ndsRendererEntryStillStamp',
          'ndsRendererEntryStillDraw')
 
@@ -38,7 +42,10 @@ typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32; typedef int32_t 
 #define NDS_PART_RAMP 0x0080u
 #define NDS_PART_LIT 0x0200u
 typedef struct { u16 first_vertex, triangle_count, matrix_override_first; u8 matrix_override_count; } NDSEntryEffectGroup;
-typedef struct { u32 first_group; } NDSEntryEffectRoot;
+typedef struct { u32 first_group, group_count; } NDSEntryEffectRoot;
+typedef struct { int16_t x, y, z; } NDSEntryEffectPosition;
+#define NDS_RENDERER_HW_WORLD_UNIT_SHIFT 8u
+static u16 sNdsEntryCornerPosition[256]; static NDSEntryEffectPosition sNdsEntryEffectPositions[64];
 typedef struct { u8 r, g, b, a; } NDSEntryEffectColor;
 typedef struct { u8 root_index, first_group, group_count, joint; } NDSEntryPart;
 typedef struct { int unused; } NDSEntryPartDraw;
@@ -54,12 +61,14 @@ static NDSEntryPartGroup sNdsEntryPartGroups[4];
 /* The engine's stack level each corner met. */
 static u32 level, met[256], drawn, foregrounds;
 #define MATRIX_RESTORE level
+static u32 light, lit_by[256], sNdsEntryPartJointLight[2] = { 0x3001u, 0x3002u };
+#define GFX_LIGHT_VECTOR light
 #define ndsRendererHardwareEnterProjectedForeground() (foregrounds++)
 static void ndsRendererEntryPartGroupCorners(const NDSEntryPartGroup *group, u32 color)
 {
     u32 i;
     assert(color == 7u && group->corner_count != 0u && group->first_vertex == 100u + drawn);
-    for (i = 0u; i < group->corner_count; i++) { met[drawn++] = level; }
+    for (i = 0u; i < group->corner_count; i++) { lit_by[drawn] = light; met[drawn++] = level; }
 }
 /* The list that stays. */
 typedef struct { volatile u32 *at; u32 step; volatile u32 *limit; } NDSGxStream;
@@ -97,19 +106,22 @@ int main(void)
          * last, neighbours, all. */
         u8 before[CORNERS] = { 0 };
         const u32 count = 3u * (1u + (u32)rand() % (CORNERS / 3u)), first = (u32)rand() % 8u;
+        const u32 lit = ((u32)rand() % 2u) * NDS_PART_LIT;
         u32 joints = 0u;
         for (i = 0u; i < count; i++) {
             before[i] = (t % 7u == 0u) || ((u32)rand() % 4u == 0u);
             if (before[i]) { sNdsEntryEffectMatrixOverrideCorner[first + joints] = (u16)i; sNdsEntryEffectMatrixOverrideRoot[first + joints++] = 4u; }
         }
         sNdsEntryEffectGroups[2] = (NDSEntryEffectGroup){ 100u, (u16)(count / 3u), (u16)first, (u8)joints };
-        sNdsEntryPartGroups[0] = (NDSEntryPartGroup){ 0u, 100u, 0u, (u8)count, 0u };
-        part.joint = 0u; drawn = foregrounds = 0u; level = 99u;
+        sNdsEntryPartGroups[0] = (NDSEntryPartGroup){ 0u, 100u, (u16)lit, (u8)count, 0u };
+        part.joint = 0u; drawn = foregrounds = 0u; level = light = 99u;
         assert(ndsRendererEntryPartTakes(&part, &sNdsEntryEffectGroups[2]) != FALSE && part.joint == (joints != 0u));
         ndsRendererEntryPartJointCorners(&part, &sNdsEntryPartGroups[0], 7u);
         assert(drawn == count && foregrounds == 1u);
         for (i = 0u; i < count; i++) { assert(met[i] == NDS_ENTRY_PART_JOINT_LEVEL(before[i] ? 4u : 5u)); }
         assert(level == NDS_ENTRY_PART_JOINT_LEVEL(5u));      /* the next group's */
+        for (i = 0u; i < count; i++) { assert(lit_by[i] == ((lit == 0u) ? 99u : sNdsEntryPartJointLight[before[i] ? 0u : 1u])); }
+        assert(light == ((lit == 0u) ? 99u : sNdsEntryPartJointLight[1]));
         /* Only the root just before still has its matrix there. */
         if (joints != 0u) {
             sNdsEntryEffectMatrixOverrideRoot[first + (u32)rand() % joints] = (u8)(3u * ((u32)rand() % 2u));
@@ -121,6 +133,33 @@ int main(void)
         assert(ndsRendererEntryPartOneColor(&sNdsEntryEffectGroups[2], &color) != FALSE && color == 0x12345678u);
         sNdsEntryCornerColor[100u + (u32)rand() % count] = 4u;
         assert(ndsRendererEntryPartOneColor(&sNdsEntryEffectGroups[2], &color) == FALSE);
+    }
+    for (t = 0u; t < 4096u; t++) {
+        static const u8 some[16] = { 0u, 255u, 1u, 254u, 127u, 128u, 0u, 255u, 16u, 240u, 0u, 255u, 85u, 170u, 0u, 255u };
+        const u32 r = some[t & 15u], g = some[(t >> 4) & 15u], b = some[t >> 8];
+        const u32 pure = (r == 0u || r == 255u) && (g == 0u || g == 255u) && (b == 0u || b == 255u);
+        assert(ndsRendererEntryPartPureColor((r << 24) | (g << 16) | (b << 8) | ((u32)rand() & 255u)) == (s32)pure);
+    }
+    for (t = 0u; t < 2000u; t++) {
+        const NDSEntryEffectRoot root = { 0u, 2u };
+        u32 fits = 1u, g;
+        for (i = 0u; i < 64u; i++) {
+            const s32 reach = (t % 3u == 0u) ? 32767 : (t % 3u == 1u) ? 4100 : 4095;
+            sNdsEntryEffectPositions[i] = (NDSEntryEffectPosition){ (int16_t)(rand() % (2 * reach + 1) - reach), (int16_t)(rand() % (2 * reach + 1) - reach), (int16_t)(rand() % (2 * reach + 1) - reach) };
+        }
+        for (g = 0u; g < 2u; g++) {
+            sNdsEntryEffectGroups[g] = (NDSEntryEffectGroup){ (u16)(g * 24u), 8u, 0u, 0u };
+            for (i = 0u; i < 24u; i++) {
+                const u32 index = (u32)rand() % 64u;
+                const NDSEntryEffectPosition *const p = &sNdsEntryEffectPositions[index];
+                sNdsEntryCornerPosition[g * 24u + i] = (u16)index;
+                /* As the corners go out: 8 to a unit, in 16 bits. */
+                if ((int16_t)(p->x * 8) != p->x * 8 || (int16_t)(p->y * 8) != p->y * 8 || (int16_t)(p->z * 8) != p->z * 8) { fits = 0u; }
+            }
+        }
+        assert((ndsRendererEntryPartHalves(&root) != FALSE) == (fits != 0u) || fits != 0u);
+        if (fits == 0u) { assert(ndsRendererEntryPartHalves(&root) == FALSE); }
+        else if (t % 3u == 2u) { assert(ndsRendererEntryPartHalves(&root) != FALSE); }
     }
     /* Not lent, or lent in another battle: the part draws itself. */
     part = (NDSEntryPart){ 2u, 0u, 3u, 0u };

@@ -14,12 +14,15 @@
  * shaded by the engine's light, a ramp palette or one colour, or with the
  * corners' own colours. A root with any other group stays with the executor.
  * The GX words are the executor's (nds_renderer_native_entry.c), but for the
- * light's direction, normalised in integers, and a joint's matrices, which
- * wait on the engine's stack instead of being loaded for each corner. */
+ * light's direction, normalised in integers, a joint's matrices, which wait on
+ * the engine's stack instead of being loaded for each corner, and a colour
+ * times the light, which the CPU made there and the engine makes here. */
 
 #define NDS_ENTRY_PART_WAYS 128u        /* display lists asked for, a power of 2 */
-#define NDS_ENTRY_PART_COUNT 40u
-#define NDS_ENTRY_PART_GROUPS 96u
+/* (Falco, Ganondorf, Wolf and Bowser come in with 43 beside Sector Z's Arwing;
+ * Fox, Captain Falcon, Falco and Wolf with 86 groups.) */
+#define NDS_ENTRY_PART_COUNT 56u
+#define NDS_ENTRY_PART_GROUPS 112u
 #define NDS_ENTRY_PART_NONE 0xffu       /* a list with no short way */
 
 /* The stack level a part of a joint keeps its matrix at: the two a joint has
@@ -56,7 +59,7 @@ typedef struct NDSEntryPartGroup
     u8 corner_count;
     u8 texture_slot;
     u8 material_slot;
-    u8 pad;
+    u8 halved;                  /* a part's groups all: ndsRendererEntryPartHalves */
 } NDSEntryPartGroup;
 
 #include <nds/generated/nds_native_damage_fly_mdust.generated.h>
@@ -228,6 +231,45 @@ NDS_RENDERER_COLD static s32 ndsRendererEntryPartOneColor(
     return TRUE;
 }
 
+/* PRIM x SHADE on the engine: the light brings the colour along. That is the
+ * same only where each of the colour's channels is full or empty, as in the
+ * Blue Falcon's blue: light past full is cut off before the product there, and
+ * behind it here. */
+static inline s32 ndsRendererEntryPartPureColor(u32 color)
+{
+    const u32 rgb = color >> 8;
+
+    return (((rgb & 0x010101u) * 0xffu) == rgb) ? TRUE : FALSE;
+}
+
+/* A root past the engine's 16 bits, as Link's beam with its 3,300 units, goes
+ * out half as large under a matrix twice as large: TRUE where its corners fit
+ * that way. (The executor cuts such corners off at 2,047 units.) */
+NDS_RENDERER_COLD static s32 ndsRendererEntryPartHalves(const NDSEntryEffectRoot *root)
+{
+    const s32 limit = 65535 >> (12u - NDS_RENDERER_HW_WORLD_UNIT_SHIFT);
+    u32 g;
+    u32 i;
+
+    for (g = 0u; g < (u32)root->group_count; g++)
+    {
+        const NDSEntryEffectGroup *const group =
+            &sNdsEntryEffectGroups[(u32)root->first_group + g];
+
+        for (i = 0u; i < (u32)group->triangle_count * 3u; i++)
+        {
+            const NDSEntryEffectPosition *const p = &sNdsEntryEffectPositions[
+                sNdsEntryCornerPosition[(u32)group->first_vertex + i]];
+
+            if ((abs(p->x) > limit) || (abs(p->y) > limit) || (abs(p->z) > limit))
+            {
+                return FALSE;
+            }
+        }
+    }
+    return TRUE;
+}
+
 /* One group's rules: FALSE for one the short way does not draw. */
 NDS_RENDERER_COLD static s32 ndsRendererEntryPartGroup(
     NDSEntryPart *part, u32 index, const NDSEntryPartSource *source,
@@ -361,6 +403,7 @@ NDS_RENDERER_COLD static s32 ndsRendererEntryPartGroup(
     {
         u32 light_1 = sNdsEntryEffectLightColors[group->light_state].a;
         u32 light_2 = sNdsEntryEffectLightColors[group->light_state].b;
+        const s32 tinted = ndsRendererHardwareUseMaterialColor(stats);
 
         if ((material & NDS_RENDERER_NATIVE_MATERIAL_LIGHT1) != 0u)
         {
@@ -372,10 +415,14 @@ NDS_RENDERER_COLD static s32 ndsRendererEntryPartGroup(
             light_mask |= 2u;
             flags |= NDS_PART_LIGHT_LIVE;
         }
-        /* PRIM x SHADE, a light the root leaves to what drew before it, no
-         * light at all, a lit list without Z: the executor's, on the CPU. */
+        /* PRIM x SHADE of another colour than its own pure one, a light the
+         * root leaves to what drew before it, no light at all, a lit list
+         * without Z: the executor's, on the CPU. */
         if (((flags & NDS_PART_PAINTER) != 0u) ||
-            (ndsRendererHardwareUseMaterialColor(stats) != FALSE) ||
+            ((tinted != FALSE) &&
+             ((probe.color != prim) || ((flags & NDS_PART_PRIM_OWN) == 0u) ||
+              ((flags & NDS_PART_LIGHT_LIVE) != 0u) ||
+              (ndsRendererEntryPartPureColor(out->prim_color) == FALSE))) ||
             ((light_mask & 3u) != 3u) || (source->light_dir_valid == 0u) ||
             (((flags & NDS_PART_LIGHT_LIVE) != 0u) &&
              ((material & (NDS_RENDERER_NATIVE_MATERIAL_LIGHT1 |
@@ -385,6 +432,11 @@ NDS_RENDERER_COLD static s32 ndsRendererEntryPartGroup(
             (ndsRendererEntryEffectFastCornersReady() == 0u))
         {
             return FALSE;
+        }
+        if (tinted != FALSE)
+        {
+            light_1 &= out->prim_color;
+            light_2 &= out->prim_color;
         }
         flags |= NDS_PART_LIT;
         part->flags |= NDS_ENTRY_PART_LIT;
@@ -460,6 +512,7 @@ NDS_RENDERER_COLD const NDSEntryPart *ndsRendererEntryPartMake(
     NDSRendererStats stats;
     NDSEntryPart *part = NULL;
     u32 changes = 0u;
+    u32 halved;
     u32 full;
     u32 way;
     u32 g;
@@ -564,9 +617,14 @@ NDS_RENDERER_COLD const NDSEntryPart *ndsRendererEntryPartMake(
     }
     if ((root->group_count != 0u) &&
         ((ndsRendererEntryEffectCornersSelect(part->root_index) == FALSE) ||
-         (ndsRendererEntryEffectProve(root, part->root_index) == FALSE) ||
-         ((sNdsEntryEffectRootCoordsFit[part->root_index >> 5] &
-           (1u << (part->root_index & 31u))) == 0u)))
+         (ndsRendererEntryEffectProve(root, part->root_index) == FALSE)))
+    {
+        return NULL;
+    }
+    halved = ((sNdsEntryEffectRootCoordsFit[part->root_index >> 5] &
+               (1u << (part->root_index & 31u))) == 0u) ? 1u : 0u;
+    if ((root->group_count != 0u) && (halved != 0u) &&
+        (ndsRendererEntryPartHalves(root) == FALSE))
     {
         return NULL;
     }
@@ -591,12 +649,21 @@ NDS_RENDERER_COLD const NDSEntryPart *ndsRendererEntryPartMake(
         {
             return NULL;        /* its matrices are loaded once, for the part */
         }
-        if ((part->joint != 0u) &&
+        if (((part->joint | halved) != 0u) &&
             ((sNdsEntryPartGroups[sNdsEntryPartGroupsUsed + g].flags &
-              (NDS_PART_PAINTER | NDS_PART_LIT)) != 0u))
+              NDS_PART_PAINTER) != 0u))
         {
-            return NULL;        /* Mario's pipe: a light for each matrix */
+            return NULL;        /* the painter's matrix is not the root's */
         }
+        if ((halved != 0u) &&
+            ((part->joint != 0u) ||
+             ((sNdsEntryPartGroups[sNdsEntryPartGroupsUsed + g].flags &
+               (NDS_PART_LIT | NDS_PART_TEXTURED)) !=
+              (NDS_PART_LIT | NDS_PART_TEXTURED))))
+        {
+            return NULL;        /* the only corners made half as large */
+        }
+        sNdsEntryPartGroups[sNdsEntryPartGroupsUsed + g].halved = (u8)halved;
         part->triangle_count = (u16)(part->triangle_count +
             sNdsEntryEffectGroups[(u32)root->first_group + g].triangle_count);
     }
@@ -836,11 +903,12 @@ void ndsRendererEntryPartsEnd(void)
 }
 
 /* A group's corners: a lit one brings its normal, a textured one its texture
- * coordinate. (`lit` and `textured` are constants at each call.) */
+ * coordinate. (`lit`, `textured` and `halved` are constants at each call.) */
 static inline __attribute__((always_inline)) void
-ndsRendererEntryPartCorners(const NDSEntryPartGroup *group, u32 lit, u32 textured)
+ndsRendererEntryPartCorners(const NDSEntryPartGroup *group, u32 lit, u32 textured,
+                            u32 halved)
 {
-    const u32 shift = 12u - NDS_RENDERER_HW_WORLD_UNIT_SHIFT;
+    const u32 shift = 12u - NDS_RENDERER_HW_WORLD_UNIT_SHIFT - halved;
     const u16 *position = &sNdsEntryCornerPosition[group->first_vertex];
     const u16 *normal = &sNdsEntryCornerColor[group->first_vertex];
     const NDS_ENTRY_EFFECT_UV_INDEX_T *s = &sNdsEntryCornerS[group->first_vertex];
@@ -896,27 +964,35 @@ ndsRendererEntryPartGroupCorners(const NDSEntryPartGroup *group, u32 color)
     }
     else if ((flags & NDS_PART_LIT) != 0u)
     {
-        if ((flags & NDS_PART_TEXTURED) != 0u)
+        if (group->halved != 0u)
         {
-            ndsRendererEntryPartCorners(group, 1u, 1u);
+            ndsRendererEntryPartCorners(group, 1u, 1u, 1u);
+        }
+        else if ((flags & NDS_PART_TEXTURED) != 0u)
+        {
+            ndsRendererEntryPartCorners(group, 1u, 1u, 0u);
         }
         else
         {
-            ndsRendererEntryPartCorners(group, 1u, 0u);
+            ndsRendererEntryPartCorners(group, 1u, 0u, 0u);
         }
     }
     else if ((flags & NDS_PART_TEXTURED) != 0u)
     {
-        ndsRendererEntryPartCorners(group, 0u, 1u);
+        ndsRendererEntryPartCorners(group, 0u, 1u, 0u);
     }
     else
     {
-        ndsRendererEntryPartCorners(group, 0u, 0u);
+        ndsRendererEntryPartCorners(group, 0u, 0u, 0u);
     }
 }
 
-/* The same where some are the part's before: a run of corners at a time, each
- * under its own of the two matrices. */
+/* The light in the space of a joint's two parts, by their level. */
+static u32 sNdsEntryPartJointLight[2];
+
+/* The same where some are the part's before (Mario's pipe: its body begins at
+ * the rim's corners): a run of corners at a time, each under its own of the
+ * two matrices, and lit in that one's space. */
 static void __attribute__((noinline))
 ndsRendererEntryPartJointCorners(const NDSEntryPart *part,
                                  const NDSEntryPartGroup *group, u32 color)
@@ -948,12 +1024,20 @@ ndsRendererEntryPartJointCorners(const NDSEntryPart *part,
             next = (joint != end) ? *joint : group->corner_count;
         }
         MATRIX_RESTORE = NDS_ENTRY_PART_JOINT_LEVEL(part->root_index - before);
+        if ((group->flags & NDS_PART_LIT) != 0u)
+        {
+            GFX_LIGHT_VECTOR = sNdsEntryPartJointLight[(part->root_index - before) & 1u];
+        }
         run.first_vertex = (u16)(group->first_vertex + corner);
         run.corner_count = (u8)(next - corner);
         ndsRendererEntryPartGroupCorners(&run, color);
         corner = next;
     } while (corner != group->corner_count);
     MATRIX_RESTORE = NDS_ENTRY_PART_JOINT_LEVEL(part->root_index);
+    if ((group->flags & NDS_PART_LIT) != 0u)
+    {
+        GFX_LIGHT_VECTOR = sNdsEntryPartJointLight[part->root_index & 1u];
+    }
     ndsRendererHardwareEnterProjectedForeground();
 }
 
@@ -1011,10 +1095,16 @@ ndsRendererEntryPartMatrices(const NDSEntryPart *part, const NDSEntryPartDraw *d
         /* The light is stored under an identity vector matrix, and the
          * modelview then goes to the position matrix alone
          * (ndsRendererEntryEffectLoadLitMatrices). */
+        const u32 light = ndsRendererEntryPartLight(draw->light, draw->modelview,
+                                                    direction);
+
         ndsRendererHardwareFighterSetMatrixMode(GL_MODELVIEW);
         MATRIX_IDENTITY = 0;
-        GFX_LIGHT_VECTOR = ndsRendererEntryPartLight(draw->light, draw->modelview,
-                                                     direction);
+        GFX_LIGHT_VECTOR = light;
+        if (part->joint != 0u)
+        {
+            sNdsEntryPartJointLight[part->root_index & 1u] = light;
+        }
         GFX_LIGHT_COLOR = (u32)RGB15(31, 31, 31);
         ndsRendererHardwareFighterSetMatrixMode(GL_POSITION);
     }
@@ -1271,6 +1361,14 @@ ndsRendererEntryPartDraw(const NDSEntryPart *part, const NDSEntryPartDraw *draw)
         if (part->joint != 0u)
         {
             MATRIX_STORE = NDS_ENTRY_PART_JOINT_LEVEL(part->root_index);
+        }
+        else if ((part->fixed == 0u) &&
+                 (ndsRendererEntryPartGroups(part)->halved != 0u))
+        {
+            ndsGxsPut(NDS_GX_CMD_MTX_SCALE);
+            ndsGxsPut(2u << 12);
+            ndsGxsPut(2u << 12);
+            ndsGxsPut(2u << 12);
         }
     }
     switch (part->fixed)
