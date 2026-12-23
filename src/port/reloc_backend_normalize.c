@@ -2600,14 +2600,72 @@ static s32 ndsRelocNormalizeSpriteDesc(
     return TRUE;
 }
 
+/* P7 C1: the contents' congratulations plates and intro names. */
+static const NDSRelocSpriteNormalizeDesc sNdsRelocOnePArtDescs[] = {
+#define NDS_RELOC_ONEP_ART_ROW(file, offset, width, height, bitmaps, fmt, siz) \
+    { (file), (offset), (width), (height), (bitmaps), (fmt), (siz) },
+    NDS_P4_ONEP_ART_SPRITE_ROWS(NDS_RELOC_ONEP_ART_ROW)
+#undef NDS_RELOC_ONEP_ART_ROW
+    { 0u, 0u, 0u, 0u, 0u, 0u, 0u }
+};
+
+/* Which files have a row in one of the tables below, by the low ten bits of
+ * their ids. A match loads some 200 files, most of them without, and walking
+ * all of the ~1,300 rows for each was 3M ticks of the load. */
+static u32 sNdsRelocSpriteFiles[1024u / 32u];
+
+NDS_COLD static void ndsRelocNoteSpriteFile(u32 asset_id)
+{
+    sNdsRelocSpriteFiles[(asset_id / 32u) % ARRAY_COUNT(sNdsRelocSpriteFiles)] |=
+        1u << (asset_id % 32u);
+}
+
+NDS_COLD static void ndsRelocNoteSpriteFiles(void)
+{
+    u32 i;
+    u32 c;
+
+    for (i = 0u; i < ARRAY_COUNT(sNdsBattleInterfaceSpriteDescs); i++)
+    {
+        ndsRelocNoteSpriteFile(sNdsBattleInterfaceSpriteDescs[i].asset_id);
+    }
+    for (c = 1u; c < NDS_P4_CONTENT_LIMIT; c++)
+    {
+        const NDSP4Fighter *p4 = ndsP4Fighter(c);
+
+        for (i = 0u; (p4 != NULL) && (i < *p4->sprite_count); i++)
+        {
+            ndsRelocNoteSpriteFile(p4->sprites[i].file_id);
+        }
+    }
+    for (i = 0u; sNdsRelocOnePArtDescs[i].asset_id != 0u; i++)
+    {
+        ndsRelocNoteSpriteFile(sNdsRelocOnePArtDescs[i].asset_id);
+    }
+    /* (It has rows; its preparation below must not hang on that.) */
+    ndsRelocNoteSpriteFile(NDS_RELOC_ASSET_IF_COMMON_GAME_STATUS);
+}
+
 static s32 ndsRelocNormalizeBattleInterfaceSprites(
     NDSRelocLoadedFile *loaded)
 {
+    static sb32 known;
     u32 i;
 
     if (loaded == NULL)
     {
         return FALSE;
+    }
+    if (known == FALSE)
+    {
+        ndsRelocNoteSpriteFiles();
+        known = TRUE;
+    }
+    if ((sNdsRelocSpriteFiles[(loaded->asset_id / 32u) %
+                              ARRAY_COUNT(sNdsRelocSpriteFiles)] &
+         (1u << (loaded->asset_id % 32u))) == 0u)
+    {
+        return TRUE;
     }
     /* No row below is a fighter's clip, and asking all ~950 took ~25K ticks of
      * the tick that changes the action. */
@@ -2616,8 +2674,6 @@ static s32 ndsRelocNormalizeBattleInterfaceSprites(
         return TRUE;
     }
 
-    /* (Whose row it is, is asked here: a match's loading asks some 200 files
-     * for all 950 rows, and the calls alone were 6M ticks of it.) */
     for (i = 0; i < ARRAY_COUNT(sNdsBattleInterfaceSpriteDescs); i++)
     {
         if ((sNdsBattleInterfaceSpriteDescs[i].asset_id == loaded->asset_id) &&
@@ -2664,23 +2720,13 @@ static s32 ndsRelocNormalizeBattleInterfaceSprites(
             }
         }
     }
+    for (i = 0u; sNdsRelocOnePArtDescs[i].asset_id != 0u; i++)
     {
-        /* P7 C1: the contents' congratulations plates and intro names. */
-        static const NDSRelocSpriteNormalizeDesc kOnePArt[] = {
-#define NDS_RELOC_ONEP_ART_ROW(file, offset, width, height, bitmaps, fmt, siz) \
-            { (file), (offset), (width), (height), (bitmaps), (fmt), (siz) },
-            NDS_P4_ONEP_ART_SPRITE_ROWS(NDS_RELOC_ONEP_ART_ROW)
-#undef NDS_RELOC_ONEP_ART_ROW
-            { 0u, 0u, 0u, 0u, 0u, 0u, 0u }
-        };
-
-        for (i = 0u; kOnePArt[i].asset_id != 0u; i++)
+        if ((sNdsRelocOnePArtDescs[i].asset_id == loaded->asset_id) &&
+            (ndsRelocNormalizeSpriteDesc(loaded, &sNdsRelocOnePArtDescs[i]) ==
+             FALSE))
         {
-            if ((kOnePArt[i].asset_id == loaded->asset_id) &&
-                (ndsRelocNormalizeSpriteDesc(loaded, &kOnePArt[i]) == FALSE))
-            {
-                return FALSE;
-            }
+            return FALSE;
         }
     }
     if (loaded->asset_id == NDS_RELOC_ASSET_IF_COMMON_GAME_STATUS)

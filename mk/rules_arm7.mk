@@ -104,11 +104,15 @@ $(OUTPUT).nds: $(NITROFS_DIR)/net/net7.bin
 # recipe replaces ds_rules' %.nds one and keeps its ndstool line. ndstool
 # numbers NitroFS directories in the order the file system lists them, so
 # scripts/nds_nitrofs_order.py renumbers them as a sorted listing does: one
-# tree gives one ROM on any drive (owner 2026-10-29).
+# tree gives one ROM on any drive (owner 2026-10-29). names.bin, by which the
+# game finds a file with one read, is reserved before and filled in last
+# (scripts/nds_nitrofs_names.py).
 $(OUTPUT).nds:
+	@python "$(PROJECT_ROOT)/scripts/nds_nitrofs_names.py" --reserve "$(NITROFS_DIR)"
 	@python "$(PROJECT_ROOT)/scripts/nds_net_build_id.py" --arm9 "$(OUTPUT).elf" --arm7 "$(NDS_ARM7_ELF)" --nitrofs "$(NITROFS_DIR)" --out "$(NITROFS_DIR)/net/build.id"
 	$(SILENTCMD)ndstool -c $@ -9 $(OUTPUT).elf $(_ARM7_ELF) -b $(GAME_ICON) "$(GAME_TITLE);$(GAME_SUBTITLE1);$(GAME_SUBTITLE2)" $(_ADDFILES)
 	@python "$(PROJECT_ROOT)/scripts/nds_nitrofs_order.py" "$@"
+	@python "$(PROJECT_ROOT)/scripts/nds_nitrofs_names.py" "$@"
 	$(SILENTMSG) built ... $(notdir $@)
 -include nds-net7-module.d
 -include nds-net7-mwl-rx.d

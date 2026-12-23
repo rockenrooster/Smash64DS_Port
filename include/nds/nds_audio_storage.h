@@ -117,7 +117,9 @@ static inline int ndsAudioStorageValidate(
     {
         if ((request->bytes == 0u) ||
             (request->bytes > NDS_AUDIO_STORAGE_MAX_READ) ||
-            ((request->destination | request->bytes) & 31u) ||
+            /* The lines at the ends of a read are the ARM9's to answer for
+             * (ndsAudioStorageDirectBytes). */
+            (request->destination & 3u) || (request->bytes & 31u) ||
             !ndsAudioStorageMainRange(request->destination, request->bytes) ||
             (request->offset > rom_bytes) ||
             (request->bytes > rom_bytes - request->offset))
@@ -149,6 +151,7 @@ static inline uint32_t ndsAudioStorageCardCapacity(uint32_t device_capacity)
 }
 
 #ifndef ARM7
+int ndsAudioStorageFindFile(const char *path);
 int ndsAudioStorageReadAsync(NdsAudioStorageRequest *request,
                              uint32_t rom_offset, void *destination,
                              uint32_t bytes);

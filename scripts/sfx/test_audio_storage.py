@@ -226,12 +226,17 @@ int main(void) {
 ''')
 
 
-def test_real_reader_partial_lines_tail_and_failure():
-    source = (ROOT / "src/nds/nds_audio_storage.c").read_text()
-    run_c(r'''
+def storage_constants(source):
+    """The reader's own sizes and buffers, from the source."""
+    start = source.index("#define NDS_STORAGE_SECTOR 512u")
+    return source[start:source.index("static uint32_t sStorageSequence;")]
+
+
+READER_FIXTURE = r'''
 #define _GNU_SOURCE
 #include <assert.h>
 #include <stdbool.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <nds/nds_audio_storage.h>
@@ -240,34 +245,48 @@ def test_real_reader_partial_lines_tail_and_failure():
 #else
 #include <sys/mman.h>
 #endif
-static uint8_t rom_data[65539];
+static uint8_t rom_data[262147];
 static uint32_t sRomBytes = sizeof(rom_data);
-static uint8_t sStorageBounce[512] __attribute__((aligned(32)));
-static NdsAudioStorageRequest sStorageRequest;
-static unsigned sStorageMutex, calls, fail_at;
+static unsigned sStorageMutex, calls, fail_at, transfers;
 static uint32_t gNdsAudioStorageReads, gNdsAudioStorageBytes, gNdsAudioStorageBounceBytes;
-/* The FNT page cache: this image has no name table, so no read takes it. */
-#define NDS_STORAGE_FNT_PAGE_BYTES 512u
-static uint8_t sStorageFntPage[NDS_STORAGE_FNT_PAGE_BYTES];
-static uint32_t sStorageFntPageOffset;
-static int sStorageFntPageReady;
-static uint32_t gNdsAudioStorageFntPageHits, gNdsAudioStorageFntPageFills;
-static struct { uint32_t fnt_rom_offset, fnt_size; } env = {0u, 0u};
-#define g_envAppNdsHeader (&env)
+/* The destination of the read under way: the caller owns nothing around it. */
+static uintptr_t own_begin, own_end;
 static void mutexLock(unsigned *m) { assert((*m)++ == 0); }
 static void mutexUnlock(unsigned *m) { assert(--(*m) == 0); }
+static int ndsAudioStorageCall(uint32_t operation, uint32_t offset, void *dst, uint32_t bytes);
+'''
+
+READER_PEER = r'''
+/* The ARM7: what its driver is called for, and that every cache line of the
+ * transfer belongs to the read or to the storage's own buffer. */
 static int ndsAudioStorageCall(uint32_t operation, uint32_t offset, void *dst, uint32_t bytes) {
+    uintptr_t from = (uintptr_t)dst & ~(uintptr_t)31, to = ((uintptr_t)dst + bytes + 31) & ~(uintptr_t)31;
     assert(operation == NDS_AUDIO_STORAGE_READ_CARD && sStorageMutex == 1);
-    assert((((uintptr_t)dst | bytes) & 31) == 0);
+    assert(((uintptr_t)dst & 3) == 0 && (bytes & 31) == 0);
     assert(bytes > 0 && bytes <= NDS_AUDIO_STORAGE_MAX_READ);
     assert(offset <= sizeof(rom_data) && bytes <= sizeof(rom_data) - offset);
+    assert((from >= own_begin && to <= own_end) ||
+           (from >= (uintptr_t)sStorageKept && to <= (uintptr_t)sStorageKept + sizeof(sStorageKept)) ||
+           (from >= (uintptr_t)sStorageNames && to <= (uintptr_t)sStorageNames + sizeof(sStorageNames)));
+    for (uint32_t at = offset, left = bytes; left; ) {
+        uint32_t skip = at & 511, part = skip || left < 512 ? 512 - skip : left & ~511u;
+        if (part > left) part = left;
+        ++transfers; at += part; left -= part;
+    }
     if (++calls == fail_at) return 0;
     memcpy(dst, rom_data + offset, bytes);
     return 1;
 }
-''' + function(source, "ndsAudioStorageReadCard") + r'''
-int main(void) {
-    for (size_t i = 0; i < sizeof(rom_data); ++i) rom_data[i] = (uint8_t)(i ^ (i >> 8));
+static bool read_card(uint32_t offset, void *dst, uint32_t bytes) __attribute__((unused));
+'''
+
+READER_MAIN = r'''
+static bool read_card(uint32_t offset, void *dst, uint32_t bytes) {
+    own_begin = (uintptr_t)dst; own_end = own_begin + bytes;
+    return ndsAudioStorageReadCard(NULL, offset, dst, bytes);
+}
+static void __attribute__((unused)) drop(void) { sStorageKeptBytes = 0; calls = transfers = 0; }
+static __attribute__((unused)) uint8_t *low_memory(void) {
     uint8_t *buffer;
 #ifdef _WIN32
     buffer = VirtualAlloc((void *)0x02010000, 131072, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
@@ -276,54 +295,247 @@ int main(void) {
                   MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
 #endif
     assert(buffer == (void *)0x02010000);
+    return buffer;
+}
+'''
+
+
+def reader_program(main):
+    source = (ROOT / "src/nds/nds_audio_storage.c").read_text()
+    return (READER_FIXTURE + storage_constants(source) + READER_PEER
+            + function(source, "ndsAudioStorageDirectBytes") + "\n"
+            + function(source, "ndsAudioStorageKeep") + "\n"
+            + function(source, "ndsAudioStorageReadCard") + "\n"
+            + function(source, "ndsAudioStorageFindFile") + READER_MAIN + main)
+
+
+def test_real_reader_partial_lines_tail_and_failure():
+    run_c(reader_program(r'''
+int main(void) {
+    for (size_t i = 0; i < sizeof(rom_data); ++i) rom_data[i] = (uint8_t)(i ^ (i >> 8) ^ (i >> 16));
+    uint8_t *buffer = low_memory();
     // All source/destination lane combinations; adjacent dirty bytes survive.
-    for (unsigned from = 0; from < 32; ++from) {
-        for (unsigned to = 0; to < 32; ++to) {
-            memset(buffer, 0xa5, 2048);
-            assert(ndsAudioStorageReadCard(NULL, from, buffer + 32 + to, 1001));
-            assert(!memcmp(buffer + 32 + to, rom_data + from, 1001));
-            for (unsigned i = 0; i < 32 + to; ++i) assert(buffer[i] == 0xa5);
-            for (unsigned i = 32 + to + 1001; i < 2048; ++i) assert(buffer[i] == 0xa5);
+    static const unsigned sizes[] = {1, 31, 112, 511, 512, 1001, 1024, 1535, 1536, 2048, 2561, 5000};
+    for (unsigned s = 0; s < sizeof(sizes) / sizeof(sizes[0]); ++s) {
+        const unsigned n = sizes[s];
+        for (unsigned from = 0; from < 544; from += from < 36 || from > 476 ? 1 : 37) {
+            for (unsigned to = 0; to < 32; ++to) {
+                memset(buffer, 0xa5, 6144);
+                if ((from + to) & 1) drop();
+                assert(read_card(1000 + from, buffer + 32 + to, n));
+                assert(!memcmp(buffer + 32 + to, rom_data + 1000 + from, n));
+                for (unsigned i = 0; i < 32 + to; ++i) assert(buffer[i] == 0xa5);
+                for (unsigned i = 32 + to + n; i < 6144; ++i) assert(buffer[i] == 0xa5);
+            }
         }
     }
-    // An unaligned destination bounces only its head and tail lines.
-    calls = 0;
-    memset(buffer, 0xa5, 24576);
-    assert(ndsAudioStorageReadCard(NULL, 5, buffer + 7, 20000));
+    // Any order of reads gives the ROM's bytes, whatever is kept.
+    uint32_t random = 1, at = 0;
+    for (unsigned i = 0; i < 60000; ++i) {
+        random = random * 1664525u + 1013904223u;
+        uint32_t n = (random >> 8) % ((random >> 28) < 13 ? 300 : 9000) + 1, to = (random >> 5) & 63;
+        if ((random >> 30) == 0) at = (random >> 3) % sizeof(rom_data);   // else it goes on
+        if (n > sizeof(rom_data) - at) { at = 0; continue; }
+        buffer[63 + to] = 0x5a; buffer[64 + to + n] = 0xa5;
+        assert(read_card(at, buffer + 64 + to, n));
+        assert(!memcmp(buffer + 64 + to, rom_data + at, n));
+        assert(buffer[63 + to] == 0x5a && buffer[64 + to + n] == 0xa5);
+        at += n;
+    }
+    // Whole sectors go straight to their place, from the first sector's start.
+    drop(); assert(read_card(1024, buffer, 65536) && calls == 2 && transfers == 2);
+    assert(!memcmp(buffer, rom_data + 1024, 65536));
+    // What lies before and after them comes by the kept sectors, once each.
+    drop(); memset(buffer, 0xa5, 24576);
+    assert(read_card(5, buffer + 9, 20000) && calls == 3 && transfers == 3);
+    assert(!memcmp(buffer + 9, rom_data + 5, 20000));
+    // Not to a word: all of it by the kept sectors, a row of them at a time.
+    drop(); assert(read_card(5, buffer + 7, 20000) && calls == 10 && transfers == 10);
     assert(!memcmp(buffer + 7, rom_data + 5, 20000));
-    for (unsigned i = 0; i < 7; ++i) assert(buffer[i] == 0xa5);
-    for (unsigned i = 20007; i < 24576; ++i) assert(buffer[i] == 0xa5);
-    assert(calls == 3);
-    // Cross the peer's bounded-read limit on the aligned fast path.
-    calls = 0;
-    assert(ndsAudioStorageReadCard(NULL, 1, buffer, 65536));
-    assert(calls == 2 && !memcmp(buffer, rom_data + 1, 65536));
-    for (unsigned count = 1; count <= 512; ++count) {
-        assert(ndsAudioStorageReadCard(NULL, sizeof(rom_data) - count, buffer + 1, count));
+    // Beyond what the ARM7 may write, too.
+    static uint8_t outside[20000];
+    drop(); assert(read_card(5, outside + 3, 19000) && calls == 10 && !memcmp(outside + 3, rom_data + 5, 19000));
+    // A list of small records costs the sectors it lies in, four at a time.
+    drop();
+    for (unsigned i = 0; i < 689; ++i) assert(read_card(20720 + i * 112, buffer + 4, 112));
+    assert(calls <= 40);
+    // What begins just behind a file's end came with that end.
+    drop(); assert(read_card(4096, buffer, 1500) && calls == 2);
+    assert(read_card(5632, buffer, 500) && calls == 2 && !memcmp(buffer, rom_data + 5632, 500));
+    // So do a picture's rows, on a line or not.
+    for (unsigned lane = 0; lane <= 8; lane += 8) {
+        drop();
+        for (unsigned y = 0; y < 176; ++y) assert(read_card(51200 + y * 480, buffer + lane, 480));
+        assert(calls <= 43);
+    }
+    // A header and then the file behind it: the sector they share is read once.
+    drop(); assert(read_card(2048, buffer + 8, 80) && calls == 1);
+    assert(read_card(2048 + 80, buffer + 96, 10000 - 80) && calls == 3 && transfers == 3);
+    assert(!memcmp(buffer + 96, rom_data + 2048 + 80, 10000 - 80));
+    // The last bytes of a ROM that ends inside a line.
+    for (unsigned count = 1; count <= 3000; ++count) {
+        if (count & 1) drop();
+        assert(read_card(sizeof(rom_data) - count, buffer + 1, count));
         assert(!memcmp(buffer + 1, rom_data + sizeof(rom_data) - count, count));
     }
     unsigned before = calls;
-    assert(ndsAudioStorageReadCard(NULL, sizeof(rom_data), NULL, 0));
-    assert(!ndsAudioStorageReadCard(NULL, sizeof(rom_data), buffer, 1));
-    assert(!ndsAudioStorageReadCard(NULL, UINT32_MAX, buffer, 32));
-    assert(!ndsAudioStorageReadCard(NULL, 1, buffer, UINT32_MAX));
-    assert(!ndsAudioStorageReadCard(NULL, 1, NULL, 32));
+    assert(read_card(sizeof(rom_data), NULL, 0));
+    assert(!read_card(sizeof(rom_data), buffer, 1));
+    assert(!read_card(UINT32_MAX, buffer, 32));
+    assert(!read_card(1, buffer, UINT32_MAX));
+    assert(!read_card(1, NULL, 32));
     sRomBytes = 20;
-    assert(!ndsAudioStorageReadCard(NULL, 0, buffer, 20));
+    assert(!read_card(0, buffer, 20));
     sRomBytes = sizeof(rom_data);
     assert(calls == before && !sStorageMutex);
-    calls = 0; fail_at = 2;
-    assert(!ndsAudioStorageReadCard(NULL, 0, buffer, 65536));
-    assert(calls == 2 && !sStorageMutex);
+    // A read that failed leaves nothing behind that a later one would take.
+    drop(); fail_at = 2;
+    assert(!read_card(0, buffer, 65536) && calls == 2 && !sStorageMutex);
+    drop(); fail_at = 1;
+    assert(!read_card(100, buffer, 50) && !sStorageKeptBytes && !sStorageMutex);
+    fail_at = 0; assert(read_card(100, buffer, 50) && calls == 2 && !memcmp(buffer, rom_data + 100, 50));
     assert(gNdsAudioStorageBounceBytes > 0 && gNdsAudioStorageBytes > 65536);
-#ifdef _WIN32
-    assert(VirtualFree(buffer, 0, MEM_RELEASE));
-#else
-    assert(munmap(buffer, 131072) == 0);
-#endif
     return 0;
 }
-''')
+'''))
+
+
+def names_tool():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("nds_nitrofs_names", ROOT / "scripts/nds_nitrofs_names.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_names_are_found_with_one_read():
+    """The game's lookup in a table the tool made."""
+    tool = names_tool()
+    files = {f"reloc/p4/{i:04x}": i for i in range(900)}
+    files.update({"names.bin": 900, "stages/sector.gxp": 901, "reloc/reloc_stages/GRSectorMap": 902})
+    files.update({f"reloc/reloc_fighters_main/SamusMotion{i}": 910 + i for i in range(20)})
+    files.update({f"intro/p1_c{i:03}.png": 1000 + i for i in range(150)})   # a group of more than two pages
+    pages = tool.pages_for(len(files))
+    assert pages == 48
+    table = tool.head(1150, 0x1000, 0x2000, pages) + tool.fill_table(files, pages)
+    rows = "\n".join(f'    assert(ndsAudioStorageFindFile("{"/" if i % 3 == 0 else ""}{path}") == {i});' for path, i in files.items())
+    run_c(reader_program(
+        f"static const uint8_t table[] = {{{','.join(map(str, table))}}};\n"
+        f"enum {{ PAGES = {pages} }};\n" + r'''
+int main(void) {
+    memcpy(rom_data + 7 * 512, table, sizeof(table));
+    assert(ndsAudioStorageFindFile("names.bin") == -1 && !calls);       /* no table yet */
+    sStorageNamesOffset = 8 * 512; sStorageNamesPages = PAGES;
+''' + rows + r'''
+    assert(calls <= 1500 && gNdsAudioStorageNameReads == calls);
+    calls = 0;
+    for (unsigned i = 0; i < 5; ++i) assert(ndsAudioStorageFindFile("/stages/sector.gxp") == 901);
+    assert(calls <= 1);                                                 /* its page stays */
+    calls = 0;                                      /* and so it does for names like it */
+    for (int i = 0; i < 20; ++i) {
+        char name[64];
+        sprintf(name, "/reloc/reloc_fighters_main/SamusMotion%d", i);
+        assert(ndsAudioStorageFindFile(name) == 910 + i);
+    }
+    assert(calls <= 3);
+    /* None of these is there; the search ends at the first page with room. */
+    calls = 0;
+    assert(ndsAudioStorageFindFile("intro/p1_c999.png") == -1 && calls >= 3 && calls <= 6);
+    assert(ndsAudioStorageFindFile("stages/sector.gx") == -1);
+    assert(ndsAudioStorageFindFile("reloc/p4") == -1);
+    assert(ndsAudioStorageFindFile("") == -1 && !sStorageMutex);
+    /* A page that could not be read finds nothing and is not kept. */
+    sStorageNamesPage = 0; fail_at = ++calls + 1;
+    assert(ndsAudioStorageFindFile("/stages/sector.gxp") == -1 && !sStorageNamesPage);
+    fail_at = 0; assert(ndsAudioStorageFindFile("/stages/sector.gxp") == 901 && !sStorageMutex);
+    return 0;
+}
+'''))
+
+
+def small_rom(tmp_path, names):
+    """A ROM image as ndstool lays one out: header, FNT, FAT, files."""
+    import struct
+    tree = {}
+    for name in names:
+        node = tree
+        *folders, leaf = name.split("/")
+        for folder in folders:
+            node = node.setdefault(folder, {})
+        node[leaf] = None
+    order, main, subs = [], [], []
+
+    def number(node, prefix, parent):
+        index = len(main)
+        main.append(None)
+        subs.append(b"")
+        first = len(order)
+        order.extend(prefix + n for n, child in sorted(node.items()) if child is None)
+        entries = b"".join(bytes([len(n)]) + n.encode() for n, child in sorted(node.items()) if child is None)
+        for n, child in sorted(node.items()):
+            if child is not None:
+                entries += bytes([0x80 | len(n)]) + n.encode() + struct.pack("<H", 0xF000 + number(child, f"{prefix}{n}/", index))
+        subs[index] = entries + b"\0"
+        main[index] = (first, 0xF000 + parent)
+        return index
+
+    number(tree, "", 0)
+    at, table = 8 * len(main), b""
+    for index, (first, parent) in enumerate(main):
+        table += struct.pack("<IHH", at, first, len(main) if index == 0 else parent)
+        at += len(subs[index])
+    fnt = table + b"".join(subs)
+    fnt_at = 1024
+    fat_at = (fnt_at + len(fnt) + 511) & ~511
+    data_at = (fat_at + 8 * len(order) + 511) & ~511
+    fat, data = b"", b""
+    for name in order:
+        body = (tmp_path / name).read_bytes()
+        fat += struct.pack("<II", data_at + len(data), data_at + len(data) + len(body))
+        data += body.ljust((len(body) + 511) & ~511, b"\0")
+    rom = bytearray(data_at + len(data))
+    struct.pack_into("<IIII", rom, 0x40, fnt_at, len(fnt), fat_at, len(fat))
+    rom[fnt_at:fnt_at + len(fnt)] = fnt
+    rom[fat_at:fat_at + len(fat)] = fat
+    rom[data_at:] = data
+    return rom, order
+
+
+def test_names_tool_reserves_and_fills(tmp_path, monkeypatch, capsys):
+    tool = names_tool()
+    folder = tmp_path / "nitrofs"
+    names = ["a.bin", "net/build.id", "reloc/p4/0001", "reloc/p4/0002", "stages/x/deep.gxp"]
+    for name in names:
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_bytes(name.encode() * 9)
+
+    def run(*args):
+        monkeypatch.setattr("sys.argv", ["nds_nitrofs_names.py", *map(str, args)])
+        return tool.main()
+
+    assert run("--reserve", folder) == 0
+    reserved = (folder / "names.bin").read_bytes()
+    assert reserved == b"\xff" * (17 * 512)
+    stamp = (folder / "names.bin").stat().st_mtime_ns
+    assert run("--reserve", folder) == 0 and (folder / "names.bin").stat().st_mtime_ns == stamp
+    image, order = small_rom(folder, names + ["names.bin"])
+    rom = tmp_path / "small.nds"
+    rom.write_bytes(image)
+    assert run(rom, "--check") == 1
+    assert run(rom) == 0 and run(rom, "--check") == 0
+    filled = rom.read_bytes()
+    assert len(filled) == len(image)
+    assert [i for i in range(len(image)) if filled[i] != image[i]]
+    start, table, count = tool.table_of(filled)
+    assert count == 6 and filled[:start] == image[:start] and filled[start + len(table):] == image[start + len(table):]
+    rows = {tool.ROW.unpack_from(table, 512 + i * 8) for i in range((len(table) - 512) // 8)} - {(0xFFFFFFFF, 0xFFFF, 0xFFFF)}
+    assert rows == {(*tool.hashes(name), order.index(name)) for name in names + ["names.bin"]}
+    # More names than rows, and two that the game could not tell apart.
+    with pytest.raises(tool.NamesError):
+        tool.fill_table({str(i): i for i in range(16 * 64)}, 16)
+    monkeypatch.setattr(tool, "hashes", lambda path: (7, 7))
+    with pytest.raises(tool.NamesError):
+        tool.fill_table({"a": 0, "b": 1}, 16)
 
 
 def test_real_call_cache_handoff_and_acknowledgement():
@@ -445,7 +657,7 @@ int main(void) {
     /* The game's reads come between two parts, not after the last. */
     counting=false;calls=0;fail_at=0;
     assert(ndsAudioStorageReadRomParts(0,output,4096,1024u,NULL,ndsAudioStorageServeGame)&&calls==4&&served==3);
-    /* A small part ends on a sector; a whole one is cut as it always was. */
+    /* A part ends on a sector, small or large. */
     calls=0;assert(ndsAudioStorageReadRomParts(612,output,3000,1024u,NULL,ndsAudioStorageServeGame)&&calls==4);
     assert(part[0].offset==612&&part[0].bytes==924&&part[1].offset==1536&&part[1].bytes==1024&&
            part[2].offset==2560&&part[2].bytes==1024&&part[3].offset==3584&&part[3].bytes==28);
@@ -453,7 +665,7 @@ int main(void) {
     /* The music stands back between two small parts, never on a slow card. */
     calls=0;assert(ndsAudioStorageReadRom(0,output,8192)&&calls==1&&!slept);
     quick=1;calls=0;assert(ndsAudioStorageReadRom(0,output,8192)&&calls==8&&slept==7);
-    calls=0;assert(ndsAudioStorageReadRomParts(612,output,9216,8192u,NULL,ndsAudioStorageServeGame)&&calls==2&&part[0].bytes==8192&&part[1].bytes==1024);
+    calls=0;assert(ndsAudioStorageReadRomParts(612,output,9216,8192u,NULL,ndsAudioStorageServeGame)&&calls==2&&part[0].bytes==8092&&part[1].bytes==1124);
     return 0;
 }
 ''')

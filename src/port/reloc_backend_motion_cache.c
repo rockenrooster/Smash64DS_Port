@@ -2982,8 +2982,6 @@ NDS_COLD static void ndsAnimWarmLoadOne(u32 asset_id)
     size_t alloc_size;
     size_t loaded_size = 0u;
     void *payload;
-    u32 words;
-    u32 w;
     u32 stream_size = 0u;
     sb32 stream_ready = FALSE;
 
@@ -3049,13 +3047,7 @@ NDS_COLD static void ndsAnimWarmLoadOne(u32 asset_id)
          * would. It normally runs before GO, which is exactly why it is marked --
          * a warm step that slipped past GO would otherwise be invisible. */
         NDS_K0_MARK(gNdsK0AfterGoByteSwaps, asset_id);
-        words = (u32)(loaded_size / sizeof(u32));
-        for (w = 0u; w < words; w++)
-        {
-            void *word = (u8 *)payload + (w * sizeof(u32));
-
-            ndsRelocWriteNative32(word, ndsRelocReadBe32(word));
-        }
+        ndsRelocReverseWords(payload, (u32)(loaded_size / sizeof(u32)));
     }
     {
         NDSAnimCacheEntry *entry = &sNdsAnimCache[sNdsAnimCacheCount++];

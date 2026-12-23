@@ -196,8 +196,9 @@ static int ndsAudioStorageReadRomParts(uint32_t offset, void *destination,
         /* Bound ownership so a high-priority refill can run between large
          * foreground transfers; the generation fences a close/reopen. */
         uint32_t part = bytes < most ? bytes : most;
-        /* A small one ends on a sector, so that none is read for two. */
-        if (part == NDS_AUDIO_STORAGE_PART && part == most) part -= offset & 511u;
+        /* Each ends on a sector, so that none is read for two and the next one
+         * begins with whole sectors: one call of the card's driver, not three. */
+        if (part == most) part -= offset & 511u;
         mutexLock(&sMediaMutex);
         int ok = generation == sMediaGeneration &&
             (sFileMap.extent_count ? ndsAudioStorageReadMap(offset, out, part) :

@@ -74,9 +74,8 @@ extern NDSFtrAdmitMallinfo mallinfo(void);
 /* Records read from the NitroFS table per stream read. Slice 7: 8 -> 1
  * (112 B of BSS instead of 896) -- the rest of the static-RAM offset for
  * Ness's yo-yo and forward-smash programs. The four-CPU admission reads
- * 689 records while the battle loads; at 8 a read the table reads took
- * 1.35M of its 25.5M ticks, at 4 1.43M -- the cost is bytes, not calls --
- * and none of it is in a presented frame. */
+ * 689 records while the battle loads, one after another, which the storage
+ * serves from the sectors it keeps (nds_audio_storage.c, 2026-12-23). */
 #define NDS_FTR_ADMIT_CHUNK 1u
 #define NDS_FTR_ADMIT_KIRBY 8u
 #define NDS_FTR_ADMIT_D_LO 0x06860000u
@@ -1270,6 +1269,12 @@ ndsFtrAdmitRecord(NDSFtrAdmitPass *pass, const u32 *w, u32 i, u32 kind,
  * animated textures). */
 #define NDS_FTR_ADMIT_P4_BYTES 0x10000u
 
+/* A fighter's records are read this many at a time, on the stack (3.5 KB of the
+ * 13 it has left while a battle loads): the four lists lie far apart in the
+ * file, and one record of each in turn made the card start anew for every one,
+ * 1,776 times in one match, 70 times now. */
+#define NDS_FTR_ADMIT_P4_AT_ONCE 8u
+
 /* Every P4 fighter's list, one record of each in turn: a content's list is a
  * superset (every face of every costume), and four of them outgrow the slot
  * budget, which in fighter order would leave the last fighters none. */
@@ -1282,6 +1287,8 @@ ndsFtrAdmitP4Pass(NDSFtrAdmitPass *pass, const u32 *fkind, const u32 *costume,
     u32 head[4];
     u32 first[NDS_FTR_LEAN_ADMIT_FIGHTERS];
     u32 n[NDS_FTR_LEAN_ADMIT_FIGHTERS];
+    u32 rows[NDS_FTR_LEAN_ADMIT_FIGHTERS]
+            [NDS_FTR_ADMIT_P4_AT_ONCE * NDS_FIGHTER_ADMISSION_RECORD_WORDS];
     u32 records_at;
     u32 longest = 0u;
     u32 budget;
@@ -1335,6 +1342,8 @@ ndsFtrAdmitP4Pass(NDSFtrAdmitPass *pass, const u32 *fkind, const u32 *costume,
         for (i = 0u; i < count; i++)
         {
             const u32 d = (detail[i] == 2u) ? 1u : 0u;
+            const u32 at = r % NDS_FTR_ADMIT_P4_AT_ONCE;
+            const u32 left = n[i] - r;
 
             if (r >= n[i])
             {
@@ -1345,20 +1354,24 @@ ndsFtrAdmitP4Pass(NDSFtrAdmitPass *pass, const u32 *fkind, const u32 *costume,
 #else
             (void)player;
 #endif
-            if (ndsRelocAssetStreamRead(
-                    &stream,
-                    records_at + (first[i] + r) *
-                                     NDS_FIGHTER_ADMISSION_RECORD_WORDS * 4u,
-                    sNdsFtrAdmitChunk,
-                    NDS_FIGHTER_ADMISSION_RECORD_WORDS * 4u) == FALSE)
+            if ((at == 0u) &&
+                (ndsRelocAssetStreamRead(
+                     &stream,
+                     records_at + (first[i] + r) *
+                                      NDS_FIGHTER_ADMISSION_RECORD_WORDS * 4u,
+                     rows[i],
+                     ((left < NDS_FTR_ADMIT_P4_AT_ONCE) ?
+                          left : NDS_FTR_ADMIT_P4_AT_ONCE) *
+                         NDS_FIGHTER_ADMISSION_RECORD_WORDS * 4u) == FALSE))
             {
                 ndsFtrAdmitLatch(fkind[i], d, nNDSFtrLeanAdmitFailRead, r, 0u,
                                  0u);
                 n[i] = 0u;
                 continue;
             }
-            ndsFtrAdmitRecord(pass, sNdsFtrAdmitChunk, i, fkind[i], d,
-                              costume[i], first[i] + r);
+            ndsFtrAdmitRecord(pass,
+                              &rows[i][at * NDS_FIGHTER_ADMISSION_RECORD_WORDS],
+                              i, fkind[i], d, costume[i], first[i] + r);
         }
     }
     ndsRelocAssetStreamClose(&stream);

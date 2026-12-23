@@ -1271,7 +1271,6 @@ static s32 ndsRelocApplyWordByteSwapRange(u32 asset_id, void *data,
                                            sb32 mark_asset)
 {
     u32 words;
-    u32 i;
 
     if (data == NULL)
     {
@@ -1287,12 +1286,7 @@ static s32 ndsRelocApplyWordByteSwapRange(u32 asset_id, void *data,
         NDS_K0_MARK(gNdsK0AfterGoByteSwaps, asset_id);
     }
     words = byte_count / sizeof(u32);
-    for (i = 0; i < words; i++)
-    {
-        void *word = (u8 *)data + byte_offset + (i * sizeof(u32));
-
-        ndsRelocWriteNative32(word, ndsRelocReadBe32(word));
-    }
+    ndsRelocReverseWords((u8 *)data + byte_offset, words);
 
     if (asset_id == NDS_RELOC_ASSET_N64_LOGO)
     {

@@ -153,6 +153,12 @@ the final 96-match test set, late animation reads made 6 frames late ([STABILITY
 **This is the main design limit of the port.** It keeps the N64 game's structure and makes up the difference by
 precomputing, which trades CPU time for memory and card reads.
 
+What a read costs is mostly the asking: a card hands out whole sectors of 512 bytes, and each read has to begin anew,
+however little is wanted. So small reads are served from a row of sectors kept in memory
+(`src/nds/nds_audio_storage.c`), and a file is found through a table of names that the build adds to the ROM
+(`scripts/nds_nitrofs_names.py`), with one read where the DS's own file system takes three to seven. A four-player match
+that asked the card 3,389 times while it loaded asks 460 times now, and loads in 1.4 seconds on the emulator, not 2.3.
+
 The second means is **not to do what nobody sees**. The N64 poses a fighter's whole body at every change of his action,
 even if the next change comes in the same update; here the pose waits until something looks at a joint
 (`include/nds/nds_ft_pose.h`). A blow farther from a fighter's hip than his bones are long is ruled out

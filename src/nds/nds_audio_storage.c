@@ -46,19 +46,47 @@ static NdsAudioStorageHealth sStorageHealth;
 #define NDS_STORAGE_RESEND_TICKS ticksFromUsec(500000u)
 volatile uint32_t gNdsAudioStorageResends;
 volatile uint32_t gNdsAudioStorageStaleReplies;
-static uint8_t sStorageBounce[512] __attribute__((aligned(32)));
-/* NitroROM path resolution walks the FNT in tiny slices, each an ARM7 round
- * trip: VS Results' tic 120 made 424 of them (2,624,640 waited ticks) and No
- * Contest's tic 1 566 (artifacts/bugs/2026-09-30_results-pacing, section 5 D).
- * The FNT is immutable, so one whole 512-byte sector is kept and slices are
- * served from it. Dropped on ROM open/close; payloads never use it. */
-#define NDS_STORAGE_FNT_PAGE_BYTES 512u
-static uint8_t sStorageFntPage[NDS_STORAGE_FNT_PAGE_BYTES]
+/* Small reads are served from the sectors kept here, a row of them read at a
+ * time: most go on where the last one ended, or begin just behind a file's
+ * end. A card reads whole sectors and takes its time before the first, so a
+ * load pays for how often it asks. One four-player match asked 3,389 times
+ * while it loaded: 2,070 times for the fighters' texture list (records of 112
+ * bytes, three requests each: the bytes up to a line, the lines, the rest),
+ * 707 times for names, a sector of the FNT each. With these rules and the name
+ * table below it asks 460 times (test_audio_storage.py). Dropped on ROM
+ * open/close. */
+#define NDS_STORAGE_SECTOR 512u
+#define NDS_STORAGE_KEPT_SECTORS 4u
+/* Whole sectors go straight to where they are wanted from this size on. */
+#define NDS_STORAGE_DIRECT_BYTES 1024u
+static uint8_t sStorageKept[NDS_STORAGE_SECTOR * NDS_STORAGE_KEPT_SECTORS]
     __attribute__((aligned(32)));
-static uint32_t sStorageFntPageOffset;
-static int sStorageFntPageReady;
-volatile uint32_t gNdsAudioStorageFntPageHits;
-volatile uint32_t gNdsAudioStorageFntPageFills;
+static uint32_t sStorageKeptOffset;
+static uint32_t sStorageKeptBytes; /* 0: none */
+/* Every file of the ROM by its path's hash: names.bin, which
+ * scripts/nds_nitrofs_names.py makes with the ROM. NitroROM finds a name by
+ * walking the FNT entry by entry, through every directory on the way: three to
+ * seven sectors a name. Here a hash says which sector has its row, or, if that
+ * one is full, where to go on from. It is the hash of the path up to the file
+ * name's fourth letter: files that are used together are mostly named alike,
+ * and the sector that was read last often has the next name too (a match looks
+ * up some 200 names in 65 to 80 reads). */
+typedef struct NdsStorageName
+{
+    uint32_t hash;
+    uint16_t check;
+    uint16_t file_id;
+} NdsStorageName;
+#define NDS_STORAGE_NAMES_MAGIC 0x314d414eu /* "NAM1" */
+#define NDS_STORAGE_NAMES_NONE 0xffffu
+#define NDS_STORAGE_NAMES_LETTERS 4u
+#define NDS_STORAGE_NAMES_PER_PAGE (NDS_STORAGE_SECTOR / sizeof(NdsStorageName))
+static NdsStorageName sStorageNames[NDS_STORAGE_NAMES_PER_PAGE]
+    __attribute__((aligned(32)));
+static uint32_t sStorageNamesOffset; /* of its first page, 0: no table */
+static uint32_t sStorageNamesPages;
+static uint32_t sStorageNamesPage; /* the one that is here + 1, 0: none */
+volatile uint32_t gNdsAudioStorageNameReads;
 static uint32_t sStorageSequence;
 static NitroRom sCardRom;
 static int sCardRomReady;
@@ -129,8 +157,8 @@ void __attribute__((noinline, used, noreturn)) ndsAudioStorageInitHalt(uint32_t 
 static int ndsAudioStorageFatSector(void *unused, uint32_t sector, uint8_t *out)
 {
     (void)unused;
-    if (!dvmDiscReadSectors(sRomDisc, sStorageBounce, sector, 1u)) return 0;
-    memcpy(out, sStorageBounce, 512u);
+    if (!dvmDiscReadSectors(sRomDisc, sStorageKept, sector, 1u)) return 0;
+    memcpy(out, sStorageKept, 512u);
     return 1;
 }
 
@@ -170,10 +198,10 @@ static int ndsAudioStorageBuildMap(const char *path)
     if (fd < 0) return 2;
     int ok = fstat(fd, &st) == 0 && st.st_size >= 512 &&
              (uint64_t)st.st_size <= UINT32_MAX &&
-             read(fd, sStorageBounce, sizeof(sStorageBounce)) == sizeof(sStorageBounce);
+             read(fd, sStorageKept, NDS_STORAGE_SECTOR) == (int)NDS_STORAGE_SECTOR;
     close(fd);
     if (!ok || !st.st_ino || (uint32_t)st.st_dev != sRomDisc->io_type) return 3;
-    sRomBytes = ndsAudioStorageHeaderSize(sStorageBounce, (uint32_t)st.st_size);
+    sRomBytes = ndsAudioStorageHeaderSize(sStorageKept, (uint32_t)st.st_size);
     if (!sRomBytes) return 3;
     if (!ndsAudioFatOpen(&volume, ndsAudioStorageFatSector, NULL,
                         sRomVolumeSector, sRomDisc->num_sectors)) return 4;
@@ -371,93 +399,192 @@ static int ndsAudioStorageCall(uint32_t operation, uint32_t offset,
     return 1;
 }
 
+/* How much of a read may go straight from the card to `out` here: whole
+ * sectors, from a sector's start, to a word. The lines at both ends must lie
+ * in the read's own destination, [begin, end): the ARM9 drops them from its
+ * cache around the transfer, and a neighbour's bytes with them. 0: nothing. */
+static uint32_t ndsAudioStorageDirectBytes(uint32_t offset, uintptr_t out,
+                                           uintptr_t begin, uintptr_t end)
+{
+    uint32_t bytes = (uint32_t)(end - out);
+
+    if ((bytes < NDS_STORAGE_DIRECT_BYTES) || (end - 1u > UINT32_MAX) ||
+        ((offset & (NDS_STORAGE_SECTOR - 1u)) != 0u) || ((out & 3u) != 0u) ||
+        ((out & ~(uintptr_t)31u) < begin) ||
+        !ndsAudioStorageMainRange((uint32_t)out, bytes))
+    {
+        return 0u;
+    }
+    if (bytes > NDS_AUDIO_STORAGE_MAX_READ) bytes = NDS_AUDIO_STORAGE_MAX_READ;
+    bytes &= ~(NDS_STORAGE_SECTOR - 1u);
+    if (((out + bytes + 31u) & ~(uintptr_t)31u) > end)
+        bytes -= NDS_STORAGE_SECTOR;
+    return bytes;
+}
+
+/* Keep the sectors that the `bytes` from `offset` on lie in, as far as there
+ * is room. */
+static int ndsAudioStorageKeep(uint32_t offset, uint32_t bytes)
+{
+    const uint32_t rom_bytes = sRomBytes;
+    uint32_t first = offset & ~(NDS_STORAGE_SECTOR - 1u);
+    uint32_t size = (offset - first + bytes + NDS_STORAGE_SECTOR - 1u) &
+                    ~(NDS_STORAGE_SECTOR - 1u);
+
+    if (size > sizeof(sStorageKept)) size = sizeof(sStorageKept);
+    if (size > rom_bytes - first)
+    {
+        /* The ROM may end inside a line: whole lines up to its last byte. */
+        size = (rom_bytes - first + 31u) & ~31u;
+        first = rom_bytes - size;
+    }
+    sStorageKeptBytes = 0u;
+    if (!ndsAudioStorageCall(NDS_AUDIO_STORAGE_READ_CARD, first, sStorageKept,
+                             size))
+        return 0;
+    sStorageKeptOffset = first;
+    sStorageKeptBytes = size;
+    return 1;
+}
+
 static bool ndsAudioStorageReadCard(void *unused, uint32_t offset,
                                    void *destination, uint32_t bytes)
 {
-    uint8_t *out = destination;
+    const uintptr_t begin = (uintptr_t)destination;
+    const uintptr_t end = begin + bytes;
+    uintptr_t out = begin;
     uint32_t rom_bytes = sRomBytes;
     int ok = 1;
     (void)unused;
-    if ((rom_bytes < sizeof(sStorageRequest)) ||
+    if ((rom_bytes < sizeof(sStorageKept)) ||
         (offset > rom_bytes) || (bytes > rom_bytes - offset) ||
         ((destination == NULL) && (bytes != 0u))) return false;
     mutexLock(&sStorageMutex);
-    while (bytes != 0u)
+    while (out != end)
     {
+        const uint32_t left = (uint32_t)(end - out);
+        const uint32_t kept = offset - sStorageKeptOffset;
         uint32_t part;
-        uintptr_t address = (uintptr_t)out;
-        uint32_t fnt_offset = g_envAppNdsHeader->fnt_rom_offset;
-        uint32_t fnt_size = g_envAppNdsHeader->fnt_size;
-        uint32_t page_offset = offset & ~(NDS_STORAGE_FNT_PAGE_BYTES - 1u);
 
-        if ((offset >= fnt_offset) && ((offset - fnt_offset) < fnt_size) &&
-            (bytes <= fnt_size - (offset - fnt_offset)) &&
-            (page_offset <= rom_bytes) &&
-            (NDS_STORAGE_FNT_PAGE_BYTES <= rom_bytes - page_offset))
+        if (kept < sStorageKeptBytes)
         {
-            uint32_t skip = offset - page_offset;
-
-            part = NDS_STORAGE_FNT_PAGE_BYTES - skip;
-            if (part > bytes) part = bytes;
-            if (!sStorageFntPageReady || (sStorageFntPageOffset != page_offset))
-            {
-                sStorageFntPageReady = 0;
-                ok = ndsAudioStorageCall(NDS_AUDIO_STORAGE_READ_CARD,
-                                         page_offset, sStorageFntPage,
-                                         NDS_STORAGE_FNT_PAGE_BYTES);
-                if (!ok) break;
-                sStorageFntPageOffset = page_offset;
-                sStorageFntPageReady = 1;
-                gNdsAudioStorageFntPageFills++;
-            }
-            else gNdsAudioStorageFntPageHits++;
-            memcpy(out, sStorageFntPage + skip, part);
-        }
-        else if (((address & 31u) == 0u) && (bytes >= 32u) &&
-            (address <= UINT32_MAX) &&
-            ndsAudioStorageMainRange((uint32_t)address, bytes))
-        {
-            part = bytes & ~31u;
-            if (part > NDS_AUDIO_STORAGE_MAX_READ)
-                part = NDS_AUDIO_STORAGE_MAX_READ;
-            ok = ndsAudioStorageCall(NDS_AUDIO_STORAGE_READ_CARD,
-                                     offset, out, part);
+            part = sStorageKeptBytes - kept;
+            if (part > left) part = left;
+            memcpy((void *)out, sStorageKept + kept, part);
+            gNdsAudioStorageBounceBytes += part;
         }
         else
         {
-            uint32_t transfer;
-            uint32_t read_offset = offset;
-            uint32_t head = 32u - (uint32_t)(address & 31u);
-            part = bytes < sizeof(sStorageBounce) ? bytes : sizeof(sStorageBounce);
-            /* An unaligned main-RAM destination bounces only up to its next
-             * line; the lines after that are its own and read directly. One
-             * 512 B round trip per chunk was 79% of match bytes. */
-            if (((address & 31u) != 0u) && (bytes >= head + 32u) &&
-                (address <= UINT32_MAX) &&
-                ndsAudioStorageMainRange((uint32_t)address, bytes))
-                part = head;
-            transfer = (part + 31u) & ~31u;
-            /* The final ROM bytes may not fill a cache line. Read a complete
-             * preceding line into the owned bounce, then select its suffix. */
-            if (transfer > rom_bytes - read_offset)
-                read_offset = rom_bytes - transfer;
-            ok = ndsAudioStorageCall(NDS_AUDIO_STORAGE_READ_CARD,
-                                     read_offset, sStorageBounce, transfer);
-            if (ok)
+            part = ndsAudioStorageDirectBytes(offset, out, begin, end);
+            if (part == 0u)
             {
-                memcpy(out, sStorageBounce + offset - read_offset, part);
-                gNdsAudioStorageBounceBytes += part;
+                /* Up to where the rest can go straight to its place, or else
+                 * all there is room for. */
+                uint32_t want = NDS_STORAGE_SECTOR -
+                                (offset & (NDS_STORAGE_SECTOR - 1u));
+
+                while ((want < left) && (want < sizeof(sStorageKept)) &&
+                       (ndsAudioStorageDirectBytes(offset + want, out + want,
+                                                   begin, end) == 0u))
+                    want += NDS_STORAGE_SECTOR;
+                ok = ndsAudioStorageKeep(offset, want < left ?
+                                         want : sizeof(sStorageKept));
+                if (!ok) break;
+                continue;
             }
+            ok = ndsAudioStorageCall(NDS_AUDIO_STORAGE_READ_CARD, offset,
+                                     (void *)out, part);
+            if (!ok) break;
         }
-        if (!ok) break;
         gNdsAudioStorageReads++;
         gNdsAudioStorageBytes += part;
         out += part;
         offset += part;
-        bytes -= part;
     }
     mutexUnlock(&sStorageMutex);
     return ok != 0;
+}
+
+/* The file at `path` (from the root, with or without a leading slash) by the
+ * name table. -1: it is not in there, or there is no table; the FNT knows. */
+int ndsAudioStorageFindFile(const char *path)
+{
+    uint32_t hash = 0x811c9dc5u;
+    uint32_t group = hash;
+    uint32_t check = 0u;
+    uint32_t letters = 0u;
+    uint32_t page;
+    uint32_t tries;
+    int file_id = -1;
+
+    if (sStorageNamesOffset == 0u) return -1;
+    while (*path == '/') path++;
+    for (; *path != '\0'; path++)
+    {
+        hash = (hash ^ (uint8_t)*path) * 0x01000193u;
+        check = check * 31u + (uint8_t)*path;
+        letters = (*path == '/') ? 0u : letters + 1u;
+        if (letters <= NDS_STORAGE_NAMES_LETTERS) group = hash;
+    }
+    check = (check ^ (check >> 16)) & 0xffffu;
+    page = (uint32_t)(((uint64_t)group * sStorageNamesPages) >> 32);
+    mutexLock(&sStorageMutex);
+    for (tries = 0u; (tries < sStorageNamesPages) && (file_id < 0); tries++)
+    {
+        uint32_t i;
+
+        if (sStorageNamesPage != page + 1u)
+        {
+            sStorageNamesPage = 0u;
+            gNdsAudioStorageNameReads++;
+            if (!ndsAudioStorageCall(NDS_AUDIO_STORAGE_READ_CARD,
+                                     sStorageNamesOffset + page * NDS_STORAGE_SECTOR,
+                                     sStorageNames, sizeof(sStorageNames)))
+                break;
+            sStorageNamesPage = page + 1u;
+        }
+        for (i = 0u; (i < NDS_STORAGE_NAMES_PER_PAGE) &&
+                     (sStorageNames[i].file_id != NDS_STORAGE_NAMES_NONE); i++)
+        {
+            if ((sStorageNames[i].hash == hash) && (sStorageNames[i].check == check))
+            {
+                file_id = sStorageNames[i].file_id;
+                break;
+            }
+        }
+        /* Rows are filled from the first on, and a name goes on to the next
+         * page only when this one has no room left. */
+        if (i < NDS_STORAGE_NAMES_PER_PAGE) break;
+        page = (page + 1u) % sStorageNamesPages;
+    }
+    mutexUnlock(&sStorageMutex);
+    return file_id;
+}
+
+/* names.bin begins with a sector that says which ROM it was made for. One that
+ * another tool has packed anew may number its files otherwise: then the FNT is
+ * walked, as it is in a ROM without the table. */
+static void ndsAudioStorageOpenNames(NitroRom *rom)
+{
+    uint32_t head[5];
+    const int file = nitroromResolvePath(rom, NITROROM_ROOT_DIR, "names.bin");
+    uint32_t bytes;
+
+    sStorageNamesOffset = 0u;
+    sStorageNamesPage = 0u;
+    if ((file < 0) || (file >= rom->num_files)) return;
+    bytes = nitroromGetFileSize(rom, (uint16_t)file);
+    if ((bytes < 2u * NDS_STORAGE_SECTOR) ||
+        !nitroromReadFile(rom, (uint16_t)file, 0u, head, sizeof(head)) ||
+        (head[0] != NDS_STORAGE_NAMES_MAGIC) ||
+        (head[1] != rom->num_files) ||
+        (head[2] != g_envAppNdsHeader->fnt_size) ||
+        (head[3] != g_envAppNdsHeader->fnt_rom_offset) ||
+        (head[4] != bytes / NDS_STORAGE_SECTOR - 1u))
+        return;
+    sStorageNamesPages = head[4];
+    sStorageNamesOffset = nitroromGetFileOffset(rom, (uint16_t)file) +
+                          NDS_STORAGE_SECTOR;
 }
 
 static int ndsAudioStorageReadQueue(NdsAudioStorageRequest *request,
@@ -635,7 +762,8 @@ static void ndsAudioStorageCloseCard(void *unused)
     mutexLock(&sStorageMutex);
     (void)ndsAudioStorageCall(NDS_AUDIO_STORAGE_CLOSE_CARD, 0u, NULL, 0u);
     sCardRomReady = 0;
-    sStorageFntPageReady = 0;
+    sStorageKeptBytes = 0u;
+    sStorageNamesOffset = 0u;
     free(sRomExtentAllocation);
     sRomExtentAllocation = NULL;
     mutexUnlock(&sStorageMutex);
@@ -677,7 +805,7 @@ NitroRom *__wrap_nitroromGetSelf(void)
         pxiWaitRemote((PxiChannel)NDS_AUDIO_STORAGE_CHANNEL);
         pxiWaitRemote((PxiChannel)NDS_AUDIO_STORAGE_GAME_CHANNEL);
         mutexLock(&sStorageMutex);
-        sStorageFntPageReady = 0;
+        sStorageKeptBytes = 0u;
         int opened = argv0 ?
             ndsAudioStorageCall(NDS_AUDIO_STORAGE_OPEN_MAP, 0u, &sRomMap, sizeof(sRomMap)) :
             ndsAudioStorageCall(NDS_AUDIO_STORAGE_OPEN_CARD, 0u, NULL, 0u);
@@ -687,6 +815,7 @@ NitroRom *__wrap_nitroromGetSelf(void)
         {
             sCardRomReady = 1;
             gNdsAudioStorageCardRoute = argv0 ? 2u : 1u;
+            ndsAudioStorageOpenNames(&sCardRom);
             rom = &sCardRom;
         }
         else if (opened)

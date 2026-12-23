@@ -32,6 +32,7 @@ void ndsFsUnlock(void)
 #include <string.h>
 
 #include <nds/generated/nds_fighter_production.generated.h>
+#include <nds/nds_audio_storage.h>
 #include <nds/nds_platform.h>
 #include <nds/nds_reloc_assets.h>
 #include <nds/nds_frontend_overlay.h>
@@ -1381,13 +1382,15 @@ static int ndsRelocP4DirLookup(u32 asset_id)
 int __real_nitroromResolvePath(NitroRom *nr, u16 base_dir, const char *path);
 int __wrap_nitroromResolvePath(NitroRom *nr, u16 base_dir, const char *path);
 
+/* A path to its file id without a walk of the name table: the P4 files by the
+ * runs above, which are in memory, every other file by names.bin, one sector
+ * read (ndsAudioStorageFindFile). A name neither has, or a directory's, walks. */
 int __wrap_nitroromResolvePath(NitroRom *nr, u16 base_dir, const char *path)
 {
     static const char prefix[] = NDS_RELOC_P4_DIR_PATH "/";
     const char *p = path;
 
-    if ((sNdsRelocP4DirRunCount != 0u) && (nr == sNdsRelocP4DirRom) &&
-        (p != NULL))
+    if (p != NULL)
     {
         while (*p == '/')
         {
@@ -1395,20 +1398,28 @@ int __wrap_nitroromResolvePath(NitroRom *nr, u16 base_dir, const char *path)
         }
         /* An absolute path, or one from the root (what libfat's open of
          * "nitro:/reloc/p4/<id>" and the direct loaders pass). */
-        if (((p != path) || (base_dir == NITROROM_ROOT_DIR)) &&
-            (strncmp(p, prefix, sizeof(prefix) - 1u) == 0))
+        if ((p != path) || (base_dir == NITROROM_ROOT_DIR))
         {
-            const char *leaf = p + (sizeof(prefix) - 1u);
-            s32 asset = ndsRelocP4DirParse(leaf, (u32)strlen(leaf));
+            int id = -1;
 
-            if (asset >= 0)
+            if ((sNdsRelocP4DirRunCount != 0u) && (nr == sNdsRelocP4DirRom) &&
+                (strncmp(p, prefix, sizeof(prefix) - 1u) == 0))
             {
-                int id = ndsRelocP4DirLookup((u32)asset);
+                const char *leaf = p + (sizeof(prefix) - 1u);
+                s32 asset = ndsRelocP4DirParse(leaf, (u32)strlen(leaf));
 
-                if (id >= 0)
+                if (asset >= 0)
                 {
-                    return id;
+                    id = ndsRelocP4DirLookup((u32)asset);
                 }
+            }
+            if (id < 0)
+            {
+                id = ndsAudioStorageFindFile(p);
+            }
+            if (id >= 0)
+            {
+                return id;
             }
         }
     }
