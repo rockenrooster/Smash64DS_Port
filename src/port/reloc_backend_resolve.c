@@ -431,6 +431,14 @@ static NDSRelocLoadedFile *ndsRelocFindLoadedFileContaining(const void *ptr,
     return NULL;
 }
 
+/* Whether a pointer that a file gave leads into one: on a card that gives wrong
+ * bytes it need not. */
+static sb32 ndsRelocPointsIntoFile(const void *ptr, size_t size)
+{
+    return (ndsRelocFindLoadedFileContaining(ptr, size) != NULL) ? TRUE :
+                                                                   FALSE;
+}
+
 NDS_COLD void *ndsRelocLendDeadSpans(u32 asset_id, u32 expect_size, const u32 *lo,
                             const u32 *hi, u32 count)
 {

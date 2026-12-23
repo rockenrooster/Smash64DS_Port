@@ -557,9 +557,10 @@ int main(void)
                      12 * h.span_count) == 0, "%s spans", NAMES[k]);
         { const u32 places[3] = { at + 8u, at + h.data_bytes + 8u * 33u + 4u,
                                   at + h.data_bytes + 8u * h.fixup_count };
+          const u32 reasons[3] = { 15u, 6u, 7u };
           for (i = 0u; i < 3u; i++) {
             b[places[i]] ^= 1u;
-            CHECK(read_pack(b, len, &load) == (5u + i), "%s damage %u",
+            CHECK(read_pack(b, len, &load) == reasons[i], "%s damage %u",
                   NAMES[k], i);
             b[places[i]] ^= 1u; } }
         CHECK(read_pack(b, len - 4u, &load) == 7u, "%s cut short", NAMES[k]);

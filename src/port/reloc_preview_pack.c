@@ -8,6 +8,7 @@
  * scene-owned file registry and its source-format normalizers. Never pages
  * fighter data at runtime. */
 
+#include <nds/nds_card_errors.h>
 #include <nds/nds_preview_pack.h>
 #include <nds/nds_scene_manager.h>
 #include <stdio.h>
@@ -536,6 +537,11 @@ extern volatile u32 gNdsFtrDeclineDisplayListExpected;
 extern volatile u32 gNdsFtrDeclineDisplayListOwnerAsset;
 __attribute__((used)) volatile u32 gNdsPreviewPackHaltDecline[5];
 
+/* The reasons that say the file, or the fighter's guard poses, are not there or
+ * not what was built. */
+#define NDS_PREVIEW_HALT_FILE ((1u << 2) | (1u << 3) | (1u << 4) | (1u << 6) | \
+                               (1u << 7) | (1u << 13) | (1u << 14) | (1u << 15))
+
 static __attribute__((noinline, noreturn)) void ndsPreviewPackLoadHalt(u32 reason, u32 kind)
 {
     gNdsPreviewPackFailure = reason;
@@ -554,6 +560,7 @@ static __attribute__((noinline, noreturn)) void ndsPreviewPackLoadHalt(u32 reaso
      * (2026-09-21). The halt is terminal -- flushing once here costs nothing
      * and makes every counter that explains it readable. */
     DC_FlushAll();
+    if (((NDS_PREVIEW_HALT_FILE >> reason) & 1u) != 0u) { ndsCardStop(); }
     for (;;) { __asm__ volatile("nop"); }
 }
 
@@ -822,7 +829,7 @@ static void ndsPreviewPackLoadRead(NDSPreviewPackLoad *load, s32 fkind)
     if ((fread(load->data, 1u, load->data_bytes, load->file) != load->data_bytes) ||
         (ndsPreviewHash(load->data, load->data_bytes, 2166136261u) != load->data_hash))
     {
-        ndsPreviewPackLoadHalt(5u, (u32)fkind);
+        ndsPreviewPackLoadHalt(15u, (u32)fkind);
     }
     for (i = 0u; i < load->data_bytes; i += 4u)
     {

@@ -2,6 +2,10 @@
  * (ground data, yakumono lines and bounds, map objects), rumble and the RDP
  * lights. A slice of reloc_backend.c. */
 
+#include <nds/nds_card_errors.h>
+
+static sb32 ndsRelocPointsIntoFile(const void *ptr, size_t size);
+
 NDS_COLD void ftParamLockPlayerControl(GObj *fighter_gobj)
 {
     FTStruct *fp = ftGetStruct(fighter_gobj);
@@ -345,9 +349,15 @@ NDS_COLD void mpCollisionInitGroundData(void)
             }
             file = lbRelocGetExternHeapFile(file_id, syTaskmanMalloc(bytes, 0x10));
             ground_data = lbRelocGetFileData(MPGroundData*, file, header);
-            if (ground_data == NULL)
+            if ((file == NULL) ||
+                ((ground_data->map_geometry != NULL) &&
+                 (ndsRelocPointsIntoFile(
+                      ground_data->map_geometry,
+                      sizeof(*ground_data->map_geometry)) == FALSE)))
             {
-                break;
+                /* The card gave the file, but not what was written to it: the
+                 * battle would follow its pointers into nothing. */
+                ndsCardStop();
             }
             gMPCollisionGroundData = ground_data;
             ndsMPCollisionSetGeometry(ground_data->map_geometry);
@@ -378,10 +388,13 @@ NDS_COLD void mpCollisionInitGroundData(void)
              * load, every other kind reads its relocatable blob into the
              * scene arena now, while load time is cheap. A missing or
              * corrupt blob leaves the blob packet NULL and the stage
-             * declines through the existing unresolved-kind path. */
-            if (i != NDS_NATIVE_STAGE_BLOB_GKIND_DREAMLAND)
+             * declines through the existing unresolved-kind path; the
+             * player is told of a corrupt one. */
+            if ((i != NDS_NATIVE_STAGE_BLOB_GKIND_DREAMLAND) &&
+                (ndsNativeStageBlobLoad(i) == FALSE) &&
+                (gNdsNativeStageBlobHashMismatchCount != 0u))
             {
-                ndsNativeStageBlobLoad(i);
+                ndsCardNotice();
             }
             /* And every asset that packet references (defined later in this
              * translation unit, renderer_adapter_matrix.c). */
