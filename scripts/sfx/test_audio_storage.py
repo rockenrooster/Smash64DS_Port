@@ -56,7 +56,7 @@ static UNUSED uint32_t ndsCardSuspects(uint32_t offset, uint32_t bytes)
 static UNUSED uint32_t ndsCardWaitForFile(void) { return card_waits ? card_waits-- : 0u; }
 /* The ARM7 is at a read: silence is not a lost request. */
 static uint32_t card_busy;
-static UNUSED int ndsAudioStorageIdles(void) { return card_busy ? card_busy--, 0 : 1; }
+int ndsAudioStorageIdles(void) { return card_busy ? card_busy--, 0 : 1; }
 """
 
 
@@ -93,10 +93,11 @@ int main(void) {
     r.destination = descriptor + 32; r.bytes = sizeof(NdsAudioStorageMap);
     assert(ndsAudioStorageValidate(&r, descriptor, size));
     r.destination = descriptor; assert(!ndsAudioStorageValidate(&r, descriptor, size));
-    for (uint32_t operation = 1; operation <= 4; ++operation) {
+    for (uint32_t operation = 1; operation <= 9; ++operation) {
         r.operation = operation; r.offset = r.destination = r.bytes = 0;
         assert(ndsAudioStorageValidate(&r, descriptor, size) ==
-               (operation == NDS_AUDIO_STORAGE_OPEN_CARD || operation == NDS_AUDIO_STORAGE_CLOSE_CARD));
+               (operation == NDS_AUDIO_STORAGE_OPEN_CARD || operation == NDS_AUDIO_STORAGE_CLOSE_CARD ||
+                operation == NDS_AUDIO_STORAGE_STOP_AHEAD));
     }
     assert(ndsAudioStorageReply(0xffff, 3) < (1u << 26));
     assert(ndsAudioStorageReply(2, 0) != ndsAudioStorageReply(1, 0));
@@ -275,6 +276,18 @@ static uintptr_t own_begin, own_end;
 static void mutexLock(unsigned *m) { assert((*m)++ == 0); }
 static void mutexUnlock(unsigned *m) { assert(--(*m) == 0); }
 static int ndsAudioStorageCall(uint32_t operation, uint32_t offset, void *dst, uint32_t bytes);
+/* What a load has read ahead (nds_load_ahead.c, whose own test is
+ * scripts/loads/test_load_ahead.py): these bytes are there. */
+static uint32_t ahead_at, ahead_bytes, ahead_taken;
+static uint32_t ndsLoadAheadTake(uint32_t offset, void *to, uint32_t bytes) {
+    assert(sStorageMutex == 1 && bytes);
+    if (offset - ahead_at >= ahead_bytes) return 0;
+    if (bytes > ahead_at + ahead_bytes - offset) bytes = ahead_at + ahead_bytes - offset;
+    memcpy(to, rom_data + offset, bytes); ahead_taken += bytes; return bytes;
+}
+static uint32_t ndsLoadAheadMissing(uint32_t offset, uint32_t bytes) {
+    return ahead_bytes && ahead_at - offset < bytes ? ahead_at - offset : bytes;
+}
 '''
 
 READER_PEER = r'''
@@ -294,6 +307,9 @@ static int ndsAudioStorageCall(uint32_t operation, uint32_t offset, void *dst, u
         if (part > left) part = left;
         ++transfers; at += part; left -= part;
     }
+    /* A read straight to its place does not fetch again what is there. */
+    assert(dst == (void *)sStorageKept || dst == (void *)sStorageNames || ahead_bytes == 0 ||
+           offset + bytes <= ahead_at || offset >= ahead_at + ahead_bytes);
     if (++calls == fail_at) { memset(dst, 0x77, bytes / 2); return 0; }
     if (bad_sector && offset < (bad_sector + 1) * 512 && offset + bytes > bad_sector * 512) { memset(dst, 0x77, bytes / 2); return 0; }
     memcpy(dst, rom_data + offset, bytes);
@@ -447,6 +463,25 @@ int main(void) {
     drop(); fail_at = 0; card_waits = 1; bad_sector = 9;
     assert(!read_card(9 * 512 + 5, buffer, 40) && calls == 4 && !card_waits && !sStorageKeptBytes);
     bad_sector = 0;
+    /* What was read ahead is taken from there, the rest from the card, whatever
+     * of a read lies in it. */
+    for (unsigned i = 0; i < 40000; ++i) {
+        random = random * 1664525u + 1013904223u;
+        if (i % 16 == 0) { ahead_at = ((random >> 7) % 500) * 512; ahead_bytes = ((random >> 17) % 17) * 512; drop(); }
+        uint32_t n = (random >> 9) % ((random >> 29) < 4 ? 700 : 20000) + 1, to = (random >> 5) & 63;
+        at = (random >> 30) ? ahead_at + ahead_bytes / 2 + (random >> 3) % 9000 : (random >> 3) % sizeof(rom_data);
+        at = at > 7000 ? at - 7000 : at;
+        if (n > sizeof(rom_data) - at) continue;
+        buffer[63 + to] = 0x5a; buffer[64 + to + n] = 0xa5;
+        assert(read_card(at, buffer + 64 + to, n) && !memcmp(buffer + 64 + to, rom_data + at, n));
+        assert(buffer[63 + to] == 0x5a && buffer[64 + to + n] == 0xa5 && !sStorageMutex);
+    }
+    assert(ahead_taken > 1000000u);
+    /* All of it there: the card is not asked at all. */
+    ahead_at = 1024; ahead_bytes = 65536; drop(); assert(read_card(1024, buffer, 65536) && !calls);
+    /* The middle: only what lies before and behind it. */
+    ahead_at = 9216; ahead_bytes = 8192; drop(); assert(read_card(1024, buffer, 65536) && calls == 3 && !memcmp(buffer, rom_data + 1024, 65536));
+    ahead_bytes = 0;
     assert(gNdsAudioStorageBounceBytes > 0 && gNdsAudioStorageBytes > 65536);
     return 0;
 }
@@ -606,7 +641,8 @@ typedef unsigned PxiChannel;
 static NdsAudioStorageRequest sStorageRequest;
 static uint32_t sStorageSequence;
 static uint32_t gNdsAudioStorageRequests, gNdsAudioStorageFailures;
-static uint32_t gNdsAudioStorageWaitTicks64, gNdsAudioStorageWaitMaxTicks64, ticks;
+volatile uint32_t gNdsAudioStorageWaitTicks64;
+static uint32_t gNdsAudioStorageWaitMaxTicks64, ticks;
 static uint32_t gNdsAudioStorageWaitMaxFrame, gNdsAudioStorageWaitMaxOffset;
 static uint32_t gNdsAudioStorageWaitMaxBytes, gNdsFrameCounter;
 /* READ_CARD leaves this handshake for the queued async reader. */
@@ -759,7 +795,9 @@ static void pxiSend(PxiChannel channel, uint32_t imm) {
 ''' + CARD + function(source, "ndsAudioStorageReadQueue") + "\n" +
           function(source, "ndsAudioStorageReadAsync") + "\n" +
           function(source, "ndsAudioStorageReadLanding") + "\n" +
-          function(source, "ndsAudioStorageReadAsyncPoll") + r'''
+          function(source, "ndsAudioStorageReadAsyncPoll") + "\n" +
+          function(source, "ndsAudioStorageReadAhead") + "\n" +
+          function(source, "ndsAudioStorageAheadPoll") + r'''
 int main(void) {
     NdsAudioStorageRequest r = {NDS_AUDIO_STORAGE_ABI, NDS_AUDIO_STORAGE_READ_CARD_ASYNC,
                                1, 0x100, 0x02001000, 512, {0,0}};
@@ -813,6 +851,26 @@ int main(void) {
     assert(ndsAudioStorageReadLanding(&line, 0x800, (void *)0x02001000, 4608));
     assert(line.operation == NDS_AUDIO_STORAGE_READ_CARD_LANDING && line.offset == 0x800);
     assert(ndsAudioStorageValidate(&line, 0x02000000, sRomBytes));
+
+    /* So is one ahead of a load, with the sounds' and not the game's; never where
+     * the card has refused something. */
+    flushes = 0; card_suspects = 1;
+    assert(!ndsAudioStorageReadAhead(&line, 0x800, (void *)0x02001000, 8192) && !flushes);
+    card_suspects = 0;
+    assert(ndsAudioStorageReadAhead(&line, 0x800, (void *)0x02001000, 8192));
+    assert(line.operation == NDS_AUDIO_STORAGE_READ_CARD_AHEAD && ndsAudioStorageValidate(&line, 0x02000000, sRomBytes));
+    const unsigned failures = gNdsAudioStorageFailures, refused = card_refused;
+    assert(ndsAudioStorageAheadPoll(&line) == 0);
+    line.reserved[1] = NDS_AUDIO_STORAGE_ASYNC_DONE | ndsAudioStorageReply(line.sequence, NDS_AUDIO_STORAGE_OK);
+    assert(ndsAudioStorageAheadPoll(&line) == 1);
+    line.reserved[1] = NDS_AUDIO_STORAGE_ASYNC_DONE | ndsAudioStorageReply(line.sequence, NDS_AUDIO_STORAGE_STOPPED);
+    assert(ndsAudioStorageAheadPoll(&line) == 2);
+    line.reserved[1] = NDS_AUDIO_STORAGE_ASYNC_DONE | ndsAudioStorageReply(line.sequence, NDS_AUDIO_STORAGE_IO_ERROR);
+    assert(ndsAudioStorageAheadPoll(&line) == -1);
+    line.reserved[1] = NDS_AUDIO_STORAGE_ASYNC_DONE | ndsAudioStorageReply(line.sequence + 1u, NDS_AUDIO_STORAGE_OK);
+    assert(ndsAudioStorageAheadPoll(&line) == -1);
+    /* Nobody waited for it: no place of the card's is remembered as refused. */
+    assert(gNdsAudioStorageFailures == failures && card_refused == refused);
     return 0;
 }
 ''')
@@ -834,7 +892,8 @@ def test_landing_wait_needs_the_bytes_and_the_reply():
 static volatile uint32_t gNdsLabLandingTicks;
 #endif
 static uint32_t gNdsAudioStorageReads, gNdsAudioStorageBytes, gNdsAudioStorageFailures;
-static uint32_t gNdsAudioStorageResends, gNdsAudioStorageWaitTicks64;
+static uint32_t gNdsAudioStorageResends;
+volatile uint32_t gNdsAudioStorageWaitTicks64;
 static NdsAudioStorageRequest line;
 static uint32_t now, step, reply_at, reply;
 static uint32_t tickGetCount(void) { return now; }
@@ -955,6 +1014,9 @@ static bool ndsAudioStorageReadMap(uint32_t offset, uint8_t *out, uint32_t bytes
 }
 static bool ntrcardRomRead(int d, uint32_t o, void *p, uint32_t n) { (void)d; (void)o; (void)p; (void)n; return false; }
 static void ndsAudioStorageServeGame(void);
+/* Nothing is read ahead here (the next test). */
+static uint32_t sAheadCount;
+static void ndsAudioStorageServeAhead(void) { assert(0); }
 ''' + function(source, "ndsAudioStorageReadRomParts") + r'''
 /* A request is its letter: capitals are 10 KB of sound, the game's 4 KB. */
 static void ndsAudioStorageServe(uint32_t message, int is_game) {
@@ -995,6 +1057,133 @@ int main(void) {
     assert(!strcmp(run(), "p4 q4 A8 A2 ")); assert(!sGameFirst);
     mailboxTrySend(&sStorageMailbox, 'A'); ndsAudioStorageGameHandler(NULL, 'r');
     assert(!sGameMailbox.pending_slots && !strcmp(run(), "A8 A2 r4 "));
+    return 0;
+}
+''')
+
+
+def test_a_loads_list_waits_for_everybody_else():
+    """The storage thread and everything of the list's as they are, over request
+    lines in main memory. A read is written down as its letter and its KB, an answer
+    as the letter behind a sign: + read, ! refused, - left."""
+    source = (ROOT / "src/nds/arm7/nds_audio_main.c").read_text(encoding="utf-8")
+    run_c(r'''
+#define _GNU_SOURCE
+#include <assert.h>
+#include <setjmp.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <nds/nds_audio_storage.h>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <sys/mman.h>
+#endif
+typedef unsigned IrqState; typedef unsigned PxiChannel;
+typedef struct { uint32_t slots[48]; unsigned num, first, pending_slots; } Mailbox;
+static Mailbox sStorageMailbox = {.num = 48}, sGameMailbox = {.num = 8};
+static uint32_t sMediaMutex, sMediaGeneration = 1, sRomBytes = 1u << 26;
+static int quick, sCardOpen; static volatile int sGameFirst;
+static NdsAudioStorageMap sFileMap = {.extent_count = 1};
+static NdsAudioStorageHealth health, *sHealth = &health;
+static uint32_t gNdsArm7StorageRequests, gNdsArm7StorageFailures, gNdsArm7StorageReads, gNdsArm7StorageBytes;
+static struct { uint32_t device_capacity; } env = {9};
+#define g_envAppNdsHeader (&env)
+static bool ntrcardOpen(void) { return true; }
+static void ntrcardClose(void) {}
+static bool ndsAudioStorageOpenMap(const NdsAudioStorageMap *map) { (void)map; return true; }
+static void pxiReply(PxiChannel c, uint32_t v) { (void)c; (void)v; assert(0); }
+static char log_[8192]; static jmp_buf idle;
+static void note(char sign, uint32_t offset, uint32_t bytes) {
+    char s[32]; if (bytes) snprintf(s, sizeof(s), "%c%u ", (char)(offset >> 16), (unsigned)(bytes / 1024u)); else snprintf(s, sizeof(s), "%c%c ", sign, (char)(offset >> 16)); strcat(log_, s); }
+static IrqState irqLock(void) { return 0; }
+static void irqUnlock(IrqState s) { (void)s; }
+static void mutexLock(uint32_t *m) { assert((*m)++ == 0); }
+static void mutexUnlock(uint32_t *m) { assert(--(*m) == 0); }
+static bool mailboxTrySend(Mailbox *m, uint32_t v) { assert(m->pending_slots < m->num); m->slots[(m->first + m->pending_slots++) % m->num] = v; return true; }
+/* The ARM9 may look at the health's line at any moment: with something left to do it is never 0. */
+static uint32_t left_to_do;
+static void look(void) { assert(!left_to_do || health.current != 0u); }
+static bool mailboxTryRecv(Mailbox *m, uint32_t *v) {
+    look(); if (!m->pending_slots) return false;
+    *v = m->slots[m->first]; m->first = (m->first + 1) % m->num; --m->pending_slots; return true; }
+static uint32_t mailboxRecv(Mailbox *m) { uint32_t v; if (!mailboxTryRecv(m, &v)) longjmp(idle, 1); return v; }
+static int ndsAudioStorageInParts(void) { return quick; }
+static uint32_t ndsAudioStoragePart(void) { return quick ? 1024u : 8192u; }
+/* What comes in while the nth read is under way. */
+static struct { unsigned at; NdsAudioStorageRequest *line; } come[4]; static unsigned reads, refuse_at;
+static void ndsAudioStorageGameHandler(void *unused, uint32_t message);
+static uint32_t message_of(const NdsAudioStorageRequest *line) { return (uint32_t)(uintptr_t)line >> 5; }
+static bool ndsAudioStorageReadMap(uint32_t offset, uint8_t *out, uint32_t bytes) {
+    assert(sMediaMutex && out && health.current); note(0, offset, bytes); ++reads;
+    for (unsigned i = 0; i < 4; ++i) if (come[i].line && come[i].at == reads) {
+        if (come[i].line->operation == NDS_AUDIO_STORAGE_READ_CARD_LANDING || come[i].line->operation == NDS_AUDIO_STORAGE_STOP_AHEAD)
+            ndsAudioStorageGameHandler(NULL, message_of(come[i].line));
+        else mailboxTrySend(&sStorageMailbox, message_of(come[i].line)); }
+    if (reads == refuse_at) return false;
+    memset(out, (int)(offset >> 16), bytes); return true; }
+static bool ntrcardRomRead(int d, uint32_t o, void *p, uint32_t n) { (void)d; (void)o; (void)p; (void)n; return false; }
+static void ndsAudioStorageServeGame(void);
+static uint32_t sAhead[NDS_AUDIO_STORAGE_AHEAD_MAX], sAheadCount, sAheadDone;
+''' + "\n".join(function(source, n) for n in (
+        "ndsAudioStorageReadRomParts", "ndsAudioStorageAnswer", "ndsAudioStorageAheadOver", "ndsAudioStorageServeAhead", "ndsAudioStorageServe",
+        "ndsAudioStorageServeGame", "ndsAudioStorageGameHandler", "ndsAudioStorageThread")) + r'''
+static NdsAudioStorageRequest *lines; static uint8_t *memory; static uint32_t made;
+/* A capital: the list's, 16 KB. A digit: a sound's, 4 KB. A small letter: the game's, 2 KB. 's' stops the list. */
+static NdsAudioStorageRequest *request(char c) {
+    NdsAudioStorageRequest *r = &lines[made++ % 256u];
+    const uint32_t bytes = c == 's' ? 0u : c >= 'a' ? 2048u : c >= 'A' ? 16384u : 4096u;
+    *r = (NdsAudioStorageRequest){ .abi = NDS_AUDIO_STORAGE_ABI, .operation = c == 's' ? NDS_AUDIO_STORAGE_STOP_AHEAD :
+        c >= 'a' ? NDS_AUDIO_STORAGE_READ_CARD_LANDING : c >= 'A' ? NDS_AUDIO_STORAGE_READ_CARD_AHEAD : NDS_AUDIO_STORAGE_READ_CARD_ASYNC,
+        .sequence = made, .offset = c == 's' ? 0u : (uint32_t)c << 16, .destination = c == 's' ? 0u : (uint32_t)(uintptr_t)memory + 16384u * (made % 8u), .bytes = bytes };
+    return r; }
+static NdsAudioStorageRequest *ask[64]; static unsigned asked;
+static void post(const char *what) {
+    for (; *what; ++what) { NdsAudioStorageRequest *r = ask[asked++] = request(*what);
+        if (*what == 's' || *what >= 'a') ndsAudioStorageGameHandler(NULL, message_of(r)); else mailboxTrySend(&sStorageMailbox, message_of(r)); } }
+/* During the nth read. */
+static void later(unsigned slot, unsigned at, char c) { come[slot].at = at; come[slot].line = ask[asked++] = request(c); }
+/* What was read, and how each was answered, in the order they were asked for. */
+static const char *run(void) {
+    reads = 0; log_[0] = 0; left_to_do = sAheadCount;
+    if (!setjmp(idle)) ndsAudioStorageThread(NULL);
+    assert(!sMediaMutex && !sAheadCount && !sAheadDone && health.current == 0u && !sStorageMailbox.pending_slots && !sGameMailbox.pending_slots);
+    strcat(log_, "| ");
+    for (unsigned i = 0; i < asked; ++i) { const uint32_t done = ask[i]->reserved[1], status = done & 0xffu;
+        assert((done & NDS_AUDIO_STORAGE_ASYNC_DONE) && ((done >> 8) & 0xffffu) == ask[i]->sequence);
+        note(status == NDS_AUDIO_STORAGE_OK ? '+' : status == NDS_AUDIO_STORAGE_STOPPED ? '-' : '!', ask[i]->operation == NDS_AUDIO_STORAGE_STOP_AHEAD ? 's' << 16 : ask[i]->offset, 0); }
+    asked = 0; memset(come, 0, sizeof(come)); refuse_at = 0; assert(health.received == health.completed); return log_; }
+#define IS(want_) do { const char *got = run(); if (strcmp(got, want_)) { printf("%s\n", got); assert(0); } } while (0)
+int main(void) {
+    uint8_t *low;
+#ifdef _WIN32
+    low = VirtualAlloc((void *)0x02010000, 262144, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+#else
+    low = mmap((void *)0x02010000, 262144, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+#endif
+    assert(low == (void *)0x02010000); lines = (NdsAudioStorageRequest *)(void *)low; memory = low + 32768;
+    /* A slow card: the list in parts of 8 KB; a sound and the game wait for one of them. */
+    post("AB"); IS("A8 A8 B8 B8 | +A +B ");
+    post("ABC"); later(0, 1, 'x'); later(1, 3, '5'); IS("A8 x2 A8 54 B8 B8 C8 C8 | +A +B +C +x +5 ");
+    /* What was sent behind the list goes before it. */
+    post("AB1c"); IS("14 c2 A8 A8 B8 B8 | +A +B +1 +c ");
+    /* Stopped in the middle of a part: that one is read, and nothing after it. */
+    post("ABC"); later(0, 3, 's'); IS("A8 A8 B8 | +A -B -C +s ");
+    post("ABC"); later(0, 1, 's'); later(1, 1, 'x'); IS("A8 x2 | -A -B -C +s +x ");
+    /* With nothing to stop. */
+    post("s"); IS("| +s ");
+    /* A new list behind the stop is another one. */
+    post("AB"); later(0, 1, 's'); later(1, 1, 'D'); IS("A8 D8 D8 | -A -B +s +D ");
+    /* The card refuses one: the others are left, the game goes on. */
+    post("ABCD"); refuse_at = 3; later(0, 3, 'x'); IS("A8 A8 B8 x2 | +A !B -C -D +x "); assert(gNdsArm7StorageFailures == 1);
+    /* A quick card: small parts, and a stop in the middle of a sound's read. */
+    run(); quick = 1; run(); assert(sGameFirst);
+    post("A"); later(0, 2, 'x'); IS("A1 A1 x1 x1 A1 A1 A1 A1 A1 A1 A1 A1 A1 A1 A1 A1 A1 A1 | +A +x ");
+    post("A"); later(0, 1, '7'); later(1, 3, 's'); IS("A1 71 71 71 71 | -A +7 +s ");
+    /* Sixteen at a time; one more is refused at once and the others go on. */
+    quick = 0; run(); post("AAAAAAAAAAAAAAAAZ"); { const char *got = run(); assert(strstr(got, "| +A +A +A +A +A +A +A +A +A +A +A +A +A +A +A +A !Z ") && !strstr(got, "Z8")); }
     return 0;
 }
 ''')

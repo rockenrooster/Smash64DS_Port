@@ -279,7 +279,14 @@ int ndsAudioStorageIdles(void)
  * the one that returns. A dropped request is answered by its resend; a stalled
  * service keeps the report counting, which tells the two apart.
  *
- * A read the card refuses is asked for `tries` times in all. */
+ * A read the card refuses is asked for `tries` times in all.
+ *
+ * To leave what is read ahead goes the way of those requests
+ * (ndsAudioStorageReadQueue) and not the game's: in one mailbox none of them can
+ * be behind it. On a quick card the ARM7 empties the game's first; the stop was
+ * answered there with requests still waiting in the other, which it then read
+ * into memory that had been given back (found by reading, 2026-12-23;
+ * scripts/loads/test_load_ahead_both.py). */
 static int ndsAudioStorageAsk(uint32_t operation, uint32_t offset,
                               void *destination, uint32_t bytes,
                               uint32_t tries)
@@ -308,7 +315,9 @@ static int ndsAudioStorageAsk(uint32_t operation, uint32_t offset,
             .destination = (uint32_t)(uintptr_t)destination, .bytes = bytes
         };
         DC_FlushRange(line, sizeof(*line));
-        pxiSend((PxiChannel)NDS_AUDIO_STORAGE_GAME_CHANNEL,
+        pxiSend((PxiChannel)((operation == NDS_AUDIO_STORAGE_STOP_AHEAD) ?
+                             NDS_AUDIO_STORAGE_CHANNEL :
+                             NDS_AUDIO_STORAGE_GAME_CHANNEL),
                 (uint32_t)(uintptr_t)line >> 5);
         sent = (uint32_t)tickGetCount();
         done = 0u;

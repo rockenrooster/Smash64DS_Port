@@ -123,6 +123,11 @@ static u32 sNdsSCVSBattleLastBattleFree = 0xffffffffu;
  * otherwise it announces itself by voice alone
  * (battleship_ifcommon.c ifCommonSuddenDeathMakeInterface) rather than run
  * the heap out. The bonus boards and the 1P game load their own list. */
+#if defined(NDS_LAB_FOURCPU_WORDS) && NDS_LAB_FOURCPU_WORDS
+/* LAB: a song under the whole load (its id + 1), as the other scenes' loads have
+ * one: it shares the card (the ARM7's sReport says how long its packets took). */
+__attribute__((used)) volatile u32 gNdsLabLoadMusic;
+#endif
 /* What this match reads from here on, ahead of it. */
 static void ndsSCVSBattleReadAhead(void)
 {
@@ -130,6 +135,9 @@ static void ndsSCVSBattleReadAhead(void)
     u32 count = 0u;
     s32 i;
 
+#if defined(NDS_LAB_FOURCPU_WORDS) && NDS_LAB_FOURCPU_WORDS
+    if (gNdsLabLoadMusic != 0u) syAudioPlayBGM(0, (s32)gNdsLabLoadMusic - 1);
+#endif
     keys[count++] = NDS_LOAD_AHEAD_SCENE(nSCKindVSBattle);
     keys[count++] = NDS_LOAD_AHEAD_STAGE(gSCManagerBattleState->gkind);
     for (i = 0; i < GMCOMMON_PLAYERS_MAX; i++)

@@ -208,13 +208,6 @@ static void ndsTaskmanElasticMakeRoom(uintptr_t top)
     ndsTaskmanElasticLowest();
 }
 
-/* For code that uses the free bytes above the cursor as scratch without
- * allocating them: the owner gives everything back first. */
-void ndsTaskmanElasticReleaseAll(void)
-{
-    ndsTaskmanElasticMakeRoom((uintptr_t)gSYTaskmanGeneralHeap.end);
-}
-
 /* An ARM7 read may still be landing in the general heap's free bytes (the
  * fighter motion prefetch, reloc_backend_assets.c): the reset waits for it.
  * Weak so a target without the prefetch links. */

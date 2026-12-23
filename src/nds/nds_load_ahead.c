@@ -17,6 +17,12 @@
  * - A LIST CAN ONLY COST TIME. Nothing says that a file is read by it: a read
  *   that finds its bytes here takes them, any other goes to the card as ever.
  *   What lies here is what the card gave for that place of the ROM.
+ * - THE CACHE. A piece's lines are written back and dropped before it is asked
+ *   for (ndsAudioStorageReadQueue) and not again when it has come. That is
+ *   enough as long as none of them can get into the cache in between: nobody
+ *   reads this memory but ndsLoadAheadTake, and only a piece that is here, and
+ *   memcpy reads no byte behind its source (nds_fast_mem.c; there is no preload
+ *   instruction in the program, 2026-12-23).
  * - A CARD THAT REFUSES something, or gives a file that is not what was built,
  *   is not read ahead any more in that load: a refused piece is forgotten and
  *   the scene asks for it itself, and a file's second reading comes from the
@@ -119,6 +125,9 @@ __attribute__((used)) volatile uint32_t gNdsLabLoadAheadNoStop;
 __attribute__((used)) volatile uint32_t gNdsLabLoadAheadSqueezes;
 __attribute__((used)) volatile uint32_t gNdsLabLoadAheadCaught;
 __attribute__((used)) volatile uint32_t gNdsLabLoadAheadSpoiled;
+/* What an allocation waited for a stop, in all and at the most (tickGetCount). */
+__attribute__((used)) volatile uint32_t gNdsLabLoadAheadStopTicks;
+__attribute__((used)) volatile uint32_t gNdsLabLoadAheadStopTicksMax;
 #endif
 
 /* Which pieces have come. A refused one, or one the ARM7 was told to leave, is
@@ -379,9 +388,27 @@ static void ndsLoadAheadStop(NdsLoadAhead *a)
     gNdsLoadAheadStops++;
 #if defined(NDS_LAB_FOURCPU_WORDS) && NDS_LAB_FOURCPU_WORDS
     if (gNdsLabLoadAheadNoStop != 0u) return;
+    const uint32_t start = (uint32_t)tickGetCount();
 #endif
     ndsAudioStorageStopAhead();
+#if defined(NDS_LAB_FOURCPU_WORDS) && NDS_LAB_FOURCPU_WORDS
+    const uint32_t ticks = (uint32_t)tickGetCount() - start;
+    gNdsLabLoadAheadStopTicks += ticks;
+    if (ticks > gNdsLabLoadAheadStopTicksMax) gNdsLabLoadAheadStopTicksMax = ticks;
+#endif
     ndsLoadAheadCollect(a);
+    if (a->busy != 0u)
+    {
+        uint32_t i;
+
+        /* Without an answer now: the request never came to the ARM7. */
+        for (i = 0u; i < NDS_LOAD_AHEAD_PIECES; i++)
+        {
+            if (a->pieces[i].state == NDS_LOAD_AHEAD_COMING)
+                a->pieces[i].state = NDS_LOAD_AHEAD_FREE;
+        }
+        a->busy = 0u;
+    }
 }
 
 /* An allocation reaches to `need`. */

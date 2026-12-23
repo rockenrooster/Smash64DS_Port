@@ -40,8 +40,8 @@ enum {
      * parts. When the card refuses one, the ARM7 leaves the others too. */
     NDS_AUDIO_STORAGE_READ_CARD_AHEAD = 7,
     /* Leave them all. Answered, in reserved[1] as an asynchronous read is, when
-     * every one of them has its own answer and nothing of theirs is written any
-     * more. */
+     * every one that was sent before it has its own answer and nothing of theirs
+     * is written any more; so it has to come by their channel. */
     NDS_AUDIO_STORAGE_STOP_AHEAD = 8
 };
 /* As many of them at a time. */
