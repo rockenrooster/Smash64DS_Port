@@ -149,59 +149,87 @@ static u32 ndsGradedQuadTlutEntry(const NDSGradedQuadFill *fill, u32 index)
            fill->tlut[((index << 1) + 1u) ^ fill->lane];
 }
 
-/* 0..15: opaque palette index. 16: clear. 17: outside the image, which is not
- * an edge -- the tile clamps or wraps there. */
-static u32 ndsGradedQuadCi4Index(const NDSGradedQuadFill *fill, s32 x, s32 y)
-{
-    u32 texel;
-    u32 index;
-
-    if ((x < 0) || (y < 0) || ((u32)x >= fill->width) || ((u32)y >= fill->height))
-    {
-        return 17u;
-    }
-    texel = ((u32)y * fill->width) + (u32)x;
-    index = (fill->image[(texel >> 1) ^ fill->lane] >> (((texel & 1u) != 0u) ? 0u : 4u)) & 0x0fu;
-    return ((ndsGradedQuadTlutEntry(fill, index) & 1u) != 0u) ? index : 16u;
-}
-
-static s32 ndsGradedQuadCi4Fill(u8 *pixels, u32 bytes, void *user_data)
+/* Each texel's palette index in A5I3's twin A3I5: 7 of alpha inside, 5 on the inner
+ * side of an edge, 2 of its neighbour's colour on the outer one (the first of left, right,
+ * above, below that has any), nothing elsewhere. Beyond the image is no edge: the tile
+ * clamps or wraps there.
+ *
+ * Two passes over `pixels`: the indices first, 16 for a clear texel; then in reading
+ * order what is above, i.e. a texel's left and upper neighbours are already what they
+ * become (from 5 of alpha on they were opaque), the others still indices. One lookup a
+ * texel: five, with the image's borders asked for at each, were 280K ticks for the 2,048
+ * texels of Pikachu's Thunder Jolt, in the picture that first showed it (2026-12-23). */
+#define NDS_GRADED_QUAD_CLEAR 16u
+#define NDS_GRADED_QUAD_WAS_CLEAR(texel) ((texel) < (5u << 5))
+static s32 __attribute__((target("arm")))
+ndsGradedQuadCi4Fill(u8 *pixels, u32 bytes, void *user_data)
 {
     const NDSGradedQuadFill *fill = user_data;
-    s32 x;
-    s32 y;
+    const u32 width = fill->width;
+    const u32 count = width * fill->height;
+    const u8 *const image = fill->image;
+    const u32 lane = fill->lane;
+    u8 index[16];
+    u32 i;
+    u32 x;
 
     (void)bytes;
-    for (y = 0; y < (s32)fill->height; y++)
+    for (i = 0u; i < 16u; i++)
     {
-        for (x = 0; x < (s32)fill->width; x++)
-        {
-            u32 around[4];
-            u32 self = ndsGradedQuadCi4Index(fill, x, y);
-            u32 value = 0u;
-            u32 k;
+        index[i] = (u8)(((ndsGradedQuadTlutEntry(fill, i) & 1u) != 0u) ?
+            i : NDS_GRADED_QUAD_CLEAR);
+    }
+    /* (An even count: the caller's sizes are whole words.) */
+    for (i = 0u; i < count; i += 2u)
+    {
+        const u32 pair = image[(i >> 1) ^ lane];
 
-            around[0] = ndsGradedQuadCi4Index(fill, x - 1, y);
-            around[1] = ndsGradedQuadCi4Index(fill, x + 1, y);
-            around[2] = ndsGradedQuadCi4Index(fill, x, y - 1);
-            around[3] = ndsGradedQuadCi4Index(fill, x, y + 1);
-            if (self < 16u)
-            {
-                value = (7u << 5) | self;
-                for (k = 0u; k < 4u; k++)
-                {
-                    if (around[k] == 16u) value = (5u << 5) | self;
-                }
-            }
-            else
-            {
-                for (k = 0u; (k < 4u) && (value == 0u); k++)
-                {
-                    if (around[k] < 16u) value = (2u << 5) | around[k];
-                }
-            }
-            *pixels++ = (u8)value;
+        pixels[i] = index[pair >> 4];
+        pixels[i + 1u] = index[pair & 0x0fu];
+    }
+    x = 0u;
+    for (i = 0u; i < count; i++)
+    {
+        const u32 self = pixels[i];
+        const u32 left = (x != 0u) ? pixels[i - 1u] : ~0u;
+        const u32 above = (i >= width) ? pixels[i - width] : ~0u;
+        const u32 below = ((i + width) < count) ? pixels[i + width] : 17u;
+        u32 right = 17u;
+        u32 value;
+
+        if (++x == width)
+        {
+            x = 0u;
         }
+        else
+        {
+            right = pixels[i + 1u];
+        }
+        if (self < NDS_GRADED_QUAD_CLEAR)
+        {
+            value = ((right == NDS_GRADED_QUAD_CLEAR) ||
+                     (below == NDS_GRADED_QUAD_CLEAR) ||
+                     NDS_GRADED_QUAD_WAS_CLEAR(left) ||
+                     NDS_GRADED_QUAD_WAS_CLEAR(above)) ?
+                ((5u << 5) | self) : ((7u << 5) | self);
+        }
+        else if ((left != ~0u) && !NDS_GRADED_QUAD_WAS_CLEAR(left))
+        {
+            value = (2u << 5) | (left & 31u);
+        }
+        else if (right < NDS_GRADED_QUAD_CLEAR)
+        {
+            value = (2u << 5) | right;
+        }
+        else if ((above != ~0u) && !NDS_GRADED_QUAD_WAS_CLEAR(above))
+        {
+            value = (2u << 5) | (above & 31u);
+        }
+        else
+        {
+            value = (below < NDS_GRADED_QUAD_CLEAR) ? ((2u << 5) | below) : 0u;
+        }
+        pixels[i] = (u8)value;
     }
     return TRUE;
 }
