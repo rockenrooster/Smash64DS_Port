@@ -1039,7 +1039,6 @@ _Static_assert((NDS_FIGHTER_PACKET_ARENA_WORDS %
                 NDS_FIGHTER_PACKET_SLOTS) == 0u,
                "fighter packet arena must divide evenly by player slot");
 #define NDS_FIGHTER_PACKET_ROOT_MAX NDS_NATIVE_FIGHTER_ROOT_MAX
-#define NDS_FIGHTER_PACKET_LOCAL_MAX 8u
 
 /* AN ABSENT PLAYER'S REGION IS 35,360 IDLE BYTES FOR THE WHOLE MATCH. The arena
  * is four fixed, equal regions keyed by source-player slot, and a packet only
@@ -1064,14 +1063,7 @@ void *ndsRendererFighterPacketIdleRegion(u32 battle_slot, u32 *bytes)
 
 typedef struct NDSFighterPacketRoot
 {
-    u16 seed_index;
-    /* One index per MULT4x3: a packed header word can fall between two of
-     * them, so their parameter blocks are not contiguous. */
-    u16 local_index[NDS_FIGHTER_PACKET_LOCAL_MAX];
-    u8 local_count;
-    u8 parent_slot;
-    u8 store_slot;
-    u8 seed_is_identity;
+    u16 seed_index;             /* its LOAD4x3's parameters */
 } NDSFighterPacketRoot;
 
 /* One DIF_AMB word the shade wrote. The churn census (2026-08-23, 480
@@ -1134,8 +1126,10 @@ typedef struct NDSFighterPacketTexgenSite
 /* One shade site per lit epoch. 96 since 2026-10-09: a P4 owner whose
  * canonical vector carries every joint its motions draw needs up to 70
  * (Banjo's with Kazooie, Crash's with the mask); 64 declined their draws as
- * Capacity in every high-detail frame. +640 B per packet: an entry keeps
- * 3,132 list words (the original cast's largest list is Link's 2,634). */
+ * Capacity in every high-detail frame. An entry keeps 3,228 list words (the
+ * original cast's largest list is Link's 2,634; Meta Knight in his tornado has
+ * 3,120, 52 too many until 2026-12-23, when a root still had 20 bytes here of
+ * what only the old recorder's replay read). */
 #define NDS_FIGHTER_PACKET_SITE_MAX 96u
 /* 32 since 2026-10-05: a lean list's GX texgen groups (one per lit spherical
  * run) for the environment-mapped 1P owners -- a Polygon has 28. */

@@ -1467,17 +1467,6 @@ ndsFtrLeanRootCopy(NDSFtrLeanMat *m, u32 root_index,
     {
         to_root->seed_index = (u16)((s32)to_root->seed_index + delta);
     }
-    for (i = 0u; i < (u32)to_root->local_count; i++)
-    {
-        if (to_root->local_index[i] != NDS_FIGHTER_PACKET_INDEX_NONE)
-        {
-            to_root->local_index[i] =
-                (u16)((s32)to_root->local_index[i] + delta);
-        }
-    }
-    to_root->parent_slot = inputs[root_index].gx_parent_slot;
-    to_root->store_slot = inputs[root_index].gx_store_slot;
-    to_root->seed_is_identity = inputs[root_index].gx_seed_is_identity;
     site_first = packet->site_count;
     for (i = 0u; i < src->site_count; i++)
     {
@@ -3395,7 +3384,6 @@ ndsFtrLeanMaterialize(u32 battle_slot, u32 entry, const u32 *key,
             sNdsNativeProductionResolvedRoots[root_index];
         NDSFighterPacketRoot *root_entry = &packet->roots[root_index];
         u32 palette_slot = palette_slots[root_index];
-        u32 j;
         u32 root_key = 0u;
         u32 block_start;
         u32 snap_sites;
@@ -3519,14 +3507,6 @@ ndsFtrLeanMaterialize(u32 battle_slot, u32 entry, const u32 *key,
         m.root = root_index;
         m.prim_overridden = 0u;
         root_entry->seed_index = NDS_FIGHTER_PACKET_INDEX_NONE;
-        for (j = 0u; j < NDS_FIGHTER_PACKET_LOCAL_MAX; j++)
-        {
-            root_entry->local_index[j] = NDS_FIGHTER_PACKET_INDEX_NONE;
-        }
-        root_entry->local_count = 0u;
-        root_entry->parent_slot = input->gx_parent_slot;
-        root_entry->store_slot = input->gx_store_slot;
-        root_entry->seed_is_identity = input->gx_seed_is_identity;
         i = ndsFtrLeanPack(&m.pk, REG2ID(MATRIX_LOAD4x3), 12u);
         if (m.pk.fault == 0u)
         {

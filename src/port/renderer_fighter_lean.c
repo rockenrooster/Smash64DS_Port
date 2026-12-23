@@ -1411,11 +1411,11 @@ ndsFtrLeanRowsBuild(NDSFtrLeanRows *rows, u32 roots)
 }
 
 /* The one fighter whose every list outgrows an entry, at either detail:
- * Palutena, 3,215 words against 3,068. To find that out took a walk over all of
+ * Palutena, 3,698 words against 3,228. To find that out took a walk over all of
  * her, 480K ticks, before the one that counts. (Every fighter played, one on one
- * and four at once, 2026-12-22. A list that outgrows it now and then -- Meta
- * Knight's in his tornado -- finds out by itself, once a battle: it is begun
- * again, and copies what the first walk made.) */
+ * and four at once, 2026-12-22. A list that outgrows it now and then finds out by
+ * itself, once a battle: it is begun again, and copies what the first walk
+ * made.) */
 static inline u32 ndsFtrLeanOwnerIsWide(u32 owner_slot)
 {
 #if NDS_P4_PALUTENA
