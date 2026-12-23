@@ -2941,6 +2941,45 @@ ndsRendererParticleViewMaterial(const NDSRendererWhispyNativeBinding *binding,
             0u, poly_alpha, FALSE);
 }
 
+/* The open batch's coordinates grow until a view quad of `extent` fits them, ahead of
+ * its material, as the general entry does it: the first quad of nearly every pass, and
+ * that entry's 1,000 bytes for it alone took 2K ticks (2026-12-23). FALSE when it is
+ * past what they can hold. */
+static s32 __attribute__((noinline))
+ndsRendererParticleViewGrow(const NDSRendererWhispyNativeBinding *binding,
+                            u32 poly_alpha, u32 extent)
+{
+    const u32 needed = ndsRendererParticleScaleShiftForQ8(extent);
+
+    if ((extent >> ((NDS_RENDERER_PARTICLE_COORD_SHIFT - 4u) + needed)) >
+        32767u)
+    {
+        return FALSE;
+    }
+    if (sNdsRendererParticleQuadOpen == 0u)
+    {
+        NDS_FIGHTER_PACKET_DMA_WAIT();
+        ndsRendererPrepareWhispyQuadState(binding->texture_name, poly_alpha,
+                                          0u, 2u);
+        sNdsRendererParticlePacketStateDirty = TRUE;
+    }
+    if (needed > sNdsRendererParticleScaleShift)
+    {
+        if (ndsRendererAppendWhispyPacketScale(needed) == FALSE)
+        {
+            return FALSE;
+        }
+        sNdsRendererWhispyPacket.generic_words += 5u;
+        sNdsRendererParticleScaleShift = needed;
+        NDS_DIAG(gNdsParticleScaleEscalations++);
+        if (needed > gNdsParticleScaleShiftMax)
+        {
+            gNdsParticleScaleShiftMax = needed;
+        }
+    }
+    return TRUE;
+}
+
 /* A particle quad of a view-space pass (2026-12-21): the general entry above
  * for the one case a battle draws, whose words it writes.
  *
@@ -3007,6 +3046,12 @@ ndsRendererSubmitParticleViewQuad(const NDSParticleViewQuad *quad)
               NDS_RENDERER_PARTICLE_EXTENT_GUARD_Q8);
     drop = (NDS_RENDERER_PARTICLE_COORD_SHIFT - 4u) +
            sNdsRendererParticleScaleShift;
+    if (((extent >> (15u + drop)) != 0u) &&
+        (ndsRendererParticleViewGrow(binding, poly_alpha, extent) != FALSE))
+    {
+        drop = (NDS_RENDERER_PARTICLE_COORD_SHIFT - 4u) +
+               sNdsRendererParticleScaleShift;
+    }
     if ((extent >> (15u + drop)) != 0u)
     {
         const s32 right_leg[3] = { half_x, 0, 0 };
