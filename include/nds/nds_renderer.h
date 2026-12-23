@@ -1007,6 +1007,7 @@ s32 ndsRendererSubmitNativeEntryEffect(
 #define NDS_ENTRY_PART_JOINT_GIVES 2u   /* the root after it has some of its */
 typedef struct NDSEntryPart {
     u32 othermode_l, geometry_mode;     /* what it was resolved under */
+    u32 othermode_in;           /* the othermode_l bits its lists do not set */
     u16 mobj_flags;             /* every MObj's */
     u16 owner_kind;             /* the GObj id that draws it */
     u16 triangle_count;
@@ -1044,6 +1045,8 @@ typedef struct NDSEntryPartDraw {
     u32 combines;           /* a record's: that the lists before it set */
 } NDSEntryPartDraw;
 const NDSEntryPart *ndsRendererEntryPartFind(const void *dl, u32 *known);
+/* Whether parts can be made ahead of their draw and leave some for the rest. */
+s32 ndsRendererEntryPartsRoom(void);
 u32 ndsRendererEntryPartVariants(u32 owner_asset_id, u32 root_offset);
 u32 ndsRendererEntryPartFixed(u32 owner_asset_id, u32 root_offset, u32 geometry_mode);
 const NDSEntryPart *ndsRendererEntryPartMake(

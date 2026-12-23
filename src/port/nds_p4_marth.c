@@ -491,8 +491,17 @@ void ndsP4RoyEntryCase(FTStruct *fp)
     ndsP4MarthEntryCaseOn(fp, &sNdsP4RoyEntryWaveDesc, &sNdsP4RoyEntryBeamDesc);
 }
 
+void ndsP4RoyEntryPrepare(FTStruct *fp);
+void ndsP4RoyEntryPrepare(FTStruct *fp)
+{
+    (void)fp;
+    ndsEFManagerPrepareEffect(&sNdsP4RoyEntryWaveDesc);
+    ndsEFManagerPrepareEffect(&sNdsP4RoyEntryBeamDesc);
+}
+
 const NDSP4Overrides gNdsP4RoyOverrides = {
     .entry_case = ndsP4RoyEntryCase,
+    .entry_prepare = ndsP4RoyEntryPrepare,
     .kirby_on_landing = ndsP4MarthKirbyOnLanding,
 };
 #endif
@@ -631,7 +640,15 @@ static void ndsP4MarthEntryCase(FTStruct *fp)
     ndsP4MarthEntryCaseOn(fp, &sNdsP4MarthEntryWaveDesc, &sNdsP4MarthEntryBeamDesc);
 }
 
+static void ndsP4MarthEntryPrepare(FTStruct *fp)
+{
+    (void)fp;
+    ndsEFManagerPrepareEffect(&sNdsP4MarthEntryWaveDesc);
+    ndsEFManagerPrepareEffect(&sNdsP4MarthEntryBeamDesc);
+}
+
 const NDSP4Overrides gNdsP4MarthOverrides = {
+    .entry_prepare = ndsP4MarthEntryPrepare,
     .entry_case = ndsP4MarthEntryCase,
     .update_damage = ndsP4MarthUpdateDamage,
     .kirby_on_landing = ndsP4MarthKirbyOnLanding,

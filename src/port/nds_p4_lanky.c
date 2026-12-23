@@ -1097,7 +1097,14 @@ static void ndsP4LankyEntryCase(FTStruct *fp)
     ndsP4EntryMakeEffect(&sNdsP4LankyEntryBarrelDesc, &fp->entry_pos);
 }
 
+static void ndsP4LankyEntryPrepare(FTStruct *fp)
+{
+    (void)fp;
+    ndsEFManagerPrepareEffect(&sNdsP4LankyEntryBarrelDesc);
+}
+
 const NDSP4Overrides gNdsP4LankyOverrides = {
+    .entry_prepare = ndsP4LankyEntryPrepare,
     .entry_case = ndsP4LankyEntryCase,
     .damage_status = ndsP4LankyDamageStatus,
 };

@@ -223,7 +223,14 @@ static void ndsP4GanondorfEntryCase(FTStruct *fp)
     ndsP4GanondorfEntryCarMakeEffect(&fp->entry_pos, fp->status_vars.common.entry.lr);
 }
 
+static void ndsP4GanondorfEntryPrepare(FTStruct *fp)
+{
+    (void)fp;
+    ndsEFManagerPrepareEffect(&sNdsP4GanondorfEntryCarEffectDesc);
+}
+
 const NDSP4Overrides gNdsP4GanondorfOverrides = {
+    .entry_prepare = ndsP4GanondorfEntryPrepare,
     .captain_falcon_punch = ndsP4GanondorfPunchMakeEffect,
     .captain_falcon_kick = ndsP4GanondorfKickMakeEffect,
     .entry_case = ndsP4GanondorfEntryCase,

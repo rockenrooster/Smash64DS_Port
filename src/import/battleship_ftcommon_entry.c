@@ -468,7 +468,8 @@ static NDS_COLD u32 ndsFTCommonEntranceStatuses(const FTStruct *fp, s32 *ids)
 }
 
 /* The match loads: the clips each entrance would read in ticks of its own go
- * into the motion cache now. */
+ * into the motion cache now, and what the first draw of its effect would learn is
+ * learnt. */
 NDS_COLD void ndsFTCommonPrepareEntrances(void)
 {
     GObj *fighter_gobj;
@@ -494,6 +495,12 @@ NDS_COLD void ndsFTCommonPrepareEntrances(void)
             {
                 ndsAnimCachePreloadClip(file_id);
             }
+        }
+        /* (A content's own case: ndsP4PrepareEntrance.) */
+        if ((ndsP4Entry(fp) == NULL) ||
+            (ndsP4Entry(fp)->effect == NDS_P4_ENTRY_PARENT))
+        {
+            ndsEFManagerPrepareEntry(fp->fkind);
         }
     }
 }

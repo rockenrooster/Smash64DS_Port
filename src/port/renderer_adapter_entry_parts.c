@@ -285,6 +285,44 @@ NDS_COLD static const NDSEntryPart *ndsRendererAdapterEntryPartLearn(
     return ndsRendererEntryPartMake(dl, owner_asset_id, root_offset, &source);
 }
 
+/* The lists of a DObj that no effect has drawn yet, as its first draw will ask
+ * for them (ndsRendererAdapterFxTreeOnHotStack). */
+NDS_COLD static void ndsRendererAdapterFxLearnAhead(DObj *dobj, u32 kind,
+                                                    u32 geometry_mode)
+{
+    const DObjDLLink *link =
+        ((kind == NDS_OPENING_ROOM_DRAW_CALLBACK_DOBJ_TREE_DLLINKS) ||
+         (kind == NDS_OPENING_ROOM_DRAW_CALLBACK_DOBJ_DLLINKS)) ? dobj->dl_link : NULL;
+    u32 links = (link != NULL) ? GC_COMMON_MAX_DLLINKS : 1u;
+
+    sNdsRendererAdapterEffectSubmitActive = TRUE;
+    sNdsRendererAdapterEffectOtherModeThisProc = 0u;
+    for (; links != 0u; links--)
+    {
+        u32 head = (kind == NDS_OPENING_ROOM_DRAW_CALLBACK_DOBJ_DLHEAD1) ? 1u : 0u;
+        const Gfx *dl = dobj->dl;
+        u32 known;
+
+        if (link != NULL)
+        {
+            head = (u32)link->list_id;
+            if (head >= NDS_RENDERER_STAGE_DL_HEADS)
+            {
+                break;
+            }
+            dl = link->dl;
+            link++;
+        }
+        if ((dl != NULL) && (ndsRendererEntryPartFind(dl, &known) == NULL) &&
+            (known == FALSE) && (ndsRendererEntryPartsRoom() != FALSE))
+        {
+            (void)ndsRendererAdapterEntryPartLearn(dobj, dl, ndsFxOtherMode(head),
+                                                   geometry_mode);
+        }
+    }
+    sNdsRendererAdapterEffectSubmitActive = FALSE;
+}
+
 /* What the camera leaves a part to do: the battle's own puts its whole
  * transform in the projection, and carries the 0x4C the billboards read. */
 static const NDSRendererAdapterCameraCacheEntry *ndsFxCamera(CObj *cobj)
@@ -442,7 +480,7 @@ ndsRendererAdapterFxTreeOnHotStack(void *arg)
                 othermode_l = ndsFxOtherMode(head);
                 if ((part == NULL) || (part->owner_kind != dobj->parent_gobj->id) ||
                     (part->geometry_mode != tree->geometry_mode) ||
-                    ((part->othermode_l != othermode_l) && (part->fixed == 0u)))
+                    (((part->othermode_l ^ othermode_l) & part->othermode_in) != 0u))
                 {
                     tree->unknown_dobj = dobj;
                     tree->unknown_dl = dl;
@@ -853,7 +891,8 @@ static sb32 ndsRendererAdapterTryEntryPart(DObj *dobj, const Gfx *dl,
     {
         return FALSE;
     }
-    if ((call.part == NULL) || (call.part->othermode_l != othermode_l) ||
+    if ((call.part == NULL) ||
+        (((call.part->othermode_l ^ othermode_l) & call.part->othermode_in) != 0u) ||
         (call.part->geometry_mode != initial_geometry_mode) ||
         (call.part->owner_kind != owner->id))
     {

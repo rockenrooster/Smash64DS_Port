@@ -1961,7 +1961,14 @@ static void ndsEFManagerEndMappedDesc(EFDesc *desc,
  * effect whose file this match has, by the tables the maker reads. */
 void ndsAObjEvent32Prepare(AObjEvent32 *script, sb32 of_material);
 
-static void ndsEFManagerPrepareTree(const u8 *base, const EFDesc *mapped)
+/* reloc_backend_stage_draw_loop.c: what an effect's first draw would learn of a
+ * DObj's lists. */
+void ndsStageGCDrawAllLoopPrepareNdlEffect(void (*proc_display)(GObj *), void *dv,
+                                           MObjSub *const *mobjsubs);
+
+/* `lists`: as well, for one the match is sure to make. */
+static void ndsEFManagerPrepareTree(const u8 *base, const EFDesc *mapped,
+                                    sb32 lists)
 {
     const DObjDesc *dobjdesc =
         (const DObjDesc *)(const void *)(base + mapped->o_dobjsetup);
@@ -1998,6 +2005,14 @@ static void ndsEFManagerPrepareTree(const u8 *base, const EFDesc *mapped)
                 ndsAObjEvent32Prepare(matanim_joint[i][k], TRUE);
             }
         }
+        if (lists != FALSE)
+        {
+            ndsStageGCDrawAllLoopPrepareNdlEffect(
+                mapped->proc_display,
+                ((mapped->flags & 0x4u) != 0u) ? dobjdesc[i].dl :
+                                                 (void *)(uintptr_t)dobjdesc,
+                (mobjsub != NULL) ? mobjsub[i] : NULL);
+        }
     }
 }
 
@@ -2008,7 +2023,64 @@ NDS_COLD void ndsEFManagerPrepareEffect(const EFDesc *desc)
 {
     if (*desc->file_head != NULL)
     {
-        ndsEFManagerPrepareTree((const u8 *)*desc->file_head, desc);
+        ndsEFManagerPrepareTree((const u8 *)*desc->file_head, desc, TRUE);
+    }
+}
+
+/* What ftCommonAppearSetStatus makes for a kind. Mario's pipe has no short way,
+ * and the ball of Pikachu and Purin is an item's. */
+NDS_COLD void ndsEFManagerPrepareEntry(s32 fkind)
+{
+    const EFDesc *descs[2] = { NULL, NULL };
+    u32 i;
+
+    switch (fkind)
+    {
+    case nFTKindFox:
+        descs[0] = &dEFManagerFoxEntryArwingEffectDesc;
+        break;
+#if NDS_DONKEY
+    case nFTKindDonkey:
+    case nFTKindGDonkey:
+        descs[0] = &dEFManagerDonkeyEntryTaruEffectDesc;
+        break;
+#endif
+    case nFTKindSamus:
+        descs[0] = &dEFManagerSamusEntryPointEffectDesc;
+        break;
+#if NDS_LINK
+    case nFTKindLink:
+        descs[0] = &dEFManagerLinkEntryWaveEffectDesc;
+        descs[1] = &dEFManagerLinkEntryBeamEffectDesc;
+        break;
+#endif
+    case nFTKindYoshi:
+        descs[0] = &dEFManagerYoshiEntryEggEffectDesc;
+        break;
+#if NDS_CAPTAIN
+    case nFTKindCaptain:
+        descs[0] = &dEFManagerCaptainEntryCarEffectDesc;
+        break;
+#endif
+    case nFTKindKirby:
+        descs[0] = &dEFManagerKirbyEntryStarEffectDesc;
+        break;
+    case nFTKindPikachu:
+    case nFTKindPurin:
+        descs[0] = &dEFManagerMBallRaysEffectDesc;
+        break;
+    default:
+        break;
+    }
+    for (i = 0u; (i < ARRAY_COUNT(descs)) && (descs[i] != NULL); i++)
+    {
+        EFDesc mapped;
+
+        if (ndsEFManagerMapDescOffsets(descs[i], &mapped) != FALSE)
+        {
+            ndsEFManagerPrepareTree((const u8 *)*descs[i]->file_head, &mapped,
+                                    TRUE);
+        }
     }
 }
 
@@ -2039,7 +2111,8 @@ NDS_COLD void ndsEFManagerPrepareScripts(void)
         if ((descs[i] != &dEFManagerMBallThrownEffectDesc) &&
             (ndsEFManagerMapDescOffsets(descs[i], &mapped) != FALSE))
         {
-            ndsEFManagerPrepareTree((const u8 *)*descs[i]->file_head, &mapped);
+            ndsEFManagerPrepareTree((const u8 *)*descs[i]->file_head, &mapped,
+                                    FALSE);
         }
     }
     for (i = 0u; (gEFManagerFiles[0] != NULL) && (i < ARRAY_COUNT(quakes)); i++)
