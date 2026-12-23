@@ -302,16 +302,6 @@ typedef struct NDSImgBindDesc
         prefix_##_EPOCHS_COUNT, prefix_##_DENSE_VERTICES_IMAGED                \
     }
 
-/* Every bind and unbind of a tables struct replaces the image bytes its
- * prepared_dense points at, so the per-run UV memo keyed on that struct must
- * forget it; see ndsRendererNativeForgetFighterRunUvTables for the CSS face,
- * eye and gray-Link failures this closes. Defined beside the memo in
- * nds_renderer_native_common.c, later in this same unity translation unit, and
- * only where that memo exists. */
-static void ndsRendererNativeForgetFighterRunUvTables(const void *tables);
-#define NDS_IMG_FORGET_RUN_UV(tables_)                                         \
-    ndsRendererNativeForgetFighterRunUvTables((const void *)&(tables_))
-
 /* Binds a runtime tables struct to a loaded image (NULL unbinds it). */
 NDS_RENDERER_COLD static void __attribute__((noinline)) ndsRendererNativeBindImageTables(
     NDSNativeFighterRuntimeTables *tables, const NDSImgBindDesc *desc,
@@ -319,7 +309,6 @@ NDS_RENDERER_COLD static void __attribute__((noinline)) ndsRendererNativeBindIma
 {
     const u8 *img = (const u8 *)base;
 
-    NDS_IMG_FORGET_RUN_UV(*tables);
     if (img == NULL)
     {
         memset(tables, 0, sizeof(*tables));

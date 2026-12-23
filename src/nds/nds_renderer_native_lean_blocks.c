@@ -655,13 +655,14 @@ ndsFtrLeanPlanLooks(u32 battle_slot, const u32 *key,
 }
 
 /* Walk the looks ndsFtrLeanPlanLooks missed, with the same arguments. */
-void NDS_FIGHTER_PACKET_COLD_CODE
+u32 NDS_FIGHTER_PACKET_COLD_CODE
 ndsFtrLeanWalkLooks(u32 missing, const NDSRendererNativeFighterRoot *inputs,
                     u32 input_count, const void *asset_base,
-                    NDSRendererStats *stats)
+                    NDSFtrLeanRows *rows, NDSRendererStats *stats)
 {
     NDSRendererTraversalState *state =
         &sNdsNativeFighterOwnerExecution.traversal;
+    u32 reason = 0u;
     u32 i;
 
     /* The binds write GX registers, as the materializer's do. */
@@ -669,11 +670,12 @@ ndsFtrLeanWalkLooks(u32 missing, const NDSRendererNativeFighterRoot *inputs,
     ndsRendererHardwareEndBatch();
     ndsRendererInitTraversalState(state, NULL, stats, NULL, NULL, 0u);
     state->color_modulate = inputs[0].config->color_modulate;
-    for (i = 0u; i < input_count; i++)
+    for (i = 0u; (i < input_count) && (reason == 0u); i++)
     {
         /* (Asked again: five links of Samus's beam show one picture.) */
         if (((missing & (1u << i)) != 0u) &&
-            (ndsFtrLeanLookFind(sNdsFtrLeanPlan.key[i]) == NULL))
+            (ndsFtrLeanLookFind(sNdsFtrLeanPlan.key[i]) == NULL) &&
+            ((reason = rows->build(rows, i)) == 0u))
         {
             (void)ndsFtrLeanLookWalk(
                 i, &inputs[i], (inputs[i].asset_base != NULL) ?
@@ -683,4 +685,5 @@ ndsFtrLeanWalkLooks(u32 missing, const NDSRendererNativeFighterRoot *inputs,
     ndsRendererHardwareInvalidateGXState(NDS_RENDERER_GX_STATE_ALL);
     sNdsRendererHardwareBoundTextureName = 0u;
     sNdsRendererHardwareActiveTextureEntry = NULL;
+    return reason;
 }

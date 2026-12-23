@@ -1539,6 +1539,42 @@ static s32 ndsFtrHeadReplay(FTStruct *fp, const u32 *in, const CObj *cobj)
     return TRUE;
 }
 
+/* TRUE when the parts of `index`'s fighter are still the ones his memo holds, though
+ * somebody has set one: a hand that is given again, a grab that moves joints he does
+ * not show. They are walked beside the memo, for a held look still draws from it
+ * (ndsFtrSteadyReady). */
+static u32 __attribute__((noinline))
+ndsFtrPartsStand(u32 index, const FTStruct *fp)
+{
+    const NDSFtrDrawMemoSlot *const slot = &sNdsFtrDrawMemo[index];
+    const NDSFighterDisplayContractEvent *now =
+        sNdsFighterDisplayContract.events;
+    const NDSFighterDisplayContractEvent *was = slot->events;
+    u32 i;
+
+    if ((slot->event_count == 0u) ||
+        (ndsFighterDisplayWalk(fp, DObjGetStruct(fp->fighter_gobj),
+                               &slot->preambles[0], slot->key[8] & 0xffffu,
+                               sNdsFighterDisplayContract.events,
+                               sNdsFighterDisplayContractPreambles) !=
+         slot->event_count))
+    {
+        return FALSE;
+    }
+    for (i = 0u; i < slot->event_count; i++, now++, was++)
+    {
+        if ((now->dl != was->dl) || (now->dobj != was->dobj) ||
+            (now->matrix_dobj != was->matrix_dobj) ||
+            (now->material_dobj != was->material_dobj) ||
+            (sNdsFighterDisplayContractPreambles[i].render_mode !=
+             slot->preambles[i].render_mode))
+        {
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
 /* After a capture that took the head: what it read and left, kept with the
  * events the memo holds for it. */
 static void ndsFtrHeadRecord(u32 index, const u32 *in)
@@ -2256,7 +2292,6 @@ ndsRendererAdapterPrimeProductionInputs(
         config->resolve_branch = ndsFighterDLAllDrawResolveBranch;
         config->resolve_data = ndsFighterDLDrawResolveRendererData;
 
-        root->composed_matrix = &workspace->composed_matrices[i];
         root->preamble = &sNdsRendererAdapterZeroPreamble;
         /* `materials` is NOT primed here any more: the materials row is now
          * owned by the material DObj rather than by this slot index, so which
@@ -2266,265 +2301,6 @@ ndsRendererAdapterPrimeProductionInputs(
     }
     sNdsRendererAdapterProductionInputsPrimed = TRUE;
 }
-
-/* Packet hits do not execute the production owner. Refresh only the fields
- * consumed by ndsRendererFighterPacketPrecheck/ndsFighterPacketTryReplay and
- * leave resolver/material/asset setup to the miss path.  The full producer
- * below still rebuilds every production field before a record/direct draw, so
- * this cannot leak a packet-only partial input into ordinary execution. */
-static sb32 ndsRendererAdapterRefreshNativePacketInputs(
-    u32 color_modulate,
-    const NDSFighterDLAllDrawCollection *collection,
-    const NDSRendererMatrix20p12 *projection,
-    const NDSRendererMatrix20p12 *const *modelviews,
-    NDSRendererAdapterNativeOwnerWorkspace *workspace)
-{
-    u32 i;
-
-    if ((collection == NULL) || (modelviews == NULL) || (workspace == NULL) ||
-        (collection->selected_count == 0u) ||
-        (collection->selected_count > NDS_FIGHTER_DL_ALL_DRAW_MAX_SELECTED))
-    {
-        return FALSE;
-    }
-    if (sNdsRendererAdapterProductionInputsPrimed == FALSE)
-    {
-        ndsRendererAdapterPrimeProductionInputs(workspace);
-    }
-
-    for (i = 0u; i < collection->selected_count; i++)
-    {
-        NDSRendererConfig *config = &workspace->production_configs[i];
-        NDSRendererNativeFighterRoot *root =
-            &workspace->production_roots[i];
-        const NDSFighterDisplayContractEvent *event =
-            (sNdsFighterDisplayContractPlayback != FALSE) ?
-                &sNdsFighterDisplayReplayEvents[collection->indices[i]] : NULL;
-
-        if (modelviews[i] == NULL)
-        {
-            return FALSE;
-        }
-        config->initial_geometry_mode = (event != NULL) ?
-            sNdsFighterDisplayReplayPreambles[
-                collection->indices[i]].geometry_mode : 0u;
-        config->color_modulate = color_modulate;
-
-        root->root_offset = workspace->root_offsets[i];
-        root->material_count = workspace->material_counts[i];
-        root->modelview_matrix = modelviews[i];
-        root->projection_matrix = projection;
-        root->gx_valid = workspace->gx_valid;
-        if (workspace->gx_valid != 0u)
-        {
-            root->gx_locals = &workspace->gx_locals[
-                workspace->gx_local_first[i]];
-            root->gx_seed = &workspace->gx_seed;
-            root->gx_local_count = workspace->gx_local_count[i];
-            root->gx_parent_slot = workspace->gx_parent_slot[i];
-            root->gx_store_slot = workspace->gx_store_slot[i];
-            root->gx_seed_is_identity = workspace->gx_seed_is_identity;
-        }
-        else
-        {
-            root->gx_locals = NULL;
-            root->gx_seed = NULL;
-            root->gx_local_count = 0u;
-            root->gx_parent_slot = (u8)NDS_RENDERER_FIGHTER_GX_SLOT_NONE;
-            root->gx_store_slot = (u8)NDS_RENDERER_FIGHTER_GX_SLOT_NONE;
-            root->gx_seed_is_identity = 0u;
-        }
-        root->preamble = (event != NULL) ?
-            &sNdsFighterDisplayReplayPreambles[collection->indices[i]] :
-            &sNdsRendererAdapterZeroPreamble;
-    }
-    return TRUE;
-}
-
-/* No `noinline` here either, and for the same measured reason as
- * ndsRendererAdapterPrepareNativeOwnerMatrices above. */
-static sb32 ndsRendererAdapterBuildNativeProductionInputs(
-    u32 slot,
-    u32 color_modulate,
-    NDSRelocLoadedFile *owner_file,
-    const NDSFighterDLAllDrawCollection *collection,
-    const NDSRendererMatrix20p12 *projection,
-    const NDSRendererMatrix20p12 *const *modelviews,
-    NDSFighterDLDrawState *resolver,
-    NDSRendererAdapterNativeOwnerWorkspace *workspace
-    )
-{
-    u32 i;
-
-    if ((slot >= NDS_RENDERER_NATIVE_FIGHTER_OWNER_COUNT) ||
-        (owner_file == NULL) ||
-        (owner_file->data == NULL) || (collection == NULL) ||
-        (modelviews == NULL) || (resolver == NULL) ||
-        (workspace == NULL) || (collection->selected_count == 0u) ||
-        (collection->selected_count >
-         NDS_FIGHTER_DL_ALL_DRAW_MAX_SELECTED))
-    {
-        return FALSE;
-    }
-
-    resolver->primary_file = owner_file;
-    resolver->slot = slot;
-    resolver->segment_e_base = NULL;
-    resolver->segment_e_end = NULL;
-
-    if (sNdsRendererAdapterProductionInputsPrimed == FALSE)
-    {
-        ndsRendererAdapterPrimeProductionInputs(workspace);
-    }
-
-    for (i = 0u; i < collection->selected_count; i++)
-    {
-        NDSRendererConfig *config = &workspace->production_configs[i];
-        NDSRendererNativeFighterRoot *root =
-            &workspace->production_roots[i];
-        const NDSFighterDisplayContractEvent *event =
-            (sNdsFighterDisplayContractPlayback != FALSE) ?
-                &sNdsFighterDisplayReplayEvents[
-                    collection->indices[i]] : NULL;
-
-        config->initial_projection = projection;
-        config->initial_modelview = modelviews[i];
-        config->initial_geometry_mode = (event != NULL) ?
-            sNdsFighterDisplayReplayPreambles[
-                collection->indices[i]].geometry_mode : 0u;
-        config->color_modulate = color_modulate;
-        config->user = resolver;
-
-        /* R2-03 E16b. The hardware performs this multiply now, and E16b traced
-         * the composed matrix to no other production consumer, so the compose
-         * is skipped outright -- one 4x4 per root out of MatrixPrep. */
-        if (modelviews[i] == NULL)
-        {
-            return FALSE;
-        }
-
-        root->root_offset = workspace->root_offsets[i];
-        root->material_count = workspace->material_counts[i];
-        root->asset_base = (workspace->loaded[i] != NULL) ?
-            workspace->loaded[i]->data : NULL;
-        root->materials = sNdsRendererAdapterNativeOwnerMaterials[
-            sNdsRendererAdapterNativeOwnerMaterialRows[i]];
-        root->modelview_matrix = modelviews[i];
-        root->projection_matrix = projection;
-        root->gx_valid = workspace->gx_valid;
-        root->gx_modelview_mirror_valid =
-            workspace->gx_modelview_mirror_valid;
-        if (workspace->gx_valid != 0u)
-        {
-            root->gx_locals = &workspace->gx_locals[
-                workspace->gx_local_first[i]];
-            root->gx_seed = &workspace->gx_seed;
-            root->gx_local_count = workspace->gx_local_count[i];
-            root->gx_parent_slot = workspace->gx_parent_slot[i];
-            root->gx_store_slot = workspace->gx_store_slot[i];
-            root->gx_seed_is_identity = workspace->gx_seed_is_identity;
-        }
-        else
-        {
-            /* Leave nothing stale behind: a declining owner that inherited the
-             * previous owner's chains would draw the wrong fighter's skeleton
-             * and still report full engagement. */
-            root->gx_locals = NULL;
-            root->gx_seed = NULL;
-            root->gx_local_count = 0u;
-            root->gx_parent_slot = (u8)NDS_RENDERER_FIGHTER_GX_SLOT_NONE;
-            root->gx_store_slot = (u8)NDS_RENDERER_FIGHTER_GX_SLOT_NONE;
-            root->gx_seed_is_identity = 0u;
-            root->gx_modelview_mirror_valid = 0u;
-        }
-
-        root->preamble = (event != NULL) ?
-            &sNdsFighterDisplayReplayPreambles[collection->indices[i]] :
-            &sNdsRendererAdapterZeroPreamble;
-    }
-    return TRUE;
-}
-
-static sb32 ndsRendererAdapterBuildNativeHierarchyInputs(
-    u32 slot,
-    u32 color_modulate,
-    NDSRelocLoadedFile *owner_file,
-    const NDSFighterDLAllDrawCollection *collection,
-    NDSFighterDLDrawState *resolver,
-    NDSRendererAdapterNativeOwnerWorkspace *workspace)
-{
-    NDSRendererConfig *config;
-    u32 i;
-
-    if ((slot >= NDS_RENDERER_NATIVE_FIGHTER_OWNER_COUNT) ||
-        (owner_file == NULL) ||
-        (owner_file->data == NULL) || (collection == NULL) ||
-        (resolver == NULL) || (workspace == NULL) ||
-        (collection->selected_count == 0u) ||
-        (collection->selected_count >
-         NDS_FIGHTER_DL_ALL_DRAW_MAX_SELECTED))
-    {
-        return FALSE;
-    }
-    resolver->primary_file = owner_file;
-    resolver->slot = slot;
-    resolver->segment_e_base = NULL;
-    resolver->segment_e_end = NULL;
-
-    /* This path shares `production_roots` and re-points every `root->config` at
-     * the hierarchy config, so the production primer's invariants are gone once
-     * it has run. Mode 7 and mode 9 are different builds' runtime modes rather
-     * than alternating states, but a stale invariant is a silent wrong pointer,
-     * so make the production path re-prime rather than assume. */
-    sNdsRendererAdapterProductionInputsPrimed = FALSE;
-
-    config = &workspace->hierarchy_config;
-    *config = (NDSRendererConfig){0};
-    config->max_depth = 8u;
-    config->max_commands = 2048u;
-    config->max_list_commands = 512u;
-    config->initial_geometry_mode = 0u;
-    config->color_modulate = color_modulate;
-    config->texture_data_layout =
-        NDS_RENDERER_TEXTURE_DATA_O2R_WORD_SWAPPED;
-    config->validate_range = ndsFighterDLAllDrawValidateRange;
-    config->immutable_command_span =
-        ndsRendererAdapterImmutableCommandSpan;
-    config->resolve_branch = ndsFighterDLAllDrawResolveBranch;
-    config->resolve_data = ndsFighterDLDrawResolveRendererData;
-    config->user = resolver;
-
-    for (i = 0u; i < collection->selected_count; i++)
-    {
-        NDSRendererNativeFighterRoot *root =
-            &workspace->production_roots[i];
-        const NDSFighterDisplayContractEvent *event =
-            (sNdsFighterDisplayContractPlayback != FALSE) ?
-                &sNdsFighterDisplayReplayEvents[
-                    collection->indices[i]] : NULL;
-
-        *root = (NDSRendererNativeFighterRoot){0};
-        root->root_offset = workspace->root_offsets[i];
-        root->material_count = workspace->material_counts[i];
-        root->asset_base = (workspace->loaded[i] != NULL) ?
-            workspace->loaded[i]->data : NULL;
-        root->materials = sNdsRendererAdapterNativeOwnerMaterials[
-            sNdsRendererAdapterNativeOwnerMaterialRows[i]];
-        root->config = config;
-        root->preamble = (event != NULL) ?
-            &sNdsFighterDisplayReplayPreambles[collection->indices[i]] :
-            &sNdsRendererAdapterZeroPreamble;
-    }
-    workspace->hierarchy.roots = workspace->production_roots;
-    workspace->hierarchy.config = config;
-    workspace->hierarchy.root_count = collection->selected_count;
-    return TRUE;
-}
-
-
-
-
-
 
 static u32 ndsFighterDLAllDrawFailureReason(
     u32 blocker, u32 unsupported_opcode, u32 unsupported_count,
@@ -3948,149 +3724,160 @@ extern SYColorRGBA dFTDisplayMainItemAfterImageColor2;
 
 /* Three edges, and at most six interpolated edges between two of them (a
  * turn of at most 180 degrees in 30 degree steps): 15 edges, 30 vertices. */
-#define NDS_AFTERIMAGE_MAX_VERTICES 32u
+#define NDS_AFTERIMAGE_MAX_EDGES 16u
 
-/* One strip of the trail: the samples' line from `var_f20` to `var_f22`
- * along each sample's direction, `color1` at the first end. */
-static void ndsFighterDrawAfterImageStrip(FTStruct *fp, f32 var_f20,
-                                          f32 var_f22, const u8 color1[3],
-                                          const u8 color2[3])
+/* An edge of the trail: where the sword's joint was, and which way it held it. */
+typedef struct NDSAfterImageEdge
 {
-    s16 xyz[NDS_AFTERIMAGE_MAX_VERTICES][3];
-    u8 rgba[NDS_AFTERIMAGE_MAX_VERTICES][4];
-    f32 rotate;
-    s32 add_alpha = 0;
-    s32 base_alpha = 0xFF;
-    s32 i, j, index, next_index = 0;
+    s16 at[3];
+    u8 alpha;
+    Vec3f way;
+} NDSAfterImageEdge;
+
+/* The samples and what the source puts between them, however many strips are cut out
+ * of them (2026-12-23: Palutena's two took the vectors, the angle and the turns twice,
+ * 9K ticks). Returns how many. */
+static u32 ndsFighterAfterImageEdges(FTStruct *fp, NDSAfterImageEdge *edges)
+{
+    const f32 rotate = F_CLC_DTOR32(30.0F);
+    const s32 last = fp->afterimage.drawstatus - 1;
+    const s32 add_alpha = 0;
+    const s32 base_alpha = 0xFF;
+    s32 index = fp->afterimage.desc_id;
+    s32 next_index = 0;
     s32 alpha;
+    s32 i;
+    s32 j;
     u32 count = 0u;
-    u32 v;
-    s16 origin[3];
-    NDSRendererMatrix20p12 composed;
 
-    rotate = F_CLC_DTOR32(30.0F);
+    index = (index != 0) ? (index - 1) :
+        (s32)ARRAY_COUNT(fp->afterimage.desc) - 1;
 
-    index = fp->afterimage.desc_id;
-    if (index != 0)
-    {
-        index = index - 1;
-    }
-    else index = ARRAY_COUNT(fp->afterimage.desc) - 1;
-
-#define NDS_AFTERIMAGE_EMIT(x_, y_, z_, rgb_, a_) do { \
-    xyz[count][0] = (x_); xyz[count][1] = (y_); xyz[count][2] = (z_); \
-    rgba[count][0] = (rgb_)[0]; rgba[count][1] = (rgb_)[1]; \
-    rgba[count][2] = (rgb_)[2]; rgba[count][3] = (u8)(a_); count++; \
+#define NDS_AFTERIMAGE_EDGE(x_, y_, z_, way_, alpha_) do { \
+    edges[count].at[0] = (x_); edges[count].at[1] = (y_); \
+    edges[count].at[2] = (z_); edges[count].way = (way_); \
+    edges[count].alpha = (u8)(alpha_); count++; \
 } while (0)
-    for (i = fp->afterimage.drawstatus - 1; i >= 0; index = next_index, i--)
+    for (i = last; (i >= 0) && (count < NDS_AFTERIMAGE_MAX_EDGES);
+         index = next_index, i--)
     {
         FTAfterImage *afterimage = &fp->afterimage.desc[index];
+        FTAfterImage *next_afterimage;
+        Vec3f axis;
 
-        if ((count + 2u) > NDS_AFTERIMAGE_MAX_VERTICES)
+        alpha = (((base_alpha - add_alpha) / last) * i) + add_alpha;
+        NDS_AFTERIMAGE_EDGE(afterimage->translate_x, afterimage->translate_y,
+                            afterimage->translate_z, afterimage->vec, alpha);
+        if (i == 0)
         {
             break;
         }
-        alpha = (((base_alpha - add_alpha) / (fp->afterimage.drawstatus - 1)) * i) + add_alpha;
-        NDS_AFTERIMAGE_EMIT(
-            (s16)(afterimage->translate_x + (afterimage->vec.x * var_f20)),
-            (s16)(afterimage->translate_y + (afterimage->vec.y * var_f20)),
-            (s16)(afterimage->translate_z + (afterimage->vec.z * var_f20)),
-            color1, alpha);
-        NDS_AFTERIMAGE_EMIT(
-            (s16)(afterimage->translate_x + (afterimage->vec.x * var_f22)),
-            (s16)(afterimage->translate_y + (afterimage->vec.y * var_f22)),
-            (s16)(afterimage->translate_z + (afterimage->vec.z * var_f22)),
-            color2, alpha);
-
-        if (i != 0)
+        next_index = (index != 0) ? (index - 1) :
+            (s32)ARRAY_COUNT(fp->afterimage.desc) - 1;
+        next_afterimage = &fp->afterimage.desc[next_index];
+        if (syVectorNormCross3D(&afterimage->vec, &next_afterimage->vec,
+                                &axis) != NULL)
         {
-            FTAfterImage *next_afterimage;
-            Vec3f spC8;
+            f32 f_angle_diff = syVectorAngleDiff3D(&afterimage->vec,
+                                                   &next_afterimage->vec);
+            s32 target_angle = f_angle_diff / rotate;
 
-            if (index != 0)
+            if (target_angle != 0)
             {
-                next_index = index - 1;
-            }
-            else next_index = ARRAY_COUNT(fp->afterimage.desc) - 1;
+                s16 at_x = afterimage->translate_x;
+                s16 at_y = afterimage->translate_y;
+                s16 at_z = afterimage->translate_z;
+                s16 step_x, step_y, step_z;
+                s32 alphainc;
+                f32 scale;
+                Vec3f way = afterimage->vec;
 
-            next_afterimage = &fp->afterimage.desc[next_index];
-
-            if (syVectorNormCross3D(&afterimage->vec, &next_afterimage->vec, &spC8) != NULL)
-            {
-                f32 f_angle_diff = syVectorAngleDiff3D(&afterimage->vec, &next_afterimage->vec);
-                s32 target_angle = f_angle_diff / rotate;
-
-                if (target_angle != 0)
+                target_angle++;
+                scale = 1.0F / (target_angle);
+                f_angle_diff *= scale;
+                step_x = ((next_afterimage->translate_x - at_x) * scale);
+                step_y = ((next_afterimage->translate_y - at_y) * scale);
+                step_z = ((next_afterimage->translate_z - at_z) * scale);
+                alphainc = (((((base_alpha - add_alpha) / last) * (i - 1)) +
+                             add_alpha) - alpha) * scale;
+                for (j = 0; (j < target_angle - 1) &&
+                     (count < NDS_AFTERIMAGE_MAX_EDGES); j++)
                 {
-                    s16 n_ai_x, n_ai_y, n_ai_z;
-                    s16 vtx_x, vtx_y, vtx_z;
-                    s32 alphainc;
-                    f32 scale;
-                    Vec3f spAC;
-
-                    target_angle++;
-
-                    scale = 1.0F / (target_angle);
-
-                    n_ai_x = afterimage->translate_x;
-                    n_ai_y = afterimage->translate_y;
-                    n_ai_z = afterimage->translate_z;
-
-                    f_angle_diff *= scale;
-
-                    vtx_x = ((next_afterimage->translate_x - n_ai_x) * scale);
-                    vtx_y = ((next_afterimage->translate_y - n_ai_y) * scale);
-                    vtx_z = ((next_afterimage->translate_z - n_ai_z) * scale);
-
-                    spAC = afterimage->vec;
-
-                    alphainc = (((((base_alpha - add_alpha) / (fp->afterimage.drawstatus - 1)) * (i - 1)) + add_alpha) - alpha) * scale;
-
-                    for (j = 0; j < target_angle - 1; j++)
-                    {
-                        if ((count + 2u) > NDS_AFTERIMAGE_MAX_VERTICES)
-                        {
-                            break;
-                        }
-                        n_ai_x += vtx_x;
-                        n_ai_y += vtx_y;
-                        n_ai_z += vtx_z;
-
-                        syVectorRotateAbout3D(&spAC, &spC8, f_angle_diff);
-
-                        alpha += alphainc;
-
-                        NDS_AFTERIMAGE_EMIT(
-                            (s16)(n_ai_x + (spAC.x * var_f20)),
-                            (s16)(n_ai_y + (spAC.y * var_f20)),
-                            (s16)(n_ai_z + (spAC.z * var_f20)),
-                            color1, alpha);
-                        NDS_AFTERIMAGE_EMIT(
-                            (s16)(n_ai_x + (spAC.x * var_f22)),
-                            (s16)(n_ai_y + (spAC.y * var_f22)),
-                            (s16)(n_ai_z + (spAC.z * var_f22)),
-                            color2, alpha);
-                    }
+                    at_x += step_x;
+                    at_y += step_y;
+                    at_z += step_z;
+                    syVectorRotateAbout3D(&way, &axis, f_angle_diff);
+                    alpha += alphainc;
+                    NDS_AFTERIMAGE_EDGE(at_x, at_y, at_z, way, alpha);
                 }
             }
         }
     }
-#undef NDS_AFTERIMAGE_EMIT
-    if (count < 4u)
+#undef NDS_AFTERIMAGE_EDGE
+    return count;
+}
+
+/* (s16)(at + (way * reach)) as binary32 has it, for a way of a unit vector and a reach
+ * of some hundred units: the product at Q32. The two roundings move the sum by less
+ * than 2^-9, so where it is not that near a whole number its whole part is the float's;
+ * one time in 256 the float is asked. */
+static s16 __attribute__((noinline, target("arm")))
+ndsAfterImageReach(s32 at, f32 way, f32 reach)
+{
+    union { f32 f; u32 u; } w = { way };
+    union { f32 f; u32 u; } r = { reach };
+    const u32 shift = 268u - ((w.u >> 23) & 0xffu) - ((r.u >> 23) & 0xffu);
+
+    if (shift < 48u)
+    {
+        const u64 far = ((u64)((w.u & 0x7fffffu) | 0x800000u) *
+                         ((r.u & 0x7fffffu) | 0x800000u)) >> shift;
+        const s64 sum = ((s64)at << 32) +
+            ((((w.u ^ r.u) >> 31) != 0u) ? -(s64)far : (s64)far);
+
+        if ((u32)((u32)sum + 0x800000u) >= 0x1000000u)
+        {
+            return (s16)((s32)(sum >> 32) + ((sum < 0) ? 1 : 0));
+        }
+    }
+    return (s16)(at + (way * reach));
+}
+
+/* One strip of the trail: the edges' line from `var_f20` to `var_f22` along each
+ * one's direction, `color1` at the first end. */
+static void ndsFighterDrawAfterImageStrip(const NDSAfterImageEdge *edges,
+                                          u32 count, f32 var_f20, f32 var_f22,
+                                          const u8 color1[3],
+                                          const u8 color2[3])
+{
+    s16 xyz[NDS_AFTERIMAGE_MAX_EDGES * 2u][3];
+    u8 rgba[NDS_AFTERIMAGE_MAX_EDGES * 2u][4];
+    s16 origin[3];
+    NDSRendererMatrix20p12 composed;
+    u32 v;
+
+    if (count < 2u)
     {
         return;
     }
-    origin[0] = xyz[0][0];
-    origin[1] = xyz[0][1];
-    origin[2] = xyz[0][2];
-    for (v = 0u; v < count; v++)
+    for (v = 0u; v < count * 2u; v++)
     {
+        const NDSAfterImageEdge *const edge = &edges[v >> 1];
+        const f32 *const way = &edge->way.x;
+        const f32 reach = ((v & 1u) != 0u) ? var_f22 : var_f20;
+        const u8 *const color = ((v & 1u) != 0u) ? color2 : color1;
         u32 axis;
 
         for (axis = 0u; axis < 3u; axis++)
         {
-            s32 d = (s32)xyz[v][axis] - (s32)origin[axis];
+            const s16 place = ndsAfterImageReach(edge->at[axis], way[axis], reach);
+            s32 d;
 
+            if (v == 0u)
+            {
+                origin[axis] = place;
+            }
+            d = (s32)place - (s32)origin[axis];
             if ((d > NDS_RENDERER_AFTERIMAGE_VERTEX_LIMIT) ||
                 (d < -NDS_RENDERER_AFTERIMAGE_VERTEX_LIMIT))
             {
@@ -4098,7 +3885,9 @@ static void ndsFighterDrawAfterImageStrip(FTStruct *fp, f32 var_f20,
                 return;
             }
             xyz[v][axis] = (s16)d;
+            rgba[v][axis] = color[axis];
         }
+        rgba[v][3] = edge->alpha;
     }
     if (ndsRendererAdapterBuildWorldOriginMtx(
             (gGCCurrentCamera != NULL) ? CObjGetStruct(gGCCurrentCamera) : NULL,
@@ -4107,11 +3896,13 @@ static void ndsFighterDrawAfterImageStrip(FTStruct *fp, f32 var_f20,
         return;
     }
     (void)ndsRendererSubmitAfterImage(&composed, (const s16 (*)[3])xyz,
-                                      (const u8 (*)[4])rgba, count);
+                                      (const u8 (*)[4])rgba, count * 2u);
 }
 
 static void ndsFighterDrawAfterImage(FTStruct *fp)
 {
+    NDSAfterImageEdge edges[NDS_AFTERIMAGE_MAX_EDGES];
+    u32 count;
     u8 color1[3];
     u8 color2[3];
     f32 var_f20;
@@ -4162,13 +3953,17 @@ static void ndsFighterDrawAfterImage(FTStruct *fp)
 #undef NDS_AFTERIMAGE_RGB
     /* A row with a gap (P6, owner 2026-10-19: Palutena's staff, its middle third
      * clear) is two strips of the same samples around it. */
+    count = ndsFighterAfterImageEdges(fp, edges);
     if (gap_lo < gap_hi)
     {
-        ndsFighterDrawAfterImageStrip(fp, var_f20, gap_lo, color1, color2);
-        ndsFighterDrawAfterImageStrip(fp, gap_hi, var_f22, color1, color2);
+        ndsFighterDrawAfterImageStrip(edges, count, var_f20, gap_lo, color1,
+                                      color2);
+        ndsFighterDrawAfterImageStrip(edges, count, gap_hi, var_f22, color1,
+                                      color2);
         return;
     }
-    ndsFighterDrawAfterImageStrip(fp, var_f20, var_f22, color1, color2);
+    ndsFighterDrawAfterImageStrip(edges, count, var_f20, var_f22, color1,
+                                  color2);
 }
 
 void ndsFighterDisplayContractSubmit(GObj *fighter_gobj)

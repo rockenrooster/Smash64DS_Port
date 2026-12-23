@@ -1309,13 +1309,6 @@ typedef struct NDSNativeHierarchyPreparedRun
 typedef struct NDSNativeFighterOwnerExecution
 {
     NDSRendererTraversalState traversal;
-    NDSRendererStats preflight_stats;
-    NDSNativeMatrix3x3 hierarchy_world[
-        NDS_NATIVE_FIGHTER_HIERARCHY_JOINT_MAX];
-    NDSNativeHierarchyPreparedEpoch hierarchy_epochs[
-        NDS_NATIVE_FIGHTER_HIERARCHY_EPOCH_COUNT];
-    NDSNativeHierarchyPreparedRun hierarchy_runs[
-        NDS_NATIVE_FIGHTER_HIERARCHY_EPOCH_COUNT];
     NDSRendererStats *stats;
     NDSRendererVertexCache *vertex_cache;
     u32 slot;
@@ -1335,6 +1328,20 @@ typedef struct NDSNativeFighterOwnerExecution
     u32 texture_memo_owner_key;
     u32 active;
 } NDSNativeFighterOwnerExecution;
+
+/* The scratch of the hierarchy way (nds_renderer_native_hierarchy.c), which no ROM of
+ * today links: on its own, so that it goes with it. */
+typedef struct NDSNativeFighterHierarchyExecution
+{
+    NDSRendererTraversalState traversal;
+    NDSRendererStats preflight_stats;
+    NDSNativeMatrix3x3 hierarchy_world[
+        NDS_NATIVE_FIGHTER_HIERARCHY_JOINT_MAX];
+    NDSNativeHierarchyPreparedEpoch hierarchy_epochs[
+        NDS_NATIVE_FIGHTER_HIERARCHY_EPOCH_COUNT];
+    NDSNativeHierarchyPreparedRun hierarchy_runs[
+        NDS_NATIVE_FIGHTER_HIERARCHY_EPOCH_COUNT];
+} NDSNativeFighterHierarchyExecution;
 
 
 typedef struct NDSNativeStagePreparedDense
@@ -1594,6 +1601,7 @@ typedef struct NDSNativeStageValidationCache
 /* Stage segments straddle the fighter display links, so their accepted
  * preflight must survive the two complete fighter-owner submissions. */
 static NDSNativeFighterOwnerExecution sNdsNativeFighterOwnerExecution;
+static NDSNativeFighterHierarchyExecution sNdsNativeFighterHierarchyExecution;
 static NDSNativeStageOwnerExecution sNdsNativeStageOwnerExecution;
 /* R2-07 leg A. The prepared run table was re-proved against the texture cache
  * ~195 times a frame (54 runs x the reuse key, the commit gate and the replay

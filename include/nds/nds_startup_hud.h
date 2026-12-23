@@ -395,11 +395,6 @@ extern volatile u32 gNdsFtrPreWalkFirst;
  * New and Evict separate a genuinely first-seen MObj from table thrash, because
  * a thrashing table reports every call as new and would read as "everything
  * varies". */
-extern volatile u32 gNdsFtrPreMatCalls;
-extern volatile u32 gNdsFtrPreMatSame;
-extern volatile u32 gNdsFtrPreMatVariant;
-extern volatile u32 gNdsFtrPreMatNew;
-extern volatile u32 gNdsFtrPreMatEvict;
 /* Reset: Transient is the bzero-carrying one (70% of the fighter draw's memset
  * traffic per the note at reloc_backend_renderer_dl.c:13474); Runtime is the
  * eleven-store alternative. Both call sites choose between them on

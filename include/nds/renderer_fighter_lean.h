@@ -506,15 +506,16 @@ s32 ndsFtrLeanKernelCompose(const NDSFtrLeanJoint *joint, u32 joint_count,
 /* 2026-10-13: walk every root, copying none (ROOT BLOCKS in
  * nds_renderer_native_common.c): the lab verify arm's fresh list. */
 #define NDS_FTR_LEAN_ENTRY_NOCOPY 0x800u
-/* The plan's roots' material rows, built as the materializer asks for them (a
- * root it copies needs none). */
+/* The plan's roots' material rows. Whoever reads a root's asks for them just
+ * before (a root that is copied needs none): the next root's may take their
+ * place. */
 typedef struct NDSFtrLeanRows
 {
     u32 have;                   /* bit i: root i's are built */
-    /* Builds those of `roots` it does not have; 0 or a decline reason. */
-    u32 (*build)(struct NDSFtrLeanRows *rows, u32 roots);
+    /* Builds root `root`'s unless they are; 0 or a decline reason. */
+    u32 (*build)(struct NDSFtrLeanRows *rows, u32 root);
     const void *plan;           /* the builder's */
-    u32 count;
+    u32 used;                   /* of its pool */
 } NDSFtrLeanRows;
 /* The plan's roots' material words, folded per root by the event path (TU B)
  * for the materializer's block keys (TU A). */
@@ -594,16 +595,15 @@ typedef struct NDSFtrLeanPatchView
 #define NDS_FTR_LEAN_VIEW_PRE(view, root) \
     (&(view)->preambles[(view)->event_index[(root)]])
 /* Plan the list ndsFtrLeanMaterialize makes next, with the same arguments:
- * which held blocks it takes. Returns the roots whose material rows it reads
- * (bit i: root i); the others' need not be built. */
-u32 ndsFtrLeanPlan(u32 battle_slot, u32 entry,
-                   const NDSRendererNativeFighterRoot *inputs, u32 input_count,
-                   u32 owner_slot, u32 use_low_detail, const void *asset_base,
-                   NDSRendererStats *stats);
+ * which held blocks it takes. */
+void ndsFtrLeanPlan(u32 battle_slot, u32 entry,
+                    const NDSRendererNativeFighterRoot *inputs, u32 input_count,
+                    u32 owner_slot, u32 use_low_detail, const void *asset_base,
+                    NDSRendererStats *stats);
 /* A state whose list differs from the active one only in the textures its
  * materials show (LOOKS, nds_renderer_native_lean_blocks.c): PlanLooks returns
- * the roots whose look must be walked first, with their material rows
- * (WalkLooks), or NDS_FTR_LEAN_NO_LOOKS; ShowLooks then learns the state as a
+ * the roots whose look must be walked first (WalkLooks: 0 or a decline), or
+ * NDS_FTR_LEAN_NO_LOOKS; ShowLooks then learns the state as a
  * variant of the active list and returns the code to activate, or
  * NDS_FTR_LEAN_ENTRY_NONE. */
 #define NDS_FTR_LEAN_NO_LOOKS 0xffffffffu
@@ -611,10 +611,10 @@ u32 ndsFtrLeanPlanLooks(u32 battle_slot, const u32 *key,
                         const NDSRendererNativeFighterRoot *inputs,
                         u32 input_count, u32 owner_slot, u32 use_low_detail,
                         const void *asset_base, NDSRendererStats *stats);
-void ndsFtrLeanWalkLooks(u32 missing,
-                         const NDSRendererNativeFighterRoot *inputs,
-                         u32 input_count, const void *asset_base,
-                         NDSRendererStats *stats);
+u32 ndsFtrLeanWalkLooks(u32 missing,
+                        const NDSRendererNativeFighterRoot *inputs,
+                        u32 input_count, const void *asset_base,
+                        NDSFtrLeanRows *rows, NDSRendererStats *stats);
 u32 ndsFtrLeanShowLooks(u32 battle_slot, const u32 *key);
 extern volatile u32 gNdsFtrLeanBlocksVerify;    /* lab, NDS_TICK_HUD only */
 void ndsFtrLeanLookCheck(u32 battle_slot, u32 fresh);
@@ -683,6 +683,9 @@ typedef struct NDSFtrLeanSteadyList
 } NDSFtrLeanSteadyList;
 u32 ndsFtrLeanPacketSteadyArm(u32 battle_slot, NDSFtrLeanSteadyList *list);
 u32 ndsFtrLeanPacketSteady(u32 battle_slot, const NDSFtrLeanSteadyList *list);
+/* The active list shows the pictures its materials fold to (`material_key`, an entry
+ * key's first word): TRUE when it holds them as one of its records. */
+u32 ndsFtrLeanPacketPictures(u32 battle_slot, u32 material_key);
 u32 ndsFtrLeanPacketSteadyTint(
     u32 battle_slot, const NDSFtrLeanSteadyList *list,
     const NDSRendererNativeFighterPreamble *preambles, const u8 *event_index,

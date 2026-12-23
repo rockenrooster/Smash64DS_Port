@@ -1184,179 +1184,6 @@ static void __attribute__((noinline)) ndsRendererRunTextureMemoFill(
 }
 
 
-/* Cycle 110, Requirement 3: the prepared dense UVs are IMMUTABLE fighter state,
- * not per-frame work.
- *
- * Whole-match proof at NDS_FIGHTER_RUN_PROOF=2: the UV loop performed
- * **246,736 writes** and produced **106 distinct dense vertices**, with
- * `gNdsUvChangeCount == 0` — not one of those writes ever changed a value —
- * and `gNdsUvOutOfRange == 0`, so the proof array covered every id. 154 writes
- * a frame to re-derive a constant.
- *
- * `dense->s/t` is baked asset data and these five are the entire remaining
- * dependency, so recording the ones that produced a run's current contents says
- * exactly when the loop would rewrite what is already there. Compared, not
- * hashed: five compares are cheaper than five multiplies and leave no collision
- * to argue about. 1,340 bytes of bss for 67 runs, and nothing new is cached —
- * `sNdsNativeFighterPreparedDense` already existed and already held this answer.
- *
- * What a per-run key cannot see is two runs sharing a dense id with different
- * inputs. That is a property of the BAKED `sNdsNativeFighterRunUniqueDense`
- * table, not of the frame, and `gNdsUvChangeCount` is its detector. */
-typedef struct NDSNativeFighterRunUvInputs
-{
-    u32 scale_s;
-    u32 scale_t;
-    u32 origin_s;
-    u32 origin_t;
-    s32 offset;
-    /* High and low programs reuse run indices but do not reuse dense IDs.  The
-     * source can cross that detail boundary between a 2-player and 3+ player
-     * scene without changing the texture metrics, so table identity is part of
-     * the memo key. */
-    const NDSNativeFighterRuntimeTables *tables;
-    /* The arena fence, same key the fighter material block uses. A restart
-     * rewinds the taskman heap and could reload a different dense table behind
-     * the same run index with the same texture metrics; without this the stamp
-     * would skip on the strength of metrics that no longer describe the
-     * vertices. One compare, and the P1 milestone restarts from Results. */
-    u32 heap_generation;
-} NDSNativeFighterRunUvInputs;
-
-/* P2-2p8: four-player battle alternates independent runtime table images
- * through this one renderer. A single run-index stamp made each table evict
- * the previous table even though their prepared_dense arrays are independent,
- * forcing the same immutable UVs to be rebuilt every frame.
- *
- * Key this residency by the storage that actually owns the prepared result,
- * not by player slot. Mirrors intentionally share one runtime table and one
- * prepared_dense array; giving them separate player stamps would allow player
- * A to skip after player B overwrote that shared array. Table identity avoids
- * that stale-hit class: equal tables compare the full UV inputs, while distinct
- * tables retain independent stamps. Four ways cover the maximum four distinct
- * fighter table images alive in a match. Auxiliary namespaces (Kirby copy-hat
- * and Link boomerang) may evict one row temporarily; that is only a performance
- * miss, because eviction forces a rebuild and can never authorize a stale skip.
- */
-#define NDS_RUN_UVMEMO_WAYS 4u
-static NDSNativeFighterRunUvInputs
-    sNdsNativeFighterRunUvInputs[NDS_RUN_MEMO_MAX]
-                                      [NDS_RUN_UVMEMO_WAYS];
-static u8 sNdsNativeFighterRunUvVictim[NDS_RUN_MEMO_MAX];
-/* Rows dropped because the image they described was bound or unbound. A CSS
- * browse that revisits fighters must move this; a match must not, except at a
- * Kirby copy. */
-volatile u32 gNdsNativeFighterRunUvForgotten;
-
-/* THE MEMO VOUCHES FOR BYTES IN A RELOADABLE IMAGE, SO A RELOAD MUST FORGET IT.
- *
- * `prepared_dense` -- where ndsRendererNativeRebuildProductionRunUv writes the
- * s/t this memo vouches for -- lives INSIDE the owner image
- * (ndsRendererNativeBindOwnerImage: "Image RAM owns mutable prepared-dense
- * scratch"), and generate_nds_native_owner_images.py ships it with positions
- * only, so every freshly loaded image carries s = t = 0. The memo's key is the
- * tables STRUCT -- static, one per owner and detail -- plus
- * gNdsTaskmanHeapGeneration. A CSS preview released and loaded again (hover
- * away from a fighter and back) changes neither: same struct, same arena
- * generation, same texture metrics. The first draw after the reload therefore
- * hit this memo, skipped the rebuild, and sampled every textured vertex of the
- * run at texel (0,0) -- Link gray, an eye with no pupil, a face the wrong
- * colour, and more of it the longer the CSS was browsed, because each revisit
- * adds a fighter and the 4-way rows age out one run at a time (which is how ONE
- * eye goes blank while the other survives). A Kirby copy hat reloaded into its
- * fixed per-slot struct mid-battle has the same hole.
- *
- * NDS_IMG_BIND calls this on every bind and unbind. Clearing `tables` returns
- * the row to the free pool ReserveMiss already prefers, and a NULL row can
- * never match a live lookup, so the next draw of that owner rebuilds. Cold:
- * 67 x 4 compares per image load, never per frame. */
-static void ndsRendererNativeForgetFighterRunUvTables(const void *tables)
-{
-    u32 run_index;
-    u32 way;
-
-    if (tables == NULL)
-    {
-        return;
-    }
-    for (run_index = 0u; run_index < NDS_RUN_MEMO_MAX; run_index++)
-    {
-        for (way = 0u; way < NDS_RUN_UVMEMO_WAYS; way++)
-        {
-            NDSNativeFighterRunUvInputs *uv =
-                &sNdsNativeFighterRunUvInputs[run_index][way];
-
-            if ((const void *)uv->tables == tables)
-            {
-                uv->tables = NULL;
-                NDS_DIAG(gNdsNativeFighterRunUvForgotten++);
-            }
-        }
-    }
-}
-
-static inline __attribute__((always_inline))
-NDSNativeFighterRunUvInputs *ndsRendererNativeFighterRunUvLookup(
-    u32 run_index)
-{
-    u32 way;
-
-    if (run_index >= NDS_RUN_MEMO_MAX)
-    {
-        return NULL;
-    }
-    for (way = 0u; way < NDS_RUN_UVMEMO_WAYS; way++)
-    {
-        NDSNativeFighterRunUvInputs *uv =
-            &sNdsNativeFighterRunUvInputs[run_index][way];
-
-        if (uv->tables == sNdsNativeFighterActiveTables)
-        {
-            return uv;
-        }
-    }
-    return NULL;
-}
-
-static NDSNativeFighterRunUvInputs *NDS_RENDERER_NATIVE_FIGHTER_MAIN_CODE
-ndsRendererNativeFighterRunUvReserveMiss(
-    u32 run_index)
-{
-    NDSNativeFighterRunUvInputs *uv;
-    u32 way;
-
-    if (run_index >= NDS_RUN_MEMO_MAX)
-    {
-        return NULL;
-    }
-    /* Called only after the hot lookup has proved this table absent.  Do not
-     * repeat that six-way search here: besides doing duplicate work on a miss,
-     * inlining both searches overflowed the 32 KiB native-fighter ITCM by 88 B.
-     * Miss allocation is cold setup work, so keep it in main RAM. */
-    for (way = 0u; way < NDS_RUN_UVMEMO_WAYS; way++)
-    {
-        uv = &sNdsNativeFighterRunUvInputs[run_index][way];
-        if (uv->tables == NULL)
-        {
-            return uv;
-        }
-    }
-    way = (u32)sNdsNativeFighterRunUvVictim[run_index];
-    if (way >= NDS_RUN_UVMEMO_WAYS)
-    {
-        way = 0u;
-    }
-    sNdsNativeFighterRunUvVictim[run_index] =
-        (u8)(((way + 1u) < NDS_RUN_UVMEMO_WAYS) ? (way + 1u) : 0u);
-    return &sNdsNativeFighterRunUvInputs[run_index][way];
-}
-#if NDS_TICK_HUD
-/* Engagement proof. Skip should be ~99.96% of calls; a Build rate above the
- * 106 first-fills means the invariant above stopped holding. */
-volatile u32 gNdsRunUvSkip;
-volatile u32 gNdsRunUvBuild;
-#endif
-
 #if NDS_LINK
 typedef struct NDSNativeTexgenDirectionQ15
 {
@@ -1549,18 +1376,13 @@ static s32 ndsRendererNativeTexgenCoord(
 }
 #endif
 
-/* The production UV memo miss is a setup/invalidated-data path, not steady
- * state. c200 executes the equality/validity guard but no instruction in this
- * rebuild body during the 1,600-frame gate window. Keep the exact writes and
- * proof hooks, but do not reserve ITCM for a branch the hot path does not take. */
 static s32 __attribute__((noinline, cold))
 ndsRendererNativeRebuildProductionRunUv(
     u32 run_index,
     u32 unique_first,
     u32 unique_count,
     const NDSRendererStats *stats,
-    NDSRendererTraversalState *state,
-    NDSNativeFighterRunUvInputs *uv)
+    NDSRendererTraversalState *state)
 {
     u32 unique_offset;
 #if NDS_LINK
@@ -1648,19 +1470,6 @@ ndsRendererNativeRebuildProductionRunUv(
             ((s32)state->texture_prepare_origin_t << 2) +
             state->texture_prepare_offset);
     }
-    if (uv != NULL)
-    {
-        uv->scale_s = state->texture_prepare_scale_s;
-        uv->scale_t = state->texture_prepare_scale_t;
-        uv->origin_s = state->texture_prepare_origin_s;
-        uv->origin_t = state->texture_prepare_origin_t;
-        uv->offset = state->texture_prepare_offset;
-        uv->tables = sNdsNativeFighterActiveTables;
-        uv->heap_generation = gNdsTaskmanHeapGeneration;
-    }
-#if NDS_TICK_HUD
-    NDS_DIAG(gNdsRunUvBuild++);
-#endif
     return TRUE;
 }
 
@@ -1942,58 +1751,10 @@ ndsRendererNativePrepareProductionRunCore(
      * the live dense UVs once.  Mode-8 keeps its original immediate path. */
     if ((policy->textured != 0u) && (hierarchy_run == NULL))
     {
-        /* See sNdsNativeFighterRunUvInputs: these five plus baked vertex data
-         * are the whole dependency, so equal inputs mean the loop below would
-         * write back exactly what is already there. */
-        NDSNativeFighterRunUvInputs *uv =
-            ndsRendererNativeFighterRunUvLookup(run_index);
-
-        if ((stats->geometry_mode & NDS_RENDERER_GEOM_TEXTURE_GEN) != 0u)
+        if (ndsRendererNativeRebuildProductionRunUv(
+                run_index, unique_first, unique_count, stats, state) == FALSE)
         {
-            /* Texgen depends on this root's live modelview and the camera
-             * LookAt vectors. It is not a run-index memo unless those become
-             * part of the key. Link's texgen run owns all 28 of its dense IDs
-             * in both detail levels, so rebuilding it cannot poison a normal-UV
-             * run's prepared storage. */
-            if (ndsRendererNativeRebuildProductionRunUv(
-                    run_index, unique_first, unique_count,
-                    stats, state, NULL) == FALSE)
-            {
-                return ndsRendererNativeDirectReject(stats);
-            }
-            if (uv != NULL)
-            {
-                /* Texgen writes this table's shared prepared_dense storage from
-                 * live modelview/LookAt state. Any ordinary-UV stamp for the
-                 * same table is stale until it rebuilds. */
-                uv->tables = NULL;
-            }
-        }
-        else if ((uv != NULL) &&
-            (uv->scale_s == state->texture_prepare_scale_s) &&
-            (uv->scale_t == state->texture_prepare_scale_t) &&
-            (uv->origin_s == state->texture_prepare_origin_s) &&
-            (uv->origin_t == state->texture_prepare_origin_t) &&
-            (uv->offset == state->texture_prepare_offset) &&
-            (uv->tables == sNdsNativeFighterActiveTables) &&
-            (uv->heap_generation == gNdsTaskmanHeapGeneration))
-        {
-#if NDS_TICK_HUD
-            NDS_DIAG(gNdsRunUvSkip++);
-#endif
-        }
-        else
-        {
-            if (uv == NULL)
-            {
-                uv = ndsRendererNativeFighterRunUvReserveMiss(run_index);
-            }
-            if (ndsRendererNativeRebuildProductionRunUv(
-                    run_index, unique_first, unique_count,
-                    stats, state, uv) == FALSE)
-            {
-                return ndsRendererNativeDirectReject(stats);
-            }
+            return ndsRendererNativeDirectReject(stats);
         }
     }
 

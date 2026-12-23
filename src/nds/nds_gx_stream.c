@@ -500,6 +500,31 @@ void ndsGxsWords(uint32_t command, const uint32_t *words, uint32_t count)
     gNdsGxs.at = p;
 }
 
+/* Eight words at a time: a word by itself took 14 ticks, most of them spent on the
+ * way to memory (2026-12-23). */
+static uint32_t *__attribute__((noinline, target("arm")))
+ndsGxsBurst(uint32_t *to, const uint32_t *from, uint32_t count)
+{
+    __asm__ volatile(
+        "    subs    %2, %2, #8\n"
+        "    blo     2f\n"
+        "1:  ldmia   %1!, {r3-r9, r12}\n"
+        "    subs    %2, %2, #8\n"
+        "    stmia   %0!, {r3-r9, r12}\n"
+        "    bhs     1b\n"
+        "2:  adds    %2, %2, #8\n"
+        "    beq     4f\n"
+        "3:  ldr     r3, [%1], #4\n"
+        "    subs    %2, %2, #1\n"
+        "    str     r3, [%0], #4\n"
+        "    bne     3b\n"
+        "4:\n"
+        : "+r"(to), "+r"(from), "+r"(count)
+        :
+        : "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r12", "cc", "memory");
+    return to;
+}
+
 void ndsGxsCopy(const uint32_t *words, uint32_t count)
 {
     const uint32_t step = gNdsGxs.step;
@@ -522,6 +547,12 @@ void ndsGxsCopy(const uint32_t *words, uint32_t count)
         }
         p = gNdsGxs.at;
         count -= n;
+        if (step == sizeof(uint32_t))
+        {
+            gNdsGxs.at = ndsGxsBurst((uint32_t *)p, words, n);
+            words += n;
+            continue;
+        }
         while (n-- != 0u)
         {
             *p = *words++;

@@ -281,7 +281,7 @@ void ndsFtrLeanNoteTexturePart(u32 slot)
  * unchanged, each MObj with a live animation still hashes as when the entry
  * was selected, and -- after any old-path draw of this fighter, and on every
  * draw of the oracle routes -- the whole identity is still that one. */
-#define NDS_FTR_LEAN_WATCH_MAX 6u
+#define NDS_FTR_LEAN_WATCH_MAX 16u      /* Samus's beam has twelve */
 #define NDS_FTR_LEAN_WATCH_ALL 0xffu
 /* Keys a slot remembers its lists' walks for (ndsFtrLeanMaterializeFor). */
 #define NDS_FTR_LEAN_WALK_MEMO 16u
@@ -1270,70 +1270,60 @@ ndsFtrLeanFoldMaterials(NDSFtrLeanInstance *inst, u32 root, u32 *ident)
     return n;
 }
 
-/* The material rows of the plan's roots in `roots` (bit i: root i), for a list
- * about to be materialized: each row rebuilt where its key moved (the old path's
- * own key: MObj, heap generation, animation hash), then validated. 0 or a
- * decline. */
+/* The material rows of the roots a walk reads, built of their live MObjs as it
+ * comes to them (NDSFtrLeanRows). A match makes a list now and then, of a root or
+ * two that no list holds; until 2026-12-23 every part of every fighter had nine rows
+ * of its own here, 32 KB with their keys. */
+#define NDS_FTR_LEAN_ROW_POOL 32u
+_Static_assert(NDS_FTR_LEAN_ROW_POOL >=
+                   NDS_RENDERER_ADAPTER_NATIVE_MATERIAL_MAX,
+               "one root's rows fit the pool");
+static NDSRendererNativeMaterial sNdsFtrLeanRowPool[NDS_FTR_LEAN_ROW_POOL];
+
 static u32 __attribute__((noinline, cold, optimize("Os")))
-ndsFtrLeanBuildRows(const NDSFtrLeanInstance *inst, u32 count, u32 roots)
+ndsFtrLeanRowsBuild(NDSFtrLeanRows *rows, u32 root)
 {
-    u32 i;
+    const NDSFtrLeanInstance *const inst = rows->plan;
+    const DObj *const dobj = inst->material_dobjs[root];
+    const u32 count = inst->material_counts[root];
+    NDSRendererNativeMaterial *at;
+    MObj *mobj;
+    u32 n = 0u;
 
-    sNdsRendererAdapterMaterialRowsUsed = 1u;
-    for (i = 0u; i < count; i++)
+    if ((rows->have & (1u << root)) != 0u)
     {
-        if ((roots & (1u << i)) == 0u)
-        {
-            continue;
-        }
-        {
-            const u32 row = sNdsRendererAdapterNativeOwnerMaterialRows[i];
-            NDSRendererNativeMaterial *rows =
-                sNdsRendererAdapterNativeOwnerMaterials[row];
-            NDSRendererAdapterMaterialKey *keys =
-                sNdsRendererAdapterNativeOwnerMaterialKeys[row];
-            const MObj *mobj;
-            u32 n = 0u;
-
-            for (mobj = (inst->material_dobjs[i] != NULL) ?
-                     inst->material_dobjs[i]->mobj : NULL;
-                 mobj != NULL; mobj = mobj->next)
-            {
-                const u32 hash = ndsRendererAdapterMaterialAnimHash(mobj);
-
-                if (n >= NDS_RENDERER_ADAPTER_NATIVE_MATERIAL_MAX)
-                {
-                    return nNDSFtrLeanDeclineMaterial;
-                }
-                /* The row's key (2026-10-06), as the old path keeps it: a row
-                 * entry built from this MObj with these complete inputs this
-                 * heap generation holds the snapshot a build would make, bit for
-                 * bit (the build is a pure function of the hashed inputs; this
-                 * one does not advance the texture ids, so the hash is the
-                 * MObj's before and after). */
-                if ((keys[n].mobj != mobj) ||
-                    (keys[n].heap_generation != gNdsTaskmanHeapGeneration) ||
-                    (keys[n].hash != hash))
-                {
-                    if (ndsRendererAdapterBuildNativeMaterialSnapshot(
-                            (MObj *)mobj, &rows[n], FALSE, NULL, NULL) == FALSE)
-                    {
-                        keys[n].mobj = NULL;
-                        return nNDSFtrLeanDeclineMaterial;
-                    }
-                    keys[n].mobj = mobj;
-                    keys[n].heap_generation = gNdsTaskmanHeapGeneration;
-                    keys[n].hash = hash;
-                }
-                n++;
-            }
-            if ((n != inst->material_counts[i]) ||
-                (ndsRendererAdapterValidateNativeOwnerMaterials(rows, n) == FALSE))
-            {
-                return nNDSFtrLeanDeclineMaterial;
-            }
-        }
+        return 0u;
     }
+    if (count > NDS_RENDERER_ADAPTER_NATIVE_MATERIAL_MAX)
+    {
+        return nNDSFtrLeanDeclineMaterial;
+    }
+    if (rows->used + count > NDS_FTR_LEAN_ROW_POOL)
+    {
+        rows->have = 0u;
+        rows->used = 0u;
+    }
+    at = &sNdsFtrLeanRowPool[rows->used];
+    for (mobj = (dobj != NULL) ? dobj->mobj : NULL; mobj != NULL;
+         mobj = mobj->next)
+    {
+        if ((n >= count) ||
+            (ndsRendererAdapterBuildNativeMaterialSnapshot(
+                 mobj, &at[n], FALSE, NULL, NULL) == FALSE))
+        {
+            return nNDSFtrLeanDeclineMaterial;
+        }
+        n++;
+    }
+    if ((n != count) ||
+        (ndsRendererAdapterValidateNativeOwnerMaterials(at, n) == FALSE))
+    {
+        return nNDSFtrLeanDeclineMaterial;
+    }
+    sNdsRendererAdapterNativeOwnerWorkspace.production_roots[root].materials =
+        at;
+    rows->used += count;
+    rows->have |= 1u << root;
     return 0u;
 }
 
@@ -1351,11 +1341,9 @@ static u32 ndsFtrLeanWalkTag(const u32 *key)
 }
 
 /* The roots as a walk reads them, for a list or a look about to be made (a held
- * list takes none of it): the material rows, in the old path's own storage and row
- * mapping, and the production inputs and configs, the fields
- * ndsRendererAdapterRefreshNativePacketInputs refreshes and those
- * ndsRendererAdapterBuildNativeProductionInputs sets once. Texture data resolves
- * through loaded-file pointers, so no DL resolver is needed. */
+ * list takes none of it): the production inputs and configs, but for the material
+ * rows (ndsFtrLeanRowsBuild). Texture data resolves through loaded-file pointers, so
+ * no DL resolver is needed. */
 static void __attribute__((noinline, cold, optimize("Os")))
 ndsFtrLeanSetInputs(const NDSFtrLeanInstance *inst, u32 color_modulate)
 {
@@ -1367,17 +1355,13 @@ ndsFtrLeanSetInputs(const NDSFtrLeanInstance *inst, u32 color_modulate)
     {
         ndsRendererAdapterPrimeProductionInputs(ws);
     }
-    sNdsRendererAdapterMaterialRowClaimMask = 0u;
     for (i = 0u; i < inst->root_count; i++)
     {
         NDSRendererNativeFighterRoot *input = &ws->production_roots[i];
         NDSRendererConfig *config = &ws->production_configs[i];
         const NDSRendererNativeFighterPreamble *preamble =
             &sNdsFighterDisplayReplayPreambles[inst->event_index[i]];
-        const u32 row =
-            ndsRendererAdapterMaterialRow(inst->material_dobjs[i], i);
 
-        sNdsRendererAdapterNativeOwnerMaterialRows[i] = (u8)row;
         config->initial_geometry_mode = preamble->geometry_mode;
         config->color_modulate = color_modulate;
         config->initial_projection = &sNdsFtrLeanProjection;
@@ -1385,7 +1369,7 @@ ndsFtrLeanSetInputs(const NDSFtrLeanInstance *inst, u32 color_modulate)
         config->user = NULL;
         input->root_offset = inst->root_offsets[i];
         input->material_count = inst->material_counts[i];
-        input->materials = sNdsRendererAdapterNativeOwnerMaterials[row];
+        input->materials = sNdsFtrLeanRowPool;      /* until they are built */
         input->asset_base = inst->root_base[i];
         input->preamble = preamble;
         input->modelview_matrix = &sNdsFtrLeanWorlds[i];
@@ -1431,6 +1415,7 @@ ndsFtrLeanEventLooks(u32 slot, const NDSFtrLeanInstance *inst, const u32 *key,
 {
     const NDSRendererNativeFighterRoot *inputs =
         sNdsRendererAdapterNativeOwnerWorkspace.production_roots;
+    NDSFtrLeanRows rows = { 0u, ndsFtrLeanRowsBuild, inst, 0u };
     NDSRendererStats stats;
     u32 missing;
 
@@ -1442,30 +1427,17 @@ ndsFtrLeanEventLooks(u32 slot, const NDSFtrLeanInstance *inst, const u32 *key,
     }
     if (missing != 0u)
     {
-        if (ndsFtrLeanBuildRows(inst, count, missing) != 0u)
+        ndsFtrLeanSeedStats(&stats);
+        ndsRendererProfileSetOwner(ndsFighterNativeOwnerProfileId(owner_slot));
+        missing = ndsFtrLeanWalkLooks(missing, inputs, count, owner_file->data,
+                                      &rows, &stats);
+        ndsRendererProfileSetOwner(NDS_RENDERER_PROFILE_OWNER_NONE);
+        if (missing != 0u)
         {
             return NDS_FTR_LEAN_ENTRY_NONE;
         }
-        ndsFtrLeanSeedStats(&stats);
-        ndsRendererProfileSetOwner(ndsFighterNativeOwnerProfileId(owner_slot));
-        ndsFtrLeanWalkLooks(missing, inputs, count, owner_file->data, &stats);
-        ndsRendererProfileSetOwner(NDS_RENDERER_PROFILE_OWNER_NONE);
     }
     return ndsFtrLeanShowLooks(slot, key);
-}
-
-static u32 __attribute__((noinline, cold, optimize("Os")))
-ndsFtrLeanRowsBuild(NDSFtrLeanRows *rows, u32 roots)
-{
-    const u32 need = roots & ~rows->have;
-    const u32 reason = (need != 0u) ?
-        ndsFtrLeanBuildRows(rows->plan, rows->count, need) : 0u;
-
-    if (reason == 0u)
-    {
-        rows->have |= need;
-    }
-    return reason;
 }
 
 /* The one fighter whose every list outgrows an entry, at either detail:
@@ -1496,7 +1468,7 @@ ndsFtrLeanMaterializeFor(u32 slot, u32 *entry, const u32 *key, u32 count,
      * a 1,300 B static); the old path's DrawForSlot keeps the same block on
      * its stack at the same depth. */
     NDSFtrLeanInstance *inst = &sNdsFtrLeanInstances[slot];
-    NDSFtrLeanRows rows = { 0u, ndsFtrLeanRowsBuild, inst, count };
+    NDSFtrLeanRows rows = { 0u, ndsFtrLeanRowsBuild, inst, 0u };
     NDSRendererStats stats;
     u32 reason;
     u32 wide;
@@ -1548,14 +1520,8 @@ ndsFtrLeanMaterializeFor(u32 slot, u32 *entry, const u32 *key, u32 count,
              ((mode == 2u) ? NDS_FTR_LEAN_ENTRY_VTX10H : 0u)) |
             /* The lab verify arm's fresh list walks every root. */
             ((allow_wide == FALSE) ? NDS_FTR_LEAN_ENTRY_NOCOPY : 0u);
-        reason = ndsFtrLeanRowsBuild(
-            &rows, ndsFtrLeanPlan(slot, code, ws->production_roots, count,
-                                  owner_slot, use_low_detail, owner_file->data,
-                                  &stats));
-        if (reason != 0u)
-        {
-            break;
-        }
+        ndsFtrLeanPlan(slot, code, ws->production_roots, count, owner_slot,
+                       use_low_detail, owner_file->data, &stats);
         reason = ndsFtrLeanMaterialize(
             slot, code, key, ws->production_roots, count, owner_slot,
             owner_file->data, &rows, &stats);
@@ -1845,7 +1811,7 @@ restart:
      * pure function of its MObj's material words, so those are the entry key's
      * word 0: a rebuilt MObj graph, or an animation that moved nothing the rows
      * carry, keeps its list. The rows themselves are built only for a list this
-     * event makes (ndsFtrLeanSetInputs, ndsFtrLeanBuildRows). The instance holds
+     * event makes (ndsFtrLeanSetInputs, ndsFtrLeanRowsBuild). The instance holds
      * the plan's material DObjs and counts (just filled from the resolve, or
      * reused for a material event). */
 rows:
@@ -1904,7 +1870,6 @@ rows:
             /* A wide list owns both halves: nothing to compare it in. */
             if ((held != NDS_FTR_LEAN_ENTRY_NONE) && (entry != held) &&
                 (ndsFtrLeanEntryWide(slot, held) == FALSE) &&
-                (ndsFtrLeanBuildRows(inst, count, 0xffffffffu) == 0u) &&
                 (ndsFtrLeanMaterializeFor(slot, &entry, key, count,
                                           owner_slot, use_low_detail,
                                           owner_file, FALSE) == 0u))
@@ -1964,7 +1929,6 @@ rows:
                 entry = ndsFtrLeanEntryVictim(slot);
                 if ((held != NDS_FTR_LEAN_ENTRY_NONE) && (entry != held) &&
                     (ndsFtrLeanEntryWide(slot, held) == FALSE) &&
-                    (ndsFtrLeanBuildRows(inst, count, 0xffffffffu) == 0u) &&
                     (ndsFtrLeanMaterializeFor(slot, &entry, key, count,
                                               owner_slot, use_low_detail,
                                               owner_file, FALSE) == 0u))

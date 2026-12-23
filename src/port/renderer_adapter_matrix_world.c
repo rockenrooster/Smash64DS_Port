@@ -703,7 +703,6 @@ static void ndsRendererAdapterApplyMvpRecalc(
  * START-restart out of Results -- and never trusted across one. Defined with
  * the plan itself, next to the draw. */
 static void ndsFighterDrawPlanInvalidate(void);
-static void ndsRendererAdapterResetGxSlotTables(void);
 
 /* The last world that ended in a link which is no plain transform
  * (ndsRendererAdapterBuildDObjWorldMatrix). */
@@ -723,7 +722,6 @@ static void ndsRendererAdapterResetSceneCaches(void)
     gNdsSectorArwingBasisDecline = 0u;
 #endif
     ndsFighterDrawPlanInvalidate();
-    ndsRendererAdapterResetGxSlotTables();
     sNdsRendererAdapterCameraCacheFrame = 0u;
     sNdsRendererAdapterCameraCacheCount = 0u;
     sNdsRendererAdapterLinkWorld.dobj = NULL;

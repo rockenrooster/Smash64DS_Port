@@ -481,6 +481,8 @@ endif
 SFILES += nds_float_addsub.s
 # The fighter pose player and key parser, the hot half of nds_ft_pose.c.
 SFILES += nds_ft_pose_arm.s
+# The fighter joint kernel, the hot half of nds_ftr_lean_kernel.c.
+SFILES += nds_ftr_lean_kernel_arm.s
 # The hit search's batch kernel (src/port/nds_hurtbox_reject.c).
 SFILES += nds_hurtbox_arm.s
 ifeq ($(NDS_FREEZE_DIAGNOSTICS),1)

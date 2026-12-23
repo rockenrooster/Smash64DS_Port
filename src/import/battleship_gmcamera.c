@@ -80,6 +80,8 @@ void mpCollisionGetPlayerMapObjPosition(s32 player, Vec3f *pos);
 #pragma weak gmCameraInishieFuncCamera
 /* 2026-10-06: the exact integer-compare form is in battleship_gmcamera_fixed.c. */
 #pragma weak gmCameraCheckTargetInBounds
+/* 2026-12-23: the glass's camera shows nothing here, its definition is there too. */
+#pragma weak gmCameraPlayerMagnifyProcDisplay
 
 /* 2026-12-21: gmCameraDefaultProcDisplay chains the four N64 lists after each
  * of its six captures, for the RDP to run them in order. No list runs here: a

@@ -776,8 +776,8 @@ def verify_camera_binding_contract(repo_root: Path, packet, desc) -> bool:
     adapter = read_split(repo_root / "src/port/renderer_adapter_stage.c")
     binding = re.sub(r"\s+", "", generator.named_c_closure(
         adapter, "ndsRendererAdapterPrepareNativeStageBindingMatrix"))
-    require("(projection_ptr==NULL)&&(modelview_ptr==NULL)" in binding,
-            "native stage admission rejects a completed MVP without separate projection")
+    require("if((modelview_ptr==NULL)||(projection_ptr!=NULL)){returnFALSE;}" in binding,
+            "native stage admission takes something else than a completed MVP without separate projection")
     matrix = read_split(repo_root / "src/port/renderer_adapter_matrix.c")
     predicate = generator.named_c_closure(matrix, "ndsRendererAdapterIsMvpRecalcKind")
     require("kind == nGCMatrixKind48" in predicate, "kind 48 still takes affine local scale")

@@ -21,9 +21,9 @@ Measured in BattleShip source (not proposals):
   (lbcommon.c:1477-1604, mirrored in renderer_adapter_matrix.c:2854-2910).
 
 C implementation under test (proposals, in-repo):
-- ndsRendererAdapterBuildAnimLockInvariantMtx plus accumulator threading in
-  ndsRendererAdapterComposeOwnerWorldsSource
-  (src/port/renderer_adapter_matrix.c). Matrix math only; no interpreter or
+- ndsRendererAdapterBuildAnimLockInvariantMtx
+  (src/port/renderer_adapter_matrix_owner.c), which the pose kernel asks for the
+  joints it leaves (ndsFtrLeanSlowLocal). Matrix math only; no interpreter or
   display-list APIs, so it is allowed under the native-only ROM gate.
 
 These tests replicate the exact integer/float formulas both sides share and
@@ -426,7 +426,6 @@ def test_source_world_compose_order():
 def test_c_source_contains_lock_paths():
     text = read_split(MATRIX_C)
     assert "ndsRendererAdapterBuildAnimLockInvariantMtx" in text
-    assert "lock_accum[joint_index] = lock_accum[parent]" in text
     assert "ftdisplaymain.c:1162" in text
     assert "if ((fp == NULL) || (parts == NULL) || " \
         "(fp->is_use_animlocks != FALSE))" not in text

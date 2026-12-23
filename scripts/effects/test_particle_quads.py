@@ -245,7 +245,8 @@ def build(tmp_path):
         'ndsRendererParticleTransformCenter', 'ndsRendererWhispyPacketReserve', 'ndsRendererParticlePacketSetFinalBinding',
         'ndsRendererAppendParticlePacketStateRaw', 'ndsRendererAppendWhispyPacketScale', 'ndsRendererAppendParticlePacketQuad',
         'ndsRendererSubmitParticleQuadPacket', 'ndsRendererParticleEnvPalette', 'ndsRendererSubmitParticleQuadQ8',
-        'ndsRendererSubmitParticleQuad', 'ndsRendererParticleEnvFind', 'ndsRendererParticleViewMaterial', 'ndsRendererSubmitParticleViewQuad')]
+        'ndsRendererSubmitParticleQuad', 'ndsRendererParticleEnvFind', 'ndsRendererParticleViewMaterial', 'ndsRendererParticleViewGrow',
+        'ndsRendererSubmitParticleViewQuad')]
     parts += [between(game, '#define NDS_PARTICLE_XF_SCALE_SLOTS', '/* |row| of the transform')]
     parts += [function(game, n) for n in (
         'ndsParticleXfAxisScale', 'ndsParticleXfMemoFill', 'ndsParticleCenterQ8', 'ndsParticleSinQ15', 'ndsParticleCellF32',
@@ -289,7 +290,7 @@ def test_compact_path_writes_the_general_paths_words(tmp_path):
             sca = [1.0] * 3 if rng.random() < 0.4 else [rng.choice([1.0, -1.0, 0.0, rng.uniform(-3, 3), rng.uniform(0, 20)]) for _ in range(3)]
             blob += struct.pack('<4I13f', flags, prim, env, status, *pos, size, *tra, *rot, *sca)
     out = subprocess.run([str(exe)], input=blob, capture_output=True, check=True).stdout
-    at, quads, worst, exact, corners = 0, 0, 0.0, 0, 0
+    at, quads, worst, exact, corners, grown = 0, 0, 0.0, 0, 0, 0
     for n in range(cases):
         na, nb = struct.unpack_from('<2I', out, at)
         assert na == nb, f'case {n}: {na:#x} words/drawn/seen against {nb:#x}'
@@ -305,6 +306,7 @@ def test_compact_path_writes_the_general_paths_words(tmp_path):
             if a[i] != 0x22232220:                              # material, scale: exact
                 size = {0x402a: 4, 0x40292b2a: 5, 0x4029: 3, 0x402b2a: 4, 0x1b1112: 5}[a[i]]
                 assert a[i:i + size] == b[i:i + size], (n, i)
+                grown += a[i] == 0x1b1112
                 i += size
                 continue
             signed = [(v + 0x8000) % 0x10000 - 0x8000 for v in (a[i + 3], a[i + 7], a[i + 3] >> 16, a[i + 10] >> 16)]
@@ -322,6 +324,7 @@ def test_compact_path_writes_the_general_paths_words(tmp_path):
                     assert x == y, f'case {n}: word {k} of a quad, {x:#x} against {y:#x}'
             i += 16
     assert at == len(out)
-    print(f'{quads} particles in {cases} passes, {exact} of them word for word; '
+    print(f'{quads} particles in {cases} passes, {exact} of them word for word, the scale grown {grown} times; '
           f'of {corners} coordinates the furthest is {worst:.1f}/16 of a unit past 0.2% of its size')
     assert worst <= 2
+    assert grown > 1000

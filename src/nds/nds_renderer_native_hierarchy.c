@@ -1895,8 +1895,8 @@ static s32 ndsRendererNativePreflightFighterHierarchy(
     NDSRendererStats *stats,
     NDSNativeHierarchyTables *tables)
 {
-    NDSNativeFighterOwnerExecution *execution =
-        &sNdsNativeFighterOwnerExecution;
+    NDSNativeFighterHierarchyExecution *execution =
+        &sNdsNativeFighterHierarchyExecution;
     NDSRendererTraversalState *state = &execution->traversal;
     NDSRendererStats *scratch = &execution->preflight_stats;
     NDSNativeMatrix3x3 camera;
@@ -2254,8 +2254,8 @@ static void ndsRendererNativeCommitHierarchyRoot(
     u32 *run_count,
     u32 *triangle_count)
 {
-    NDSNativeFighterOwnerExecution *execution =
-        &sNdsNativeFighterOwnerExecution;
+    NDSNativeFighterHierarchyExecution *execution =
+        &sNdsNativeFighterHierarchyExecution;
     NDSRendererMatrix20p12 light_modelview;
     u32 epoch_offset;
 

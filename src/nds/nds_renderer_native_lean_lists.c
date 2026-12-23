@@ -1922,30 +1922,19 @@ static void ndsFtrLeanPlanKey(const NDSRendererNativeFighterRoot *inputs, u32 i,
         sNdsNativeProductionResolvedTables[i])->any & NDS_FTR_LEAN_ANY_BLEND;
 }
 
-/* First half of a plan for entry `entry`: the keys and the lists to copy from.
- * Returns the roots whose material rows the materializer will read: those with
- * no held block, and every one when a root may set the blend colour. */
-static u32 NDS_FIGHTER_PACKET_COLD_CODE
+/* First half of a plan for entry `entry`: the keys and the lists to copy from. */
+static void NDS_FIGHTER_PACKET_COLD_CODE
 ndsFtrLeanPlanBlocks(u32 battle_slot, u32 entry, u32 wide,
                      const NDSRendererNativeFighterRoot *inputs, u32 root_count,
                      const void *asset_base, u32 vtx10)
 {
-    u32 missing = 0u;
     u32 i;
 
     sNdsFtrLeanPlan.any_blend = 0u;
     sNdsFtrLeanPlan.donor_count = 0u;
-    if ((root_count > NDS_FTR_LEAN_ROOT_RECS) || (gNdsFtrLeanRootCopyOff != 0u)
-#if NDS_TICK_HUD
-        || (gNdsFtrLeanBlocksVerify != 0u)
-#endif
-        )
-    {
-        missing = 0xffffffffu;
-    }
     if (root_count > NDS_FTR_LEAN_ROOT_RECS)
     {
-        return missing;
+        return;
     }
     if (gNdsFtrLeanRootCopyOff == 0u)
     {
@@ -1956,12 +1945,7 @@ ndsFtrLeanPlanBlocks(u32 battle_slot, u32 entry, u32 wide,
     {
         ndsFtrLeanPlanKey(inputs, i, asset_base, vtx10);
         sNdsFtrLeanPlan.source[i].ring = 0u;    /* of another plan's donors */
-        if (ndsFtrLeanPlanSourceOf(i, sNdsFtrLeanPlan.key[i])->held == FALSE)
-        {
-            missing |= 1u << i;
-        }
     }
-    return (sNdsFtrLeanPlan.any_blend != 0u) ? 0xffffffffu : missing;
 }
 
 /* The second half: what the roots write (`any`), and TRUE when each stands alone
@@ -2006,7 +1990,7 @@ ndsFtrLeanPlanStands(const NDSRendererNativeFighterRoot *inputs, u32 root_count,
             sNdsFtrLeanPlan.any |=
                 (u32)source->rec->flags >> NDS_FTR_LEAN_ROOT_ANY_SHIFT;
         }
-        else if ((*reason = rows->build(rows, 1u << i)) != 0u)
+        else if ((*reason = rows->build(rows, i)) != 0u)
         {
             return FALSE;
         }
@@ -2026,7 +2010,7 @@ ndsFtrLeanPlanStands(const NDSRendererNativeFighterRoot *inputs, u32 root_count,
         {
             continue;
         }
-        if ((*reason = rows->build(rows, 1u << i)) != 0u)
+        if ((*reason = rows->build(rows, i)) != 0u)
         {
             return FALSE;
         }
@@ -3172,28 +3156,23 @@ static u32 ndsFtrLeanPlanResolve(u32 battle_slot,
                  input_count, NULL, stats) != FALSE)) ? TRUE : FALSE;
 }
 
-u32 ndsFtrLeanPlan(u32 battle_slot, u32 entry,
-                   const NDSRendererNativeFighterRoot *inputs, u32 input_count,
-                   u32 owner_slot, u32 use_low_detail, const void *asset_base,
-                   NDSRendererStats *stats)
+void ndsFtrLeanPlan(u32 battle_slot, u32 entry,
+                    const NDSRendererNativeFighterRoot *inputs, u32 input_count,
+                    u32 owner_slot, u32 use_low_detail, const void *asset_base,
+                    NDSRendererStats *stats)
 {
-    u32 missing;
-
     sNdsFtrLeanPlan.for_slot = battle_slot;
     sNdsFtrLeanPlan.for_entry = entry;
     sNdsFtrLeanPlan.sound = ndsFtrLeanPlanResolve(
         battle_slot, inputs, input_count, owner_slot, use_low_detail,
         asset_base, stats);
-    if (sNdsFtrLeanPlan.sound == FALSE)
+    if (sNdsFtrLeanPlan.sound != FALSE)
     {
-        return 0u;
+        ndsFtrLeanPlanBlocks(battle_slot, entry & ~NDS_FTR_LEAN_ENTRY_FLAGS,
+                             entry & NDS_FTR_LEAN_ENTRY_WIDE, inputs,
+                             input_count, asset_base,
+                             ndsFtrLeanEntryVtx10(entry));
     }
-    missing = ndsFtrLeanPlanBlocks(battle_slot,
-                                   entry & ~NDS_FTR_LEAN_ENTRY_FLAGS,
-                                   entry & NDS_FTR_LEAN_ENTRY_WIDE, inputs,
-                                   input_count, asset_base,
-                                   ndsFtrLeanEntryVtx10(entry));
-    return ((entry & NDS_FTR_LEAN_ENTRY_NOCOPY) != 0u) ? 0xffffffffu : missing;
 }
 
 /* Make root `root_index` of the plan the one the shared execution walks. */
@@ -3523,7 +3502,7 @@ ndsFtrLeanMaterialize(u32 battle_slot, u32 entry, const u32 *key,
                 /* A held block shows this root with other textures: these take
                  * a walk of the materials alone. What it keeps goes to the ring,
                  * where the block itself may have lain: ask for it again. */
-                reason = rows->build(rows, 1u << root_index);
+                reason = rows->build(rows, root_index);
                 if (reason != 0u)
                 {
                     break;
@@ -3553,6 +3532,11 @@ ndsFtrLeanMaterialize(u32 battle_slot, u32 entry, const u32 *key,
                      sNdsFtrLeanPlan.light_roots) != 0u)
                 {
                     /* The roots after it read the colours its walk leaves. */
+                    reason = rows->build(rows, root_index);
+                    if (reason != 0u)
+                    {
+                        break;
+                    }
                     ndsFtrLeanRootLeaves(sNdsNativeFighterActiveTables, root,
                                          input, stats);
                 }
@@ -3572,7 +3556,7 @@ ndsFtrLeanMaterialize(u32 battle_slot, u32 entry, const u32 *key,
         }
         /* (A held block that could not be taken after all -- a table is full, a
          * look of another size -- is walked like the ones nobody holds.) */
-        reason = rows->build(rows, 1u << root_index);
+        reason = rows->build(rows, root_index);
         if (reason != 0u)
         {
             break;
@@ -3709,8 +3693,10 @@ ndsFtrLeanMaterialize(u32 battle_slot, u32 entry, const u32 *key,
                 }
 #endif
                 /* A state's first draw: its block outlives this list. (A
-                 * slot's first lists walk everything, and hold it.) */
-                if ((sNdsFtrLeanPlan.donor_count != 0u) &&
+                 * slot's first lists walk everything, and hold it.) Not one
+                 * whose walk was declined halfway: the next list would copy
+                 * it. */
+                if ((reason == 0u) && (sNdsFtrLeanPlan.donor_count != 0u) &&
                     (walked <= NDS_FTR_LEAN_BLOCK_STORE_MAX))
                 {
                     ndsFtrLeanBlockStore(packet, root_index, rec,

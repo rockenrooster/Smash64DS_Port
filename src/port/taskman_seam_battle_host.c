@@ -1123,9 +1123,7 @@ static void ndsBattlePlayableFinalizePresentedIteration(void)
             gNdsFtrPreValidateReuse + gNdsFtrPreValidateBuild +
             gNdsFtrPreValidateReject + gNdsFtrPreWalkSame +
             gNdsFtrPreWalkVariant + gNdsFtrPreWalkFirst +
-            gNdsFtrPreMatCalls + gNdsFtrPreMatSame +
-            gNdsFtrPreMatVariant + gNdsFtrPreMatNew +
-            gNdsFtrPreMatEvict + gNdsFtrPreResetTransient +
+            gNdsFtrPreResetTransient +
             gNdsFtrPreResetRuntime +
             /* Cycle 99 baked-plan engagement counters, same reason: written
              * only from #if NDS_TICK_HUD blocks and read only by a debugger. */

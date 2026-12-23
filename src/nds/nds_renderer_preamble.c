@@ -1059,7 +1059,6 @@ void *ndsRendererFighterPacketIdleRegion(u32 battle_slot, u32 *bytes)
            (battle_slot * region_words);
 }
 #define NDS_FIGHTER_PACKET_INDEX_NONE 0xffffu
-#define NDS_FIGHTER_PACKET_KEY_WORDS 6u
 
 typedef struct NDSFighterPacketRoot
 {
@@ -1177,7 +1176,6 @@ typedef struct NDSFighterPacketTintBind
 typedef struct NDSFighterPacket
 {
     u32 valid;
-    u32 key[NDS_FIGHTER_PACKET_KEY_WORDS];
     u32 *words;
     u32 word_count;
     u32 word_capacity;

@@ -2712,6 +2712,31 @@ ndsJointItemAttach(DObj *attach, const Vec2f *shuffle, s32 m[4][4])
     return 1;
 }
 
+/* TRUE when ndsJointWorldOf is sure to decline `joint` for its own scale. A guard's joint
+ * carries the size of the bubble, 9 and more, where a world's cells end at 4
+ * (NDS_CFX_ROT_MAX): each picture of a shield worked out his parents' worlds first and
+ * threw them away, 2.4K ticks (2026-12-23). In the order of ndsHbWorldOf: a world of
+ * this epoch and a latched one come before the joint's own numbers. */
+static int NDS_SMALL ndsJointScalePast(DObj *joint)
+{
+    const NDSHbWorld *const slot = ndsHbSlot(joint);
+    const FTParts *const parts = ftGetParts(joint);
+    const f32 *const scale = &joint->scale.vec.f.x;
+    const u32 most = 0x40800000u;       /* 4.0F */
+
+    if ((parts == NULL) || (parts->transform_update_mode != 0) ||
+        (parts->unk_dobjtrans_0x5 != 0) ||
+        (ftGetStruct(joint->parent_gobj)->is_use_animlocks != FALSE) ||
+        ((slot->dobj == joint) && (slot->epoch == gNdsHurtboxLatchEpoch) &&
+         (slot->lock == 0u)))
+    {
+        return 0;
+    }
+    return (((ndsHbBits(scale[0]) & 0x7fffffffu) > most) ||
+            ((ndsHbBits(scale[1]) & 0x7fffffffu) > most) ||
+            ((ndsHbBits(scale[2]) & 0x7fffffffu) > most)) ? 1 : 0;
+}
+
 /* lbcommon.c func_ovl0_800C994C's matrix (kind 0x4F): a fighter joint's world
  * as it stands, every scale on its chain in it, as the Q20.12 matrix the GX
  * takes. `row0`, when wanted, is the length of its first row, the source's
@@ -2731,6 +2756,10 @@ int NDS_SMALL ndsJointWorldMatrix(DObj *joint, s32 m[4][4], f32 *row0)
         return 0;
     }
     ndsFtPoseLookJoint(joint);
+    if (ndsJointScalePast(joint) != 0)
+    {
+        return 0;
+    }
     w = ndsJointWorldOf(joint, &scratch);
     if (w == NULL)
     {

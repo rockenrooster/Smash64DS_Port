@@ -36,7 +36,8 @@
  *
  * ARM state (the DSP multiplies have no Thumb form) and ITCM; the half sine
  * table is in DTCM, because the source's 4 KB gSYSinTable is the size of the
- * whole data cache. */
+ * whole data cache. The console's is nds_ftr_lean_kernel_arm.s, the same arithmetic
+ * to the bit; the C one below is what a host builds, and the tests with it. */
 
 #include <sys/obj.h>
 #include <ft/fighter.h>
@@ -47,8 +48,6 @@
 extern u16 gSYSinTable[0x800];
 
 #if defined(__arm__)
-#define NDS_FTR_LEAN_KERNEL_CODE \
-    __attribute__((noinline, target("arm"), section(".itcm.ftr_lean")))
 #define NDS_FTR_LEAN_RARE_CODE __attribute__((noinline, target("arm")))
 #define NDS_FTR_LEAN_SIN_SECTION __attribute__((section(".dtcm")))
 /* Helpers are ARM too, so they inline into the ARM kernel (a Thumb helper
@@ -56,7 +55,6 @@ extern u16 gSYSinTable[0x800];
 #define NDS_FTR_LEAN_KERNEL_INLINE \
     static inline __attribute__((always_inline, target("arm")))
 #else
-#define NDS_FTR_LEAN_KERNEL_CODE __attribute__((noinline))
 #define NDS_FTR_LEAN_RARE_CODE __attribute__((noinline))
 #define NDS_FTR_LEAN_KERNEL_INLINE static inline
 #define NDS_FTR_LEAN_SIN_SECTION
@@ -135,7 +133,7 @@ NDS_FTR_LEAN_SMLA(wt)
 u16 gNdsFtrLeanSinHalf[NDS_FTR_LEAN_SIN_HALF]
     NDS_FTR_LEAN_SIN_SECTION __attribute__((aligned(32)));
 
-static void __attribute__((noinline, cold)) ndsFtrLeanSinHalfFill(void)
+void __attribute__((noinline, cold)) ndsFtrLeanSinHalfFill(void)
 {
     u32 i;
 
@@ -388,7 +386,7 @@ ndsFtrLeanLockJoint(const DObj *dobj, const NDSFtrLeanWorld *parent,
  * cells, row major, the translation last), threading the locks' scale
  * accumulator down the tree; a joint with no local stands where its parent
  * does. */
-static s32 NDS_FTR_LEAN_RARE_CODE
+s32 NDS_FTR_LEAN_RARE_CODE
 ndsFtrLeanRareJoint(const NDSFtrLeanJoint *joint,
                     const NDSFtrLeanWorld *parent, NDSFtrLeanWorld *out,
                     s32 (*accum)[3], u32 *dst, u32 shift,
@@ -471,7 +469,7 @@ ndsFtrLeanRareJoint(const NDSFtrLeanJoint *joint,
 }
 
 /* A texgen root's Q20.12 world (Link's), from the site just written. */
-static void NDS_FTR_LEAN_RARE_CODE
+void NDS_FTR_LEAN_RARE_CODE
 ndsFtrLeanStoreWorld(NDSRendererMatrix20p12 *world, const u32 *site,
                      const s32 *translation)
 {
@@ -488,7 +486,33 @@ ndsFtrLeanStoreWorld(NDSRendererMatrix20p12 *world, const u32 *site,
     world->m[3][3] = 1 << 12;
 }
 
-s32 NDS_FTR_LEAN_KERNEL_CODE
+#if defined(__arm__)
+/* What nds_ftr_lean_kernel_arm.s takes for granted. */
+_Static_assert((sizeof(NDSFtrLeanJoint) == 12u) &&
+                   (offsetof(NDSFtrLeanJoint, parent) == 4u) &&
+                   (offsetof(NDSFtrLeanJoint, depth) == 8u) &&
+                   (offsetof(NDSFtrLeanJoint, binding) == 9u) &&
+                   (offsetof(NDSFtrLeanJoint, local_kind) == 10u) &&
+                   (NDS_FTR_LEAN_LOCAL_PARTS == 1u) &&
+                   (NDS_FTR_LEAN_DEPTH_MAX == 20u),
+               "the kernel's joints");
+_Static_assert((offsetof(DObj, parent) == 20u) &&
+                   (offsetof(DObj, translate.vec.f) == 28u) &&
+                   (offsetof(DObj, rotate.vec.f) == 48u) &&
+                   (offsetof(DObj, scale.vec.f) == 64u),
+               "the kernel's DObj");
+_Static_assert((sizeof(NDSFtrLeanWorld) == 32u) &&
+                   (offsetof(NDSFtrLeanWorld, z01) == 12u) &&
+                   (offsetof(NDSFtrLeanWorld, t) == 20u) &&
+                   (sizeof(NDSRendererMatrix20p12) == 64u),
+               "the kernel's worlds");
+_Static_assert((NDS_FTR_LEAN_SITES_VTX10 == 0x40000000u) &&
+                   (NDS_FTR_LEAN_SITES_VTX10H == 0x20000000u) &&
+                   (NDS_FTR_LEAN_SITES_WORLDS == 0x1fffffffu) &&
+                   (NDS_FTR_LEAN_ACCUM_ONE == 0x10000),
+               "the kernel's sites");
+#else
+s32
 ndsFtrLeanKernelCompose(const NDSFtrLeanJoint *joint, u32 joint_count,
                         u32 *const *mv_sites,
                         NDSRendererMatrix20p12 *binding_worlds,
@@ -657,3 +681,4 @@ ndsFtrLeanKernelCompose(const NDSFtrLeanJoint *joint, u32 joint_count,
     }
     return TRUE;
 }
+#endif

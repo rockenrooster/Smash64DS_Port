@@ -2588,6 +2588,32 @@ u32 ndsFtrLeanPacketSteady(u32 battle_slot, const NDSFtrLeanSteadyList *list)
     return TRUE;
 }
 
+/* TRUE when the active list has a record of its own state but for its pictures, whose
+ * materials fold to `material_key`: its words then show them. Nothing else of the list
+ * moves, neither a place in it nor what a draw patches. */
+u32 __attribute__((noinline))
+ndsFtrLeanPacketPictures(u32 battle_slot, u32 material_key)
+{
+    NDSFtrLeanEntryState *state;
+    u32 key[NDS_FTR_LEAN_KEY_WORDS];
+    u32 code;
+
+    if (ndsFtrLeanActive(battle_slot, &state) == NULL)
+    {
+        return FALSE;
+    }
+    memcpy(key, state->key, sizeof(key));
+    key[0] = material_key;
+    code = ndsFtrLeanEntryMatch(battle_slot, sNdsFtrLeanSlots[battle_slot].active,
+                                key, ndsFtrLeanFenceNow());
+    if (code == NDS_FTR_LEAN_ENTRY_NONE)
+    {
+        return FALSE;
+    }
+    (void)ndsFtrLeanEntryActivate(battle_slot, code);
+    return TRUE;
+}
+
 /* ndsFtrLeanPacketPatch's tint step for roots whose prims are the last
  * draw's: a moved modulate derives the shade words again. */
 u32 ndsFtrLeanPacketSteadyTint(
