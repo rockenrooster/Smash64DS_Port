@@ -11,6 +11,10 @@
 
 #define NDS_RELOC_ASSET_INIT_PASS 0x4e465349u /* NFSI */
 
+/* In a file's own id: an event32 clip whose commands the build has put into the
+ * DS's bit order (scripts/fighters/native_clips.py). */
+#define NDS_RELOC_ASSET_EVENT32_NATIVE 0x80000000u
+
 typedef struct NDSRelocAssetHeader {
     u32 file_id;
     u16 reloc_intern_offset;
@@ -33,6 +37,7 @@ void ndsRelocReleaseSceneStatusBuffers(void);
  * config defines being visible before it; definitions/callers are guarded by
  * NDS_ANIM_CACHE. */
 void ndsAnimCachePreloadMatch(void);
+void ndsAnimCachePreloadClip(u32 file_id);
 void ndsAnimCachePreloadStep(void);
 s32 ndsAnimCachePreloadFinish(void);
 /* After a source scene constructor, before its first update/draw. */

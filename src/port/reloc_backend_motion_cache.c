@@ -3089,6 +3089,19 @@ NDS_COLD static void ndsAnimWarmLoadOne(u32 asset_id)
     gNdsAnimCacheBytes += (u32)loaded_size;
 }
 
+/* One clip more, named as the status setter names it. */
+NDS_COLD void ndsAnimCachePreloadClip(u32 file_id)
+{
+    const u32 asset_id = ndsRelocAssetIDForToken(
+        ndsRelocFileID((const void *)(uintptr_t)file_id));
+
+    if (ndsRelocIsFighterAnimID(asset_id) != FALSE)
+    {
+        ndsAnimCacheValidateGeneration();
+        ndsAnimWarmLoadOne(asset_id);
+    }
+}
+
 /* R2-04 E5. Arms the warm walk; it does not load anything itself.
  *
  * Historical E4 loaded all 41 in one call AFTER BGM was live and Boundary

@@ -2001,6 +2001,17 @@ static void ndsEFManagerPrepareTree(const u8 *base, const EFDesc *mapped)
     }
 }
 
+/* One effect of a content, whose offsets are its file's own, as its maker reads
+ * them. (No asking which file they lie in: the first bytes of one may be lent
+ * out already.) */
+NDS_COLD void ndsEFManagerPrepareEffect(const EFDesc *desc)
+{
+    if (*desc->file_head != NULL)
+    {
+        ndsEFManagerPrepareTree((const u8 *)*desc->file_head, desc);
+    }
+}
+
 NDS_COLD void ndsEFManagerPrepareScripts(void)
 {
 #define NDS_EF_DESC_ADDRESS(name) &name,

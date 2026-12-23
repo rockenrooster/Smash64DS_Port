@@ -1783,10 +1783,17 @@ static NDS_COLD sb32 ndsP4EntryFileLoad(const FTStruct *fp, void **slot, u32 lat
 
 NDS_COLD void ndsP4PrepareEntrance(FTStruct *fp)
 {
-    if (ndsP4EntryFileWaits(fp) != FALSE)
+    const NDSP4Overrides *o = ndsP4Overrides(fp);
+
+    if ((ndsP4EntryFileWaits(fp) != FALSE) &&
+        (ndsP4EntryFileLoad(fp, ndsP4EntryFileSlot(fp),
+                            NDS_P4_ENTRY_LOAD_LATER) == FALSE))
     {
-        (void)ndsP4EntryFileLoad(fp, ndsP4EntryFileSlot(fp),
-                                 NDS_P4_ENTRY_LOAD_LATER);
+        return;
+    }
+    if ((o != NULL) && (o->entry_prepare != NULL))
+    {
+        o->entry_prepare(fp);
     }
 }
 

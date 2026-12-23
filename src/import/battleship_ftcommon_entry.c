@@ -7,7 +7,9 @@
 #if NDS_1P_GAME
 #include <ft/ftchar/ftboss/ftboss.h>
 #endif
+#include <nds/nds_cold.h>
 #include <nds/nds_p4.h>
+#include <nds/nds_reloc_assets.h>
 
 #ifndef DObjGetStruct
 #define DObjGetStruct(gobj) ((DObj *)((gobj)->obj))
@@ -402,6 +404,98 @@ static void ndsFTCommonAppearInitStatusVars(GObj *fighter_gobj)
     fp->camera_mode = nFTCameraModeEntry;
     fp->is_shadow_hide = TRUE;
     fp->is_playertag_hide = TRUE;
+}
+
+/* battleship_ftmain.c */
+u32 ndsFTMainStatusClip(FTStruct *fp, s32 status_id);
+
+/* The statuses of a fighter's entrance, as ftCommonAppearSetStatus and what
+ * follows it take them. One missing here has its clip read when it begins. */
+static NDS_COLD u32 ndsFTCommonEntranceStatuses(const FTStruct *fp, s32 *ids)
+{
+    const s32 left = (fp->lr == +1) ? 0 : 1;
+    const NDSP4Entry *p4_entry = ndsP4Entry(fp);
+
+    if (p4_entry != NULL)
+    {
+        ids[0] = p4_entry->appear_status[left];
+        return 1u;
+    }
+    switch (fp->fkind)
+    {
+    case nFTKindMario:
+    case nFTKindLuigi:
+    case nFTKindMMario:
+        ids[0] = nFTMarioStatusAppearR + left;
+        return 1u;
+    case nFTKindFox:
+        ids[0] = nFTFoxStatusAppearR + left;
+        return 1u;
+    case nFTKindDonkey:
+    case nFTKindGDonkey:
+        ids[0] = nFTDonkeyStatusAppearR + left;
+        return 1u;
+    case nFTKindSamus:
+        ids[0] = nFTSamusStatusAppearR + left;
+        return 1u;
+    case nFTKindLink:
+        ids[0] = nFTLinkStatusAppearR + left;
+        return 1u;
+    case nFTKindYoshi:
+        ids[0] = nFTYoshiStatusAppearR + left;
+        return 1u;
+    case nFTKindKirby:
+        ids[0] = nFTKirbyStatusAppearR + left;
+        return 1u;
+    case nFTKindPikachu:
+        ids[0] = nFTPikachuStatusAppearR + left;
+        return 1u;
+    case nFTKindPurin:
+        ids[0] = nFTPurinStatusAppearR + left;
+        return 1u;
+    case nFTKindCaptain:
+        ids[0] = nFTCaptainStatusAppearRStart + left;
+        ids[1] = nFTCaptainStatusAppearREnd + left;
+        return 2u;
+    case nFTKindNess:
+        ids[0] = nFTNessStatusAppearRStart + left;
+        ids[1] = nFTNessStatusAppearWait;
+        ids[2] = nFTNessStatusAppearREnd + left;
+        return 3u;
+    default:
+        return 0u;
+    }
+}
+
+/* The match loads: the clips each entrance would read in ticks of its own go
+ * into the motion cache now. */
+NDS_COLD void ndsFTCommonPrepareEntrances(void)
+{
+    GObj *fighter_gobj;
+
+    for (fighter_gobj = gGCCommonLinks[nGCCommonLinkIDFighter];
+         fighter_gobj != NULL; fighter_gobj = fighter_gobj->link_next)
+    {
+        FTStruct *fp = ftGetStruct(fighter_gobj);
+        s32 ids[3];
+        u32 count;
+        u32 i;
+
+        if (fp->status_id != nFTCommonStatusEntry)
+        {
+            continue;           /* he stands there already */
+        }
+        count = ndsFTCommonEntranceStatuses(fp, ids);
+        for (i = 0u; i < count; i++)
+        {
+            const u32 file_id = ndsFTMainStatusClip(fp, ids[i]);
+
+            if (file_id != 0u)
+            {
+                ndsAnimCachePreloadClip(file_id);
+            }
+        }
+    }
 }
 
 void ftCommonAppearSetStatus(GObj *fighter_gobj)

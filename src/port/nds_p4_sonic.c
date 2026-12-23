@@ -1578,6 +1578,13 @@ static void ndsP4SonicEntryCase(FTStruct *fp)
                          &fp->entry_pos);
 }
 
+/* (entry.lr is his lr of now: ftCommonAppearSetStatus.) */
+static void ndsP4SonicEntryPrepare(FTStruct *fp)
+{
+    ndsEFManagerPrepareEffect((fp->lr == +1) ? &sNdsP4SonicEntryPlaneRDesc :
+                                               &sNdsP4SonicEntryPlaneLDesc);
+}
+
 /* Sonic.asm initial_script (0x800D7DCC, the source's case that clears the
  * first passive word; Fox's clears nothing): no spent spring left over from
  * the last stock. */
@@ -1589,6 +1596,7 @@ static void ndsP4SonicOnInit(FTStruct *fp)
 const NDSP4Overrides gNdsP4SonicOverrides = {
     .on_init = ndsP4SonicOnInit,
     .entry_case = ndsP4SonicEntryCase,
+    .entry_prepare = ndsP4SonicEntryPrepare,
     /* The Tails plane (special file 3, 75 KB) draws in the entry only. */
     .entry_deferred_special = 3,
     .on_damage = ndsP4SonicOnDamage,

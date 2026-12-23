@@ -836,6 +836,9 @@ _Static_assert(NDS_RELOC_ASSET_FOX_ANIM_LAST == NDS_K0_FOX_ANIM_LAST,
 #define NDS_FIGHTER_DL_MULTI_DRAW_MAX_SELECTED 4u
 #define NDS_FIGHTER_DL_ALL_DRAW_MAX_SELECTED 32u
 
+/* A clip that came with native commands (NDS_RELOC_ASSET_EVENT32_NATIVE). */
+#define NDS_RELOC_FORMAT_EVENT32 2u
+
 typedef struct NDSRelocLoadedFile {
     u32 asset_id;
     u32 bit;
@@ -853,7 +856,7 @@ typedef struct NDSRelocLoadedFile {
     u32 internal_fixup_count;
     u8 internal_fixups_applied;
     u8 external_fixups_applied;
-    u8 format_fixups_applied;
+    u8 format_fixups_applied;   /* TRUE, or NDS_RELOC_FORMAT_EVENT32 */
     u8 fixups_applying;
     u8 offsets_are_relative;
     /* [0]/[1] preview pack kind and section; [2] nonzero for a compact

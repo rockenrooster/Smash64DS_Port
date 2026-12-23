@@ -1483,7 +1483,8 @@ s32 ndsRelocAssetReadHeaderFromFile(FILE *file, u32 expected_file_id,
     extern_count = ndsReadLe32(&header[NDS_O2R_RESOURCE_HEADER_SIZE + 8]);
     out_header->extern_file_ids_num = extern_count;
 
-    if (out_header->file_id != expected_file_id)
+    if ((out_header->file_id & ~NDS_RELOC_ASSET_EVENT32_NATIVE) !=
+        expected_file_id)
     {
         gNdsRelocAssetFormatFailCount++;
         return FALSE;

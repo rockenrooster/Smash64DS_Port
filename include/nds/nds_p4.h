@@ -175,6 +175,9 @@ typedef struct NDSP4Overrides
      * entry_script names, on its own files (Bowser's Clown Copter in the
      * Falcon Flyer's case). */
     void (*entry_case)(FTStruct *fp);
+    /* The match loads, and the file below is in: what entry_case makes of it
+     * is made ready (its effect's scripts). */
+    void (*entry_prepare)(FTStruct *fp);
     /* 1-4: the special file only entry_case draws (Sonic's Tails plane,
      * 75 KB), which a match loads at the entry when the heap can spare it
      * (ndsP4EntryFileEnsure) instead of with the fighter; 0: none. */
@@ -866,7 +869,7 @@ const NDSP4Overrides *ndsP4Overrides(const FTStruct *fp);
 sb32 ndsP4DefersEntryDependency(u32 content, u32 dep_asset);
 void ndsP4EntryFileEnsure(FTStruct *fp);
 /* The same at the match's load, ahead of the lists built there, when the heap
- * can spare it beside what those and the stage still take. */
+ * can spare it beside what those and the stage still take; then entry_prepare. */
 void ndsP4PrepareEntrance(FTStruct *fp);
 /* TRUE while his entry-only file is out: it will take what the heap has left
  * (NDS_P4_ENTRY_DEFER_KEEP_FREE), or the entry runs without its effect. */
@@ -887,6 +890,8 @@ extern volatile u32 gNdsP4EntryDeferDeclines;
  * file is not resident or no effect slot is free. */
 struct EFDesc;
 GObj *ndsP4EntryMakeEffect(struct EFDesc *desc, const Vec3f *pos);
+/* battleship_efmanager.c: an effect's scripts, made native ahead of it. */
+void ndsEFManagerPrepareEffect(const struct EFDesc *desc);
 /* ftMainProcPhysicsMap after the map proc (battleship_ftmain.c): the
  * content's after_proc_map, at the cost of one load for everyone else. */
 void ndsP4AfterProcMapSlow(GObj *fighter_gobj);

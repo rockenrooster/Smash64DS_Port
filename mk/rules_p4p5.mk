@@ -123,6 +123,7 @@ $(foreach row,$(NDS_P4_ENABLED_ROWS),$(eval $(call NDS_P4_CONTENT_RULES,$(call n
 # (scripts/p4/stage_o2r.py: one process, not a copy per file).
 $(NDS_P4_GEN)/.nitrofs-staged: \
 		$(foreach name,$(NDS_P4_ENABLED),$(NDS_P4_GEN)/$(name)/nds_p4_$(name).generated.c) \
+		$(PROJECT_ROOT)/scripts/fighters/native_clips.py \
 		$(PROJECT_ROOT)/scripts/p4/stage_o2r.py
 	@python "$(PROJECT_ROOT)/scripts/p4/stage_o2r.py" "$(NITROFS_DIR)/reloc/p4" \
 		$(foreach name,$(NDS_P4_ENABLED),"$(NDS_P4_GEN)/$(name)/o2r")
@@ -208,6 +209,19 @@ $(NDS_BATTLESHIP_IMPORT_OVERLAY_OFILES): $(NDS_BATTLESHIP_IMPORT_OVERLAY_STAMP)
 $(NITROFS_DIR)/reloc/%: $(BATTLESHIP_O2R)/%
 	@mkdir -p $(dir $@)
 	@cp $< $@
+
+# The fighters' event32 clips go into the ROM with their commands in the DS's
+# bit order (scripts/fighters/native_clips.py); the contents' go through
+# stage_o2r.py.
+ifeq ($(strip $(NDS_NATIVE_CLIP_FILES)),)
+$(error NDS_NATIVE_CLIP_FILES is empty: the clips would go in as they are)
+endif
+NDS_NATIVE_CLIP_TARGETS := $(foreach file,$(NDS_NATIVE_CLIP_FILES),\
+	$(NITROFS_DIR)/reloc/$(file))
+$(NDS_NATIVE_CLIP_TARGETS): $(NITROFS_DIR)/reloc/%: $(BATTLESHIP_O2R)/% \
+		$(PROJECT_ROOT)/scripts/fighters/native_clips.py
+	@mkdir -p $(dir $@)
+	@python "$(PROJECT_ROOT)/scripts/fighters/native_clips.py" $< $@
 
 # P2-2p8 T1: the nine VS ground maps are the one reloc group whose staged bytes
 # follow a flag. Flag 1 stages the compact map (wallpaper Sprite/Bitmap stub

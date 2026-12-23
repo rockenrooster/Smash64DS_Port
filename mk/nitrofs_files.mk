@@ -711,6 +711,13 @@ NDS_FIGHTER_RELOC_FILES := $(filter-out \
 	$(NDS_FTANIM_STREAM_PATTERNS),$(NDS_FIGHTER_RELOC_FILES_FULL)) \
 	$(filter $(NDS_FTANIM_STREAM_AOBJ32_FILES) $(NDS_FTANIM_STREAM_SPLINE_FILES),$(NDS_FIGHTER_RELOC_FILES_FULL))
 
+# The event32 clips of the cast and, the last eight, Master Hand's AnimJoint
+# motions (NDS_1P_BOSS_AOBJ32_ASSET_ROWS): the inner make puts them into the
+# ROM with native commands (rules_p4p5.mk).
+export NDS_NATIVE_CLIP_FILES := $(NDS_FTANIM_STREAM_AOBJ32_FILES) \
+	$(addprefix reloc_animations/FTMasterHandAnim,\
+	003 004 005 017 027 028 029 033)
+
 NDS_EFFECT_RELOC_FILES := \
 	reloc_effects/EFCommonEffects1 \
 	reloc_effects/EFCommonEffects2 \
