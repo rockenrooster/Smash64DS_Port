@@ -31,6 +31,7 @@
  * MRGAW_FILE_PROJECTILE_HITBOX, its graphic in his special file 3).
  */
 #include <nds/nds_p4.h>
+#include <nds/nds_ft_pose.h>
 
 
 #include <ef/effect.h>
@@ -106,6 +107,7 @@ static void ndsP4MrgawBeforePhysicsMap(GObj *fighter_gobj)
     {
         return;
     }
+    ndsFtPoseLook(fighter_gobj);
     sign = -(f32)fp->lr;
 
     joint = fp->joints[nFTPartsJointTopN];
@@ -452,6 +454,7 @@ void ndsP4MrgawUSPChangeDirection(GObj *fighter_gobj)
     {
         return;
     }
+    ndsFtPoseLook(fighter_gobj);
     scale = topn->scale.vec.f.y;
     grab->translate.vec.f.x =
         (((topn->translate.vec.f.x - *(f32 *)ndsP4MrgawPassiveWord(fp, 2)) * (f32)fp->lr) /

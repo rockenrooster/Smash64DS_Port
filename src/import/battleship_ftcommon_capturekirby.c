@@ -18,6 +18,7 @@
 #include <macros.h>
 #include <mp/map.h>
 #include <sys/audio.h>
+#include <nds/nds_ft_pose.h>
 #include <nds/nds_p4_contents.h>
 #include <nds/nds_p4.h>
 
@@ -84,7 +85,35 @@ void ndsBaseFTCommonCaptureApplyCaptureKnockback(GObj *fighter_gobj,
  * it (the only call here is that loss). */
 #define ftKirbySpecialNInitPassiveVars(fp_) \
     (ndsP4KirbyLoseCopy(fp_), ftKirbySpecialNInitPassiveVars(fp_))
+/* Both scale the hip: it is posed first (nds_ft_pose.h). The definitions (first
+ * token GObj) are the bases. */
+void ndsBaseFTCommonThrownCommonStarUpdatePhysics(GObj *fighter_gobj,
+                                                  f32 decelerate);
+#define ftCommonThrownCommonStarUpdatePhysics(first, value) \
+    NDS_KIRBY_STAR_##first, value)
+#define NDS_KIRBY_STAR_GObj ndsBaseFTCommonThrownCommonStarUpdatePhysics(GObj
+#define NDS_KIRBY_STAR_fighter_gobj \
+    (ftCommonThrownCommonStarUpdatePhysics)(fighter_gobj
+static void ndsKirbyCaptureMag(GObj *fighter_gobj, Vec3f *dist);
+#define ftCommonCaptureKirbyUpdatePositionsMag(first, value) \
+    NDS_KIRBY_MAG_##first, value)
+#define NDS_KIRBY_MAG_GObj ndsBaseFTCommonCaptureKirbyUpdatePositionsMag(GObj
+#define NDS_KIRBY_MAG_fighter_gobj ndsKirbyCaptureMag(fighter_gobj
 #include "../../decomp/BattleShip-main/decomp/src/ft/ftcommon/ftcommoncapturekirby.c"
+#undef ftCommonThrownCommonStarUpdatePhysics
+#undef ftCommonCaptureKirbyUpdatePositionsMag
+
+void ftCommonThrownCommonStarUpdatePhysics(GObj *fighter_gobj, f32 decelerate)
+{
+    ndsFtPoseLook(fighter_gobj);
+    ndsBaseFTCommonThrownCommonStarUpdatePhysics(fighter_gobj, decelerate);
+}
+
+static void ndsKirbyCaptureMag(GObj *fighter_gobj, Vec3f *dist)
+{
+    ndsFtPoseLook(fighter_gobj);
+    ndsBaseFTCommonCaptureKirbyUpdatePositionsMag(fighter_gobj, dist);
+}
 #undef ftCommonCaptureTrappedInitBreakoutVars
 #undef gFTDataKirbyMainMotion
 #undef ftKirbySpecialNInitPassiveVars

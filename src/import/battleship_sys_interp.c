@@ -227,10 +227,31 @@ static f32 ndsInterpGetFracFrameMemo(SYInterpDesc *desc, f32 t,
     return ndsInterpFracFloat(frac_bits);
 }
 
+/* A motion clip from a pack may lie anywhere, so its descriptor holds distances
+ * from itself, before it or behind and within the clip's 64 KB, where a loaded
+ * file's holds addresses (scripts/generate_battlepack_anim.py spline_block). */
+static SYInterpDesc *ndsInterpPlaced(SYInterpDesc *desc, SYInterpDesc *placed)
+{
+    u8 *at = (u8 *)desc;
+
+    if (((u32)(uintptr_t)desc->points + 0x10000u) >= 0x20000u)
+    {
+        return desc;
+    }
+    *placed = *desc;
+    placed->points = (Vec3f *)(void *)(at + (uintptr_t)desc->points);
+    placed->keyframes = (f32 *)(void *)(at + (uintptr_t)desc->keyframes);
+    placed->quartics = (f32 *)(void *)(at + (uintptr_t)desc->quartics);
+    return placed;
+}
+
 /* The source's two public entry points, word for word, with the memo in the
  * place of the direct call (decomp sys/interp.c). */
 void syInterpCubic(Vec3f *out, SYInterpDesc *desc, f32 t)
 {
+    SYInterpDesc placed;
+
+    desc = ndsInterpPlaced(desc, &placed);
     syInterpCubicSplineTimeFrac(out, desc,
                                 ndsInterpGetFracFrameMemo(desc, t, out));
 }

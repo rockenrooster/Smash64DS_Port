@@ -34,7 +34,6 @@ void ndsFsUnlock(void)
 #include <nds/generated/nds_fighter_production.generated.h>
 #include <nds/nds_platform.h>
 #include <nds/nds_reloc_assets.h>
-#include <nds/nds_audio_storage.h>
 #include <nds/nds_frontend_overlay.h>
 
 /* The battle's general heap and its admission test (include/nds/nds_startup.h,
@@ -1866,7 +1865,7 @@ s32 ndsRelocAssetLoadDataAndExternIDs(u32 asset_id, void *dst, size_t dst_capaci
  * zeroed -- which is what the animation caller's `fail:` memset did. */
 
 #define NDS_FTANIM_STREAM_MAGIC 0x31535042u /* "BPS1", little endian */
-#define NDS_FTANIM_STREAM_VERSION 1u
+#define NDS_FTANIM_STREAM_VERSION 2u
 #define NDS_FTANIM_STREAM_PATH "animation/ftanim_stream_pack.bin"
 
 typedef struct NDSFtAnimStreamHeader
@@ -1881,17 +1880,29 @@ typedef struct NDSFtAnimStreamHeader
     u32 data_off;
 } NDSFtAnimStreamHeader;
 
+/* A row as the pack has it: the clip's place; its bytes, and in the upper half
+ * those of the start image right before it (generate_battlepack_anim.py). */
 typedef struct NDSFtAnimStreamEntry
 {
     u32 offset;
     u32 size;
 } NDSFtAnimStreamEntry;
 
+typedef struct NDSFtAnimStreamClip
+{
+    u32 offset;
+    u32 size;
+    u32 image;
+} NDSFtAnimStreamClip;
+
 #define NDS_FTANIM_STREAM_DIR_MAX_ENTRIES 1600u
-/* A resident row packs (offset / 16) << 14 | size: clips are 16-byte aligned
- * (emit_stream_pack) and the largest is 11,568 B, so 18 + 14 bits cover a
- * 4 MiB pack exactly. A row that does not fit leaves the resident copy off. */
-#define NDS_FTANIM_STREAM_DIR_SIZE_BITS 14u
+/* A resident row packs (offset / 16) << 13 | (size / 16) << 3 | image / 128:
+ * clips lie at 16-byte offsets, their size here rounded up to the next, and
+ * images are whole 128 bytes (emit_stream_pack), the largest 11,568 and 896, so
+ * 19 + 10 + 3 bits cover an 8 MiB pack. A row that does not fit leaves the
+ * resident copy off. */
+#define NDS_FTANIM_STREAM_DIR_SIZE_BITS 10u
+#define NDS_FTANIM_STREAM_DIR_IMAGE_BITS 3u
 #define NDS_FTANIM_STREAM_DIR_CHUNK 32u
 
 typedef struct NDSFtAnimStreamDirRouteCell
@@ -2009,18 +2020,24 @@ static s32 ndsRelocAssetOpenFighterStream(void)
             }
             for (i = 0u; i < n; i++)
             {
-                u32 offset = chunk[i].offset;
-                u32 size = chunk[i].size;
+                const u32 offset = chunk[i].offset;
+                const u32 size = ((chunk[i].size & 0xffffu) + 15u) & ~15u;
+                const u32 image = chunk[i].size >> 16;
+                const u32 low = NDS_FTANIM_STREAM_DIR_SIZE_BITS +
+                    NDS_FTANIM_STREAM_DIR_IMAGE_BITS;
 
                 if (((offset & 15u) != 0u) ||
-                    ((offset >> 4) >=
-                     (1u << (32u - NDS_FTANIM_STREAM_DIR_SIZE_BITS))) ||
-                    (size >= (1u << NDS_FTANIM_STREAM_DIR_SIZE_BITS)))
+                    ((image % NDS_FTANIM_STREAM_IMAGE_UNIT) != 0u) ||
+                    ((offset >> 4) >= (1u << (32u - low))) ||
+                    ((size >> 4) >= (1u << NDS_FTANIM_STREAM_DIR_SIZE_BITS)) ||
+                    ((image / NDS_FTANIM_STREAM_IMAGE_UNIT) >=
+                     (1u << NDS_FTANIM_STREAM_DIR_IMAGE_BITS)))
                 {
                     break;
                 }
-                sNdsFtAnimStreamDir[row + i] =
-                    ((offset >> 4) << NDS_FTANIM_STREAM_DIR_SIZE_BITS) | size;
+                sNdsFtAnimStreamDir[row + i] = ((offset >> 4) << low) |
+                    ((size >> 4) << NDS_FTANIM_STREAM_DIR_IMAGE_BITS) |
+                    (image / NDS_FTANIM_STREAM_IMAGE_UNIT);
             }
             if (i != n)
             {
@@ -2048,6 +2065,36 @@ fail:
     sNdsFtAnimStreamState = 2u;
     gNdsRelocAssetFighterStreamFailures++;
     return FALSE;
+}
+
+/* FALSE for an empty row, or one that leaves the pack. */
+static s32 ndsFtAnimStreamClipIsIn(const NDSFtAnimStreamHeader *header,
+                                   const NDSFtAnimStreamClip *clip)
+{
+    return ((clip->size != 0u) && (clip->offset <= header->blob_bytes) &&
+            (clip->offset >= header->data_off + clip->image) &&
+            (clip->size <= (header->blob_bytes - clip->offset))) ? TRUE :
+                                                                   FALSE;
+}
+
+static void ndsFtAnimStreamClipOfRow(const NDSFtAnimStreamEntry *row,
+                                     NDSFtAnimStreamClip *clip)
+{
+    clip->offset = row->offset;
+    clip->size = row->size & 0xffffu;
+    clip->image = row->size >> 16;
+}
+
+static void ndsFtAnimStreamClipOfDir(u32 row, NDSFtAnimStreamClip *clip)
+{
+    const u32 packed = sNdsFtAnimStreamDir[row];
+
+    clip->offset = (packed >> (NDS_FTANIM_STREAM_DIR_SIZE_BITS +
+                               NDS_FTANIM_STREAM_DIR_IMAGE_BITS)) << 4;
+    clip->size = ((packed >> NDS_FTANIM_STREAM_DIR_IMAGE_BITS) &
+                  ((1u << NDS_FTANIM_STREAM_DIR_SIZE_BITS) - 1u)) << 4;
+    clip->image = (packed & ((1u << NDS_FTANIM_STREAM_DIR_IMAGE_BITS) - 1u)) *
+        NDS_FTANIM_STREAM_IMAGE_UNIT;
 }
 
 /* THE P4 CLIP STREAM (2026-10-12). The contents' and Kirby's powers'
@@ -2227,7 +2274,7 @@ static s32 ndsRelocAssetOpenP4Stream(void)
 /* The P4 pack's row for `asset_id`: FALSE outside its range, or for an empty
  * or malformed row. */
 static s32 ndsRelocAssetP4StreamEntry(u32 asset_id,
-                                      NDSFtAnimStreamEntry *entry)
+                                      NDSFtAnimStreamClip *clip)
 {
     const NDSFtAnimStreamHeader *header = &sNdsFtAnimP4StreamHeader;
 
@@ -2244,7 +2291,7 @@ static s32 ndsRelocAssetP4StreamEntry(u32 asset_id,
 
         if (row != NULL)
         {
-            *entry = *row;
+            ndsFtAnimStreamClipOfRow(row, clip);
         }
         else
         {
@@ -2262,20 +2309,17 @@ static s32 ndsRelocAssetP4StreamEntry(u32 asset_id,
                 sNdsFtAnimP4RowMemoId[way] = (u16)asset_id;
                 gNdsRelocAssetP4StreamRowReads++;
             }
-            *entry = sNdsFtAnimP4RowMemo[way];
+            ndsFtAnimStreamClipOfRow(&sNdsFtAnimP4RowMemo[way], clip);
         }
     }
-    return ((entry->offset >= header->data_off) && (entry->size != 0u) &&
-            (entry->offset <= header->blob_bytes) &&
-            (entry->size <= (header->blob_bytes - entry->offset))) ?
-        TRUE : FALSE;
+    return ndsFtAnimStreamClipIsIn(header, clip);
 }
 
 /* ndsRelocAssetLoadFighterStreamClip for an id past the cast's pack. */
 static s32 ndsRelocAssetLoadP4StreamClip(u32 asset_id, void *dst,
                                          u32 *out_size)
 {
-    NDSFtAnimStreamEntry entry;
+    NDSFtAnimStreamClip entry;
 
     if (ndsRelocAssetP4StreamEntry(asset_id, &entry) == FALSE)
     {
@@ -2308,7 +2352,7 @@ s32 ndsRelocAssetLoadFighterStreamClip(u32 asset_id, void *dst,
         *out_size = 0u;
     }
     {
-        NDSFtAnimStreamEntry entry;
+        NDSFtAnimStreamClip entry;
         const NDSFtAnimStreamHeader *header = &sNdsFtAnimStreamHeader;
         u32 row;
 
@@ -2334,31 +2378,26 @@ s32 ndsRelocAssetLoadFighterStreamClip(u32 asset_id, void *dst,
             (sNdsFtAnimStreamDirReady != FALSE) &&
             (row < sNdsFtAnimStreamDirCount))
         {
-            u32 packed = sNdsFtAnimStreamDir[row];
-
-            entry.offset =
-                (packed >> NDS_FTANIM_STREAM_DIR_SIZE_BITS) << 4;
-            entry.size =
-                packed & ((1u << NDS_FTANIM_STREAM_DIR_SIZE_BITS) - 1u);
+            ndsFtAnimStreamClipOfDir(row, &entry);
             gNdsRelocAssetFighterStreamDirHits++;
         }
         else
         {
             u32 row_offset = header->dir_off +
                 (row * sizeof(NDSFtAnimStreamEntry));
+            NDSFtAnimStreamEntry read;
 
             if (nitroromReadFile(sNdsFtAnimStreamRom,
-                                 sNdsFtAnimStreamFileId, row_offset, &entry,
-                                 sizeof(entry)) == false)
+                                 sNdsFtAnimStreamFileId, row_offset, &read,
+                                 sizeof(read)) == false)
             {
                 gNdsRelocAssetFighterStreamFailures++;
                 return FALSE;
             }
+            ndsFtAnimStreamClipOfRow(&read, &entry);
             gNdsRelocAssetFighterStreamDirFallbackReads++;
         }
-        if ((entry.offset < header->data_off) || (entry.size == 0u) ||
-            (entry.offset > header->blob_bytes) ||
-            (entry.size > (header->blob_bytes - entry.offset)))
+        if (ndsFtAnimStreamClipIsIn(header, &entry) == FALSE)
         {
             gNdsRelocAssetFighterStreamMisses++;
             return FALSE;
@@ -2416,31 +2455,26 @@ s32 ndsRelocAssetLoadFighterStreamClip(u32 asset_id, void *dst,
  * `span` bytes and finds the clip `head` bytes into it. The bytes are the
  * pack's own; only the number of commands changes. The pack is 512-aligned in
  * the ROM image (every NitroFS file is), so a sector here is a sector of the
- * card image. */
-static s32 ndsRelocAssetFighterStreamClipStart(u32 asset_id, u32 *out_start,
-                                               u32 *out_size)
+ * card image. The clip's start image comes with it, in front.
+ *
+ * `clip->offset` is the clip's place in the ROM here. */
+static s32 ndsRelocAssetFighterStreamClipStart(u32 asset_id,
+                                               NDSFtAnimStreamClip *clip)
 {
     const NDSFtAnimStreamHeader *header = &sNdsFtAnimStreamHeader;
     u32 row;
-    u32 packed;
-    u32 offset;
-    u32 size;
 
     /* Past the cast's pack: the contents' clip, from its ROM row. */
     if ((gNdsRelocAssetFighterStreamDispatch != 0u) &&
         (ndsRelocAssetOpenFighterStream() != FALSE) &&
         (asset_id > header->last_id))
     {
-        NDSFtAnimStreamEntry entry;
-
-        if (ndsRelocAssetP4StreamEntry(asset_id, &entry) == FALSE)
+        if (ndsRelocAssetP4StreamEntry(asset_id, clip) == FALSE)
         {
             return FALSE;
         }
-        *out_start = nitroromGetFileOffset(sNdsFtAnimP4StreamRom,
-                                           sNdsFtAnimP4StreamFileId) +
-            entry.offset;
-        *out_size = entry.size;
+        clip->offset += nitroromGetFileOffset(sNdsFtAnimP4StreamRom,
+                                              sNdsFtAnimP4StreamFileId);
         return TRUE;
     }
     if ((gNdsRelocAssetFighterStreamDispatch == 0u) ||
@@ -2456,101 +2490,68 @@ static s32 ndsRelocAssetFighterStreamClipStart(u32 asset_id, u32 *out_start,
     {
         return FALSE;
     }
-    packed = sNdsFtAnimStreamDir[row];
-    offset = (packed >> NDS_FTANIM_STREAM_DIR_SIZE_BITS) << 4;
-    size = packed & ((1u << NDS_FTANIM_STREAM_DIR_SIZE_BITS) - 1u);
-    if ((offset < header->data_off) || (size == 0u) ||
-        (offset > header->blob_bytes) ||
-        (size > (header->blob_bytes - offset)))
+    ndsFtAnimStreamClipOfDir(row, clip);
+    if (ndsFtAnimStreamClipIsIn(header, clip) == FALSE)
     {
         return FALSE;
     }
-    *out_start = nitroromGetFileOffset(sNdsFtAnimStreamRom,
-                                       sNdsFtAnimStreamFileId) + offset;
-    *out_size = size;
+    clip->offset += nitroromGetFileOffset(sNdsFtAnimStreamRom,
+                                          sNdsFtAnimStreamFileId);
     return TRUE;
 }
 
-s32 ndsRelocAssetFighterStreamClipSpan(u32 asset_id, u32 *out_head,
-                                       u32 *out_size, u32 *out_span,
-                                       u32 *out_sector)
+s32 ndsRelocAssetFighterStreamClipSpan(u32 asset_id,
+                                       NDSFtAnimStreamSpan *out)
 {
-    u32 start;
-    u32 size;
+    NDSFtAnimStreamClip clip;
 
-    if (ndsRelocAssetFighterStreamClipStart(asset_id, &start, &size) == FALSE)
+    if (ndsRelocAssetFighterStreamClipStart(asset_id, &clip) == FALSE)
     {
         return FALSE;
     }
-    *out_head = start & 511u;
-    *out_size = size;
-    *out_span = ((start + size + 511u) & ~511u) - (start & ~511u);
-    if (out_sector != NULL)
-    {
-        *out_sector = start & ~511u;
-    }
+    out->sector = (clip.offset - clip.image) & ~511u;
+    out->head = clip.offset - out->sector;
+    out->size = clip.size;
+    out->image = clip.image;
+    out->span = (out->head + clip.size + 511u) & ~511u;
     return TRUE;
+}
+
+/* A clip of `size` bytes is read, here or as a landing. */
+void ndsRelocAssetNoteFighterStreamRead(u32 size)
+{
+    (void)size;
+    gNdsRelocAssetFighterStreamReads++;
+    NDS_DIAG(gNdsRelocAssetFighterStreamReadBytes += size);
+#if (defined(NDS_LAB_FOURCPU_SWEEP) && NDS_LAB_FOURCPU_SWEEP) && NDS_TICK_HUD
+    /* LAB: motion reads per frame (SPHD), as the exact-range reader counts. */
+    {
+        extern volatile u32 gNdsTickHudSrcPhysicsDefaultTicks;
+
+        gNdsTickHudSrcPhysicsDefaultTicks++;
+    }
+#endif
 }
 
 s32 ndsRelocAssetReadFighterStreamClipSpan(u32 asset_id, void *dst, u32 span)
 {
-    u32 start;
-    u32 size;
+    NDSFtAnimStreamSpan clip;
     u32 read_start;
 
     if ((dst == NULL) ||
-        (ndsRelocAssetFighterStreamClipStart(asset_id, &start, &size) ==
-         FALSE) ||
-        (span != (((start + size + 511u) & ~511u) - (start & ~511u))))
+        (ndsRelocAssetFighterStreamClipSpan(asset_id, &clip) == FALSE) ||
+        (span != clip.span))
     {
         return FALSE;
     }
     read_start = (u32)tickGetCount();
-    if (nitroromRead(sNdsFtAnimStreamRom, start & ~511u, dst, span) == false)
+    if (nitroromRead(sNdsFtAnimStreamRom, clip.sector, dst, span) == false)
     {
         gNdsRelocAssetFighterStreamFailures++;
         return FALSE;
     }
     NDS_DIAG(gNdsRelocAssetFighterStreamReadTicks64 += (u32)tickGetCount() - read_start);
-    gNdsRelocAssetFighterStreamReads++;
-    NDS_DIAG(gNdsRelocAssetFighterStreamReadBytes += size);
-#if (defined(NDS_LAB_FOURCPU_SWEEP) && NDS_LAB_FOURCPU_SWEEP) && NDS_TICK_HUD
-    /* LAB: motion reads per frame (SPHD), as the exact-range reader counts. */
-    {
-        extern volatile u32 gNdsTickHudSrcPhysicsDefaultTicks;
-
-        gNdsTickHudSrcPhysicsDefaultTicks++;
-    }
-#endif
-    return TRUE;
-}
-
-/* The same whole sectors as a landing (ndsAudioStorageReadLanding). FALSE:
- * nothing was sent. */
-s32 ndsRelocAssetLandFighterStreamClipSpan(u32 asset_id,
-                                           NdsAudioStorageRequest *request,
-                                           void *dst, u32 span)
-{
-    u32 start;
-    u32 size;
-
-    if ((ndsRelocAssetFighterStreamClipStart(asset_id, &start, &size) ==
-         FALSE) ||
-        (span != (((start + size + 511u) & ~511u) - (start & ~511u))) ||
-        (ndsAudioStorageReadLanding(request, start & ~511u, dst, span) == 0))
-    {
-        return FALSE;
-    }
-    gNdsRelocAssetFighterStreamReads++;
-    NDS_DIAG(gNdsRelocAssetFighterStreamReadBytes += size);
-#if (defined(NDS_LAB_FOURCPU_SWEEP) && NDS_LAB_FOURCPU_SWEEP) && NDS_TICK_HUD
-    /* LAB: motion reads per frame (SPHD), as the exact-range reader counts. */
-    {
-        extern volatile u32 gNdsTickHudSrcPhysicsDefaultTicks;
-
-        gNdsTickHudSrcPhysicsDefaultTicks++;
-    }
-#endif
+    ndsRelocAssetNoteFighterStreamRead(clip.size);
     return TRUE;
 }
 

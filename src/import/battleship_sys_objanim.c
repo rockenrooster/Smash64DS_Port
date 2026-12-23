@@ -823,7 +823,15 @@ static inline AObj *ndsOATrack(DObj *dobj, AObj **track_aobjs, s32 i, u32 tq)
     }
     if ((tq != 0u) && ((s32)a->kind < (s32)NDS_AQ_KIND_BASE))
     {
-        ndsOAObjToQConvert(a, (s32)a->kind);
+        if (a->kind == nGCAnimKindNone)
+        {
+            /* Most nodes are new: see ndsOAObjToQConvert. */
+            a->length_invert = ndsAQStore(1 << NDS_AQ_IF);
+        }
+        else
+        {
+            ndsOAObjToQConvert(a, (s32)a->kind);
+        }
     }
     return a;
 }
@@ -832,6 +840,21 @@ static inline AObj *ndsOATrack(DObj *dobj, AObj **track_aobjs, s32 i, u32 tq)
 static inline f32 ndsOARecipQ(u32 n)
 {
     return ndsAQStore((s32)(((1u << NDS_AQ_IF) + (n >> 1)) / n));
+}
+
+/* n/d for the tracks of one command, which share d: `whole` is (2^32 - 1)/d,
+ * so the product is short of the quotient by two at the most. */
+static inline u32 ndsOADivide(u32 n, u32 d, u32 whole)
+{
+    u32 q = (u32)(((u64)n * whole) >> 32);
+    u32 rest = n - (q * d);
+
+    while (rest >= d)
+    {
+        rest -= d;
+        q++;
+    }
+    return q;
 }
 
 /* `-anim_wait - anim_speed`, a new segment's starting length, in Q12. */
@@ -934,10 +957,12 @@ void gcParseDObjAnimJoint(DObj *dobj)
                 ((command_kind == nGCAnimEvent32SetValRateBlock) ||
                  (command_kind == nGCAnimEvent32SetValRate)) ? 1u : 0u;
             const s32 len_q = ndsOASegmentStartQ(dobj);
+            f32 invert_q;
 
             payload_u = dobj->anim_joint.event32->command.payload;
             payload = (f32)payload_u;
             flags = AObjAnimAdvance(dobj->anim_joint.event32)->command.flags;
+            invert_q = (payload_u != 0u) ? ndsOARecipQ(payload_u) : 0.0F;
 
             for (i = 0; i < (s32)ARRAY_COUNT(track_aobjs);
                  i++, flags = flags >> 1)
@@ -969,7 +994,7 @@ void gcParseDObjAnimJoint(DObj *dobj)
                     a->kind = NDS_AQ_KIND_CUBIC;
                     if (payload_u != 0u)
                     {
-                        a->length_invert = ndsOARecipQ(payload_u);
+                        a->length_invert = invert_q;
                     }
                     a->length = ndsAQStore(len_q);
                 }
@@ -1003,10 +1028,12 @@ void gcParseDObjAnimJoint(DObj *dobj)
         case nGCAnimEvent32SetVal:
         {
             const s32 len_q = ndsOASegmentStartQ(dobj);
+            u32 whole;
 
             payload_u = dobj->anim_joint.event32->command.payload;
             payload = (f32)payload_u;
             flags = AObjAnimAdvance(dobj->anim_joint.event32)->command.flags;
+            whole = (payload_u > 1u) ? (0xffffffffu / payload_u) : 0xffffffffu;
 
             for (i = 0; i < (s32)ARRAY_COUNT(track_aobjs);
                  i++, flags = flags >> 1)
@@ -1043,8 +1070,9 @@ void gcParseDObjAnimJoint(DObj *dobj)
                                     << (NDS_AQ_RF - NDS_AQ_VF);
                         u32 h = payload_u >> 1;
                         s32 r = (d < 0) ?
-                            -(s32)(((u32)(-d) + h) / payload_u) :
-                            (s32)(((u32)d + h) / payload_u);
+                            -(s32)ndsOADivide((u32)(-d) + h, payload_u,
+                                              whole) :
+                            (s32)ndsOADivide((u32)d + h, payload_u, whole);
 
                         a->rate_base = ndsAQStore(r);
                     }
@@ -1484,6 +1512,27 @@ static inline u8 ndsAObjEvent32WordSig(u32 word)
 static u32 sNdsAObjEvent32NormalizedCount;
 /* The recent run's keys, at the top of the array (see CommitKeys). */
 static u32 sNdsAObjEvent32RecentCount;
+
+/* Scripts lately found in the ledger, by their address and first native word:
+ * a hand, a face or an effect attaches the same few again and again, and the
+ * ledger's search is ~420 ticks. Emptied whenever the ledger loses a command. */
+#define NDS_AOBJ_EVENT32_KNOWN 32u
+static struct
+{
+    const AObjEvent32 *script;
+    u32 word;
+} sNdsAObjEvent32Known[NDS_AOBJ_EVENT32_KNOWN];
+
+static inline u32 ndsAObjEvent32KnownSlot(const AObjEvent32 *script)
+{
+    return (((u32)(uintptr_t)script >> 2) * 0x9E3779B1u) >> 27;
+}
+
+static void ndsAObjEvent32KnownForget(void)
+{
+    memset(sNdsAObjEvent32Known, 0, sizeof(sNdsAObjEvent32Known));
+}
+
 static u32 sNdsAObjEvent32PlanCount;
 
 /* A main-RAM command's key with signature `sig`. */
@@ -1923,6 +1972,7 @@ sb32 ndsAObjEvent32ConfigureNormalizedCapacity(u32 gkind)
     sNdsAObjEvent32NormalizedLimit = limit;
     sNdsAObjEvent32NormalizedCount = 0u;
     sNdsAObjEvent32RecentCount = 0u;
+    ndsAObjEvent32KnownForget();
     sNdsAObjEvent32PlanCount = 0u;
     sNdsAObjEvent32PlanSegmentCount = 0u;
     sNdsEvent32InterpDescFixedCount = 0u;
@@ -2262,6 +2312,7 @@ void ndsAObjEvent32ForgetRange(const void *base, size_t size)
             memmove(&sNdsAObjEvent32Keys[lo], &sNdsAObjEvent32Keys[hi],
                     (sNdsAObjEvent32NormalizedCount - hi) * sizeof(u32));
             sNdsAObjEvent32NormalizedCount -= hi - lo;
+            ndsAObjEvent32KnownForget();
             NDS_DIAG(gNdsAObjEvent32ForgetHoleRemovals += hi - lo);
         }
         else
@@ -2285,6 +2336,7 @@ void ndsAObjEvent32ForgetRange(const void *base, size_t size)
                 ndsAObjEvent32MoveUp(sNdsAObjEvent32Keys, base + (rhi - rlo),
                                      base, rlo - base);
                 sNdsAObjEvent32RecentCount -= rhi - rlo;
+                ndsAObjEvent32KnownForget();
                 NDS_DIAG(gNdsAObjEvent32ForgetHoleRemovals += rhi - rlo);
             }
         }
@@ -3016,6 +3068,13 @@ static sb32 ndsAObjEvent32NormalizeScript(
     {
         return TRUE;
     }
+    i = ndsAObjEvent32KnownSlot(script);
+    if ((sNdsAObjEvent32Known[i].script == script) &&
+        (sNdsAObjEvent32Known[i].word == script->u))
+    {
+        gNdsAObjEvent32NormalizeReuseCount++;
+        return TRUE;
+    }
 
     /* Scene prep owns this allocation. If that seam was skipped or allocation
      * failed, refuse loudly before dereferencing a NULL ledger. There is no
@@ -3036,6 +3095,8 @@ static sb32 ndsAObjEvent32NormalizeScript(
         if (ndsAObjEvent32WordSig(script->u) ==
             (u8)sNdsAObjEvent32Keys[normalized_index])
         {
+            sNdsAObjEvent32Known[i].script = script;
+            sNdsAObjEvent32Known[i].word = script->u;
             gNdsAObjEvent32NormalizeReuseCount++;
             return TRUE;
         }
@@ -3112,6 +3173,7 @@ void ndsAObjEvent32ResetNormalizedScripts(void)
     sNdsAObjEvent32NormalizedLimit = 0u;
     sNdsAObjEvent32NormalizedCount = 0u;
     sNdsAObjEvent32RecentCount = 0u;
+    ndsAObjEvent32KnownForget();
     sNdsAObjEvent32PlanCount = 0u;
     sNdsAObjEvent32PlanSegmentCount = 0u;
     /* Discarded with the ledger it shadows, in the same breath. */
@@ -3469,6 +3531,49 @@ void ndsGcPlayAnimAllFixedCubic(GObj *gobj)
     ndsGcPlayAnimAllBody(gobj, gNdsMObjTickMul);
 }
 
+/* TRUE: an event32 script in native commands, by the table of those lately
+ * found or by the ledger. Asked before whether it is a fighter's event16 one:
+ * that looks through the loaded files, 800 ticks, and no such script is in the
+ * ledger (its file's memory was forgotten there before it was loaded). */
+static sb32 ndsAObjEvent32IsNative(const AObjEvent32 *script)
+{
+    const u32 slot = ndsAObjEvent32KnownSlot(script);
+    s32 index;
+
+    if (((uintptr_t)script & 3u) != 0u)
+    {
+        return FALSE;
+    }
+    if ((sNdsAObjEvent32Known[slot].script != script) ||
+        (sNdsAObjEvent32Known[slot].word != script->u))
+    {
+        if (sNdsAObjEvent32Keys == NULL)
+        {
+            return FALSE;
+        }
+        index = ndsAObjEvent32FindNormalized(script);
+        if ((index < 0) || (ndsAObjEvent32WordSig(script->u) !=
+                            (u8)sNdsAObjEvent32Keys[index]))
+        {
+            return FALSE;
+        }
+        sNdsAObjEvent32Known[slot].script = script;
+        sNdsAObjEvent32Known[slot].word = script->u;
+    }
+    gNdsAObjEvent32NormalizeReuseCount++;
+    return TRUE;
+}
+
+/* A script no object has yet, as its first attach would make it. */
+void ndsAObjEvent32Prepare(AObjEvent32 *script, sb32 of_material)
+{
+    if ((script != NULL) && (ndsRelocPointerIsFighterAObj16(script) == FALSE))
+    {
+        (void)ndsAObjEvent32NormalizeScript(script, (of_material != FALSE) ?
+            nNDSAObjEvent32OwnerMObj : nNDSAObjEvent32OwnerDObj);
+    }
+}
+
 static sb32 ndsAObjEvent32NormalizeDObjTable(GObj *gobj,
                                              AObjEvent32 **anim_joints)
 {
@@ -3477,6 +3582,7 @@ static sb32 ndsAObjEvent32NormalizeDObjTable(GObj *gobj,
     while ((dobj != NULL) && (anim_joints != NULL))
     {
         if ((*anim_joints != NULL) &&
+            (ndsAObjEvent32IsNative(*anim_joints) == FALSE) &&
             (ndsRelocPointerIsFighterAObj16(*anim_joints) == FALSE) &&
             (ndsAObjEvent32NormalizeScript(
                  *anim_joints, nNDSAObjEvent32OwnerDObj) == FALSE))
@@ -3526,16 +3632,22 @@ void ndsFtPoseNoteKinds(DObj *dobj);
 void ndsMPPlatformsNoteScript(const DObj *dobj);
 
 /* Scripts attached to a joint or a material, by anyone: until it moves, none
- * that stood still has started (ndsFtStepMovingJoints). */
+ * that stood still has started (renderer_adapter_stage_live.c). A fighter has a
+ * count of its own beside it (ndsFtStepMovingJoints): a material does not know
+ * whose it is, but a fighter's all come by lbCommonAddMObjForFighterPartsDObj,
+ * which tells it. */
 __attribute__((used)) volatile u32 gNdsAnimAttachCount;
+void ndsFtNoteAttach(const GObj *gobj);
 
 void gcAddDObjAnimJoint(DObj *dobj, AObjEvent32 *anim_joint,
                         f32 anim_frame)
 {
     gNdsAnimAttachCount++;
+    ndsFtNoteAttach(dobj->parent_gobj);
     ndsFtPoseNoteKinds(dobj);
     ndsMPPlatformsNoteScript(dobj);
     if ((anim_joint == NULL) ||
+        (ndsAObjEvent32IsNative(anim_joint) != FALSE) ||
         (ndsRelocPointerIsFighterAObj16(anim_joint) != FALSE) ||
         (ndsAObjEvent32NormalizeScript(
              anim_joint, nNDSAObjEvent32OwnerDObj) != FALSE))
@@ -3580,6 +3692,7 @@ static void ndsGcNoteAttachAll(const GObj *gobj)
     const DObj *dobj = DObjGetStruct(gobj);
 
     gNdsAnimAttachCount++;
+    ndsFtNoteAttach(gobj);
     if (dobj != NULL)
     {
         ndsMPPlatformsNoteScript(dobj);

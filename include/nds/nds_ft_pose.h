@@ -43,7 +43,30 @@
  * TransN delta into velocity, so holding it would change positions, not just a
  * hurtbox. The accepted deviation is exactly the board's: body hurtboxes read
  * one tick stale on the held tick. `gNdsFtPoseEvalTick` is published by the
- * battle's update loop (`taskman_seam.c`). */
+ * battle's update loop (`taskman_seam.c`).
+ *
+ * A NEW CLIP'S BODY IS POSED WHEN IT IS LOOKED AT (2026-12-22). A status change
+ * poses a clip that the next one may replace in the same tick, and the clip it
+ * asks for is still on its way from the card, while nobody asks where a hand is
+ * before the draw. So in a battle's tick the update that starts a clip -- and one
+ * that ends it, for a status change mostly follows -- evaluates the root's
+ * joints, which move the fighter, and leaves the body's owed: whoever is about
+ * to read or change a body joint calls ndsFtPoseLook first, and the tick's end
+ * makes the rest (ndsFtPoseTickEnd). A clip's first commands wait with it, and
+ * its slot table too where no root joint needs one. What a reader finds, and
+ * what the tick leaves behind, is what the evaluation in place gave: the pose's
+ * phase and scales stand still between two updates, and an evaluation the next
+ * one overwrites unread was of no use. (Every update left the body owed at
+ * first: 630 ticks a tick for nothing where no status changes.)
+ *
+ * A CLIP'S START IS COPIED IN (2026-12-22). From frame 0 the first commands of a
+ * clip leave some 78 tracks behind that depend on nothing but the clip, and
+ * parsing them was the dearest part of a status change, ~25K ticks. The pack
+ * keeps what they leave right before the clip (generate_battlepack_anim.py,
+ * "the start image"); the engine writes it into its tracks, with the first
+ * values into the joints -- at the start of its segment a track is at its base --
+ * and goes on parsing behind the commands. Any other start, and a clip without
+ * an image, takes the parser as ever. */
 
 #include <ft/fighter.h>
 #include <sys/objman.h>
@@ -123,8 +146,11 @@ typedef struct NdsFtPoseTracks
      * value. */
     u8 kind[NDS_FT_POSE_POOL + 1u];
     u8 id[NDS_FT_POSE_POOL + 1u];       /* the track id from JointStart */
-    u8 entry[NDS_FT_POSE_POOL + 1u];    /* its joint */
+    u8 entry[NDS_FT_POSE_POOL + 1u];    /* a TraI track's joint */
 } NdsFtPoseTracks;
+/* A block begins at a multiple of this, so a track's number is the low byte of
+ * its place in `kind` (ndsFtPoseTakeJoints). */
+#define NDS_FT_POSE_TRACKS_ALIGN 256u
 #define NDS_FT_POSE_KIND_FIXED 0x80u
 #define NDS_FT_POSE_KIND_LAST 0x40u
 
@@ -179,12 +205,40 @@ typedef struct NdsFtPose
                                          * evaluated */
     u8 landing;                         /* the clip was not all there at the
                                          * last update */
+    u8 owed;                            /* the last update's evaluation of the
+                                         * body is still to be made */
     s32 held_q;                         /* their speeds' sum, Q12 (the whole
                                          * clock's are `held` ones) */
     u32 stale_kinds[2];                 /* joint IDs whose AObjs may have
                                          * kinds (ndsFtPoseNoteKinds) */
     const void *landing_end;            /* where a landing clip ends */
-} NdsFtPose;
+    u8 late;                            /* NDS_FT_POSE_LATE_*: what of the
+                                         * bind waits for a look at the body */
+    u8 roots;                           /* entries below
+                                         * nFTPartsJointCommonStart */
+    u8 extras;                          /* NDS_FT_POSE_EXTRA/_PARTLESS: some
+                                         * joint is not one that a status change
+                                         * puts back to its rest */
+    u8 common_end;                      /* past the last of those, by ID */
+    void **table;                       /* a late clip's slot table, where the
+                                         * clip begins, and the clip's size */
+    u32 table_bytes;
+    const FTAttributes *common_attr;    /* whose common_end that is */
+    const u32 *image;                   /* the clip's start image, or NULL */
+    u8 listed;                          /* joints[] is the fighter's tree as it
+                                         * stands (ndsFtPoseJointsChanged) */
+    u8 taken;                           /* the image gave this update's values
+                                         * too: nothing is left to play */
+    f32 *kept;                          /* a body float that status code wrote
+                                         * on top of the pose owed, or NULL */
+    f32 kept_was;                       /* what it was before */
+} __attribute__((aligned(32))) NdsFtPose;
+/* An ID past the fighter's DObjDesc rows; a DObj without FTParts. */
+#define NDS_FT_POSE_EXTRA 1u
+#define NDS_FT_POSE_PARTLESS 2u
+/* The joints' first commands; and their scripts. */
+#define NDS_FT_POSE_LATE_START 1u
+#define NDS_FT_POSE_LATE_TABLE 2u
 
 /* A clip on its way from the card (reloc_backend_motion_cache.c): how many
  * are, where the one at `clip` ends (NULL: it is all there), and the wait for
@@ -220,11 +274,16 @@ extern volatile u32 gNdsFtPoseAObjLiveMax;
  * (sys/objanim.c:137) of each joint that gets a script; the port wrapper's
  * admission test is left out, a fighter's figatree being what this is. The
  * entries are offsets into the `size` bytes at `base`; any that is not one is
- * resolved the long way. `anim_frame` is ftMainSetStatus's frame_begin. FALSE,
+ * resolved the long way. `image` is the clip's start image or NULL.
+ * `anim_frame` is ftMainSetStatus's frame_begin. FALSE,
  * with the engine off, when no slot holds the tree: the caller binds every
  * joint generically. */
 sb32 ndsFtPoseBindTree(DObj *root, void **figatree, const u8 *base, u32 size,
-                       f32 anim_frame);
+                       const u32 *image, f32 anim_frame);
+
+/* A joint of this fighter's tree was added, ejected or linked elsewhere: the
+ * next bind walks it again. */
+void ndsFtPoseJointsChanged(const GObj *gobj);
 
 /* A generic script was attached to this joint, a fighter's or not: its AObjs
  * may have kinds until the next figatree bind clears them. */
@@ -276,5 +335,58 @@ sb32 ndsFtPoseReapply(GObj *gobj, FTStruct *fp, Vec3f *translate_scales);
  * (or the fighter is not engine-owned); FALSE on a held tick, which lets
  * ftParamsUpdateFighterPartsTransform skip its invalidation walk. */
 sb32 ndsFtPoseBodyChangedThisTick(GObj *gobj);
+
+/* The fighters whose body's evaluation is owed, a bit a pose slot. */
+extern u32 gNdsFtPoseOwed;
+extern u32 gNdsFtPoseMayOwe;
+void ndsFtPoseSettleAll(void);
+
+/* A battle's tick: from Begin to End it may be. */
+static inline void ndsFtPoseTickBegin(void)
+{
+    gNdsFtPoseMayOwe = 1u;
+}
+
+static inline void ndsFtPoseTickEnd(void)
+{
+    gNdsFtPoseMayOwe = 0u;
+    if (gNdsFtPoseOwed != 0u)
+    {
+        ndsFtPoseSettleAll();
+    }
+}
+
+void ndsFtPoseLookSlow(const GObj *gobj);
+void ndsFtPoseLookJointSlow(const DObj *joint);
+
+/* A body joint of this fighter is about to be read, or changed from what it
+ * is. */
+static inline void ndsFtPoseLook(const GObj *gobj)
+{
+    if (gNdsFtPoseOwed != 0u)
+    {
+        ndsFtPoseLookSlow(gobj);
+    }
+}
+
+/* This joint's place is about to be worked out, up its chain of parents (a root
+ * joint has only root joints there). */
+static inline void ndsFtPoseLookJoint(const DObj *joint)
+{
+    if (gNdsFtPoseOwed != 0u)
+    {
+        ndsFtPoseLookJointSlow(joint);
+    }
+}
+
+/* Status code is about to write `*at`, a float of a body joint, whatever it is
+ * now: the pose owed leaves it alone. */
+void ndsFtPoseKeep(const GObj *gobj, f32 *at);
+
+/* The status setter: it is about to change the fighter's joints (Leave), and it
+ * has put the common ones back to their rest to bind the next clip, so that
+ * what was owed of the last is void (Forgo). */
+void ndsFtPoseLeave(const GObj *gobj);
+void ndsFtPoseForgo(const GObj *gobj);
 
 #endif /* NDS_FT_POSE_H */

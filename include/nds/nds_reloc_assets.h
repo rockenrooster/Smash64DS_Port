@@ -163,18 +163,25 @@ s32 ndsRelocAssetLoadIntoZeroedHeap(u32 asset_id, void *dst, u32 align,
                                     NDSRelocAssetHeader *out_header);
 s32 ndsRelocAssetLoadFighterStreamClip(u32 asset_id, void *dst,
                                        u32 *out_size);
-/* The whole sectors a stream clip touches: `span` bytes (a multiple of 512)
- * starting at the clip's sector (`out_sector`, ROM-absolute, may be NULL),
- * with the clip `head` bytes in. The read takes a 32-byte aligned buffer of
- * exactly `span` bytes and is one storage command (nds_reloc_assets.c). */
-s32 ndsRelocAssetFighterStreamClipSpan(u32 asset_id, u32 *out_head,
-                                       u32 *out_size, u32 *out_span,
-                                       u32 *out_sector);
+/* The whole sectors a stream clip and the start image before it touch: `span`
+ * bytes (a multiple of 512) from `sector` (ROM-absolute) on, with the clip's
+ * `size` bytes `head` bytes in and the image's `image` bytes, whole
+ * NDS_FTANIM_STREAM_IMAGE_UNITs, up to there. The read takes a 32-byte aligned
+ * buffer of exactly `span` bytes and is one storage command
+ * (nds_reloc_assets.c). */
+#define NDS_FTANIM_STREAM_IMAGE_UNIT 128u
+typedef struct NDSFtAnimStreamSpan
+{
+    u32 sector;
+    u32 span;
+    u32 head;
+    u32 size;
+    u32 image;
+} NDSFtAnimStreamSpan;
+s32 ndsRelocAssetFighterStreamClipSpan(u32 asset_id,
+                                       NDSFtAnimStreamSpan *out);
 s32 ndsRelocAssetReadFighterStreamClipSpan(u32 asset_id, void *dst, u32 span);
-struct NdsAudioStorageRequest;
-s32 ndsRelocAssetLandFighterStreamClipSpan(u32 asset_id,
-                                           struct NdsAudioStorageRequest *request,
-                                           void *dst, u32 span);
+void ndsRelocAssetNoteFighterStreamRead(u32 size);
 s32 ndsRelocGetLoadedAssetView(u32 asset_id, const void **out_data,
                                u32 *out_size);
 /* Lend `count` dead byte ranges [lo, hi) of a loaded file (16-aligned offsets

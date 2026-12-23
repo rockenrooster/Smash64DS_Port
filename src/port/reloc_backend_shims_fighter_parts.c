@@ -3,6 +3,136 @@
  * cliff, floor and ceiling collisions, the struct stubs and costumes. A slice
  * of reloc_backend.c. */
 
+/* A COSTUME IS ONE LOOK INTO A SCRIPT OF STEPS (2026-12-22). A motion that opens
+ * a hand or shuts an eye builds the part's MObjs anew, and to each the source
+ * attaches the costume's script, plays it at the costume's frame and takes it
+ * off again: 1.1K ticks for a word or two of the MObj, the lights or the
+ * palette, and 3-6K more the first time, when the script had to be put into
+ * native commands. The steps are read where they lie, in the source's own words
+ * (opcode 31-25, flags 24-15, payload 14-0; a script in native commands has its
+ * first payload there, 0, and is no opcode known here). FALSE, with nothing
+ * written: something else than steps and level lines, for the source's way.
+ * Every costume script of the cast and the contents, at every costume, leaves
+ * the MObj the source's way does. */
+#define NDS_COSTUME_OPS_BLOCK \
+    ((1u << nGCAnimEvent32Wait) | (1u << nGCAnimEvent32SetValBlock) | \
+     (1u << nGCAnimEvent32SetValAfterBlock) | \
+     (1u << nGCAnimEvent32SetExtValAfterBlock))
+#define NDS_COSTUME_OPS_LINE \
+    ((1u << nGCAnimEvent32SetValBlock) | (1u << nGCAnimEvent32SetVal))
+#define NDS_COSTUME_OPS_EXT \
+    ((1u << nGCAnimEvent32SetExtValAfterBlock) | \
+     (1u << nGCAnimEvent32SetExtValAfter))
+#define NDS_COSTUME_OPS \
+    (NDS_COSTUME_OPS_BLOCK | NDS_COSTUME_OPS_LINE | NDS_COSTUME_OPS_EXT | \
+     (1u << nGCAnimEvent32SetValAfter))
+#define NDS_COSTUME_TRACK_TEXTURE 0u
+#define NDS_COSTUME_TRACK_PALETTE 9u
+#define NDS_COSTUME_TRACK_EXT 10u       /* prim, env, blend, light 1, light 2 */
+
+static sb32 NDS_SMALL
+ndsMObjPlayCostume(MObj *mobj, const AObjEvent32 *script, f32 costume)
+{
+    struct
+    {
+        u32 base;
+        u32 target;
+        s32 from;
+        s32 steps;
+    } track[NDS_COSTUME_TRACK_EXT + 5u];
+    const u32 *word = &script->u;
+    const s32 frame = (s32)costume;
+    s32 now = 0;
+    u32 seen = 0u;
+    u32 level = 0u;                     /* tracks on a line of one value */
+
+    if (((u32)frame > 63u) ||
+        ((u32)ndsF32FromSmallInt(frame) != ndsFloatBits(costume)))
+    {
+        return FALSE;
+    }
+    while (now <= frame)
+    {
+        const u32 command = *word++;
+        const s32 steps = (s32)(command & 0x7fffu);
+        const u32 op = ((command >> 25) < 32u) ? (1u << (command >> 25)) : 0u;
+        const u32 ext = ((op & NDS_COSTUME_OPS_EXT) != 0u) ?
+            NDS_COSTUME_TRACK_EXT : 0u;
+        u32 flags = (op == (1u << nGCAnimEvent32Wait)) ? 0u :
+            ((command >> 15) & 0x3ffu);
+
+        if (((op & NDS_COSTUME_OPS) == 0u) ||
+            ((flags & ~((ext != 0u) ? 0x1fu :
+                 ((1u << NDS_COSTUME_TRACK_TEXTURE) |
+                  (1u << NDS_COSTUME_TRACK_PALETTE)))) != 0u))
+        {
+            return FALSE;
+        }
+        for (; flags != 0u; flags &= flags - 1u)
+        {
+            const u32 i = ext + (u32)__builtin_ctz(flags);
+
+            track[i].base = (((seen >> i) & 1u) != 0u) ? track[i].target : 0u;
+            track[i].target = *word++;
+            track[i].from = now;
+            track[i].steps = steps;
+            seen |= 1u << i;
+            level &= ~(1u << i);
+            if ((op & NDS_COSTUME_OPS_LINE) != 0u)
+            {
+                /* No time, no slope: such a line stands at its base too. */
+                if ((steps != 0) && (track[i].base != track[i].target))
+                {
+                    return FALSE;
+                }
+                level |= 1u << i;
+            }
+        }
+        if ((op & NDS_COSTUME_OPS_BLOCK) != 0u)
+        {
+            now += steps;
+        }
+    }
+    for (; seen != 0u; seen &= seen - 1u)
+    {
+        const u32 i = (u32)__builtin_ctz(seen);
+        const u32 value = ((((level >> i) & 1u) != 0u) ||
+                           (track[i].steps > (frame - track[i].from))) ?
+            track[i].base : track[i].target;
+
+        if (i >= NDS_COSTUME_TRACK_EXT)
+        {
+            SYColorPack *const colors[] =
+            {
+                &mobj->sub.primcolor, &mobj->sub.envcolor,
+                &mobj->sub.blendcolor, &mobj->sub.light1color,
+                &mobj->sub.light2color
+            };
+
+            /* 0xRRGGBBAA, as ndsAObjEvent32CorrectMObjColors has it. */
+            colors[i - NDS_COSTUME_TRACK_EXT]->pack = __builtin_bswap32(value);
+        }
+        else
+        {
+            f32 number;
+
+            __builtin_memcpy(&number, &value, sizeof(number));
+            if (i == NDS_COSTUME_TRACK_PALETTE)
+            {
+                mobj->palette_id = number;
+            }
+            else
+            {
+                mobj->texture_id_curr = number;
+            }
+        }
+    }
+    mobj->matanim_joint.event32 = (AObjEvent32 *)(uintptr_t)word;
+    mobj->anim_wait = AOBJ_ANIM_NULL;
+    mobj->anim_frame = costume;
+    return TRUE;
+}
+
 void lbCommonAddMObjForFighterPartsDObj(DObj *dobj, MObjSub **mobjsubs,
                                         AObjEvent32 **costume_matanim_joints,
                                         AObjEvent32 **main_matanim_joints,
@@ -29,12 +159,13 @@ void lbCommonAddMObjForFighterPartsDObj(DObj *dobj, MObjSub **mobjsubs,
         {
             AObjEvent32 *costume_matanim_joint = *costume_matanim_joints;
 
-            if (costume_matanim_joint != NULL)
+            if ((costume_matanim_joint != NULL) &&
+                (ndsMObjPlayCostume(mobj, costume_matanim_joint, anim_frame) ==
+                 FALSE))
             {
-                /* A one-shot bake (its AObjs are removed right after):
-                 * the source rate, whatever tick of a batch this is. */
-                gcAddMObjMatAnimJoint(mobj, costume_matanim_joint,
-                                      anim_frame);
+                /* A one-shot bake (its AObjs are removed right after): the
+                 * source rate, whatever tick of a batch this is. */
+                gcAddMObjMatAnimJoint(mobj, costume_matanim_joint, anim_frame);
                 ndsGcParseMObjMatAnimJointNow(mobj);
                 ndsGcPlayMObjMatAnimNow(mobj);
                 gcRemoveAObjFromMObj(mobj);
@@ -47,6 +178,7 @@ void lbCommonAddMObjForFighterPartsDObj(DObj *dobj, MObjSub **mobjsubs,
 
             if (main_matanim_joint != NULL)
             {
+                ndsFtNoteAttach(dobj->parent_gobj);
                 gcAddMObjMatAnimJoint(mobj, main_matanim_joint, 0.0F);
                 ndsGcParseMObjMatAnimJointNow(mobj);
                 ndsGcPlayMObjMatAnimNow(mobj);
@@ -184,6 +316,8 @@ void ftCommonDamageAirCommonProcInterrupt(GObj *fighter_gobj)
 
 void ftCommonDamageFlyRollUpdateModelPitch(GObj *fighter_gobj)
 {
+    ndsFtPoseKeep(fighter_gobj,
+                  &ftGetStruct(fighter_gobj)->joints[4]->rotate.vec.f.x);
     ndsBaseFTCommonDamageFlyRollUpdateModelPitch(fighter_gobj);
     return;
 }
@@ -575,6 +709,7 @@ void ftCommonDownBounceProcUpdate(GObj *fighter_gobj)
 
 NDS_COLD sb32 ftCommonDownBounceCheckUpOrDown(GObj *fighter_gobj)
 {
+    ndsFtPoseLook(fighter_gobj);
     return ndsBaseFTCommonDownBounceCheckUpOrDown(fighter_gobj);
 }
 

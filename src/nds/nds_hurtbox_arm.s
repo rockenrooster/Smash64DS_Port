@@ -112,7 +112,7 @@
 @ int ndsHbNodeMake(NDSHbNode *node, const NDSHbNode *parent, const DObj *dobj,
 @                   const FTParts *parts, sb32 lock, NDSHbRoot *root)
 @ `dobj`'s node from its parent's; for the root (parent NULL) also *root, its
-@ translation and scale, which the node leaves out. 0: no boxes below this joint.
+@ translation and size, which the node leaves out. 0: no boxes below this joint.
 	.global	ndsHbNodeMake
 	.type	ndsHbNodeMake, %function
 ndsHbNodeMake:
@@ -210,6 +210,10 @@ ndsHbNodeMake:
 	add	r3, r2, #DOBJ_SCALE
 	mov	r9, #16				@ below two, one for all axes
 	bl	.Lq14x3
+	.irp	v, r4, r5, r6			@ a mirrored axis is the caller's
+	cmp	\v, #0
+	rsblt	\v, \v, #0
+	.endr
 	cmp	r4, r5
 	cmpeq	r4, r6
 	bne	.Lfail
@@ -230,13 +234,13 @@ ndsHbNodeMake:
 	b	.Lturn
 
 @ The source's own cached local: a joint the motion locks (ftParamSetAnimLocks),
-@ or one the float walk has filled. Not the root's, nor on the lock walk.
+@ or one the float walk has filled. Not on the lock walk.
 .Lcached:
 	ldr	r12, [sp, #LOCK]
-	cmp	r1, #0
-	beq	.Lfail
 	cmp	r12, #0
 	bne	.Lfail
+	cmp	r1, #0
+	beq	.Lcached_root
 	str	r3, [sp, #16]
 	add	r3, r3, #PARTS_LOCAL + 48
 	mov	r9, #6
@@ -272,6 +276,13 @@ ndsHbNodeMake:
 	add	sp, sp, #20
 	pop	{r4-r11, lr}
 	b	ndsHbNodeColumns
+.Lcached_root:
+	mov	r1, r2
+	mov	r2, r3
+	ldr	r3, [sp, #ROOT]
+	add	sp, sp, #20
+	pop	{r4-r11, lr}
+	b	ndsHbNodeRoot
 	.ltorg
 	.size	ndsHbNodeMake, .-ndsHbNodeMake
 

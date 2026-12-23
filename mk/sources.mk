@@ -173,7 +173,7 @@ CFILES += battleship_grbonus3.c
 endif
 CFILES += battleship_ftchar_data_slots.c battleship_scsubsysdata_ft.c \
 	battleship_ftdata.c reloc_backend_ftdata_stubs.c \
-	reloc_backend_ftdata_symbols.c
+	reloc_backend_ftdata_symbols.c reloc_file_tokens.c
 CFILES += battleship_ftanim.c battleship_ftanimend.c battleship_ftkey.c
 CFILES += battleship_ftmanager.c
 ifeq ($(NDS_DONKEY),1)

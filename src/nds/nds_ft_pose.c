@@ -43,9 +43,16 @@ __attribute__((used)) volatile u32 gNdsFtPoseTraINullWitness[8];
 #pragma GCC pop_options
 #include <nds/nds_startup.h>
 #include <nds/nds_p4.h>
+#include <nds/nds_ft_pose_late.h>
+#include <nds/nds_ft_trail.h>
 #if defined(ARM9)
 #include <nds/arm9/cache.h>
 #endif
+
+/* A clip's curves are played and read in nds_ft_pose_arm.s. What is here runs
+ * once for a status change or a fighter's tick, from an empty instruction
+ * cache: NDS_SMALL's reason (nds/nds_cold.h), for the file. */
+#pragma GCC optimize("Os")
 
 /* The runaway accounting the generic parser already keeps: a malformed script
  * is the same fault here, on the same counters, with its own mask bit. */
@@ -68,18 +75,33 @@ u32 ndsAObjLiveCount(void);
 
 static NdsFtPose sNdsFtPose[NDS_FT_POSE_FIGHTERS];
 
+/* Inside a battle's tick (ndsFtPoseTickBegin), and the bodies owed there. */
+u32 gNdsFtPoseMayOwe;
+u32 gNdsFtPoseOwed;
+
+/* Whose joints: the root's, everybody's, the body's. */
+#define NDS_FT_POSE_ROOT 0u
+#define NDS_FT_POSE_ALL 1u
+#define NDS_FT_POSE_BODY 2u
+
 #include <nds/nds_arm9_wram.h>
-/* One fighter's block of WRAM (include/nds/nds_arm9_wram.h). */
-typedef struct NdsFtPoseBlock
+/* The pose fighters' part of WRAM (include/nds/nds_arm9_wram.h). */
+typedef struct NdsFtPoseWram
 {
-    NdsFtPoseTracks tracks;
-    s32 due[nFTPartsJointNumMax];
-    NdsFtPoseJoint joints[nFTPartsJointNumMax];
-} NdsFtPoseBlock;
+    NdsFtPoseTracks tracks[NDS_ARM9_WRAM_POSE_SLOTS];
+    struct
+    {
+        s32 due[nFTPartsJointNumMax];
+        NdsFtPoseJoint joints[nFTPartsJointNumMax];
+    } clock[NDS_ARM9_WRAM_POSE_SLOTS];
+} NdsFtPoseWram;
 _Static_assert(NDS_FT_POSE_FIGHTERS <= NDS_ARM9_WRAM_POSE_SLOTS,
                "one WRAM pose slot per pose fighter");
-_Static_assert(sizeof(NdsFtPoseBlock) <= NDS_ARM9_WRAM_POSE_SLOT_BYTES,
-               "a pose slot's joints and tracks fit its WRAM slot");
+_Static_assert(sizeof(NdsFtPoseWram) <=
+                   NDS_ARM9_WRAM_POSE_SLOTS * NDS_ARM9_WRAM_POSE_SLOT_BYTES,
+               "the pose slots' joints and tracks fit their WRAM");
+_Static_assert((sizeof(NdsFtPoseTracks) % NDS_FT_POSE_TRACKS_ALIGN) == 0u,
+               "the next pose slot's tracks are aligned too");
 
 #define NDS_FT_POSE_KIND_NONE 0u
 #define NDS_FT_POSE_TRACK_TRAI ((u32)(nGCAnimTrackTraI - nGCAnimTrackJointStart))
@@ -187,17 +209,36 @@ static NdsFtPose *ndsFtPoseFind(const GObj *gobj)
     return NULL;
 }
 
-/* No joint bound: the state a slot is claimed and released in. */
-static void ndsFtPoseClear(NdsFtPose *pose)
+/* The body's last evaluation is made, or void. */
+static inline void ndsFtPoseForget(NdsFtPose *pose)
 {
-    pose->entry_count = 0u;
+    pose->owed = 0u;
+    pose->kept = NULL;
+    gNdsFtPoseOwed &= ~(1u << (pose - sNdsFtPose));
+}
+
+/* No clip bound, whatever the joints. */
+static void ndsFtPoseEmpty(NdsFtPose *pose)
+{
+    ndsFtPoseForget(pose);
+    pose->late = 0u;
     pose->bound = 0u;
     pose->attach_pending = 0u;
     pose->pool_used = 0u;
-    pose->joint_mask_lo = 0u;
-    pose->joint_mask_hi = 0u;
     pose->last_run = -1;
     pose->landing = 0u;
+    pose->image = NULL;
+    pose->taken = 0u;
+}
+
+/* No joint bound: the state a slot is claimed and released in. */
+static void ndsFtPoseClear(NdsFtPose *pose)
+{
+    ndsFtPoseEmpty(pose);
+    pose->entry_count = 0u;
+    pose->joint_mask_lo = 0u;
+    pose->joint_mask_hi = 0u;
+    pose->listed = 0u;
 }
 
 /* The clip is about to be read past what its first parse took. */
@@ -235,6 +276,7 @@ static NdsFtPose *ndsFtPoseOpen(GObj *gobj, u32 count)
             (count <= pose->capacity))
         {
             pose->gobj = gobj;
+            pose->common_attr = NULL;
             pose->stale_kinds[0] = pose->stale_kinds[1] = 0xffffffffu;
             pose->body_evaluated = 1u;
             ndsFtPoseClear(pose);
@@ -288,17 +330,16 @@ static NdsFtPose *ndsFtPoseOpen(GObj *gobj, u32 count)
      * the scene. */
     if (capacity == (u32)nFTPartsJointNumMax)
     {
-        NdsFtPoseBlock *block = (NdsFtPoseBlock *)(void *)
-            ((u8 *)NDS_ARM9_WRAM_POSE_BASE +
-             (u32)(pose - sNdsFtPose) * NDS_ARM9_WRAM_POSE_SLOT_BYTES);
+        NdsFtPoseWram *wram = (NdsFtPoseWram *)NDS_ARM9_WRAM_POSE_BASE;
 
-        pose->tracks = &block->tracks;
-        pose->due = block->due;
-        pose->joints = block->joints;
+        pose->tracks = &wram->tracks[pose - sNdsFtPose];
+        pose->due = wram->clock[pose - sNdsFtPose].due;
+        pose->joints = wram->clock[pose - sNdsFtPose].joints;
     }
     else
     {
-        pose->tracks = syTaskmanMalloc(sizeof(NdsFtPoseTracks), 0x4u);
+        pose->tracks = syTaskmanMalloc(sizeof(NdsFtPoseTracks),
+                                       NDS_FT_POSE_TRACKS_ALIGN);
         pose->due = syTaskmanMalloc(sizeof(s32) * capacity, 0x4u);
         pose->joints = syTaskmanMalloc(sizeof(NdsFtPoseJoint) * capacity,
                                        0x4u);
@@ -310,6 +351,7 @@ static NdsFtPose *ndsFtPoseOpen(GObj *gobj, u32 count)
         return NULL;
     }
     pose->gobj = gobj;
+    pose->common_attr = NULL;
     pose->heap_generation = gNdsTaskmanHeapGeneration;
     pose->capacity = (u8)capacity;
     pose->stale_kinds[0] = pose->stale_kinds[1] = 0xffffffffu;
@@ -371,90 +413,83 @@ ndsFtPoseOpenFor(DObj *root)
     return ndsFtPoseOpen(root->parent_gobj, count);
 }
 
-typedef u32 __attribute__((may_alias)) NdsFtPoseWord;
-_Static_assert(((offsetof(NdsFtPoseJoint, joint_id) & 3u) == 0u) &&
-               (offsetof(NdsFtPoseJoint, slot_of_track) ==
-                offsetof(NdsFtPoseJoint, joint_id) + 3u) &&
-               (NDS_FT_POSE_TRACKS == 10u), "ndsFtPoseBindTree's words");
+/* The start image's first word (scripts/generate_battlepack_anim.py): how many
+ * streams it is made from; a moving track is past its segment's start; how many
+ * tracks. */
+#define NDS_FT_POSE_IMAGE_STREAMS(word) ((word) >> 20)
+#define NDS_FT_POSE_IMAGE_OF(streams) ((0x2bu << 6) | (streams))
+#define NDS_FT_POSE_IMAGE_PLAYED (1u << 19)
+#define NDS_FT_POSE_IMAGE_TRACKS(word) (((word) >> 12) & 127u)
 
-sb32 __attribute__((noinline, target("arm"), optimize("O2")))
-ndsFtPoseBindTree(DObj *root, void **figatree, const u8 *base, u32 size,
-                  f32 anim_frame)
+/* Past the last joint ID that a status change puts back to its rest: the
+ * fighter's DObjDesc rows, one a joint from nFTPartsJointCommonStart on
+ * (ftMainSetStatus, ft/ftmain.c:4655). */
+static u8 __attribute__((noinline)) ndsFtPoseCommonEnd(const FTStruct *fp)
 {
-    NdsFtPose *pose = ndsFtPoseFind(root->parent_gobj);
-    const FTStruct *fp = ftGetStruct(root->parent_gobj);
+    u32 end = nFTPartsJointNumMax;
+    u32 detail;
+
+    for (detail = 0u; detail < 2u; detail++)
+    {
+        const DObjDesc *desc =
+            fp->attr->commonparts_container->commonparts[detail].dobjdesc;
+        u32 id = nFTPartsJointCommonStart;
+
+        if (desc == NULL)
+        {
+            continue;
+        }
+        for (; desc->id != DOBJ_ARRAY_MAX; desc++)
+        {
+            id++;
+        }
+        end = (id < end) ? id : end;
+    }
+    return (u8)end;
+}
+
+/* A slot word that is no offset into the clip's own bytes. */
+const void *__attribute__((noinline, cold))
+ndsFtPoseScriptOf(const void *figatree, u32 raw)
+{
+    return ndsRelocResolvePointerFromFileBase(
+        figatree, (const void *)(uintptr_t)raw, sizeof(u32));
+}
+
+static void ndsFtPoseFindLastRun(NdsFtPose *pose)
+{
+    while ((pose->last_run >= 0) &&
+           (pose->due[pose->last_run] == NDS_FT_POSE_STOPPED))
+    {
+        pose->last_run--;
+    }
+}
+
+/* src/nds/nds_ft_pose_arm.s: ndsFtPoseScripts' loop for a skeleton without
+ * static parts whose joints' AObjs have no kinds. Returns how many got one. */
+u32 ndsFtPoseAttach(NdsFtPose *pose, void **figatree, const u8 *base, u32 size,
+                    u32 frame_bits);
+
+/* The bound joints' scripts from the slot table, with gcAddDObjAnimJoint's
+ * setup (sys/objanim.c:137) of each joint that gets one. */
+static u32 __attribute__((noinline, target("arm")))
+ndsFtPoseAttachAny(NdsFtPose *pose, void **figatree, const u8 *base, u32 size,
+                   f32 anim_frame, const FTStruct *fp, sb32 has_static)
+{
+    const s32 count = pose->entry_count;
+    NdsFtPoseJoint *joint = pose->joints;
+    s32 *due = pose->due;
     const void *file = figatree;
-    const sb32 has_static = ndsP4HasStaticParts(fp);
-    NdsFtPoseJoint *joint;
-    DObj *dobj = root;
-    s32 *due;
-    u32 bound[2] = { 0u, 0u };
-    u32 room;
     u32 scripts = 0u;
-    s32 entry = 0;
+    s32 entry;
 
-    if (pose == NULL)
+    for (entry = 0; entry < count; entry++, joint++)
     {
-        pose = ndsFtPoseOpenFor(root);
-        if (pose == NULL)
-        {
-            gNdsFtPoseBindFull++;
-            return FALSE;
-        }
-    }
-    ndsFtPoseClear(pose);
-    memset(pose->tracks->set, 0, sizeof(pose->tracks->set));
-    pose->phase_q = 0;
-    pose->ending = 0u;
-    pose->paths = 0u;
-    pose->backward = 0u;
-    pose->held = 0u;
-    pose->held_q = 0;
-    pose->scales = NULL;
-    room = pose->capacity;
-    joint = pose->joints;
-    due = pose->due;
-    if (gNdsAnimLandings != 0u)
-    {
-        const u8 *end = ndsAnimClipLandingEnd(base);
-
-        if (end != NULL)
-        {
-            /* The slot table, a word a joint. */
-            const u8 *table = base + (room * sizeof(u32));
-
-            ndsAnimClipLandTo((table < end) ? table : end);
-            pose->landing = 1u;
-            pose->landing_end = end;
-        }
-    }
-
-    do
-    {
+        DObj *dobj = joint->dobj;
         FTParts *parts = ftGetParts(dobj);
+        const u32 joint_id = joint->joint_id;
         const AObjEvent16 *script = NULL;
-        u32 joint_id = 0u;
-        u32 bit = 0u;
-        u32 *bits = bound;
-        u32 *stale = pose->stale_kinds;
 
-        if (room-- == 0u)
-        {
-            ndsFtPoseClear(pose);
-            gNdsFtPoseBindFull++;
-            return FALSE;
-        }
-        if (parts != NULL)
-        {
-            joint_id = parts->joint_id;
-            if (joint_id < 64u)
-            {
-                bit = 1u << (joint_id & 31u);
-                bits += joint_id >> 5;
-                stale += joint_id >> 5;
-                *bits |= bit;
-            }
-        }
         /* EXTRA's static part (nds_p4.h static_parts): unless a hidden part
          * of the motion is rooted at it, it has no track in the figatree and
          * takes no entry (StaticPart.asm skip_static_parts_). */
@@ -470,27 +505,18 @@ ndsFtPoseBindTree(DObj *root, void **figatree, const u8 *base, u32 size,
                 script = ((raw <= size) && ((size - raw) >= sizeof(u32)) &&
                           ((at & 3u) == 0u)) ?
                     (const AObjEvent16 *)(uintptr_t)at :
-                    ndsRelocResolvePointerFromFileBase(
-                        file, (const void *)(uintptr_t)raw, sizeof(u32));
+                    ndsFtPoseScriptOf(file, raw);
             }
         }
-        joint->dobj = dobj;
-        {
-            /* joint_id, body and ending 0, then no track on any id. */
-            NdsFtPoseWord *words = (NdsFtPoseWord *)(void *)&joint->joint_id;
-            const u32 body = ((parts == NULL) ||
-                              (joint_id >= nFTPartsJointCommonStart)) ? 1u : 0u;
-
-            words[0] = joint_id | (body << 8) |
-                ((u32)NDS_FT_POSE_NO_SLOT << 24);
-            words[1] = words[2] = NDS_FT_POSE_NO_SLOT * 0x01010101u;
-            joint->slot_of_track[9] = NDS_FT_POSE_NO_SLOT;
-        }
+        joint->script = script;
         if (script != NULL)
         {
             /* The joint's own tracks stay without a kind, so that a generic
              * player reaching it finds nothing to evaluate. */
-            if ((bit == 0u) || ((*stale & bit) != 0u))
+            u32 *stale = &pose->stale_kinds[(joint_id >> 5) & 1u];
+            const u32 bit = 1u << (joint_id & 31u);
+
+            if ((parts == NULL) || (joint_id >= 64u) || ((*stale & bit) != 0u))
             {
                 AObj *aobj;
 
@@ -498,19 +524,24 @@ ndsFtPoseBindTree(DObj *root, void **figatree, const u8 *base, u32 size,
                 {
                     aobj->kind = nGCAnimKindNone;
                 }
-                *stale &= ~bit;
+                if ((parts != NULL) && (joint_id < 64u))
+                {
+                    *stale &= ~bit;
+                }
             }
             dobj->anim_joint.event16 = (AObjEvent16 *)script;
             dobj->anim_wait = AOBJ_ANIM_CHANGED;
             dobj->anim_frame = anim_frame;
-            joint->script = script;
             joint->frame = (s32)ndsAnimFloatBits(anim_frame);
             due[entry] = 0;
-            pose->last_run = entry;
             scripts++;
         }
         else
         {
+            if ((dobj->aobj == NULL) && (joint_id < 64u))
+            {
+                pose->stale_kinds[joint_id >> 5] &= ~(1u << (joint_id & 31u));
+            }
             dobj->anim_wait = AOBJ_ANIM_NULL;
             due[entry] = NDS_FT_POSE_STOPPED;
         }
@@ -518,6 +549,123 @@ ndsFtPoseBindTree(DObj *root, void **figatree, const u8 *base, u32 size,
         {
             parts->is_have_anim = (script != NULL) ? TRUE : FALSE;
         }
+    }
+    return scripts;
+}
+
+static void __attribute__((noinline))
+ndsFtPoseScripts(NdsFtPose *pose, void **figatree, const u8 *base, u32 size,
+                 f32 anim_frame)
+{
+    const FTStruct *fp = ftGetStruct(pose->gobj);
+    const sb32 has_static = ndsP4HasStaticParts(fp);
+    const u32 count = pose->entry_count;
+    u32 scripts;
+
+    if (pose->landing != 0u)
+    {
+        /* A word a joint. */
+        const void *table = figatree + count;
+
+        ndsAnimClipLandTo((table < pose->landing_end) ? table :
+                                                        pose->landing_end);
+    }
+    if ((has_static == FALSE) && (count != 0u) && (size >= sizeof(u32)) &&
+        (((pose->extras & NDS_FT_POSE_PARTLESS) |
+          (pose->stale_kinds[0] & pose->joint_mask_lo) |
+          (pose->stale_kinds[1] & pose->joint_mask_hi)) == 0u))
+    {
+        scripts = ndsFtPoseAttach(pose, figatree, base, size,
+                                  ndsAnimFloatBits(anim_frame));
+    }
+    else
+    {
+        scripts = ndsFtPoseAttachAny(pose, figatree, base, size, anim_frame,
+                                     fp, has_static);
+    }
+    pose->last_run = (s32)count - 1;
+    ndsFtPoseFindLastRun(pose);
+    if ((pose->image != NULL) &&
+        (NDS_FT_POSE_IMAGE_STREAMS(pose->image[0]) !=
+         NDS_FT_POSE_IMAGE_OF(scripts)))
+    {
+        /* Another skeleton's clip (a thrown fighter's), or the card did not
+         * give it (ndsAnimLandingWait). */
+        pose->image = NULL;
+    }
+    NDS_DIAG(gNdsFighterNaturalMotionFigatreeAttachCount += scripts);
+    NDS_DIAG(gNdsFighterNaturalMotionFigatreeNullCount += count - scripts);
+}
+
+typedef u32 __attribute__((may_alias)) NdsFtPoseWord;
+_Static_assert(((offsetof(NdsFtPoseJoint, joint_id) & 3u) == 0u) &&
+               (offsetof(NdsFtPoseJoint, slot_of_track) ==
+                offsetof(NdsFtPoseJoint, joint_id) + 3u) &&
+               (NDS_FT_POSE_TRACKS == 10u), "ndsFtPoseBindTree's words");
+
+/* joint_id, body and ending 0, then no track on any id. */
+static inline __attribute__((always_inline)) void
+ndsFtPoseJointFresh(NdsFtPoseJoint *joint, u32 id_and_body)
+{
+    NdsFtPoseWord *words = (NdsFtPoseWord *)(void *)&joint->joint_id;
+
+    words[0] = id_and_body | ((u32)NDS_FT_POSE_NO_SLOT << 24);
+    words[1] = words[2] = NDS_FT_POSE_NO_SLOT * 0x01010101u;
+    joint->slot_of_track[9] = NDS_FT_POSE_NO_SLOT;
+}
+
+/* joints[] from the tree under `root`. FALSE: more joints than the slot holds. */
+static sb32 __attribute__((noinline, target("arm"), optimize("O2")))
+ndsFtPoseListJoints(NdsFtPose *pose, const FTStruct *fp, DObj *root)
+{
+    NdsFtPoseJoint *joint = pose->joints;
+    DObj *dobj = root;
+    u32 bound[2] = { 0u, 0u };
+    u32 room = pose->capacity;
+    u32 roots = 0u;
+    u32 extras = 0u;
+    u32 common_end;
+    u32 entry = 0u;
+
+    if (pose->common_attr != fp->attr)
+    {
+        pose->common_attr = fp->attr;
+        pose->common_end = ndsFtPoseCommonEnd(fp);
+    }
+    common_end = pose->common_end;
+    do
+    {
+        const FTParts *parts = ftGetParts(dobj);
+        u32 joint_id = 0u;
+        u32 body = 1u;
+
+        if (room-- == 0u)
+        {
+            return FALSE;
+        }
+        if (parts == NULL)
+        {
+            extras |= NDS_FT_POSE_PARTLESS;
+        }
+        else
+        {
+            joint_id = parts->joint_id;
+            if (joint_id < 64u)
+            {
+                bound[joint_id >> 5] |= 1u << (joint_id & 31u);
+            }
+            if (joint_id < nFTPartsJointCommonStart)
+            {
+                body = 0u;
+                roots++;
+            }
+            else if (joint_id >= common_end)
+            {
+                extras |= NDS_FT_POSE_EXTRA;
+            }
+        }
+        joint->dobj = dobj;
+        ndsFtPoseJointFresh(joint, joint_id | (body << 8));
         joint++;
         entry++;
         dobj = ndsFtPoseWalkNext(dobj, root);
@@ -527,11 +675,94 @@ ndsFtPoseBindTree(DObj *root, void **figatree, const u8 *base, u32 size,
     pose->joint_mask_lo = bound[0];
     pose->joint_mask_hi = bound[1];
     pose->entry_count = (u8)entry;
+    pose->roots = (u8)roots;
+    pose->extras = (u8)extras;
+    return TRUE;
+}
+
+sb32 __attribute__((noinline, target("arm"), optimize("O2")))
+ndsFtPoseBindTree(DObj *root, void **figatree, const u8 *base, u32 size,
+                  const u32 *image, f32 anim_frame)
+{
+    NdsFtPose *pose = ndsFtPoseFind(root->parent_gobj);
+    const FTStruct *fp = ftGetStruct(root->parent_gobj);
+    /* No joint comes, goes or moves in a status change with none of these bits
+     * in the old motion or the new (ftMainSetStatus, src/import/
+     * battleship_ftmain.c). */
+    const u32 fixed = ((fp->anim_desc.word & ~0x1Fu) == 0u) ? 1u : 0u;
+
+    if (pose == NULL)
+    {
+        pose = ndsFtPoseOpenFor(root);
+        if (pose == NULL)
+        {
+            gNdsFtPoseBindFull++;
+            return FALSE;
+        }
+    }
+    if ((pose->listed != 0u) && (fixed != 0u) &&
+        (pose->joints[0].dobj == root) && (pose->common_attr == fp->attr))
+    {
+        NdsFtPoseJoint *joint = pose->joints;
+        u32 left = pose->entry_count;
+
+        ndsFtPoseEmpty(pose);
+        for (; left != 0u; left--, joint++)
+        {
+            ndsFtPoseJointFresh(joint, joint->joint_id |
+                                           ((u32)joint->body << 8));
+        }
+    }
+    else
+    {
+        ndsFtPoseClear(pose);
+        if (ndsFtPoseListJoints(pose, fp, root) == FALSE)
+        {
+            ndsFtPoseClear(pose);
+            gNdsFtPoseBindFull++;
+            return FALSE;
+        }
+        pose->listed = fixed;
+    }
+    memset(pose->tracks->set, 0, sizeof(pose->tracks->set));
+    pose->phase_q = 0;
+    pose->ending = 0u;
+    pose->paths = 0u;
+    pose->backward = 0u;
+    pose->held = 0u;
+    pose->held_q = 0;
+    pose->scales = NULL;
+    if (gNdsAnimLandings != 0u)
+    {
+        pose->landing_end = ndsAnimClipLandingEnd(base);
+        pose->landing = (pose->landing_end != NULL) ? 1u : 0u;
+    }
+    {
+        int32_t frame;
+
+        if ((ndsF32BitsSmallInt(ndsAnimFloatBits(anim_frame), &frame) != 0) &&
+            (frame >= 0))
+        {
+            pose->image = image;
+        }
+    }
+    if ((gNdsFtPoseMayOwe != 0u) &&
+        ((image != NULL) || (size > NDS_FT_POSE_LATE_BYTES)) &&
+        ((const void *)figatree == (const void *)base) &&
+        (ndsAnimFloatBits(anim_frame) == 0u))
+    {
+        pose->late = (pose->roots != 0u) ? NDS_FT_POSE_LATE_START :
+            (NDS_FT_POSE_LATE_START | NDS_FT_POSE_LATE_TABLE);
+        pose->table = figatree;
+        pose->table_bytes = size;
+    }
+    if ((pose->late & NDS_FT_POSE_LATE_TABLE) == 0u)
+    {
+        ndsFtPoseScripts(pose, figatree, base, size, anim_frame);
+    }
     pose->bound = 1u;
     pose->attach_pending = 1u;
     gNdsFtPoseBinds++;
-    NDS_DIAG(gNdsFighterNaturalMotionFigatreeAttachCount += scripts);
-    NDS_DIAG(gNdsFighterNaturalMotionFigatreeNullCount += (u32)entry - scripts);
     {
         const u32 live = ndsAObjLiveCount();
 
@@ -543,6 +774,8 @@ ndsFtPoseBindTree(DObj *root, void **figatree, const u8 *base, u32 size,
     return TRUE;
 }
 
+static void ndsFtPoseSettleUp(NdsFtPose *pose);
+
 void ndsFtPoseNoteKinds(DObj *dobj)
 {
     NdsFtPose *pose = ndsFtPoseFind(dobj->parent_gobj);
@@ -550,6 +783,11 @@ void ndsFtPoseNoteKinds(DObj *dobj)
 
     if ((pose != NULL) && (parts != NULL) && (parts->joint_id < 64u))
     {
+        if ((parts->joint_id >= nFTPartsJointCommonStart) ||
+            ((pose->late & NDS_FT_POSE_LATE_TABLE) != 0u))
+        {
+            ndsFtPoseSettleUp(pose);
+        }
         pose->stale_kinds[parts->joint_id >> 5] |=
             1u << (parts->joint_id & 31u);
     }
@@ -561,6 +799,7 @@ void ndsFtPoseUnbind(GObj *gobj)
 
     if ((pose != NULL) && (pose->bound != 0u))
     {
+        ndsFtPoseSettleUp(pose);
         if (pose->landing != 0u)
         {
             /* The generic player has the scripts from here on. */
@@ -586,6 +825,26 @@ void ndsFtPoseRelocateScripts(GObj *gobj, const void *base, u32 size,
 
     if (pose == NULL)
     {
+        return;
+    }
+    if (pose->landing_end == (const void *)hi)
+    {
+        /* Nothing moves before it has landed. */
+        pose->landing = 0u;
+    }
+    /* What moves is the clip, without the start image before it: if the root's
+     * tracks came out of that, the body's have their places there. */
+    if ((pose->image != NULL) && (pose->late != 0u) &&
+        (pose->pool_used != 0u))
+    {
+        ndsFtPoseSettleUp(pose);
+    }
+    pose->image = NULL;
+    if (((pose->late & NDS_FT_POSE_LATE_TABLE) != 0u) &&
+        ((const void *)pose->table == base))
+    {
+        /* No joint has its script yet. */
+        pose->table = (void **)(void *)((u8 *)pose->table + delta);
         return;
     }
     for (e = 0u; e < pose->entry_count; e++)
@@ -616,6 +875,7 @@ void ndsFtPoseRelease(GObj *gobj)
     NdsFtPose *pose = ndsFtPoseFind(gobj);
 
     ndsAnimPinsDropGObj(gobj);
+    ndsFtTrailDrop(gobj);
     if (pose == NULL)
     {
         return;
@@ -639,11 +899,12 @@ void ndsFtPoseRelease(GObj *gobj)
     __attribute__((noinline, optimize("Os"), section(".itcm")))
 
 /* src/nds/nds_ft_pose_arm.s, by these offsets. */
-void ndsFtPosePlay(NdsFtPose *pose, u32 body);
+void ndsFtPosePlay(NdsFtPose *pose, u32 which);
 const AObjEvent16 *ndsFtPoseKeys(NdsFtPose *pose, u32 e,
                                  const AObjEvent16 *pc, u32 command,
                                  u32 payload, s32 rel);
 void ndsFtPoseParseWhole(NdsFtPose *pose, u32 e, s32 wait);
+void ndsFtPoseTakeJoints(NdsFtPose *pose, const u32 *at, u32 which);
 #if defined(__arm__)
 #define NDS_FT_POSE_AT(type, field, offset) \
     _Static_assert(offsetof(type, field) == (offset), #type "." #field)
@@ -673,7 +934,18 @@ NDS_FT_POSE_AT(NdsFtPoseTrack, length_invert, 8);
 NDS_FT_POSE_AT(NdsFtPoseTrack, value_base, 12);
 NDS_FT_POSE_AT(NdsFtPoseTrack, rate_base, 16);
 _Static_assert(sizeof(NdsFtPoseTrack) == 20u, "NdsFtPoseTrack size");
+NDS_FT_POSE_AT(NdsFtPose, next_due, 40);
+NDS_FT_POSE_AT(NdsFtPose, entry_count, 57);
+NDS_FT_POSE_AT(NdsFtPoseJoint, body, 13);
+NDS_FT_POSE_AT(DObj, translate.vec.f.x, 28);
+NDS_FT_POSE_AT(DObj, rotate.vec.f.x, 48);
+NDS_FT_POSE_AT(DObj, scale.vec.f.x, 64);
 NDS_FT_POSE_AT(DObj, flags, 84);
+NDS_FT_POSE_AT(DObj, anim_joint, 112);
+NDS_FT_POSE_AT(DObj, anim_wait, 116);
+NDS_FT_POSE_AT(DObj, anim_frame, 124);
+NDS_FT_POSE_AT(DObj, user_data, 132);
+NDS_FT_POSE_AT(FTParts, is_have_anim, 14);
 _Static_assert((nGCAnimTrackJointStart == 1) && (nGCAnimTrackTraI == 4),
                "track ids");
 #endif
@@ -732,16 +1004,31 @@ ndsFtPoseSeedBase(const DObj *dobj, u32 i, s32 target)
 }
 
 /* Linear's Q16 rate: two Q12 integers divided, magnitude rounded to nearest,
- * battleship_ftanim.c's own arm. */
+ * battleship_ftanim.c's own arm. The tracks of one command share the divisor,
+ * and the next command's mostly do: one divide, of 2^32 - 1, serves them, whose
+ * product is short of a quotient by two at the most. */
 s32 __attribute__((noinline, target("arm")))
 ndsFtPoseLinearRate(s32 base, s32 target, u32 frames, u32 i)
 {
-    s32 d = ((target << sNdsFtPoseShiftVal[i]) -
-             (base << sNdsFtPoseShiftVal[i])) << (NDS_AQ_RF - NDS_AQ_VF);
-    u32 h = frames >> 1;
+    static u32 divisor;
+    static u32 whole;
+    const s32 d = ((target << sNdsFtPoseShiftVal[i]) -
+                   (base << sNdsFtPoseShiftVal[i])) << (NDS_AQ_RF - NDS_AQ_VF);
+    const u32 n = ((d < 0) ? (0u - (u32)d) : (u32)d) + (frames >> 1);
+    u32 q;
+    u32 rest;
 
-    return (d < 0) ? -(s32)(((u32)(-d) + h) / frames) :
-                     (s32)(((u32)d + h) / frames);
+    if (frames != divisor)
+    {
+        divisor = frames;
+        whole = 0xffffffffu / frames;
+    }
+    q = (u32)(((u64)n * whole) >> 32);
+    for (rest = n - (q * frames); rest >= frames; rest -= frames)
+    {
+        q++;
+    }
+    return (d < 0) ? -(s32)q : (s32)q;
 }
 
 /* gcAddAObjForDObj's creation site (decomp sys/objman.c:1187), with the fresh
@@ -967,7 +1254,10 @@ ndsFtPoseValue(const NdsFtPose *pose, const NdsFtPoseTrack *track, u32 *moves)
     if ((pose->scales != NULL) && (i > NDS_FT_POSE_TRACK_TRAI) &&
         (i < (NDS_FT_POSE_TRACK_TRAI + 4u)))
     {
-        value *= (&pose->scales[pose->joints[tracks->entry[slot]].joint_id].x)
+        const FTParts *parts = ftGetParts((const DObj *)(const void *)
+            ((const u8 *)track->dst - sNdsFtPoseStoreOffset[i]));
+
+        value *= (&pose->scales[(parts != NULL) ? parts->joint_id : 0].x)
             [i - (NDS_FT_POSE_TRACK_TRAI + 1u)];
     }
     return ndsAnimFloatBits(value);
@@ -1009,6 +1299,12 @@ static void ndsFtPoseFollowPath(const NdsFtPose *pose, u32 slot, u32 bits)
     Vec3f *translate = &joint->dobj->translate.vec.f;
     f32 value = ndsAQStore((s32)bits);
 
+    if (pose->landing != 0u)
+    {
+        /* The path lies behind every stream. */
+        ndsAnimClipLandTo(pose->landing_end);
+    }
+
     if (pose->tracks->track[slot].dst == NULL)
     {
         /* The source cannot reach this (its TraI AObj would read a NULL
@@ -1038,17 +1334,18 @@ static void ndsFtPoseFollowPath(const NdsFtPose *pose, u32 slot, u32 bits)
 /* The TraI tracks, before the direct translate tracks: a joint's tracks play
  * in track order. */
 void __attribute__((noinline))
-ndsFtPosePlayPaths(NdsFtPose *pose, u32 body)
+ndsFtPosePlayPaths(NdsFtPose *pose, u32 which)
 {
     u32 slot;
 
     for (slot = 0u; slot < pose->pool_used; slot++)
     {
         const NdsFtPoseSet *set = &pose->tracks->set[NDS_FT_POSE_WORD(slot)];
+        const u32 mask = (which == NDS_FT_POSE_ALL) ? ~0u :
+            ((which == NDS_FT_POSE_ROOT) ? set->root : ~set->root);
         u32 moves;
 
-        if ((set->path & ((body != 0u) ? ~0u : set->root) &
-             NDS_FT_POSE_BIT(slot)) != 0u)
+        if ((set->path & mask & NDS_FT_POSE_BIT(slot)) != 0u)
         {
             ndsFtPoseFollowPath(pose, slot,
                 ndsFtPoseValue(pose, &pose->tracks->track[slot], &moves));
@@ -1118,15 +1415,6 @@ ndsFtPoseHoldStopped(NdsFtPose *pose, s32 speed_q)
         {
             ndsFtPoseShiftJoint(pose, &pose->joints[e], -speed_q);
         }
-    }
-}
-
-static void ndsFtPoseFindLastRun(NdsFtPose *pose)
-{
-    while ((pose->last_run >= 0) &&
-           (pose->due[pose->last_run] == NDS_FT_POSE_STOPPED))
-    {
-        pose->last_run--;
     }
 }
 
@@ -1238,23 +1526,149 @@ static const void *ndsFtPoseStreamEnd(const NdsFtPose *pose, u32 e)
     return pose->landing_end;
 }
 
+/* The whole clock's first commands of `which` joints out of the clip's start
+ * image, and with them their first evaluation where that is a track's base: not
+ * under translate scales, nor past the start of a segment. The image lies before
+ * the clip, so it is there when the slot table is. */
+static void __attribute__((noinline, target("arm"), optimize("O2")))
+ndsFtPoseTake(NdsFtPose *pose, u32 which)
+{
+    NdsFtPoseTracks *tracks = pose->tracks;
+    NdsFtPoseSet *set = tracks->set;
+    const u32 *image = pose->image;
+    const u32 *moves = image + 1;
+    s32 count = (s32)NDS_FT_POSE_IMAGE_TRACKS(image[0]);
+
+    if (gNdsFtPoseRecipQ30[1] == 0)
+    {
+        (void)ndsFtPoseRecipSlow(1u);
+    }
+    if (pose->pool_used == 0u)
+    {
+        /* A Linear key without frames keeps the rate that is there. */
+        memset(tracks->rate_linear_q, 0, (u32)count * sizeof(s32));
+        pose->pool_used = (u32)count;
+    }
+    ndsFtPoseTakeJoints(pose, moves + (((u32)count + 31u) >> 5) * 2u, which);
+    if ((which != NDS_FT_POSE_BODY) && (pose->roots != 0u))
+    {
+        const NdsFtPoseJoint *joint = pose->joints;
+        u32 left = pose->entry_count;
+
+        for (; left != 0u; left--, joint++)
+        {
+            u32 i;
+
+            for (i = 0u; (joint->body == 0u) && (i < NDS_FT_POSE_TRACKS); i++)
+            {
+                const u32 slot = joint->slot_of_track[i];
+
+                if (slot != NDS_FT_POSE_NO_SLOT)
+                {
+                    set[NDS_FT_POSE_WORD(slot)].root |= NDS_FT_POSE_BIT(slot);
+                }
+            }
+        }
+    }
+    for (; count > 0; count -= 32, moves += 2, set++)
+    {
+        const u32 all = (count < 32) ? ~(~0u >> count) : ~0u;
+        const u32 mask = (which == NDS_FT_POSE_ALL) ? all :
+            ((which == NDS_FT_POSE_ROOT) ? set->root : (all & ~set->root));
+
+        set->turn |= moves[0] & mask;
+        set->other |= moves[1] & mask;
+        set->fixed |= ~(moves[0] | moves[1]) & mask;
+    }
+    if (pose->scales != NULL)
+    {
+        ndsFtPoseThaw(pose);
+    }
+    else if ((image[0] & NDS_FT_POSE_IMAGE_PLAYED) == 0u)
+    {
+        pose->taken = 1u;
+    }
+}
+
+/* A clip begun at a whole frame past its first (a drop through a platform, at 1):
+ * its image, and the commands between, as many ticks on. */
+static void __attribute__((noinline))
+ndsFtPoseStartLater(NdsFtPose *pose, u32 frame_bits)
+{
+    s32 next = NDS_FT_POSE_STOPPED;
+    int32_t frame = 0;
+    u32 e;
+
+    (void)ndsF32BitsSmallInt(frame_bits, &frame);
+    pose->taken = 0u;
+    pose->phase_q += frame * (1 << NDS_AQ_LF);
+    for (e = 0u; e < pose->entry_count; e++)
+    {
+        if (pose->due[e] == NDS_FT_POSE_STOPPED)
+        {
+            continue;
+        }
+        pose->joints[e].frame = frame;
+        pose->due[e] -= frame;
+        if (pose->due[e] <= 0)
+        {
+            if (pose->landing != 0u)
+            {
+                ndsFtPoseLanded(pose);
+            }
+            ndsFtPoseParseWhole(pose, e, pose->due[e]);
+        }
+        if (pose->due[e] < next)
+        {
+            next = pose->due[e];
+        }
+    }
+    pose->next_due = next;
+}
+
 /* The first update after a bind: AOBJ_ANIM_CHANGED's `anim_wait = -anim_frame`
- * and every joint's first commands. */
+ * and the first commands of `which` joints. */
 static void __attribute__((noinline, target("arm")))
-ndsFtPoseStart(NdsFtPose *pose, u32 speed_bits)
+ndsFtPoseStart(NdsFtPose *pose, u32 speed_bits, u32 which)
 {
     s32 next = NDS_FT_POSE_STOPPED;
     u32 e;
 
+    /* At any speed: the first update moves no clock, it only makes the clip's
+     * commands up to its frame, and a segment's place is what they leave of it.
+     * Another speed takes the clock over at the next one. */
     pose->now = 0;
-    pose->whole = (speed_bits == NDS_FT_POSE_ONE_BITS) ? 1u : 0u;
+    pose->whole = 1u;
+    if ((pose->image != NULL) &&
+        ((pose->gobj->flags & GOBJ_FLAG_NOANIM) == 0u))
+    {
+        u32 frame_bits = 0u;
+
+        /* Every joint starts at the bind's one anim_frame. */
+        for (e = 0u; e < pose->entry_count; e++)
+        {
+            if (pose->due[e] != NDS_FT_POSE_STOPPED)
+            {
+                frame_bits = (u32)pose->joints[e].frame;
+                break;
+            }
+        }
+        ndsFtPoseTake(pose, which);
+        if ((frame_bits << 1) != 0u)
+        {
+            ndsFtPoseStartLater(pose, frame_bits);
+        }
+        return;
+    }
     for (e = 0u; e < pose->entry_count; e++)
     {
         NdsFtPoseJoint *joint = &pose->joints[e];
         const u32 frame_bits = (u32)joint->frame;
         int32_t frame = 0;
 
-        if (pose->due[e] == NDS_FT_POSE_STOPPED)
+        if ((pose->due[e] == NDS_FT_POSE_STOPPED) ||
+            ((which != NDS_FT_POSE_ALL) &&
+             ((joint->body != 0u) != (which == NDS_FT_POSE_BODY))))
         {
             continue;
         }
@@ -1376,12 +1790,75 @@ ndsFtPoseStepWhole(NdsFtPose *pose)
     pose->next_due = next;
 }
 
+/* The whole clock's commands for the joints of the root or of the body that are
+ * due by now; the next tick at which one of them is. */
+static s32 __attribute__((noinline))
+ndsFtPoseStepPart(NdsFtPose *pose, u32 body)
+{
+    s32 next = NDS_FT_POSE_STOPPED;
+    u32 e;
+
+    for (e = 0u; e < pose->entry_count; e++)
+    {
+        if (pose->joints[e].body == body)
+        {
+            if (pose->due[e] <= pose->now)
+            {
+                if (pose->landing != 0u)
+                {
+                    /* Behind a start image no stream was waited for. */
+                    ndsFtPoseLanded(pose);
+                }
+                ndsFtPoseParseWhole(pose, e, pose->due[e] - pose->now);
+            }
+            if (pose->due[e] < next)
+            {
+                next = pose->due[e];
+            }
+        }
+    }
+    return next;
+}
+
+/* What the updates since the bind left for a look at the body: the joints'
+ * scripts, and the commands each of those updates had for them. */
+static void __attribute__((noinline))
+ndsFtPoseCatchUp(NdsFtPose *pose)
+{
+    const s32 now = pose->now;
+    const s32 root_next = pose->next_due;
+    s32 next;
+
+    if ((pose->late & NDS_FT_POSE_LATE_TABLE) != 0u)
+    {
+        ndsFtPoseScripts(pose, pose->table, (const u8 *)pose->table,
+                         pose->table_bytes, 0.0F);
+    }
+    pose->late = 0u;
+    if (pose->attach_pending != 0u)
+    {
+        return;
+    }
+    pose->phase_q = 1 << NDS_AQ_LF;
+    ndsFtPoseStart(pose, NDS_FT_POSE_ONE_BITS, NDS_FT_POSE_BODY);
+    next = pose->next_due;
+    while (pose->now < now)
+    {
+        pose->now++;
+        pose->phase_q += 1 << NDS_AQ_LF;
+        next = ndsFtPoseStepPart(pose, 1u);
+        pose->taken = 0u;
+    }
+    pose->next_due = (next < root_next) ? next : root_next;
+}
+
 /* The clock's other ticks: a bind's first, a speed other than 1, a joint that
- * stopped while the body was held, other translate scales. Returns the entry
- * whose anim_frame the GObj takes. */
+ * stopped while the body was held, other translate scales, a clip whose start is
+ * late. Returns the entry whose anim_frame the GObj takes. `owes`: this update
+ * may leave the body for later. */
 static s32 __attribute__((noinline))
 ndsFtPoseStepAny(NdsFtPose *pose, const Vec3f *scales, u32 speed_bits,
-                 u32 held)
+                 u32 held, u32 owes)
 {
     const s32 speed_q =
         ndsAnimF32ToFixed(ndsAQStore((s32)speed_bits), NDS_AQ_LF);
@@ -1403,11 +1880,37 @@ ndsFtPoseStepAny(NdsFtPose *pose, const Vec3f *scales, u32 speed_bits,
     }
     if (pose->attach_pending != 0u)
     {
+        if ((pose->late != 0u) &&
+            ((owes == 0u) || (speed_bits != NDS_FT_POSE_ONE_BITS)))
+        {
+            ndsFtPoseCatchUp(pose);
+        }
         pose->attach_pending = 0u;
         pose->frame_entry = -1;
         pose->phase_q += speed_q;
-        ndsFtPoseStart(pose, speed_bits);
-        return pose->frame_entry;
+        if (pose->late == 0u)
+        {
+            ndsFtPoseStart(pose, speed_bits, NDS_FT_POSE_ALL);
+            return pose->frame_entry;
+        }
+        pose->now = 0;
+        pose->whole = 1u;
+        pose->next_due = NDS_FT_POSE_STOPPED;
+        if (pose->roots != 0u)
+        {
+            ndsFtPoseStart(pose, speed_bits, NDS_FT_POSE_ROOT);
+        }
+        /* Every joint's, until a stream ends or loops. */
+        pose->joints[0].frame = 0;
+        return -1;
+    }
+    if (pose->late != 0u)
+    {
+        pose->now++;
+        pose->phase_q += speed_q;
+        pose->next_due = ndsFtPoseStepPart(pose, 0u);
+        return (((pose->late & NDS_FT_POSE_LATE_TABLE) != 0u) ||
+                (published >= 0)) ? 0 : -1;
     }
     if ((late != 0) && (pose->held == 0u))
     {
@@ -1431,6 +1934,261 @@ ndsFtPoseWholeF32(s32 n)
     return ndsAQStore((s32)ndsF32FromSmallInt(n));
 }
 
+/* ---- the body, when it is looked at (include/nds/nds_ft_pose.h) ---------- */
+
+/* What is owed of this pose, made now: what the last update would have left. */
+static void __attribute__((noinline)) ndsFtPoseSettleUp(NdsFtPose *pose)
+{
+    f32 *kept = pose->kept;
+    f32 written = 0.0F;
+
+    if (kept != NULL)
+    {
+        written = *kept;
+        *kept = pose->kept_was;
+    }
+    if (pose->late != 0u)
+    {
+        ndsFtPoseCatchUp(pose);
+    }
+    if (pose->owed == 0u)
+    {
+        return;
+    }
+    ndsFtPoseForget(pose);
+    if (pose->taken == 0u)
+    {
+        ndsFtPosePlay(pose, NDS_FT_POSE_BODY);
+    }
+    pose->taken = 0u;
+    if (pose->ending != 0u)
+    {
+        ndsFtPoseSettle(pose, 1u);
+    }
+    if (kept != NULL)
+    {
+        *kept = written;
+    }
+}
+
+/* Another update of the tick, with the last one's evaluation of the body still
+ * owed. If this one evaluates the body too, the last one's is void -- a joint
+ * that stopped there keeps its value (ndsFtPoseHoldStopped) -- and a clip whose
+ * start is late can go on without its body for a few ticks at speed 1. */
+static void __attribute__((noinline))
+ndsFtPoseAgain(NdsFtPose *pose, u32 owes, u32 steady)
+{
+    if ((owes == 0u) || (pose->kept != NULL) ||
+        ((pose->late != 0u) &&
+         ((steady == 0u) || (pose->now >= (NDS_FT_POSE_LATE_TICKS - 1)))))
+    {
+        ndsFtPoseSettleUp(pose);
+    }
+}
+
+static NdsFtPose *ndsFtPoseOwedBy(const GObj *gobj)
+{
+    u32 i;
+
+    for (i = 0u; i < NDS_FT_POSE_FIGHTERS; i++)
+    {
+        if ((((gNdsFtPoseOwed >> i) & 1u) != 0u) &&
+            (sNdsFtPose[i].gobj == gobj))
+        {
+            return &sNdsFtPose[i];
+        }
+    }
+    return NULL;
+}
+
+void ndsFtPoseLookSlow(const GObj *gobj)
+{
+    NdsFtPose *pose = ndsFtPoseOwedBy(gobj);
+
+    if ((gNdsFtPoseOwed >> NDS_FT_TRAIL_OWED) != 0u)
+    {
+        ndsFtTrailSettle(gobj);
+    }
+    if (pose != NULL)
+    {
+        ndsFtPoseSettleUp(pose);
+    }
+}
+
+void ndsFtPoseLookJointSlow(const DObj *joint)
+{
+    NdsFtPose *pose = (joint != NULL) ? ndsFtPoseOwedBy(joint->parent_gobj) :
+        NULL;
+    const FTParts *parts = (pose != NULL) ? ftGetParts(joint) : NULL;
+
+    if (((gNdsFtPoseOwed >> NDS_FT_TRAIL_OWED) != 0u) && (joint != NULL))
+    {
+        ndsFtTrailSettle(joint->parent_gobj);
+    }
+    if ((pose != NULL) && ((parts == NULL) ||
+                           (parts->joint_id >= nFTPartsJointCommonStart)))
+    {
+        ndsFtPoseSettleUp(pose);
+    }
+}
+
+void ndsFtPoseKeep(const GObj *gobj, f32 *at)
+{
+    NdsFtPose *pose = ndsFtPoseOwedBy(gobj);
+
+    if ((pose == NULL) || (pose->kept == at))
+    {
+        return;
+    }
+    if (pose->kept != NULL)
+    {
+        ndsFtPoseSettleUp(pose);
+        return;
+    }
+    pose->kept = at;
+    pose->kept_was = *at;
+}
+
+void ndsFtPoseLeave(const GObj *gobj)
+{
+    NdsFtPose *pose = ndsFtPoseOwedBy(gobj);
+
+    if ((gNdsFtPoseOwed >> NDS_FT_TRAIL_OWED) != 0u)
+    {
+        ndsFtTrailSettle(gobj);
+    }
+    if ((pose != NULL) && (pose->extras != 0u))
+    {
+        ndsFtPoseSettleUp(pose);
+    }
+}
+
+void ndsFtPoseForgo(const GObj *gobj)
+{
+    NdsFtPose *pose = ndsFtPoseFind(gobj);
+
+    if (pose != NULL)
+    {
+        ndsFtPoseForget(pose);
+        pose->late = 0u;
+    }
+}
+
+void ndsFtPoseJointsChanged(const GObj *gobj)
+{
+    NdsFtPose *pose = ndsFtPoseFind(gobj);
+
+    if (pose != NULL)
+    {
+        pose->listed = 0u;
+    }
+}
+
+void ndsFtPoseSettleAll(void)
+{
+    u32 i;
+
+    for (i = 0u; i < NDS_FT_POSE_FIGHTERS; i++)
+    {
+        if (((gNdsFtPoseOwed >> i) & 1u) != 0u)
+        {
+            ndsFtPoseSettleUp(&sNdsFtPose[i]);
+        }
+    }
+}
+
+/* An update's evaluation and what follows a stream's end: the root's now, the
+ * body's too or, `owes`, when it is looked at. */
+static void __attribute__((noinline))
+ndsFtPoseUpdateEnd(NdsFtPose *pose, u32 body, u32 plays, u32 owes)
+{
+    if ((pose->ending != 0u) && (gNdsFtPoseMayOwe != 0u) &&
+        ((body & plays) != 0u))
+    {
+        /* The clip is over: a status change will mostly follow. */
+        owes = 1u;
+    }
+    if (owes != 0u)
+    {
+        pose->owed = 1u;
+        gNdsFtPoseOwed |= 1u << (pose - sNdsFtPose);
+        body = NDS_FT_POSE_ROOT;
+    }
+    if ((plays != 0u) && ((body | pose->roots) != 0u))
+    {
+        ndsFtPosePlay(pose, body);
+    }
+    if (pose->ending != 0u)
+    {
+        ndsFtPoseSettle(pose, body);
+    }
+}
+
+/* Every update but the steady one: a bind's first, another speed or other
+ * scales, a stream that ended on a tick that held the body, a second one of the
+ * tick, a clip that is still landing. */
+static void __attribute__((noinline))
+ndsFtPoseUpdateAny(NdsFtPose *pose, const Vec3f *translate_scales,
+                   u32 speed_bits)
+{
+    GObj *gobj = pose->gobj;
+    const u32 body = ((gNdsFtPoseEvalTick != 0u) ||
+                      (pose->attach_pending != 0u)) ? 1u : 0u;
+    const u32 held = pose->held;
+    u32 plays = ((gobj->flags & GOBJ_FLAG_NOANIM) == 0u) ? 1u : 0u;
+    u32 owes = (((pose->attach_pending | pose->owed) != 0u) &&
+                (gNdsFtPoseMayOwe != 0u) && ((body & plays) != 0u)) ? 1u : 0u;
+    s32 published;
+
+    if (pose->owed != 0u)
+    {
+        ndsFtPoseAgain(pose, owes,
+                       ((speed_bits == NDS_FT_POSE_ONE_BITS) &&
+                        (pose->scales == translate_scales)) ? 1u : 0u);
+    }
+    /* The whole clock reads the clip when a joint is due, not before: a hit
+     * whose locks were looked at has its second update in the same tick, and
+     * the card was waited for there, 70K ticks. */
+    if ((pose->landing != 0u) && (pose->attach_pending == 0u) &&
+        (pose->late == 0u) &&
+        ((pose->whole == 0u) || (speed_bits != NDS_FT_POSE_ONE_BITS) ||
+         ((pose->now + 1) >= pose->next_due)))
+    {
+        ndsFtPoseLanded(pose);
+    }
+    pose->body_evaluated = (u8)body;
+    pose->held = (u8)((body != 0u) ? 0u : (held + 1u));
+    published = pose->last_run;
+    if ((speed_bits == NDS_FT_POSE_ONE_BITS) && (pose->whole != 0u) &&
+        (pose->attach_pending == 0u) && (pose->ending == 0u) &&
+        (pose->scales == translate_scales) && (pose->backward == 0u) &&
+        (pose->late == 0u))
+    {
+        ndsFtPoseStepWhole(pose);
+    }
+    else
+    {
+        published = ndsFtPoseStepAny(pose, translate_scales, speed_bits, held,
+                                     owes);
+        if (pose->taken != 0u)
+        {
+            /* The start image had the values too: everybody's, or of a late
+             * start the root's. */
+            pose->taken = 0u;
+            plays = 0u;
+            owes = (pose->late != 0u) ? 1u : 0u;
+        }
+    }
+    if (published >= 0)
+    {
+        const s32 frame = pose->joints[published].frame;
+
+        gobj->anim_frame = (pose->whole != 0u) ?
+            ndsFtPoseWholeF32(frame + pose->now) : ndsAQStore(frame);
+    }
+    ndsFtPoseUpdateEnd(pose, body, plays, owes);
+}
+
 sb32 NDS_FT_POSE_TICK
 ndsFtPoseUpdate(GObj *gobj, FTStruct *fp, Vec3f *translate_scales,
                      u32 *owned_mask_lo, u32 *owned_mask_hi)
@@ -1438,8 +2196,8 @@ ndsFtPoseUpdate(GObj *gobj, FTStruct *fp, Vec3f *translate_scales,
     NdsFtPose *pose = ndsFtPoseFind(gobj);
     const DObj *root;
     u32 speed_bits;
+    u32 plays;
     u32 body;
-    u32 held;
     s32 published;
 
     (void)fp;
@@ -1451,15 +2209,6 @@ ndsFtPoseUpdate(GObj *gobj, FTStruct *fp, Vec3f *translate_scales,
     }
     *owned_mask_lo = pose->joint_mask_lo;
     *owned_mask_hi = pose->joint_mask_hi;
-    if ((pose->landing != 0u) && (pose->attach_pending == 0u))
-    {
-        ndsFtPoseLanded(pose);
-    }
-    body = ((gNdsFtPoseEvalTick != 0u) ||
-            (pose->attach_pending != 0u)) ? 1u : 0u;
-    pose->body_evaluated = (u8)body;
-    held = pose->held;
-    pose->held = (u8)((body != 0u) ? 0u : (held + 1u));
     gNdsFtPoseUpdates++;
     /* gcSetAnimSpeed writes every DObj of the GObj, so one speed serves every
      * joint. Remix's frame speed multiplier with flag 1 (nds_p4.c
@@ -1471,31 +2220,32 @@ ndsFtPoseUpdate(GObj *gobj, FTStruct *fp, Vec3f *translate_scales,
     root = (const DObj *)gobj->obj;
     speed_bits = ndsAnimFloatBits((root->child != NULL) ?
         root->child->anim_speed : root->anim_speed);
+    if ((speed_bits != NDS_FT_POSE_ONE_BITS) || (pose->whole == 0u) ||
+        (pose->scales != translate_scales) ||
+        ((pose->attach_pending | pose->ending | pose->backward | pose->landing |
+          pose->owed) != 0u))
+    {
+        ndsFtPoseUpdateAny(pose, translate_scales, speed_bits);
+        return TRUE;
+    }
+    body = (gNdsFtPoseEvalTick != 0u) ? 1u : 0u;
+    pose->body_evaluated = (u8)body;
+    pose->held = (u8)((body != 0u) ? 0u : (pose->held + 1u));
     published = pose->last_run;
-    if ((speed_bits == NDS_FT_POSE_ONE_BITS) && (pose->whole != 0u) &&
-        (pose->attach_pending == 0u) && (pose->ending == 0u) &&
-        (pose->scales == translate_scales) && (pose->backward == 0u))
-    {
-        ndsFtPoseStepWhole(pose);
-    }
-    else
-    {
-        published = ndsFtPoseStepAny(pose, translate_scales, speed_bits, held);
-    }
+    ndsFtPoseStepWhole(pose);
     if (published >= 0)
     {
-        const s32 frame = pose->joints[published].frame;
-
-        gobj->anim_frame = (pose->whole != 0u) ?
-            ndsFtPoseWholeF32(frame + pose->now) : ndsAQStore(frame);
+        gobj->anim_frame = ndsFtPoseWholeF32(pose->joints[published].frame +
+                                             pose->now);
     }
-    if ((gobj->flags & GOBJ_FLAG_NOANIM) == 0u)
-    {
-        ndsFtPosePlay(pose, body);
-    }
+    plays = ((gobj->flags & GOBJ_FLAG_NOANIM) == 0u) ? 1u : 0u;
     if (pose->ending != 0u)
     {
-        ndsFtPoseSettle(pose, body);
+        ndsFtPoseUpdateEnd(pose, body, plays, 0u);
+    }
+    else if ((plays != 0u) && ((body | pose->roots) != 0u))
+    {
+        ndsFtPosePlay(pose, body);
     }
     return TRUE;
 }
@@ -1509,12 +2259,29 @@ void ndsFtPoseJointTaken(DObj *dobj)
     {
         return;
     }
+    if ((pose->late & NDS_FT_POSE_LATE_TABLE) != 0u)
+    {
+        ndsFtPoseSettleUp(pose);
+    }
     for (e = 0u; e < pose->entry_count; e++)
     {
         if ((pose->joints[e].dobj == dobj) &&
             (pose->due[e] != NDS_FT_POSE_STOPPED))
         {
+            if (pose->joints[e].body != 0u)
+            {
+                ndsFtPoseSettleUp(pose);
+                if (pose->due[e] == NDS_FT_POSE_STOPPED)
+                {
+                    return;
+                }
+            }
             pose->due[e] = NDS_FT_POSE_STOPPED;
+            if (pose->attach_pending != 0u)
+            {
+                /* The image has every joint of the clip. */
+                pose->image = NULL;
+            }
             if ((pose->held != 0u) && (pose->joints[e].body != 0u))
             {
                 /* Its values are the last evaluation's. */
@@ -1554,6 +2321,7 @@ sb32 ndsFtPoseReapply(GObj *gobj, FTStruct *fp, Vec3f *translate_scales)
     {
         return FALSE;
     }
+    ndsFtPoseSettleUp(pose);
     if (pose->held != 0u)
     {
         /* This counts as the body's evaluation, at its last one's phase: the

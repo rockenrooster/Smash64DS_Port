@@ -1234,7 +1234,8 @@ extern void *ndsRelocResolvePointerFromFileBase(const void *file_base,
                                                 const void *ptr,
                                                 size_t size);
 extern void *ndsRelocResolveAuthoritativeForceFile(void *file);
-static u32 ndsRelocFileOffsetRange(const void *file_base, const u8 **data);
+static u32 ndsRelocFileOffsetRange(const void *file_base, const u8 **data,
+                                   const u32 **image);
 
 static DObj *ndsLBCommonGetTreeDObjNextFromRoot(DObj *dobj, DObj *root_dobj)
 {
@@ -1302,6 +1303,8 @@ void lbCommonAddFighterPartsFigatree(DObj *root_dobj, void *figatree,
      * sNdsAnimPins in reloc_backend_assets.c). */
     if ((root_dobj != NULL) && (root_dobj->parent_gobj != NULL))
     {
+        /* Kirby's captive binds the clip that plays again. */
+        ndsFtPoseLook(root_dobj->parent_gobj);
         ndsAnimZeroCopyNoteBind(root_dobj->parent_gobj, figatree);
         root_dobj->parent_gobj->anim_frame = anim_frame;
         fp = ftGetStruct(root_dobj->parent_gobj);
@@ -1332,11 +1335,12 @@ void lbCommonAddFighterPartsFigatree(DObj *root_dobj, void *figatree,
         (bind_anim_joint == FALSE))
     {
         const u8 *base;
-        const u32 size = ndsRelocFileOffsetRange(figatree, &base);
+        const u32 *image;
+        const u32 size = ndsRelocFileOffsetRange(figatree, &base, &image);
 
         /* An attach the engine cannot hold is the generic bind's as a whole
          * -- never half a fighter. */
-        if (ndsFtPoseBindTree(root_dobj, figatree, base, size,
+        if (ndsFtPoseBindTree(root_dobj, figatree, base, size, image,
                               anim_frame) != FALSE)
         {
             return;
@@ -1588,6 +1592,10 @@ NDS_COLD void lbCommonSetupFighterPartsDObjs(DObj *root_dobj,
     for (i = 0; i < DOBJ_ARRAY_MAX; i++)
     {
         array_dobjs[i] = NULL;
+    }
+    if (root_dobj->parent_gobj != NULL)
+    {
+        ndsHbFighterChanged(ftGetStruct(root_dobj->parent_gobj));
     }
     flags0 = setup_parts[0];
     flags1 = setup_parts[1];

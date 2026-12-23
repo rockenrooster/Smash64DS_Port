@@ -129,6 +129,12 @@ typedef struct NDSAudioFgmHandle {
     /* Live but not yet sounding: its sample is still being read into the cache
      * slot. ndsAudioFgmUpdate starts the voice once the fill lands. */
     u8 pending;
+    /* Pending, and not even looked up: ndsAudioFgmAnswer does it all. Until then
+     * start_tick is when it was asked for. */
+    u8 asked;
+    /* How long it waited for that. Its clock starts as if it had not: the voice
+     * ends, and its handle is free, when they would have been. */
+    u32 lag;
 } NDSAudioFgmHandle;
 
 /* A miss no longer blocks the game thread on the ROM read (66K ticks a miss,
@@ -1819,6 +1825,18 @@ static u16 ndsAudioFgmNextInstanceToken(void)
 }
 
 
+/* A CUE IS ASKED FOR IN A BATTLE'S TICK AND STARTS IN THE FRAME'S IDLE TIME
+ * (2026-12-22). Finding a cue's sample, sending for it and starting its voice
+ * cost ~8.7K ticks, twice and more in a tick with a hit, in the very frames that
+ * have no time left. The game needs its handle at once and nothing else: the
+ * rest waits for the wait at the frame's end (ndsAnimPrefetchIdle), a few
+ * milliseconds later, and where a frame has none, for the update a VBlank from
+ * here. Cues start in the order they were asked for. */
+#define NDS_AUDIO_FGM_ANSWER_LATEST 560190u
+static s32 sNdsAudioFgmInTick;
+static u32 sNdsAudioFgmAsked;
+static u32 sNdsAudioFgmAskedAt;         /* the first of them */
+
 static void ndsAudioFgmReleaseHandle(
     NDSAudioFgmHandle *handle, s32 kill_channel
     NDS_AUDIO_FGM_ACK_RELEASE_PARAMS)
@@ -1879,6 +1897,11 @@ static void ndsAudioFgmReleaseHandle(
         gNdsAudioFgmGenerationMismatchCount++;
     }
     handle->pending = FALSE;
+    if (handle->asked != FALSE)
+    {
+        handle->asked = FALSE;
+        sNdsAudioFgmAsked--;
+    }
     if (handle->live != FALSE)
     {
         handle->live = FALSE;
@@ -2194,7 +2217,7 @@ static s32 ndsAudioFgmStartHandle(NDSAudioFgmHandle *handle,
         }
     }
 
-    start = (now != 0u) ? now : cpuGetTiming();
+    start = ((now != 0u) ? now : cpuGetTiming()) - handle->lag;
     duration_cpu_ticks = (u32)(((u64)BUS_CLOCK * entry->duration_ticks *
                                 NDS_AUDIO_FGM_TIMER_MICROSECONDS) /
                                1000000u);
@@ -2567,6 +2590,80 @@ void ndsAudioFgmLoadFenced(void)
     gNdsAudioFgmResult = NDS_AUDIO_FGM_PASS;
 }
 
+void ndsAudioFgmTickBegin(void)
+{
+    sNdsAudioFgmInTick = TRUE;
+}
+
+void ndsAudioFgmTickEnd(void)
+{
+    sNdsAudioFgmInTick = FALSE;
+}
+
+/* The sample of a live handle: held or sent for. A sample that is there starts
+ * now; else ndsAudioFgmUpdate starts it when its fill has landed. FALSE: the
+ * cue is lost and its handle free. */
+static s32 ndsAudioFgmVoice(NDSAudioFgmHandle *handle,
+                            const NDSAudioFgmPackEntry *entry)
+{
+    const s32 cache_slot =
+        (entry != NULL) ? ndsAudioFgmCacheAcquire(entry) : -1;
+
+    if (cache_slot >= 0)
+    {
+        const NDSAudioFgmCacheSlot *slot = &sNdsAudioFgmCacheSlots[cache_slot];
+
+        handle->cache_slot = (s8)cache_slot;
+        sNdsAudioFgmCacheSlots[cache_slot].references++;
+        if ((slot->fill_parts != 0u) ||
+            (slot->fill_state != NDS_AUDIO_FGM_FILL_READY) ||
+            (ndsAudioFgmStartHandle(handle, entry, 0u) != FALSE))
+        {
+            return TRUE;
+        }
+    }
+    ndsAudioFgmReleaseHandle(
+        handle, FALSE
+        NDS_AUDIO_FGM_ACK_RELEASE_ARGS(
+            NDS_AUDIO_FGM_RELEASE_REASON_GENERATION_LOST, 0u));
+    gNdsAudioFgmPlayFailCount++;
+    return FALSE;
+}
+
+/* The cues asked for and not answered yet, the oldest first, while the present
+ * is at least `margin` ticks away. */
+#define NDS_AUDIO_FGM_ANSWER_MARGIN 20000u
+u32 ndsPlatformTicksToPresentVBlank(void);
+static void ndsAudioFgmAnswer(u32 margin)
+{
+    while ((sNdsAudioFgmAsked != 0u) &&
+           ((margin == 0u) || (ndsPlatformTicksToPresentVBlank() >= margin)))
+    {
+        NDSAudioFgmHandle *oldest = NULL;
+        u32 i;
+
+        for (i = 0u; i < NDS_AUDIO_FGM_HANDLE_COUNT; i++)
+        {
+            NDSAudioFgmHandle *handle = &sNdsAudioFgmHandles[i];
+
+            if ((handle->asked != FALSE) && (handle->paused == FALSE) &&
+                ((oldest == NULL) ||
+                 ((s32)(handle->generation - oldest->generation) < 0)))
+            {
+                oldest = handle;
+            }
+        }
+        if (oldest == NULL)
+        {
+            return;
+        }
+        oldest->asked = FALSE;
+        oldest->lag = cpuGetTiming() - oldest->start_tick;
+        sNdsAudioFgmAsked--;
+        (void)ndsAudioFgmVoice(oldest, ndsAudioFgmFindEntry(oldest->fgm_id));
+    }
+}
+
 void ndsAudioFgmUpdate(void)
 {
     u32 now;
@@ -2588,6 +2685,10 @@ void ndsAudioFgmUpdate(void)
              * audio list. Their sequencer clock is frozen until resume; the
              * non-pauseable Samus charge fork keeps running through this. */
             if (handle->paused != FALSE)
+            {
+                continue;
+            }
+            if (handle->asked != FALSE)
             {
                 continue;
             }
@@ -2762,16 +2863,24 @@ void ndsAudioFgmUpdate(void)
      * which had no byte to spare, and a cue only waits while a playing one
      * pins the arena -- or until the tail comes back (ndsAudioFgmReclaimTail). */
     ndsAudioFgmRetryDeferred();
+    if ((sNdsAudioFgmAsked != 0u) &&
+        ((now - sNdsAudioFgmAskedAt) > NDS_AUDIO_FGM_ANSWER_LATEST))
+    {
+        ndsAudioFgmAnswer(0u);
+    }
 }
 
-/* In a frame's idle time (ndsAnimPrefetchIdle): a cue whose sample has landed
- * starts now, not at the next tick. -> whether a sample is still on its way.
+/* In a frame's idle time (ndsAnimPrefetchIdle): the tick's cues are answered,
+ * and one whose sample has landed starts now, not at the next tick. -> whether a
+ * sample is still on its way.
  * The update runs only for one that has: a releasing voice sends its volume at
  * every update. */
 s32 ndsAudioFgmIdle(void)
 {
-    const u32 parts = sNdsAudioFgmFillPartsInFlight;
+    u32 parts;
 
+    ndsAudioFgmAnswer(NDS_AUDIO_FGM_ANSWER_MARGIN);
+    parts = sNdsAudioFgmFillPartsInFlight;
     if (parts != 0u)
     {
         ndsAudioFgmPollFills();
@@ -2815,6 +2924,7 @@ void ndsAudioFgmSettle(u32 max_frames)
 {
     u32 frame;
 
+    ndsAudioFgmAnswer(0u);
     for (frame = 0u; frame < max_frames; frame++)
     {
         ndsAudioFgmUpdate();
@@ -2990,12 +3100,17 @@ alSoundEffect *ndsAudioFgmPlayAtPan(u16 fgm_id, u8 pan)
     NDSAudioFgmHandle *handle = NULL;
     s32 phase_index;
     s32 ko_index;
-    s32 cache_slot;
+    s32 fresh;
     u32 i;
 
     gNdsAudioFgmPlayCalls++;
     gNdsAudioFgmLastID = fgm_id;
-    ndsAudioFgmUpdate();
+    /* In a tick, the update after the last one freed the cues that had ended. */
+    fresh = (sNdsAudioFgmInTick == FALSE) ? TRUE : FALSE;
+    if (fresh != FALSE)
+    {
+        ndsAudioFgmUpdate();
+    }
     if (fgm_id >= sNdsAudioFgmNewStartLimit)
     {
         gNdsAudioFgmBlockedPlayCount++;
@@ -3024,23 +3139,29 @@ alSoundEffect *ndsAudioFgmPlayAtPan(u16 fgm_id, u8 pan)
         gNdsAudioFgmPlayFailCount++;
         return NULL;
     }
-    for (i = 0u; i < NDS_AUDIO_FGM_HANDLE_COUNT; i++)
+    for (;;)
     {
-        if (sNdsAudioFgmHandles[i].allocated == FALSE)
+        for (i = 0u; i < NDS_AUDIO_FGM_HANDLE_COUNT; i++)
         {
-            handle = &sNdsAudioFgmHandles[i];
+            if (sNdsAudioFgmHandles[i].allocated == FALSE)
+            {
+                handle = &sNdsAudioFgmHandles[i];
+                break;
+            }
+        }
+        if ((handle != NULL) || (fresh != FALSE))
+        {
             break;
         }
+        /* The cues this one comes after start now: a voice that takes a channel
+         * whose sample has run out frees the handle that still held it. */
+        ndsAudioFgmAnswer(0u);
+        ndsAudioFgmUpdate();
+        fresh = TRUE;
     }
     if (handle == NULL)
     {
         gNdsAudioFgmPoolExhaustCount++;
-        gNdsAudioFgmPlayFailCount++;
-        return NULL;
-    }
-    cache_slot = ndsAudioFgmCacheAcquire(entry);
-    if (cache_slot < 0)
-    {
         gNdsAudioFgmPlayFailCount++;
         return NULL;
     }
@@ -3075,7 +3196,7 @@ alSoundEffect *ndsAudioFgmPlayAtPan(u16 fgm_id, u8 pan)
     handle->envelope_count = entry->envelope_count;
     handle->envelope_index = 0u;
     handle->channel = -1;
-    handle->cache_slot = (s8)cache_slot;
+    handle->cache_slot = -1;
     handle->child_handle = NULL;
     handle->child_generation = 0u;
     handle->parent_handle = NULL;
@@ -3087,7 +3208,8 @@ alSoundEffect *ndsAudioFgmPlayAtPan(u16 fgm_id, u8 pan)
     handle->paused = FALSE;
     handle->pause_hardware = FALSE;
     handle->pending = TRUE;
-    sNdsAudioFgmCacheSlots[cache_slot].references++;
+    handle->asked = FALSE;
+    handle->lag = 0u;
     if (handle->ever_allocated != FALSE)
     {
         gNdsAudioFgmHandleRecycleCount++;
@@ -3100,18 +3222,17 @@ alSoundEffect *ndsAudioFgmPlayAtPan(u16 fgm_id, u8 pan)
     {
         gNdsAudioFgmMaxActiveHandles = gNdsAudioFgmActiveHandles;
     }
-    /* A hit starts now, as it always did. A miss stays pending until its fill
-     * lands; ndsAudioFgmUpdate starts it then. */
-    if ((sNdsAudioFgmCacheSlots[cache_slot].fill_parts == 0u) &&
-        (sNdsAudioFgmCacheSlots[cache_slot].fill_state ==
-         NDS_AUDIO_FGM_FILL_READY) &&
-        (ndsAudioFgmStartHandle(handle, entry, 0u) == FALSE))
+    if (sNdsAudioFgmInTick != FALSE)
     {
-        ndsAudioFgmReleaseHandle(
-            handle, FALSE
-            NDS_AUDIO_FGM_ACK_RELEASE_ARGS(
-                NDS_AUDIO_FGM_RELEASE_REASON_GENERATION_LOST, 0u));
-        gNdsAudioFgmPlayFailCount++;
+        handle->asked = TRUE;
+        handle->start_tick = cpuGetTiming();
+        if (sNdsAudioFgmAsked++ == 0u)
+        {
+            sNdsAudioFgmAskedAt = handle->start_tick;
+        }
+    }
+    else if (ndsAudioFgmVoice(handle, entry) == FALSE)
+    {
         return NULL;
     }
 

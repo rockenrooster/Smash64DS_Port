@@ -85,7 +85,10 @@ static void ndsGuardSourcePlayAnimEventsAll(GObj *fighter_gobj)
 #define lbCommonAddDObjAnimJointAll(dobj, anim_joint, anim_frame)        \
     do                                                                   \
     {                                                                    \
-        s32 nds_guard_pose_result =                                      \
+        s32 nds_guard_pose_result;                                       \
+                                                                         \
+        ndsFtPoseLook((dobj)->parent_gobj);                              \
+        nds_guard_pose_result =                                          \
             ndsShieldPoseTryApplyAll((dobj), (anim_frame));              \
         if (nds_guard_pose_result == 0)                                  \
         {                                                                \

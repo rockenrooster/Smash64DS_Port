@@ -15,7 +15,9 @@
 	.equ POSE_SCALES, 20
 	.equ POSE_PHASE, 32
 	.equ POSE_NOW, 36
+	.equ POSE_NEXT_DUE, 40
 	.equ POSE_FRAME_ENTRY, 48
+	.equ POSE_COUNT, 57
 	.equ POSE_PATHS, 63
 	.equ POSE_BACKWARD, 64
 	/* NdsFtPoseJoint */
@@ -23,6 +25,7 @@
 	.equ JOINT_DOBJ, 0
 	.equ JOINT_SCRIPT, 4
 	.equ JOINT_FRAME, 8
+	.equ JOINT_BODY, 13
 	.equ JOINT_SLOTS, 15
 	/* NdsFtPoseTracks: five sets of 32 tracks, then an array a field */
 	.equ SET_SIZE, 20
@@ -43,7 +46,18 @@
 	.equ KIND_CUBIC, 7
 	.equ KIND_FIXED, 0x80
 	.equ TRAI, 3
+	.equ DOBJ_TRANSLATE, 28
+	.equ DOBJ_ROTATE, 48
+	.equ DOBJ_SCALE, 64
 	.equ DOBJ_FLAGS, 84
+	.equ DOBJ_ANIM_JOINT, 112
+	.equ DOBJ_ANIM_WAIT, 116
+	.equ DOBJ_ANIM_FRAME, 124
+	.equ DOBJ_PARTS, 132
+	.equ PARTS_HAVE_ANIM, 14
+	.equ ANIM_CHANGED, 0xfeffffff           /* AOBJ_ANIM_* */
+	.equ ANIM_NULL, 0xff7fffff
+	.equ STOPPED, 0x7fffffff
 
 	/* nGCAnimEvent16*, as the key loop groups them */
 	.equ OP_SETVALBLOCK, 2
@@ -60,7 +74,9 @@
 	.section .itcm.ft_pose,"ax",%progbits
 	.align 2
 
-/* void ndsFtPosePlay(NdsFtPose *pose, u32 body)
+/* void ndsFtPosePlay(NdsFtPose *pose, u32 which)
+ *
+ * `which` (nds_ft_pose.c): 0 the root's joints, 1 all, 2 the body's.
  *
  * Word by word: the moving rotations, the other values that can move, and the
  * values that cannot, which are stored again all the same: status code writes
@@ -113,10 +129,13 @@ ndsFtPosePlay:
 	ldr     r9, [sp, #FRAME_SET]
 	ldr     r1, [sp, #FRAME_BODY]
 	ldmia   r9!, {r2, r10, r11, r12, lr}    /* turn other fixed path root */
-	cmp     r1, #0
-	andeq   r2, r2, lr
-	andeq   r10, r10, lr
-	andeq   r11, r11, lr
+	cmp     r1, #1
+	andlo   r2, r2, lr
+	andlo   r10, r10, lr
+	andlo   r11, r11, lr
+	bichi   r2, r2, lr
+	bichi   r10, r10, lr
+	bichi   r11, r11, lr
 	str     r9, [sp, #FRAME_SET]
 	str     r10, [sp, #FRAME_OTHER]
 	str     r11, [sp, #FRAME_FIXED]
@@ -814,4 +833,274 @@ ndsFtPoseParseWhole:
 	bl      ndsFtPoseRunaway
 	b       .Lparsed
 	.size ndsFtPoseParseWhole, .-ndsFtPoseParseWhole
+
+/* void ndsFtPoseTakeJoints(NdsFtPose *pose, const u32 *at, u32 which)
+ *
+ * A start image's joints (scripts/generate_battlepack_anim.py), those that
+ * `which` names as ndsFtPosePlay's does: their cursors, waits and tracks, and
+ * each track's value now into its joint. The others' places stay free. A track's
+ * number is its place in the image; its value the target of one that is fixed,
+ * the base of one that moves.
+ *
+ * r0 the image, r2 the DObj, r4 a track's byte in `kind` and with it the
+ * track's number, r5 its words, r11 the joint's slots. A group: r1 its word, the
+ * tracks to do on top and the kind below; r8 the length, r6 or r10 the phase. */
+	.equ TAKE_PLACES, 0                     @ an id's place in the DObj << 8
+	.equ TAKE_WHICH, 40                     @ | its exponent less its zeros
+	.equ TAKE_DUE, 44
+	.equ TAKE_JOINT, 48
+	.equ TAKE_JOINTS_END, 52
+	.equ TAKE_PHASE, 56
+	.equ TAKE_NEXT, 60
+	.equ TAKE_RECIPROCALS, 64
+	.equ TAKE_END, 68
+	.equ TAKE_SIZE, 72
+	.equ IMAGE_RECIPROCAL, 1 << 3
+	.equ IMAGE_FIXED, 1 << 7
+	.equ IMAGE_ALT, 1 << 13
+
+	.section .text.ndsFtPoseTakeJoints,"ax",%progbits
+	.align 2
+	.global ndsFtPoseTakeJoints
+	.type ndsFtPoseTakeJoints,%function
+ndsFtPoseTakeJoints:
+	push    {r0, r4-r11, lr}
+	sub     sp, sp, #TAKE_SIZE
+	adr     r3, .Ltake_places
+	ldmia   r3, {r4-r12, lr}
+	stmia   sp, {r4-r12, lr}
+	ldr     r4, [r0, #POSE_TRACKS]
+	ldr     r6, [r0, #POSE_DUE]
+	ldr     r7, [r0, #POSE_JOINTS]
+	ldrb    r8, [r0, #POSE_COUNT]
+	ldr     r9, [r0, #POSE_PHASE]
+	ldr     r11, .Ltake_reciprocals
+	rsb     r8, r8, r8, lsl #3
+	add     r8, r7, r8, lsl #2
+	rsb     r9, r9, #0
+	mvn     r10, #0x80000000
+	add     r12, sp, #TAKE_WHICH
+	stmia   r12, {r2, r6-r11}
+	mov     r0, r1
+	add     r5, r4, #TRACKS_TRACK
+.Ltake_joint:
+	add     r12, sp, #TAKE_DUE
+	ldmia   r12, {r7, r11, r12}
+	cmp     r11, r12
+	beq     .Ltake_done
+	ldmia   r11, {r2, r3}                   @ its DObj and its cursor
+	add     r8, r7, #4
+	add     r9, r11, #JOINT_SIZE
+	str     r8, [sp, #TAKE_DUE]
+	str     r9, [sp, #TAKE_JOINT]
+	cmp     r3, #0
+	beq     .Ltake_joint
+	ldr     r1, [r0], #4
+	ldrb    r6, [r11, #JOINT_BODY]
+	ldr     r8, [sp, #TAKE_WHICH]
+	and     r9, r1, #0x3f00
+	add     r9, r0, r9, lsr #6
+	cmp     r8, #1
+	cmpne   r6, r8, lsr #1
+	bne     .Ltake_other
+	and     r8, r1, #0x3f8000
+	add     r3, r3, r8, lsr #14
+	mov     r8, #0
+	stmib   r11, {r3, r8}                   @ behind the commands, at frame 0
+	mov     r8, #0x3f800000
+	str     r8, [r2, #DOBJ_ANIM_WAIT]
+	ldr     r12, [sp, #TAKE_NEXT]
+	mov     r8, r1, lsr #22
+	str     r8, [r7]
+	cmp     r8, r12
+	strlt   r8, [sp, #TAKE_NEXT]
+	add     r11, r11, #JOINT_SLOTS
+	str     r9, [sp, #TAKE_END]
+	cmp     r0, r9
+	beq     .Ltake_joint
+.Ltake_group:
+	ldr     r1, [r0], #4
+	ldr     r10, [sp, #TAKE_PHASE]
+	and     r3, r1, #(255 << 14)            @ frames
+	and     r12, r1, #(31 << 8)             @ of them played
+	tst     r1, #IMAGE_RECIPROCAL
+	moveq   r8, r3, lsr #2
+	ldrne   r8, [sp, #TAKE_RECIPROCALS]
+	ldrne   r8, [r8, r3, lsr #12]
+	add     r10, r10, r12, lsl #4
+	bic     r1, r1, #IMAGE_RECIPROCAL
+	tst     r1, #IMAGE_FIXED
+	bne     .Ltake_fixed
+	mov     r6, r10
+.Ltake_move:
+	clz     r3, r1
+	mov     lr, #0x80000000
+	bic     r1, r1, lr, lsr r3
+	ldr     r12, [sp, r3, lsl #2]
+	ldmia   r0!, {r9, r10}                  @ values, rates
+	strb    r1, [r4, #TRACKS_KIND]
+	strb    r3, [r4, #TRACKS_ID]
+	strb    r4, [r11, r3]
+	add     r7, r2, r12, lsr #8
+	tst     r1, #IMAGE_ALT
+	bne     .Ltake_line
+.Ltake_words:
+	stmia   r5!, {r6-r10}
+	movs    r9, r9, lsl #16
+	and     lr, lr, r9
+	rsbmi   r9, r9, #0
+	clzne   r3, r9
+	movne   r9, r9, lsl r3
+	addne   lr, lr, r9, lsr #8
+	rsbne   r3, r3, r12
+	addne   lr, lr, r3, lsl #23             @ the place is even: it falls out
+	str     lr, [r7]
+	add     r4, r4, #1
+	cmp     r1, #(1 << 22)
+	bhs     .Ltake_move
+.Ltake_group_done:
+	ldr     r9, [sp, #TAKE_END]
+	cmp     r0, r9
+	bne     .Ltake_group
+	b       .Ltake_joint
+
+.Ltake_fixed:
+	clz     r3, r1
+	mov     lr, #0x80000000
+	bic     r1, r1, lr, lsr r3
+	ldr     r12, [sp, r3, lsl #2]
+	ldrh    r9, [r0], #2
+	strb    r1, [r4, #TRACKS_KIND]
+	strb    r3, [r4, #TRACKS_ID]
+	strb    r4, [r11, r3]
+	add     r7, r2, r12, lsr #8
+	mov     r6, r9, lsl #16
+	tst     r1, #IMAGE_ALT
+	orreq   r9, r9, r6
+	movne   r9, r6
+	movs    r3, r6
+	and     r6, r6, lr
+	rsbmi   r3, r3, #0
+	clzne   lr, r3
+	movne   r3, r3, lsl lr
+	addne   r6, r6, r3, lsr #8
+	rsbne   lr, lr, r12
+	addne   r6, r6, lr, lsl #23
+	stmia   r5!, {r6-r10}
+	str     r6, [r7]
+	add     r4, r4, #1
+	cmp     r1, #(1 << 22)
+	bhs     .Ltake_fixed
+	add     r0, r0, #2                      @ to a whole word
+	bic     r0, r0, #3
+	b       .Ltake_group_done
+
+	/* A Linear track's rate, in its own array. */
+.Ltake_line:
+	bic     lr, r4, #0xff
+	and     r3, r4, #0xff
+	add     lr, lr, r3, lsl #2
+	str     r10, [lr, #TRACKS_RATE]
+	mov     lr, #0x80000000
+	mov     r10, #0
+	b       .Ltake_words
+
+.Ltake_other:
+	and     r1, r1, #15
+	add     r4, r4, r1
+	add     r1, r1, r1, lsl #2
+	add     r5, r5, r1, lsl #2
+	mov     r0, r9
+	b       .Ltake_joint
+.Ltake_done:
+	ldr     r1, [sp, #TAKE_NEXT]
+	add     sp, sp, #TAKE_SIZE
+	pop     {r0, r4-r11, lr}
+	str     r1, [r0, #POSE_NEXT_DUE]
+	bx      lr
+.Ltake_places:
+	.irp    place, DOBJ_ROTATE, DOBJ_ROTATE + 4, DOBJ_ROTATE + 8
+	.word   ((\place) << 8) | (127 + 31 - 16 - 9 - 1)
+	.endr
+	.word   0
+	.irp    place, DOBJ_TRANSLATE, DOBJ_TRANSLATE + 4, DOBJ_TRANSLATE + 8
+	.word   ((\place) << 8) | (127 + 31 - 16 - 2 - 1)
+	.endr
+	.irp    place, DOBJ_SCALE, DOBJ_SCALE + 4, DOBJ_SCALE + 8
+	.word   ((\place) << 8) | (127 + 31 - 16 - 12 - 1)
+	.endr
+.Ltake_reciprocals:
+	.word   gNdsFtPoseRecipQ30
+	.size ndsFtPoseTakeJoints, .-ndsFtPoseTakeJoints
+
+/* u32 ndsFtPoseAttach(NdsFtPose *pose, void **figatree, const u8 *base,
+ *     u32 size, u32 frame_bits)
+ *
+ * The joints' scripts from the slot table (nds_ft_pose.c, ndsFtPoseScripts);
+ * how many there are.
+ *
+ * r0 the joint, r1 the slot word, r2 the base, r3 the last offset, r4 a due
+ * joint's wait, r5 its place, r6 the script, r7 the frame, r8 the DObj, r9 its
+ * parts, r10 the joints left, r11 the count. */
+	.section .text.ndsFtPoseAttach,"ax",%progbits
+	.align 2
+	.global ndsFtPoseAttach
+	.type ndsFtPoseAttach,%function
+ndsFtPoseAttach:
+	push    {r1, r4-r11, lr}
+	ldr     r7, [sp, #40]
+	ldr     r5, [r0, #POSE_DUE]
+	ldrb    r10, [r0, #POSE_COUNT]
+	ldr     r0, [r0, #POSE_JOINTS]
+	sub     r3, r3, #4
+	mov     r4, #0
+	mov     r11, #0
+	mvn     r12, #(~ANIM_CHANGED)
+	mov     lr, #1
+.Lattach:
+	ldr     r6, [r1], #4
+	ldr     r8, [r0]
+	cmp     r6, #0
+	ldr     r9, [r8, #DOBJ_PARTS]
+	beq     .Lattach_none
+	cmp     r6, r3
+	tstls   r6, #3
+	bne     .Lattach_odd
+	add     r6, r2, r6
+.Lattach_script:
+	stmib   r0, {r6, r7}                    @ the cursor, the frame
+	str     r4, [r5], #4
+	str     r6, [r8, #DOBJ_ANIM_JOINT]
+	str     r12, [r8, #DOBJ_ANIM_WAIT]
+	str     r7, [r8, #DOBJ_ANIM_FRAME]
+	strb    lr, [r9, #PARTS_HAVE_ANIM]
+	add     r11, r11, #1
+.Lattach_next:
+	add     r0, r0, #JOINT_SIZE
+	subs    r10, r10, #1
+	bne     .Lattach
+	mov     r0, r11
+	pop     {r1, r4-r11, pc}
+
+.Lattach_none:
+	str     r6, [r0, #JOINT_SCRIPT]
+	mvn     r6, #(~STOPPED)
+	str     r6, [r5], #4
+	mvn     r6, #(~ANIM_NULL)
+	str     r6, [r8, #DOBJ_ANIM_WAIT]
+	strb    r4, [r9, #PARTS_HAVE_ANIM]
+	b       .Lattach_next
+
+	/* Not an offset into the clip, or an odd one. */
+.Lattach_odd:
+	push    {r0-r3, r12, lr}
+	ldr     r0, [sp, #24]
+	mov     r1, r6
+	bl      ndsFtPoseScriptOf
+	mov     r6, r0
+	pop     {r0-r3, r12, lr}
+	cmp     r6, #0
+	bne     .Lattach_script
+	b       .Lattach_none
+	.size ndsFtPoseAttach, .-ndsFtPoseAttach
 	.section .note.GNU-stack,"",%progbits

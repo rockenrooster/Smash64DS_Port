@@ -73,6 +73,8 @@ $(NITROFS_DIR)/animation/battlepack_fox.bin: $(NDS_BATTLEPACK_BLOB)
 $(NDS_FTANIM_STREAM_ASSET): \
 		$(PROJECT_ROOT)/scripts/generate_battlepack_anim.py \
 		$(PROJECT_ROOT)/scripts/ftanim_reloc_probe.py \
+		$(PROJECT_ROOT)/scripts/ftanim_script_model.py \
+		$(PROJECT_ROOT)/include/nds/nds_ft_pose_late.h \
 		$(NDS_FTANIM_STREAM_SOURCES)
 	@mkdir -p $(dir $@)
 	python "$(PROJECT_ROOT)/scripts/generate_battlepack_anim.py" \

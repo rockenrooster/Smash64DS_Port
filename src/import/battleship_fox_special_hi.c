@@ -1,5 +1,6 @@
 
 #include <ft/fighter.h>
+#include <nds/nds_ft_pose.h>
 
 /* P4 Falco runs this code with fkind == Fox. Falco.asm patches three Fox
  * constants for him: up_special_delay_ (launch delay 0x16, not 35) and
@@ -68,6 +69,20 @@ void ftFoxSpecialAirHiSetStatus(GObj *fighter_gobj);
 void ftFoxSpecialAirHiBoundSetStatus(GObj *fighter_gobj);
 void ftFoxSpecialAirHiEndSwitchStatusGround(GObj *fighter_gobj);
 
+
+/* The body turned to the way it flies, on top of its pose (nds_ft_pose.h). */
+static void ndsFoxPitched(GObj *fighter_gobj);
+#define ftFoxSpecialHiUpdateModelPitch(first) NDS_FOX_PITCH_##first)
+#define NDS_FOX_PITCH_GObj ndsBaseFtFoxSpecialHiUpdateModelPitch(GObj
+#define NDS_FOX_PITCH_fighter_gobj ndsFoxPitched(fighter_gobj
 #include "../../decomp/BattleShip-main/decomp/src/ft/ftchar/ftfox/ftfoxspecialhi.c"
+#undef ftFoxSpecialHiUpdateModelPitch
+
+static void ndsFoxPitched(GObj *fighter_gobj)
+{
+    ndsFtPoseKeep(fighter_gobj,
+                  &ftGetStruct(fighter_gobj)->joints[4]->rotate.vec.f.x);
+    ndsBaseFtFoxSpecialHiUpdateModelPitch(fighter_gobj);
+}
 #undef syUtilsArcTan2
 
