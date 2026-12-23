@@ -161,8 +161,10 @@ static u32 ndsGradedQuadTlutEntry(const NDSGradedQuadFill *fill, u32 index)
  * texels of Pikachu's Thunder Jolt, in the picture that first showed it (2026-12-23). */
 #define NDS_GRADED_QUAD_CLEAR 16u
 #define NDS_GRADED_QUAD_WAS_CLEAR(texel) ((texel) < (5u << 5))
-static s32 __attribute__((target("arm")))
-ndsGradedQuadCi4Fill(u8 *pixels, u32 bytes, void *user_data)
+#if defined(__arm__)
+static s32 __attribute__((target("arm"))) ndsGradedQuadCi4Fill(u8 *pixels, u32 bytes, void *user_data);
+#endif
+static s32 ndsGradedQuadCi4Fill(u8 *pixels, u32 bytes, void *user_data)
 {
     const NDSGradedQuadFill *fill = user_data;
     const u32 width = fill->width;

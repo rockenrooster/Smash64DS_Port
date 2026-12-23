@@ -77,6 +77,6 @@ def test_the_two_passes_follow_the_rule(tmp_path):
     text = '\n'.join([braced(SOURCE, r'typedef struct NDSGradedQuadFill$', True), function(SOURCE, 'ndsGradedQuadTlutEntry'),
                       '#define NDS_GRADED_QUAD_CLEAR 16u',
                       '#define NDS_GRADED_QUAD_WAS_CLEAR(texel) ((texel) < (5u << 5))',
-                      function(SOURCE, 'ndsGradedQuadCi4Fill').replace('__attribute__((target("arm")))', '')])
+                      function(SOURCE, 'ndsGradedQuadCi4Fill')])
     ran = subprocess.run([str(compiled(tmp_path, 'fill', PROGRAM.replace('/* SOURCE */', text)))], capture_output=True, text=True)
     assert ran.returncode == 0, ran.stdout
