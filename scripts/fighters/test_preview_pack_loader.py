@@ -7,13 +7,13 @@ reference source. Regression cases reject stale generations, padding
 targets and root cells outside the Model section.
 
 Scope actually proven here (host cap: 3 FPCs, 2 compiler runs max):
-  * extracted, unmodified via source_test_helpers.function: ndsPreviewHash,
+  * extracted, unmodified via source_test_helpers.function:
     ndsPreviewRange, ndsPreviewValidateSections, ndsPreviewSectionContains,
     ndsPreviewSection,
     ndsPreviewFileOffset, ndsRelocNativeSourceSize, ndsRelocNativeRootOffset,
     ndsRelocSceneShowsPreviewFighter, ndsRelocNativeAssetAddress,
-    ndsPreviewPackLoadRead with its record (all from
-    src/port/reloc_preview_pack.c).
+    ndsPreviewPackLoadOnce and ndsPreviewPackLoadRead with their record (all
+    from src/port/reloc_preview_pack.c); and src/nds/nds_word_sum.c whole.
   * stubbed seams (NOT claimed as coverage): ndsPreviewKindIndex (the
     twelve originals only; no P4 rows), the NDSPreviewResident /
     NDSRelocLoadedFile / Gfx / scene types, sNdsPreviewResidents table,
@@ -26,10 +26,10 @@ Scope actually proven here (host cap: 3 FPCs, 2 compiler runs max):
   * real FPCs used: 00.mario (2 sections), 02.donkey (3 sections, tail
     asset 319), 05.link (27 spans). Python cross-checks header asset IDs,
     original-vs-compact sizes, and tail sections against the generated
-    source maps in the temporary fixture dir; the C harness checks hashes,
+    source maps in the temporary fixture dir; the C harness checks sums,
     section validation, the payload's read with every pointer it relocates,
-    span mapping, root identities and normal-file passthrough; a damaged
-    payload, fixup or span map halts the read.
+    span mapping, root identities and normal-file passthrough; a payload, a
+    fixup or a span map that is wrong once is read again, a damaged one halts.
 
 NOT proven here: the full ndsRelocLoadPreviewFighter FILE/allocator/
 registry/normalizer path, animation loading, and real CSS runtime.
@@ -63,6 +63,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SRC = (ROOT / "src/port/reloc_preview_pack.c").read_text(encoding="utf-8")
 SCENE_H = (ROOT / "include/sc/scene.h").read_text(encoding="utf-8")
 PACK_H = (ROOT / "include/nds/nds_preview_pack.h").read_text(encoding="utf-8")
+SUM_C = (ROOT / "src/nds/nds_word_sum.c").read_text(encoding="utf-8")
 
 # Host cap: three representative packs only (mario/donkey/link).
 KINDS = [("mario", "00"), ("donkey", "02"), ("link", "05")]
@@ -91,11 +92,11 @@ pin(r"nSCKind1PGamePlayers,", SCENE_H, "scene header defines gate kind")
 
 def extract_real():
     out = {
-        "hash": function(SRC, "ndsPreviewHash"),
         "range": function(SRC, "ndsPreviewRange"),
         "validate": function(SRC, "ndsPreviewValidateSections"),
         "contains": function(SRC, "ndsPreviewSectionContains"),
         "record": braced(SRC, r"^struct NDSPreviewPackLoad\b", True),
+        "once": function(SRC, "ndsPreviewPackLoadOnce"),
         "read": function(SRC, "ndsPreviewPackLoadRead"),
         "section": function(SRC, "ndsPreviewSection"),
         "fileoff": function(SRC, "ndsPreviewFileOffset"),
@@ -105,8 +106,6 @@ def extract_real():
         "shows": function(SRC, "ndsRelocSceneShowsPreviewFighter"),
         "assetaddr": function(SRC, "ndsRelocNativeAssetAddress"),
     }
-    if "16777619u" not in out["hash"]:
-        raise AssertionError("extracted hash lost FNV prime")
     if "span->source_offset" not in out["fileoff"]:
         raise AssertionError("extracted fileoff lost span walk")
     if "0xdf000000u" not in out["rootoff"]:
@@ -128,6 +127,7 @@ HARNESS_HEAD = r'''
 typedef uint8_t u8;
 typedef uint16_t u16;
 typedef uint32_t u32;
+typedef uint64_t u64;
 typedef int32_t s32;
 #ifndef TRUE
 #define TRUE 1
@@ -137,7 +137,7 @@ typedef int32_t s32;
 #endif
 #define ARRAY_COUNT(a) ((int)(sizeof(a) / sizeof((a)[0])))
 #define NDS_PREVIEW_PACK_MAGIC 0x31435046u
-#define NDS_PREVIEW_PACK_VERSION 2u
+#define NDS_PREVIEW_PACK_VERSION 3u
 #define NDS_PREVIEW_PACK_MAX_SECTIONS 4u
 #define NDS_PREVIEW_PACK_NULL 0xffffffffu
 #define NDS_RELOC_LOADED_FILE_CAPACITY 96u
@@ -145,7 +145,7 @@ typedef int32_t s32;
 
 typedef struct NDSPreviewPackHeader {
     u32 magic, version, file_bytes, fkind, section_count, fixup_count,
-        span_count, reserved, data_bytes, data_hash, fixup_hash, span_hash,
+        span_count, reserved, data_bytes, data_sum, fixup_sum, span_sum,
         main_asset_id, model_asset_id, model_source_bytes, reserved_tail;
 } NDSPreviewPackHeader;
 typedef struct NDSPreviewPackSection {
@@ -203,11 +203,6 @@ static u32 ndsRelocReadNative32(const void *addr)
 {
     u32 v; memcpy(&v, addr, sizeof(v)); return v;
 }
-static u32 ndsRelocReadBe32(const void *addr)
-{
-    const u8 *b = addr;
-    return ((u32)b[0] << 24) | ((u32)b[1] << 16) | ((u32)b[2] << 8) | b[3];
-}
 static void ndsRelocWriteNative32(void *addr, u32 value)
 {
     memcpy(addr, &value, sizeof(value));
@@ -217,6 +212,21 @@ static void ndsRelocWriteNativePointer(void *addr, const void *target)
 {
     ndsRelocWriteNative32(addr, (u32)(uintptr_t)target);
 }
+/* The card gives one byte of the file wrong, `sWrongTimes` times. */
+static long sWrongAt; static int sWrongTimes;
+static size_t card_read(void *to, size_t size, size_t count, FILE *file)
+{
+    const long at = ftell(file);
+    const size_t got = fread(to, size, count, file);
+
+    if ((sWrongTimes != 0) && (sWrongAt >= at) && (sWrongAt < at + (long)(got * size)))
+    {
+        ((u8 *)to)[sWrongAt - at] ^= 1u;
+        sWrongTimes--;
+    }
+    return got;
+}
+#define fread card_read
 static jmp_buf sHalted;
 static _Noreturn void ndsPreviewPackLoadHalt(u32 reason, u32 kind)
 {
@@ -295,9 +305,9 @@ static u32 read_pack(const u8 *b, u32 len, NDSPreviewPackLoad *load)
     load->data_bytes = h.data_bytes;
     load->fixup_count = h.fixup_count;
     load->span_count = h.span_count;
-    load->data_hash = h.data_hash;
-    load->fixup_hash = h.fixup_hash;
-    load->span_hash = h.span_hash;
+    load->data_sum = h.data_sum;
+    load->fixup_sum = h.fixup_sum;
+    load->span_sum = h.span_sum;
     load->section_count = (u8)h.section_count;
     load->data = malloc(h.data_bytes);
     load->sections = malloc(32u * h.section_count);
@@ -312,24 +322,22 @@ static u32 read_pack(const u8 *b, u32 len, NDSPreviewPackLoad *load)
 int main(void)
 {
     u32 k;
-    /* A. Hashes over real bytes match real header hashes; 1-bit flip fails. */
+    /* A. Sums over real bytes match real header sums; 1-bit flip fails. */
     for (k = 0u; k < 3u; k++) {
         u8 *b; u32 len; NDSPreviewPackHeader h; NDSPreviewPackSection s[4];
-        const u8 *data, *fix, *span;
+        u8 *data, *fix, *span;
         b = load_file(NAMES[k], &len); parse(b, &h, s);
         data = b + 64 + 32 * h.section_count;
         fix = data + h.data_bytes; span = fix + 8 * h.fixup_count;
-        CHECK(ndsPreviewHash(data, h.data_bytes, 2166136261u) == h.data_hash,
-              "%s data hash", NAMES[k]);
-        CHECK(ndsPreviewHash(fix, 8 * h.fixup_count, 2166136261u) == h.fixup_hash,
-              "%s fixup hash", NAMES[k]);
-        CHECK(ndsPreviewHash(span, 12 * h.span_count, 2166136261u) == h.span_hash,
-              "%s span hash", NAMES[k]);
-        { u8 save = data[4];
-          ((u8 *)data)[4] ^= 0xFFu;
-          CHECK(ndsPreviewHash(data, h.data_bytes, 2166136261u) != h.data_hash,
-                "%s corrupt byte must mismatch", NAMES[k]);
-          ((u8 *)data)[4] = save; }
+        CHECK(ndsWordSumValue(ndsWordSumAdd(0u, fix, 2 * h.fixup_count)) == h.fixup_sum,
+              "%s fixup sum", NAMES[k]);
+        CHECK(ndsWordSumValue(ndsWordSumAdd(0u, span, 3 * h.span_count)) == h.span_sum,
+              "%s span sum", NAMES[k]);
+        CHECK(ndsWordSumValue(ndsWordSumTurn(0u, data, h.data_bytes / 4u)) == h.data_sum,
+              "%s data sum", NAMES[k]);
+        ndsWordSumTurn(0u, data, h.data_bytes / 4u); data[4] ^= 0xFFu;
+        CHECK(ndsWordSumValue(ndsWordSumTurn(0u, data, h.data_bytes / 4u)) != h.data_sum,
+              "%s corrupt byte must mismatch", NAMES[k]);
         free(b);
     }
     /* B. Real sections validate; corrupt bounds/type markers do not. */
@@ -559,6 +567,22 @@ int main(void)
                                   at + h.data_bytes + 8u * h.fixup_count };
           const u32 reasons[3] = { 15u, 6u, 7u };
           for (i = 0u; i < 3u; i++) {
+            /* Wrong once: read again, and as good as ever. */
+            sWrongAt = (long)places[i]; sWrongTimes = 1;
+            CHECK(read_pack(b, len, &load) == 0u && !sWrongTimes, "%s wrong once %u",
+                  NAMES[k], i);
+            { u32 j; for (j = 0u; j < h.fixup_count; j++) {
+                NDSPreviewPackFixup f; u32 value;
+                memcpy(&f, b + at + h.data_bytes + 8 * j, sizeof(f));
+                value = (f.target_offset == NDS_PREVIEW_PACK_NULL) ? 0u :
+                    (u32)(uintptr_t)(load.data + f.target_offset);
+                memcpy(want + f.slot_offset, &value, sizeof(value)); } }
+            CHECK(memcmp(load.data, want, h.data_bytes) == 0 &&
+                  memcmp(load.spans, b + at + h.data_bytes + 8 * h.fixup_count,
+                         12 * h.span_count) == 0, "%s second reading %u", NAMES[k], i);
+            sWrongTimes = 2;
+            CHECK(read_pack(b, len, &load) == reasons[i] && !sWrongTimes,
+                  "%s wrong twice %u", NAMES[k], i);
             b[places[i]] ^= 1u;
             CHECK(read_pack(b, len, &load) == reasons[i], "%s damage %u",
                   NAMES[k], i);
@@ -579,11 +603,12 @@ def build_source():
     # scenario above guards (kept simple: scenario uses valid wiring).
     return "\n".join([
         HARNESS_HEAD,
-        real["hash"],
+        SUM_C,
         real["range"],
         real["validate"],
         real["contains"],
         real["record"],
+        real["once"],
         real["read"],
         real["section"],
         real["fileoff"],
@@ -633,7 +658,7 @@ class PreviewPackLoaderTest(unittest.TestCase):
             built = subprocess.run(
                 [compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
                  "-fmax-errors=8" if "gcc" in compiler else "-ferror-limit=8",
-                 str(source), "-o", str(program)],
+                 "-idirafter", str(ROOT / "include"), str(source), "-o", str(program)],
                 capture_output=True)
             self.assertEqual(
                 built.returncode, 0,

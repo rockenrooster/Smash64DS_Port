@@ -365,7 +365,7 @@ class CorePackTest(unittest.TestCase):
                     d["data"][sec[1]:sec[1] + sec[2]],
                     raw[entry["new"]:entry["new"] + entry["len"]], kind)
 
-    def test_hashes_recomputed(self):
+    def test_sums_recomputed(self):
         import generate_preview_core_packs as g
         for kind, blob in self.packs.items():
             h = struct.unpack(g.HEADER_FMT, blob[:64])
@@ -374,9 +374,7 @@ class CorePackTest(unittest.TestCase):
             data = blob[base:base + h[8]]
             fix = blob[base + h[8]:base + h[8] + 8 * nfix]
             span = blob[base + h[8] + 8 * nfix:]
-            self.assertEqual(g.fnv1a32(data), h[9], kind)
-            self.assertEqual(g.fnv1a32(fix), h[10], kind)
-            self.assertEqual(g.fnv1a32(span), h[11], kind)
+            self.assertEqual(g.pack_sums(data, fix, span), h[9:12], kind)
 
     def test_corruption_rejected(self):
         blob = self.packs["mario"]

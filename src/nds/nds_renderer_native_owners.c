@@ -243,6 +243,7 @@ sb32 ndsRendererSubmitNativeTaruCann(const void *asset_base, u32 asset_bytes,
 
 #if NDS_STAGE_YOSTER || NDS_STAGE_JUNGLE || NDS_STAGE_INISHIE
 #include <nds/nds_stage_gx.h>
+#include <nds/nds_word_sum.h>
 #if NDS_STAGE_INISHIE
 static const NDSRendererOwnerTextureMemo *ndsNativeInishiePakkunBindFace(
     const NDSStageGxActorAsset *asset, u32 face, const void **image, NDSRendererStats *stats);

@@ -127,6 +127,21 @@ s32 ndsRelocAssetStreamRead(NdsRelocAssetStream *stream, u32 offset, void *dst,
     {
         return FALSE;
     }
+    /* BLOB_WRONG_READS=N: the card gives the first N bodies with a wrong byte. */
+    if (offset != 0u)
+    {
+        static int wrong = -1;
+
+        if (wrong < 0)
+        {
+            wrong = (getenv("BLOB_WRONG_READS") != NULL) ? atoi(getenv("BLOB_WRONG_READS")) : 0;
+        }
+        if (wrong > 0)
+        {
+            wrong--;
+            ((u8 *)dst)[bytes / 2u] ^= 0x10u;
+        }
+    }
     return TRUE;
 }
 

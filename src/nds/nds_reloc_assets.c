@@ -1477,6 +1477,17 @@ void ndsRelocAssetsInit(void)
     }
 }
 
+/* The sum of the payload whose header was read last (scripts/nds_file_sums.py
+ * writes it into the header), 0 for a file that has none. Whoever loads a file
+ * turns its words to ours next, and compares there (ndsRelocTurnFile). */
+#define NDS_O2R_SUM_OFFSET 60u
+static u32 sNdsRelocPayloadSum;
+
+u32 ndsRelocAssetPayloadSum(void)
+{
+    return sNdsRelocPayloadSum;
+}
+
 s32 ndsRelocAssetReadHeaderFromFile(FILE *file, u32 expected_file_id,
                                             NDSRelocAssetHeader *out_header,
                                             long *out_data_offset)
@@ -1516,6 +1527,7 @@ s32 ndsRelocAssetReadHeaderFromFile(FILE *file, u32 expected_file_id,
         gNdsRelocAssetFormatFailCount++;
         return FALSE;
     }
+    sNdsRelocPayloadSum = ndsReadLe32(&header[NDS_O2R_SUM_OFFSET]);
 
     data_size_offset = NDS_O2R_RESOURCE_HEADER_SIZE + 12 + ((long)extern_count * 2);
     if (fseek(file, data_size_offset, SEEK_SET) != 0)
@@ -2673,6 +2685,7 @@ static s32 ndsRelocAssetLoadIntoZeroedHeapDirect(
         gNdsRelocAssetDirectFailStep = 4u;
         return FALSE;
     }
+    sNdsRelocPayloadSum = ndsReadLe32(&head[NDS_O2R_SUM_OFFSET]);
     data_size_offset = NDS_O2R_RESOURCE_HEADER_SIZE + 12u +
                        (extern_count * 2u);
     data_offset = data_size_offset + 4u;

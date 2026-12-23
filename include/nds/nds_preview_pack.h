@@ -12,7 +12,7 @@
  * below are little endian; section bytes retain the O2R big-endian words.
  * File order: header, sections, data, fixups, spans. */
 #define NDS_PREVIEW_PACK_MAGIC 0x31435046u /* FPC1 */
-#define NDS_PREVIEW_PACK_VERSION 2u
+#define NDS_PREVIEW_PACK_VERSION 3u
 #define NDS_PREVIEW_PACK_MAX_SECTIONS 4u
 #define NDS_PREVIEW_PACK_NULL 0xffffffffu
 
@@ -30,9 +30,10 @@ typedef struct NDSPreviewPackHeader {
     u32 span_count;
     u32 reserved;
     u32 data_bytes;
-    u32 data_hash;
-    u32 fixup_hash;
-    u32 span_hash;
+    /* nds_word_sum.h, the data's over its words in the N64's order. */
+    u32 data_sum;
+    u32 fixup_sum;
+    u32 span_sum;
     u32 main_asset_id;
     u32 model_asset_id;
     /* Runtime owner validation needs the source Model file's raw byte size.

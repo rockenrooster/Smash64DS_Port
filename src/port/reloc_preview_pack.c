@@ -11,6 +11,7 @@
 #include <nds/nds_card_errors.h>
 #include <nds/nds_preview_pack.h>
 #include <nds/nds_scene_manager.h>
+#include <nds/nds_word_sum.h>
 #include <stdio.h>
 
 NDS_COLD u32 ndsRelocUseBattleCoreFighterData(void)
@@ -123,7 +124,7 @@ volatile u32 gNdsBattleCoreForeignImageBytes;
 volatile u32 gNdsBattleCoreForeignImageRows;
 volatile u32 gNdsBattleCoreForeignImageLoadCount;
 #define NDS_BATTLE_EXTERN_MAGIC 0x31584542u
-#define NDS_BATTLE_EXTERN_VERSION 2u
+#define NDS_BATTLE_EXTERN_VERSION 3u
 #define NDS_BATTLE_EXTERN_MAX 24u
 /* A row's target for a Main word that pointed past its file on the N64 (Remix
  * kept a parent's offsets: p4_preview_pack.py): the file loads, as the
@@ -135,7 +136,7 @@ typedef struct NDSBattleExternHeader {
     u16 count;
     u32 foreign_count;
     u32 foreign_bytes;
-    u32 foreign_hash;
+    u32 sum;                    /* nds_word_sum.h: ndsBattleExternRead */
     u32 reserved;
 } NDSBattleExternHeader;
 typedef struct NDSBattleExternRow {
@@ -146,16 +147,6 @@ typedef struct NDSBattleExternRow {
 _Static_assert(sizeof(NDSBattleExternHeader) == 24u, "battle extern header ABI");
 _Static_assert(sizeof(NDSBattleExternRow) == 6u, "battle extern row ABI");
 #endif
-
-static u32 ndsPreviewHash(const void *data, size_t size, u32 hash)
-{
-    const u8 *bytes = data;
-    while (size-- != 0u)
-    {
-        hash = (hash ^ *bytes++) * 16777619u;
-    }
-    return hash;
-}
 
 static s32 ndsPreviewRange(u32 offset, u32 bytes, u32 total)
 {
@@ -565,7 +556,7 @@ static __attribute__((noinline, noreturn)) void ndsPreviewPackLoadHalt(u32 reaso
 }
 
 /* Require complete, disjoint sections and bounded remaps before publishing
- * anything to FTData. Hashes catch truncated/corrupt generated payloads. */
+ * anything to FTData. The sums catch payloads that are not what was built. */
 static s32 ndsPreviewValidateSections(const NDSPreviewPackHeader *header,
                                       const NDSPreviewPackSection *sections)
 {
@@ -627,9 +618,9 @@ struct NDSPreviewPackLoad {
     u32 data_bytes;
     u32 fixup_count;
     u32 span_count;
-    u32 data_hash;
-    u32 fixup_hash;
-    u32 span_hash;
+    u32 data_sum;
+    u32 fixup_sum;
+    u32 span_sum;
     u32 model_source_bytes;
     u32 half_offset;
     u8 section_count;
@@ -804,9 +795,9 @@ static s32 ndsRelocPreviewFighterLoadBegin(s32 fkind, NDSPreviewPackLoad *load)
     load->data_bytes = header.data_bytes;
     load->fixup_count = header.fixup_count;
     load->span_count = header.span_count;
-    load->data_hash = header.data_hash;
-    load->fixup_hash = header.fixup_hash;
-    load->span_hash = header.span_hash;
+    load->data_sum = header.data_sum;
+    load->fixup_sum = header.fixup_sum;
+    load->span_sum = header.span_sum;
     load->model_source_bytes = header.model_source_bytes;
     load->half_offset = header.reserved_tail;
     load->section_count = (u8)header.section_count;
@@ -817,27 +808,21 @@ static s32 ndsRelocPreviewFighterLoadBegin(s32 fkind, NDSPreviewPackLoad *load)
     return 2;
 }
 
-/* The payload: hashed as stored, then its words to native order, its pointers
- * relocated, and the span map behind it. */
-static void ndsPreviewPackLoadRead(NDSPreviewPackLoad *load, s32 fkind)
+/* The payload: its words to native order, its pointers relocated, and the span
+ * map behind it. 0, or the reason of the halt when it is not what was built. */
+static u32 ndsPreviewPackLoadOnce(NDSPreviewPackLoad *load)
 {
     NDSPreviewPackFixup batch[32];
-    u32 hash;
+    u64 sum = 0u;
     u32 done;
     u32 i;
 
     if ((fread(load->data, 1u, load->data_bytes, load->file) != load->data_bytes) ||
-        (ndsPreviewHash(load->data, load->data_bytes, 2166136261u) != load->data_hash))
+        (ndsWordSumValue(ndsWordSumTurn(0u, load->data, load->data_bytes / 4u)) !=
+         load->data_sum))
     {
-        ndsPreviewPackLoadHalt(15u, (u32)fkind);
+        return 15u;
     }
-    for (i = 0u; i < load->data_bytes; i += 4u)
-    {
-        u8 *word = load->data + i;
-
-        ndsRelocWriteNative32(word, ndsRelocReadBe32(word));
-    }
-    hash = 2166136261u;
     for (done = 0u; done < load->fixup_count;)
     {
         u32 count = load->fixup_count - done;
@@ -845,8 +830,9 @@ static void ndsPreviewPackLoadRead(NDSPreviewPackLoad *load, s32 fkind)
         if (count > ARRAY_COUNT(batch)) { count = ARRAY_COUNT(batch); }
         if (fread(batch, sizeof(batch[0]), count, load->file) != count)
         {
-            ndsPreviewPackLoadHalt(6u, (u32)fkind);
+            return 6u;
         }
+        sum = ndsWordSumAdd(sum, batch, count * 2u);
         for (i = 0u; i < count; i++)
         {
             const NDSPreviewPackFixup *pair = &batch[i];
@@ -858,25 +844,41 @@ static void ndsPreviewPackLoadRead(NDSPreviewPackLoad *load, s32 fkind)
                  !ndsPreviewSectionContains(load->sections, load->section_count,
                                             pair->target_offset, 1u)))
             {
-                ndsPreviewPackLoadHalt(6u, (u32)fkind);
+                return 6u;
             }
-            hash = ndsPreviewHash(pair, sizeof(*pair), hash);
             ndsRelocWriteNativePointer(load->data + pair->slot_offset,
                 (pair->target_offset == NDS_PREVIEW_PACK_NULL) ?
                     NULL : load->data + pair->target_offset);
         }
         done += count;
     }
-    if (hash != load->fixup_hash)
+    if (ndsWordSumValue(sum) != load->fixup_sum)
     {
-        ndsPreviewPackLoadHalt(6u, (u32)fkind);
+        return 6u;
     }
     if ((fread(load->spans, sizeof(load->spans[0]), load->span_count,
                load->file) != load->span_count) ||
-        (ndsPreviewHash(load->spans, load->span_count * sizeof(load->spans[0]),
-                        2166136261u) != load->span_hash))
+        (ndsWordSumValue(ndsWordSumAdd(0u, load->spans, load->span_count * 3u)) !=
+         load->span_sum))
     {
-        ndsPreviewPackLoadHalt(7u, (u32)fkind);
+        return 7u;
+    }
+    return 0u;
+}
+
+/* Once more, from its data on, when it is not right. */
+static void ndsPreviewPackLoadRead(NDSPreviewPackLoad *load, s32 fkind)
+{
+    const long data_at = ftell(load->file);
+    u32 reason = ndsPreviewPackLoadOnce(load);
+
+    if ((reason != 0u) && (fseek(load->file, data_at, SEEK_SET) == 0))
+    {
+        reason = ndsPreviewPackLoadOnce(load);
+    }
+    if (reason != 0u)
+    {
+        ndsPreviewPackLoadHalt(reason, (u32)fkind);
     }
     fclose(load->file);
 }
@@ -1024,6 +1026,35 @@ static s32 ndsBattleForeignImagesValid(const NDSBattleForeignImageRow *rows,
     return TRUE;
 }
 
+/* The rows and the image bank behind the header, the images' words to native order
+ * (texture readers take that, not the stored one). FALSE: not what was built. */
+static s32 ndsBattleExternRead(FILE *file, const NDSBattleExternHeader *header,
+                               NDSBattleExternRow *rows, NDSBattleForeignImageRow *images)
+{
+    const u32 map_words = header->foreign_count * (sizeof(images[0]) / 4u);
+    u64 sum;
+
+    memset(rows, 0, NDS_BATTLE_EXTERN_MAX * sizeof(rows[0]));
+    if (fread(rows, sizeof(rows[0]), header->count, file) != header->count)
+    {
+        return FALSE;
+    }
+    sum = ndsWordSumAdd(0u, rows, (header->count * sizeof(rows[0]) + 3u) / 4u);
+    if (images != NULL)
+    {
+        const u32 bytes = map_words * 4u + header->foreign_bytes;
+
+        if (fread(images, 1u, bytes, file) != bytes)
+        {
+            return FALSE;
+        }
+        sum = ndsWordSumAdd(sum, images, map_words);
+        sum = ndsWordSumTurn(sum, images + header->foreign_count,
+                             header->foreign_bytes / 4u);
+    }
+    return (ndsWordSumValue(sum) == header->sum) ? TRUE : FALSE;
+}
+
 static __attribute__((noinline, noreturn)) void ndsBattleCoreExternHalt(s32 fkind)
 {
     gNdsBattleCoreExternFailure++;
@@ -1098,7 +1129,7 @@ NDS_COLD void *ndsRelocLoadDeferredEntryFile(u32 content, u32 keep_free)
 NDS_COLD s32 ndsRelocPatchCompactBattleMainExterns(s32 fkind)
 {
     NDSBattleExternHeader header;
-    NDSBattleExternRow rows[NDS_BATTLE_EXTERN_MAX];
+    NDSBattleExternRow rows[NDS_BATTLE_EXTERN_MAX] __attribute__((aligned(4)));
     NDSRelocLoadedFile *main_loaded;
     NDSPreviewResident *resident;
     NDSBattleForeignImageRow *foreign_images = NULL;
@@ -1155,8 +1186,7 @@ NDS_COLD s32 ndsRelocPatchCompactBattleMainExterns(s32 fkind)
     bank_bytes = (u64)header.foreign_count * sizeof(*foreign_images) +
         header.foreign_bytes;
     expected_bytes = sizeof(header) + (u64)header.count * sizeof(rows[0]) + bank_bytes;
-    if ((expected_bytes != (u64)file_bytes) || (bank_bytes > UINT32_MAX - 15u) ||
-        (fread(rows, sizeof(rows[0]), header.count, file) != header.count))
+    if ((expected_bytes != (u64)file_bytes) || (bank_bytes > UINT32_MAX - 15u))
     {
         ndsBattleCoreExternHalt(fkind);
     }
@@ -1164,14 +1194,15 @@ NDS_COLD s32 ndsRelocPatchCompactBattleMainExterns(s32 fkind)
     if (allocation != 0u)
     {
         foreign_images = syTaskmanMalloc(allocation, 16u);
-        if ((foreign_images == NULL) ||
-            (fread(foreign_images, 1u, (u32)bank_bytes, file) != (u32)bank_bytes))
+        if (foreign_images == NULL)
         {
             ndsBattleCoreExternHalt(fkind);
         }
     }
-    if ((ndsPreviewHash(foreign_images, (u32)bank_bytes, 2166136261u) !=
-         header.foreign_hash) ||
+    /* Once more when it is not right. */
+    if (((ndsBattleExternRead(file, &header, rows, foreign_images) == FALSE) &&
+         ((fseek(file, (long)sizeof(header), SEEK_SET) != 0) ||
+          (ndsBattleExternRead(file, &header, rows, foreign_images) == FALSE))) ||
         !ndsBattleForeignImagesValid(foreign_images, header.foreign_count,
                                     header.foreign_bytes))
     {
@@ -1179,16 +1210,6 @@ NDS_COLD s32 ndsRelocPatchCompactBattleMainExterns(s32 fkind)
     }
     fclose(file);
     ndsFsUnlock();
-    if (header.foreign_count != 0u)
-    {
-        u8 *foreign_data = (u8 *)(foreign_images + header.foreign_count);
-        /* Match ordinary O2R/FPC word normalization AFTER checking source-byte
-         * integrity. Texture readers consume this representation, not raw BE. */
-        for (i = 0u; i < header.foreign_bytes; i += 4u)
-        {
-            ndsRelocWriteNative32(foreign_data + i, ndsRelocReadBe32(foreign_data + i));
-        }
-    }
     resident = &sNdsPreviewResidents[ndsPreviewKindIndex(fkind)];
     resident->foreign_images = foreign_images;
     resident->foreign_count = header.foreign_count;

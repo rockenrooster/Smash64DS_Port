@@ -68,6 +68,9 @@ void ndsCardSceneLoads(void);
 uint32_t ndsCardWaitForFile(void);
 /* A file that was read holds what cannot be used: tells the player and stays. */
 void ndsCardStop(void) __attribute__((noreturn));
+/* A file was read twice and is not what was built: a scene that loads ends here
+ * (ndsCardStop), any other goes on without it, and the player is told. */
+void ndsCardWrong(void);
 /* The line on the lower screen: now, and for some seconds from the next picture. */
 void ndsCardNotice(void);
 

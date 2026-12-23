@@ -154,6 +154,10 @@ the final 96-match test set, late animation reads made 6 frames late ([STABILITY
 
 A card can also refuse a read. The match then goes on without that motion or sound and asks for it again later, a scene
 that loads waits for its file, and the lower screen says `CARD READ ERROR: CHECK CARD/ROM` (`src/nds/nds_card_errors.c`).
+A damaged card or ROM can also give wrong bytes without a word. So the build writes the sum of their words
+(`scripts/nds_word_sum.py`) into the files of the N64 game and into the packs of fighters and stages made from them, and
+the game adds the words up again as it turns them to its byte order. A file that is not right is read once more. If it is
+wrong again, the load stops under that same line, and does not run into a crash later.
 
 **This is the main design limit of the port.** It keeps the N64 game's structure and makes up the difference by
 precomputing, which trades CPU time for memory and card reads.

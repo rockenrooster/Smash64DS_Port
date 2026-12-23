@@ -317,9 +317,17 @@ static void *ndsRelocForceLoadFighterAObj16File(u32 token, u32 asset_id,
         goto fail;
     }
     gNdsRelocForceFighterAnimFallbackStep = 3u;
-    if (ndsRelocApplyWordByteSwap(loaded) == FALSE)
     {
-        goto fail;
+        s32 right;
+
+        /* A scene can load without a motion. */
+        gNdsCardOptional++;
+        right = ndsRelocApplyWordByteSwap(loaded);
+        gNdsCardOptional--;
+        if (right == FALSE)
+        {
+            goto fail;
+        }
     }
     /* Snapshot here: swapped, not yet fixed up. One instruction later the
      * fixups make the image position-dependent and unusable as a template. */

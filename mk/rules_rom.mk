@@ -15,6 +15,7 @@ NDS_PREVIEW_CORE_FILES := $(addprefix $(NDS_PREVIEW_CORE_DIR)/,$(NDS_PREVIEW_COR
 NDS_PREVIEW_NITRO_FILES := $(addprefix $(NITROFS_DIR)/fighters/preview/,$(NDS_PREVIEW_CORE_NAMES))
 NDS_PREVIEW_CORE_DEPS := \
 	$(PROJECT_ROOT)/scripts/fighters/generate_preview_core_packs.py \
+	$(PROJECT_ROOT)/scripts/nds_word_sum.py \
 	$(NDS_OWNER_LINK_INTRO_STAMP) \
 	$(PROJECT_ROOT)/scripts/fighters/preview_source_metadata.py \
 	$(PROJECT_ROOT)/scripts/fighters/generate_nds_native_owners.py \
@@ -54,6 +55,7 @@ NDS_BATTLE_CORE_NITRO_FILES := $(NDS_BATTLE_CORE_NITRO_FPC) $(NDS_BATTLE_CORE_NI
 NDS_BATTLE_CORE_MANIFEST := $(PROJECT_ROOT)/docs/optimization/archive/NDS_BATTLE_CORE_PACKS.generated.json
 NDS_BATTLE_CORE_DEPS := \
 	$(PROJECT_ROOT)/scripts/fighters/generate_battle_core_packs.py \
+	$(PROJECT_ROOT)/scripts/nds_word_sum.py \
 	$(NDS_OWNER_LINK_INTRO_STAMP) \
 	$(PROJECT_ROOT)/scripts/fighters/generate_nds_fighter_admission.py \
 	$(PROJECT_ROOT)/scripts/fighters/generate_preview_core_packs.py \

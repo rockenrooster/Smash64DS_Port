@@ -1274,6 +1274,52 @@ static void ndsRelocMarkLoadedFileRelativeOffsets(NDSRelocLoadedFile *loaded)
     sNdsRelocRelativeOffsetsMemoBase = loaded->data;
 }
 
+static void ndsRelocCountWordSwap(u32 asset_id, u32 words)
+{
+    if (asset_id == NDS_RELOC_ASSET_N64_LOGO)
+    {
+        NDS_DIAG(gNdsStartupLogoRelocWordSwapCount += words);
+    }
+    else if (ndsRelocIsOpeningRoomAsset(asset_id) != FALSE)
+    {
+        gNdsOpeningRoomRelocWordSwapCount += words;
+    }
+}
+
+/* Files that were not what was built, a second reading of the same one too. */
+__attribute__((used)) volatile u32 gNdsRelocWrongFiles;
+
+/* A file as it was read a moment ago: its words from the N64's byte order to ours,
+ * and whether they are the ones that were built (nds_word_sum.h). A wrong one is
+ * read once more. Wrong again, it ends a scene that loads, under the line on the
+ * lower screen; the others get FALSE and go on without it (ndsCardWrong). A polygon
+ * model has no second chance: its record was made of the wrong bytes
+ * (ndsRelocCompactModelProbe). */
+static s32 ndsRelocTurnFile(u32 asset_id, void *data, u32 bytes)
+{
+    u32 again;
+
+    for (again = 0u;; again++)
+    {
+        const u32 sum = ndsWordSumValue(ndsWordSumTurn(0u, data, bytes / sizeof(u32)));
+        const u32 built = ndsRelocAssetPayloadSum();
+
+        if ((sum == built) || (built == 0u))
+        {
+            return TRUE;
+        }
+        gNdsRelocWrongFiles++;
+        if ((again != 0u) ||
+            ((asset_id >= NDS_RELOC_ASSET_NMARIO_MODEL) &&
+             (asset_id <= NDS_RELOC_ASSET_NNESS_MODEL)) ||
+            (ndsRelocAssetLoadData(asset_id, data, bytes, NULL) == FALSE))
+        {
+            ndsCardWrong();
+            return FALSE;
+        }
+    }
+}
+
 static s32 ndsRelocApplyWordByteSwapRange(u32 asset_id, void *data,
                                            u32 byte_offset, u32 byte_count,
                                            sb32 mark_asset)
@@ -1294,34 +1340,36 @@ static s32 ndsRelocApplyWordByteSwapRange(u32 asset_id, void *data,
         NDS_K0_MARK(gNdsK0AfterGoByteSwaps, asset_id);
     }
     words = byte_count / sizeof(u32);
-    ndsRelocReverseWords((u8 *)data + byte_offset, words);
-
-    if (asset_id == NDS_RELOC_ASSET_N64_LOGO)
-    {
-        NDS_DIAG(gNdsStartupLogoRelocWordSwapCount += words);
-    }
-    else if (ndsRelocIsOpeningRoomAsset(asset_id) != FALSE)
-    {
-        gNdsOpeningRoomRelocWordSwapCount += words;
-    }
+    (void)ndsWordSumTurn(0u, (u8 *)data + byte_offset, words);
+    ndsRelocCountWordSwap(asset_id, words);
     return TRUE;
 }
 
 static s32 ndsRelocApplyWordByteSwap(NDSRelocLoadedFile *loaded)
 {
+    void *storage;
+    u32 bytes;
+
     if ((loaded == NULL) || (loaded->data == NULL))
     {
         gNdsOpeningRoomRelocWordSwapFailCount++;
         return FALSE;
     }
-    if (loaded->reserved[2] != 0u)
+    storage = (void *)(uintptr_t)ndsRelocLoadedFileStorage(loaded);
+    bytes = (loaded->reserved[2] != 0u) ?
+        (u32)loaded->compact_hi - loaded->compact_lo : loaded->data_size;
+    NDS_K0_MARK(gNdsK0AfterGoByteSwaps, loaded->asset_id);
+    if (ndsRelocTurnFile(loaded->asset_id, storage, bytes) == FALSE)
     {
-        return ndsRelocApplyWordByteSwapRange(
-            loaded->asset_id, loaded->data, loaded->compact_lo,
-            (u32)loaded->compact_hi - loaded->compact_lo, TRUE);
+        /* Nobody finds it as a loaded file. */
+        sNdsRelocLoadedFileCount--;
+        memmove(loaded, loaded + 1, (size_t)((u8 *)&sNdsRelocLoadedFiles[
+            sNdsRelocLoadedFileCount] - (u8 *)loaded));
+        sNdsRelocLoadedFilesEpoch++;
+        return FALSE;
     }
-    return ndsRelocApplyWordByteSwapRange(loaded->asset_id, loaded->data, 0u,
-                                          loaded->data_size, TRUE);
+    ndsRelocCountWordSwap(loaded->asset_id, bytes / sizeof(u32));
+    return TRUE;
 }
 
 /* P2-3f50 telemetry. Which files actually had their internal pointer chain

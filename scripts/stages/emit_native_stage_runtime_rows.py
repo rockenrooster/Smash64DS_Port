@@ -338,13 +338,13 @@ def blob_row(stage):
     out.append(f"/* ---- blob row for {cname(stage)} (gkind {GKIND[stage]}) ---- */")
     out.append(f"/* nitrofs: {generator.blob_nitrofs_path(stage)} */")
     out.append(f"/* slab_bytes={packet.slab_bytes()}u blob_bytes={len(blob)}u "
-               f"fnv=0x{header['fnv']:08x} */")
+               f"sum=0x{header['sum']:08x} */")
     out.append(f"static const NDSNativeStageBlobEntry "
                f"sNdsNativeStageBlob{cname(stage)} = {{")
     out.append(f"    {GKIND[stage]}u, /* gkind */")
     out.append(f"    \"{generator.blob_nitrofs_path(stage)}\",")
     out.append(f"    {packet.slab_bytes()}u, /* slab bytes */")
-    out.append(f"    0x{header['fnv']:08x}u, /* FNV-1a-32 of the blob body */")
+    out.append(f"    0x{header['sum']:08x}u, /* sum of the blob body */")
     for key in generator._BLOB_COUNT_KEYS:
         out.append(f"    {counts[key]}u, /* {key} */")
     out.append(f"    0x{header['rigid_mask']:016x}ULL, /* rigid mask */")

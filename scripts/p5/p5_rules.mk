@@ -57,6 +57,7 @@ $(NDS_P5_RUNTIME_OUT) &: $(NDS_P5_EXPORT_STAMP) \
 		$(wildcard $(PROJECT_ROOT)/scripts/p5/pins/*.json) \
 		$(PROJECT_ROOT)/scripts/stages/generate_nds_native_stage.py \
 		$(PROJECT_ROOT)/scripts/stages/compile_nds_stage_gx.py \
+		$(PROJECT_ROOT)/scripts/nds_word_sum.py \
 		$(PROJECT_ROOT)/scripts/stages/generate_native_wallpapers.py
 	python "$(PROJECT_ROOT)/scripts/p5/stage_generate.py" \
 		--stages-root "$(NDS_P5_STAGES_DIR)" --runtime-out "$(NDS_P5_GEN)"

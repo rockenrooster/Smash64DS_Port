@@ -29,6 +29,7 @@
 #include <nds/nds_startup.h>
 #include <nds/nds_reloc_assets.h>
 #include <nds/nds_native_stage_blob.h>
+#include <nds/nds_word_sum.h>
 
 #if NDS_P5
 /* P5: the Remix stages' kinds follow the source's last ground (nds_p5.h). */
@@ -142,19 +143,6 @@ static u64 ndsNativeStageBlobReadU64(const u8 *cursor)
     return low | (high << 32);
 }
 
-static u32 ndsNativeStageBlobFnv1a(const u8 *data, u32 bytes)
-{
-    u32 hash = 2166136261u;
-    u32 i;
-
-    for (i = 0u; i < bytes; i++)
-    {
-        hash ^= data[i];
-        hash *= 16777619u;
-    }
-    return hash;
-}
-
 void *ndsNativeStageBlobWorkspace(void)
 {
     return (ndsNativeStageBlobPacket() != NULL) ?
@@ -189,7 +177,7 @@ s32 ndsNativeStageBlobLoad(u32 gkind)
     u8 *slab;
     u32 slab_bytes;
     u32 body_bytes;
-    u32 fnv;
+    u32 sum;
     u32 counts[25];
     u32 offsets[NDS_NATIVE_STAGE_BLOB_TABLE_COUNT];
     u32 dl_mask;
@@ -241,7 +229,7 @@ s32 ndsNativeStageBlobLoad(u32 gkind)
     }
     slab_bytes = ndsNativeStageBlobReadU32(header + 8);
     body_bytes = ndsNativeStageBlobReadU32(header + 12);
-    fnv = ndsNativeStageBlobReadU32(header + 16);
+    sum = ndsNativeStageBlobReadU32(header + 16);
     for (i = 0u; i < 25u; i++)
     {
         counts[i] = ndsNativeStageBlobReadU16(header + 20u + i * 2u);
@@ -253,7 +241,7 @@ s32 ndsNativeStageBlobLoad(u32 gkind)
     }
     if ((slab_bytes == 0u) ||
         (slab_bytes > NDS_NATIVE_STAGE_BLOB_MAX_SLAB_BYTES) ||
-        (body_bytes == 0u) ||
+        (body_bytes == 0u) || ((body_bytes & 3u) != 0u) ||
         (body_bytes > NDS_NATIVE_STAGE_BLOB_BODY_CAP_BYTES))
     {
         ndsRelocAssetStreamClose(&stream);
@@ -290,15 +278,23 @@ s32 ndsNativeStageBlobLoad(u32 gkind)
         gNdsNativeStageBlobReadFailCount++;
         return FALSE;
     }
-    if (ndsRelocAssetStreamRead(&stream, NDS_NATIVE_STAGE_BLOB_HEADER_BYTES,
-                                slab, body_bytes) == FALSE)
+    /* Once more when it is not what was built. */
+    for (i = 0u; i < 2u; i++)
     {
-        ndsRelocAssetStreamClose(&stream);
-        gNdsNativeStageBlobReadFailCount++;
-        return FALSE;
+        if (ndsRelocAssetStreamRead(&stream, NDS_NATIVE_STAGE_BLOB_HEADER_BYTES,
+                                    slab, body_bytes) == FALSE)
+        {
+            ndsRelocAssetStreamClose(&stream);
+            gNdsNativeStageBlobReadFailCount++;
+            return FALSE;
+        }
+        if (ndsWordSumValue(ndsWordSumAdd(0u, slab, body_bytes / 4u)) == sum)
+        {
+            break;
+        }
     }
     ndsRelocAssetStreamClose(&stream);
-    if (ndsNativeStageBlobFnv1a(slab, body_bytes) != fnv)
+    if (i == 2u)
     {
         gNdsNativeStageBlobHashMismatchCount++;
         return FALSE;

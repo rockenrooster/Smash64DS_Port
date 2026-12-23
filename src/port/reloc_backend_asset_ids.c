@@ -401,51 +401,6 @@ static void ndsRelocWriteNative32(void *addr, u32 value)
     memcpy(addr, &value, sizeof(value));
 }
 
-/* The bytes of `count` words turned round in place: every file from the N64
- * goes through here, some 600 KB of them while a match loads. Four words at a
- * time, so that a cache line comes and goes in bursts. */
-static __attribute__((noinline))
-#if defined(__arm__)
-__attribute__((target("arm")))
-#endif
-void ndsRelocReverseWords(void *data, u32 count)
-{
-    u8 *at = data;
-
-#if defined(__arm__)
-    if ((((uintptr_t)at) & 3u) == 0u)
-    {
-        for (; count >= 4u; count -= 4u)
-        {
-            __asm__ volatile(
-                "ldmia %0, {r3, r4, r5, r6}\n\t"
-                "eor   ip, r3, r3, ror #16\n\t"
-                "bic   ip, ip, #0x00ff0000\n\t"
-                "mov   r3, r3, ror #8\n\t"
-                "eor   r3, r3, ip, lsr #8\n\t"
-                "eor   ip, r4, r4, ror #16\n\t"
-                "bic   ip, ip, #0x00ff0000\n\t"
-                "mov   r4, r4, ror #8\n\t"
-                "eor   r4, r4, ip, lsr #8\n\t"
-                "eor   ip, r5, r5, ror #16\n\t"
-                "bic   ip, ip, #0x00ff0000\n\t"
-                "mov   r5, r5, ror #8\n\t"
-                "eor   r5, r5, ip, lsr #8\n\t"
-                "eor   ip, r6, r6, ror #16\n\t"
-                "bic   ip, ip, #0x00ff0000\n\t"
-                "mov   r6, r6, ror #8\n\t"
-                "eor   r6, r6, ip, lsr #8\n\t"
-                "stmia %0!, {r3, r4, r5, r6}"
-                : "+r"(at) : : "r3", "r4", "r5", "r6", "ip", "memory");
-        }
-    }
-#endif
-    for (; count != 0u; count--, at += sizeof(u32))
-    {
-        ndsRelocWriteNative32(at, ndsRelocReadBe32(at));
-    }
-}
-
 static void ndsRelocWriteNativePointer(void *addr, void *target)
 {
     ndsRelocWriteNative32(addr, (u32)(uintptr_t)target);
