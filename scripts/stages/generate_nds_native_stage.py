@@ -1070,11 +1070,7 @@ SOURCE_CLOSURE_POLICIES = (
         "closure": "ndsRendererAdapterPrepareNativeStageBindingMatrix",
         "tracked_bases": ("workspace", "camera"),
         "fields": {
-            # A rigid binding's world stands from the topology's capture.
-            **_classified(
-                FIELD_CLASS_IMMUTABLE,
-                "workspace.binding_dobjs workspace.binding_world",
-            ),
+            **_classified(FIELD_CLASS_IMMUTABLE, "workspace.binding_dobjs"),
             **_classified(
                 FIELD_CLASS_CAMERA,
                 "workspace.binding_composed workspace.projection "

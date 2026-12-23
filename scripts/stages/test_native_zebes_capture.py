@@ -67,10 +67,6 @@ static const NDSRendererAdapterNativeStageCaptureSegment *ndsRendererAdapterNati
 {return i==1 ? &row : NULL;}
 static void *ndsGRZebesAcidGObj(void) {return acid;}
 static void gcDrawDObjTreeDLLinksForGObj(GObj *g) {(void)g;}
-/* The stage-select preview's own tables (mode 0 here: the battle path). */
-static u32 sNdsRendererAdapterStagePreviewMode;
-static GObj *sNdsRendererAdapterStagePreviewLayers[4];
-static GObj *sNdsRendererAdapterStagePreviewActors[6][4];
 ''' + '\n'.join('static void '+cb+'(GObj *g) {(void)g;}' for cb in dict.fromkeys(callbacks)) + '\n' + get + '\n' + matches + '''
 int main(void) {
 GObj a={gcDrawDObjTreeDLLinksForGObj},b={grDisplayLayer1SecProcDisplay};
