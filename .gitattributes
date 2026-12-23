@@ -14,6 +14,7 @@
 *.gba binary
 *.exe binary
 *.bin binary
+*.afdo binary
 *.o binary
 *.a binary
 *.zip binary
