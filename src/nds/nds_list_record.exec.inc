@@ -168,20 +168,47 @@ const NDSListRecord *ndsRendererListRecordFind(const u32 key[2])
     return record;
 }
 
+/* Whether the key came before; it is noted if not, in one of four places, with
+ * the frame in its low byte. A place taken in this frame or the last is not
+ * given up: lists that share theirs would go on pushing each other out. They
+ * come through four at a time. */
+static u32 ndsListAskedBefore(u32 key)
+{
+    const u32 now = sNdsRendererHardwareFrameSerial & 0xffu;
+    u32 *old = NULL;
+    u32 i;
+
+    for (i = 0u; i < 4u; i++)
+    {
+        u32 *const asked = &sNdsListRecordAsked[
+            ((key >> 16) + i) & (NDS_LIST_RECORD_ASKED - 1u)];
+
+        if (((*asked ^ key) >> 8) == 0u)
+        {
+            return TRUE;
+        }
+        if (((now - *asked) & 0xffu) >= 2u)
+        {
+            old = asked;
+        }
+    }
+    if (old != NULL)
+    {
+        *old = (key & ~0xffu) | now;
+    }
+    return FALSE;
+}
+
 /* The owner draws the key's list now. Only a key that came before is recorded. */
 u32 ndsRendererListRecordOpen(const u32 key[2], u32 fades, u32 combines)
 {
-    u32 *const asked = &sNdsListRecordAsked[
-        (key[1] >> 16) & (NDS_LIST_RECORD_ASKED - 1u)];
-
     sNdsListRecording.open = FALSE;
     if (sNdsListRecordsHeap != gNdsTaskmanHeapGeneration + 1u)
     {
         ndsRendererListRecordsFlush();
     }
-    if (*asked != key[1])
+    if (ndsListAskedBefore(key[1]) == FALSE)
     {
-        *asked = key[1];
         return FALSE;
     }
     if ((sNdsListRecordsFull != 0u) || (sNdsListRecordsUsed >= NDS_LIST_RECORDS))

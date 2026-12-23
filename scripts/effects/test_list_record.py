@@ -216,9 +216,31 @@ int main(void)
     key[0] ^= 1u << 20; key[1] ^= 1u << 25; (void)ndsRendererListRecordOpen(key, 0u, 5u); assert(ndsRendererListRecordOpen(key, 0u, 5u) != FALSE);
     emit(1u, FALSE, 1u); assert(ndsRendererListRecordClose(TRUE, 7u, &never) != NULL && ndsRendererListRecordFind(key) != NULL);
     gNdsTaskmanHeapGeneration++; assert(ndsRendererListRecordFind(key) == NULL);
+    /* Lists of one frame whose keys fall on the same places: all of them come
+     * to be recorded, four at a time; lists that never come twice go by. */
+    for (t = 0u; t < 1500u; t++) {
+        const u32 lists = 2u + (u32)rand() % 11u, place = (u32)rand() % 64u, passing = (u32)rand() % 5u;
+        u32 keys[12][2], open[12] = { 0u }, other[2] = { 7u, 0u }, frame;
+        for (i = 0u; i < lists; i++) {
+            keys[i][0] = t; keys[i][1] = (((place + ((t & 1u) ? (u32)rand() % 4u : 0u)) & 63u) << 16) | (t << 22) | (i << 12) | ((u32)rand() & 0xfffu);
+        }
+        for (frame = 0u; frame < 16u; frame++) {
+            sNdsRendererHardwareFrameSerial++;
+            for (i = 0u; i < passing; i++) {
+                other[1] = ((u32)rand() << 17) ^ ((u32)rand() << 8) ^ (u32)rand(); (void)ndsRendererListRecordOpen(other, 0u, 5u);
+                (void)ndsRendererListRecordClose(FALSE, 5u, &never);
+            }
+            for (i = 0u; i < lists; i++) {
+                if (open[i] == 0u) { open[i] = ndsRendererListRecordOpen(keys[i], 0u, 5u); (void)ndsRendererListRecordClose(FALSE, 5u, &never); }
+            }
+        }
+        for (i = 0u; i < lists; i++) { assert(open[i] != 0u); }
+    }
     /* A full table is emptied two seconds later, not sooner. */
+    gNdsTaskmanHeapGeneration++;
     (void)ndsRendererListRecordOpen(key, 0u, 5u);
     for (i = 0u; i < NDS_LIST_RECORDS; i++) {
+        memset(sNdsListRecordAsked, 0, sizeof(sNdsListRecordAsked));    /* (not all in one frame) */
         key[0] += 0x9e3779b1u; key[1] += 0x3c6ef372u; (void)ndsRendererListRecordOpen(key, 0u, 5u); assert(ndsRendererListRecordOpen(key, 0u, 5u) != FALSE);
         emit(1u, FALSE, 1u); assert(ndsRendererListRecordClose(TRUE, 7u, &never) != NULL);
     }
