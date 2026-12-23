@@ -5,7 +5,8 @@ A joint's corners (Palutena's wings, Kirby's trail, Mario's pipe) lie under two
 matrices; they go out in runs, and each must meet the one its table names, and
 the light in that one's space where the engine lights them. A group has one
 colour in front only when all its corners have that one. A colour goes on the
-light only where every channel is full or empty. A root goes out half as large
+light only where every channel is full or empty, and stays a plain one where the
+light cannot shade it. A root goes out half as large
 only when all of its corners fit the engine's 16 bits that way. And the list that
 stays (the Arwing's body) is written again when an image has moved, and only
 then."""
@@ -21,7 +22,8 @@ from source_test_helpers import braced, function
 
 PARTS = ROOT / 'src/nds/nds_renderer_native_entry_parts.c'
 NAMES = ('ndsRendererEntryPartTakes', 'ndsRendererEntryPartOneColor',
-         'ndsRendererEntryPartPureColor', 'ndsRendererEntryPartHalves',
+         'ndsRendererEntryPartPureColor', 'ndsRendererEntryPartUnshaded',
+         'ndsRendererEntryPartHalves',
          'ndsRendererEntryPartJointCorners', 'ndsRendererEntryStillStamp',
          'ndsRendererEntryStillDraw')
 
@@ -139,6 +141,22 @@ int main(void)
         const u32 r = some[t & 15u], g = some[(t >> 4) & 15u], b = some[t >> 8];
         const u32 pure = (r == 0u || r == 255u) && (g == 0u || g == 255u) && (b == 0u || b == 255u);
         assert(ndsRendererEntryPartPureColor((r << 24) | (g << 16) | (b << 8) | ((u32)rand() & 255u)) == (s32)pure);
+    }
+    for (t = 0u; t < 8u * 4096u; t++) {
+        /* Colour times light as the CPU has it, for a corner that faces the light,
+         * one that turns from it, one between: the same only when nothing shades. */
+        static const u8 some[16] = { 0u, 255u, 255u, 254u, 127u, 128u, 153u, 255u, 77u, 240u, 255u, 8u, 85u, 170u, 247u, 255u };
+        const u32 full[3] = { (t & 1u) * 255u, ((t >> 1) & 1u) * 255u, ((t >> 2) & 1u) * 255u };
+        const u32 ambient[3] = { some[(t >> 3) & 15u], some[(t >> 7) & 15u], some[(t >> 11) & 15u] };
+        u32 plain = 1u, facing, c;
+        for (facing = 0u; facing <= 255u; facing += 51u) {
+            for (c = 0u; c < 3u; c++) {
+                const u32 shade = (ambient[c] + facing > 255u) ? 255u : ambient[c] + facing;
+                if ((full[c] * shade) / 255u != full[c]) { plain = 0u; }
+            }
+        }
+        assert(ndsRendererEntryPartUnshaded((full[0] << 24) | (full[1] << 16) | (full[2] << 8) | 0xffu,
+                                            (ambient[0] << 24) | (ambient[1] << 16) | (ambient[2] << 8)) == (s32)plain);
     }
     for (t = 0u; t < 2000u; t++) {
         const NDSEntryEffectRoot root = { 0u, 2u };

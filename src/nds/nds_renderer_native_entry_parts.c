@@ -242,6 +242,14 @@ static inline s32 ndsRendererEntryPartPureColor(u32 color)
     return (((rgb & 0x010101u) * 0xffu) == rgb) ? TRUE : FALSE;
 }
 
+/* Under a light whose ambient is full wherever the colour is, no corner is darker than
+ * the colour itself: a plain one, as the CPU gave it. The engine makes 30 of 31 times
+ * 31, and the white on Wolf's blaster lost a step where it turned from the light. */
+static inline s32 ndsRendererEntryPartUnshaded(u32 color, u32 ambient)
+{
+    return (((color & ~ambient) >> 8) == 0u) ? TRUE : FALSE;
+}
+
 /* A root past the engine's 16 bits, as Link's beam with its 3,300 units, goes
  * out half as large under a matrix twice as large: TRUE where its corners fit
  * that way. (The executor cuts such corners off at 2,047 units.) */
@@ -272,7 +280,7 @@ NDS_RENDERER_COLD static s32 ndsRendererEntryPartHalves(const NDSEntryEffectRoot
 
 /* One group's rules: FALSE for one the short way does not draw. */
 NDS_RENDERER_COLD static s32 ndsRendererEntryPartGroup(
-    NDSEntryPart *part, u32 index, const NDSEntryPartSource *source,
+    NDSEntryPart *part, u32 index, const NDSEntryPartSource *source, u32 halved,
     NDSRendererStats *stats, NDSEntryPartGroup *out)
 {
     /* Two colours with nothing in common, to see which one comes through. */
@@ -438,10 +446,20 @@ NDS_RENDERER_COLD static s32 ndsRendererEntryPartGroup(
             light_1 &= out->prim_color;
             light_2 &= out->prim_color;
         }
-        flags |= NDS_PART_LIT;
-        part->flags |= NDS_ENTRY_PART_LIT;
-        out->poly_fmt |= (u32)POLY_FORMAT_LIGHT0;
-        out->color = ndsRendererEntryEffectDiffuseAmbient(light_1, light_2);
+        if ((tinted != FALSE) && (halved == 0u) &&
+            (ndsRendererEntryPartUnshaded(out->prim_color, light_2) != FALSE))
+        {
+            out->color = RGB15((out->prim_color >> 27) & 0x1fu,
+                               (out->prim_color >> 19) & 0x1fu,
+                               (out->prim_color >> 11) & 0x1fu);
+        }
+        else
+        {
+            flags |= NDS_PART_LIT;
+            part->flags |= NDS_ENTRY_PART_LIT;
+            out->poly_fmt |= (u32)POLY_FORMAT_LIGHT0;
+            out->color = ndsRendererEntryEffectDiffuseAmbient(light_1, light_2);
+        }
     }
     else
     {
@@ -638,7 +656,7 @@ NDS_RENDERER_COLD const NDSEntryPart *ndsRendererEntryPartMake(
     for (g = 0u; g < (u32)root->group_count; g++)
     {
         if (ndsRendererEntryPartGroup(
-                part, (u32)root->first_group + g, &from, &stats,
+                part, (u32)root->first_group + g, &from, halved, &stats,
                 &sNdsEntryPartGroups[sNdsEntryPartGroupsUsed + g]) == FALSE)
         {
             return NULL;
