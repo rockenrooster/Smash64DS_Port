@@ -27,7 +27,7 @@ Stages:
 -peaches castle: 
 -Zebes: 
 -Yoshi's Island: 
--SectorZ: **four-CPU sweep 09-27: a slot-4 Kirby or Captain entry (AppearL) data-aborts at frame 79; not from the WRAM work. BUG_NOTES "S1".**
+-SectorZ: **FIXED** Kirby or Captain Falcon as fourth player crashed as they came in. **2026-12-23: four such matches run; the cause went 09-28.**
 -Saffron city: **FIXED** the pokemon garage door hazard is always open. It should close and open periodically. **2026-12-23: seen open and shut in one match.**
 
 Audio:
