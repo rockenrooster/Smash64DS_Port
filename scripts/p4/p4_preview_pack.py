@@ -43,11 +43,12 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import p4_native_owner as P  # noqa: E402
+import p4_native_owner as P  # noqa: E402  -- puts scripts/ on sys.path
 import ft_layout  # noqa: E402
+from nds_word_sum import word_sum, words as words_of  # noqa: E402
 
 MAGIC = 0x31435046  # FPC1
-VERSION = 2
+VERSION = 3
 NULL = 0xFFFFFFFF
 ENDDL = 0xDF000000
 ALIGN = 16
@@ -55,7 +56,7 @@ SEL_BASE = 0x40  # include/nds/nds_p4.h NDS_P4_SEL_BASE
 MODELPARTS_ENTRIES = 37 - 4  # nFTPartsJointNumMax - nFTPartsJointCommonStart
 FTMODELPART_DESC_PARTS = 2   # FTModelPartDesc.modelparts[1][2]
 EXT_MAGIC = 0x31584542  # BEX1: reloc_preview_pack.c NDS_BATTLE_EXTERN_MAGIC
-EXT_VERSION = 2
+EXT_VERSION = 3
 EXT_MAX = 24            # NDS_BATTLE_EXTERN_MAX
 EXT_LOAD_ONLY = 0xFFFF  # NDS_BATTLE_EXTERN_LOAD_ONLY: load the file, patch nothing
 HALF_MAGIC = 0x31545248  # HRT1: reloc_preview_pack.c NDS_PREVIEW_HALF_MAGIC
@@ -64,14 +65,6 @@ HALF_MAX_BYTES = 4096    # NDS_PREVIEW_HALF_MAX_BYTES: one full-size frame of sc
 
 class PackError(Exception):
     pass
-
-
-def fnv1a32(data: bytes) -> int:
-    h = 0x811C9DC5
-    for b in data:
-        h ^= b
-        h = (h * 0x01000193) & 0xFFFFFFFF
-    return h
 
 
 def align_up(n: int, a: int) -> int:
@@ -819,7 +812,8 @@ def build(o2r_dir: Path, main_id: int, model_id: int, attr: int, kind: int,
     file_bytes = 64 + 32 * len(sections) + len(data) + len(fixup_bytes) + len(span_bytes)
     header = struct.pack(
         "<16I", MAGIC, VERSION, file_bytes, kind, len(sections), len(fixups), len(spans), 0,
-        len(data), fnv1a32(bytes(data)), fnv1a32(fixup_bytes), fnv1a32(span_bytes),
+        len(data), word_sum(words_of(data, big=True)), word_sum(words_of(fixup_bytes)),
+        word_sum(words_of(span_bytes)),
         main_id, model_id, len(model.data), (sec1_off + kept_bytes) if half_body else 0)
     blob = (header + b"".join(struct.pack("<8I", *s) for s in sections)
             + bytes(data) + fixup_bytes + span_bytes)
@@ -852,8 +846,9 @@ def build(o2r_dir: Path, main_id: int, model_id: int, attr: int, kind: int,
         externs.append((slot, fid, target))
     if len(externs) > EXT_MAX:
         raise PackError(f"{len(externs)} Main externs exceed the manifest's {EXT_MAX}")
-    ext = (struct.pack("<IHHIIII", EXT_MAGIC, EXT_VERSION, len(externs), 0, 0, fnv1a32(b""), 0)
-           + b"".join(struct.pack("<3H", *row) for row in externs))
+    rows = b"".join(struct.pack("<3H", *row) for row in externs)
+    ext = struct.pack("<IHHIIII", EXT_MAGIC, EXT_VERSION, len(externs), 0, 0,
+                      word_sum(words_of(rows)), 0) + rows
     meta = {
         "kind": kind, "main_bytes": main_len, "model_bytes": len(model.data),
         "model_kept_bytes": kept_bytes, "geometry_bytes": sum(b - a for a, b in pruned),

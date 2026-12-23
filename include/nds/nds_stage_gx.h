@@ -1,4 +1,4 @@
-/* The stage GX program, format 11: a stage as a constant geometry command
+/* The stage GX program, format 12: a stage as a constant geometry command
  * list. scripts/stages/compile_nds_stage_gx.py writes it (read its header
  * first), src/nds/nds_stage_gx.exec.inc loads and sends it, and
  * src/port/renderer_adapter_stage_live.c keeps its camera and moving worlds
@@ -10,19 +10,21 @@
 #include <stdint.h>
 
 #define NDS_STAGE_GX_MAGIC 0x31505847u
-#define NDS_STAGE_GX_VERSION 11u
+#define NDS_STAGE_GX_VERSION 12u
 #define NDS_STAGE_GX_NO_WORD 0xffffu
 /* NDSStageGxPatch.dense: the corner's colour, else its texture coordinate. */
 #define NDS_STAGE_GX_PATCH_COLOR 0x8000u
 
 /* The file: this header, table_bytes of tables (the segment rows, the
- * binding rows, one u16 a run), the command words, the patches. */
+ * binding rows, one u16 a run), the command words, the patches. Each sum is
+ * nds_word_sum.h's; source_sum is the packet's it was compiled from
+ * (ndsStageGxSourceSum). */
 typedef struct NDSStageGxHeader {
-    uint32_t magic, version, gkind, source_hash;
+    uint32_t magic, version, gkind, source_sum;
     uint16_t segment_count, binding_count, run_count;
     uint16_t actor_segments;    /* the last ones: a ground actor each, a
                                  * binding and a run a drawable */
-    uint32_t word_count, patch_count, table_bytes, table_hash, patch_hash, reserved2;
+    uint32_t word_count, patch_count, table_bytes, table_sum, patch_sum, reserved2;
 } NDSStageGxHeader;
 typedef struct NDSStageGxSegment {
     uint16_t first_word, word_count; /* none: a layer that draws nothing */
@@ -32,7 +34,7 @@ typedef struct NDSStageGxSegment {
     uint16_t triangles;
     uint16_t alpha;         /* written at the load: 0x100 | the alpha test's
                              * reference, 0 without one */
-    uint32_t hash;          /* FNV-1a over its words */
+    uint32_t sum;           /* of its words */
 } NDSStageGxSegment;
 typedef struct NDSStageGxBinding {
     uint16_t world_word;    /* the twelve words of its MTX_MULT_4x3 */

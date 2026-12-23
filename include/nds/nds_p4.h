@@ -538,7 +538,7 @@ typedef struct NDSP4Jab
  * fourteen contents' tables stop costing every scene's arena. Offsets are
  * from the header; nothing inside is a pointer. */
 #define NDS_P4_TABLES_MAGIC 0x31543450u /* "P4T1" */
-#define NDS_P4_TABLES_VERSION 1u
+#define NDS_P4_TABLES_VERSION 2u
 typedef struct NDSP4TablesHeader
 {
     u32 magic;
@@ -551,6 +551,8 @@ typedef struct NDSP4TablesHeader
     u32 script_off;       /* NDSP4ComputerScript[script_count] */
     u32 script_count;
     u32 script_bytes_off;
+    u32 sum;              /* what follows (nds_word_sum.h), written into the ROM
+                           * by scripts/nds_file_sums.py */
 } NDSP4TablesHeader;
 
 /* Remix's per-kind jump tables whose rows name a case of a source fkind

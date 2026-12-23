@@ -433,16 +433,23 @@ def test_a_short_heap_loads_the_best_range():
                     if size <= limit and tris > best[0]:
                         best = (tris, sum(1 << i for i in order[a:b + 1]))
             expected.append((limit, best[1]))
+
+        def rows_of(key, size):
+            data = gx.stage._pack_blob_table(packet, key)
+            return ', '.join('{{%s}}' % ','.join(map(str, data[at:at + size])) for at in range(0, len(data), size))
+
         code = r'''
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <assert.h>
-typedef uint32_t u32; typedef uint16_t u16; typedef uint8_t u8; typedef int32_t s32; typedef int sb32;
+typedef uint64_t u64; typedef uint32_t u32; typedef uint16_t u16; typedef uint8_t u8;
+typedef int32_t s32; typedef int sb32;
 #include <nds/nds_stage_gx.h>
 #define TRUE 1
 #define FALSE 0
+#define ARRAY_COUNT(a) ((s32)(sizeof(a) / sizeof((a)[0])))
 #define NDS_RENDERER_COLD
 #define NDS_STAGE_GX_MAX_SEGMENTS 8u
 #define NDS_STAGE_GX_MAX_WORDS 16384u
@@ -451,8 +458,12 @@ typedef uint32_t u32; typedef uint16_t u16; typedef uint8_t u8; typedef int32_t 
 #define NDS_NATIVE_STAGE_SEGMENT_COUNT {len(packet.segments)}u
 #define NDS_NATIVE_STAGE_BINDING_COUNT {len(packet.bindings)}u
 #define NDS_NATIVE_STAGE_RUN_COUNT {len(packet.runs)}u
+#define NDS_NATIVE_STAGE_DENSE_VERTEX_COUNT {len(packet.vertices)}u
+#define NDS_NATIVE_STAGE_CORNER_COUNT {len(packet.corners)}u
 #define GKIND {header[2]}u
-#define SOURCE_HASH {header[3]}u
+static const struct {{ u8 row[16]; }} __attribute__((aligned(4)))
+    sNdsNativeStageVertices[] = {{ {rows_of('vertices', 16)} }};
+static const u16 sNdsNativeStageCorners[] = {{ {', '.join(map(str, packet.corners))} }};
 ''' + r'''
 typedef struct { void *file; } NdsRelocAssetStream;
 static struct { u32 gkind; } packet = {GKIND}, *sNdsNativeStagePacketActive = &packet;
@@ -460,20 +471,26 @@ static u8 file[1 << 17]; static u32 file_bytes, limit, flushed;
 static u32 gNdsTaskmanHeapGeneration, sNdsStageGxGeneration = 9;
 static u32 gNdsStageProgLoads, gNdsStageProgBytes, gNdsStageProgSegments, gNdsStageProgDeclines, gNdsStageProgReason;
 static u32 sNdsStageGxBodyBytes, sNdsStageGxExtraBytes, sNdsStageGxPatchCount, sNdsStageGxPatchAt;
+static u32 sNdsStageGxPatchSum;
 static u8 *sNdsStageGxBody; static void *sNdsStageGxExtra;
 static u32 gNdsCardOptional;  /* a load that fails to read it goes on (nds_card_errors.c) */
 NDSStageGxProgram gNdsStageGxProgram;
 static const char *ndsStageGxPath(void) { return "x"; }
-static u32 ndsStageGxSourceHash(void) { return SOURCE_HASH; }
+/* The card gives one byte wrong, `wrong_times` times. */
+static u32 wrong_at, wrong_times, notices;
+static void ndsCardNotice(void) { notices++; }
 static s32 ndsRelocAssetStreamOpen(NdsRelocAssetStream *s, const char *p) { (void)p; s->file = file; return TRUE; }
 static s32 ndsRelocAssetStreamRead(NdsRelocAssetStream *s, u32 at, void *dst, u32 n) {
-    assert(s->file && at + n <= file_bytes && gNdsCardOptional == 1); memcpy(dst, file + at, n); return TRUE; }
+    assert(s->file && at + n <= file_bytes && gNdsCardOptional == 1); memcpy(dst, file + at, n);
+    if (wrong_times && wrong_at - at < n) { ((u8 *)dst)[wrong_at - at] ^= 4; wrong_times--; }
+    return TRUE; }
 static void ndsRelocAssetStreamClose(NdsRelocAssetStream *s) { s->file = NULL; assert(gNdsCardOptional == 1); }
 static void DC_FlushRange(const void *p, u32 n) { assert(((uintptr_t)p & 31) == 0 && (n & 31) == 0); flushed += n; }
 static u8 arena[1 << 17] __attribute__((aligned(32)));
 static u8 *ndsStageGxAllocBody(u32 bytes) { if (bytes > limit) return NULL; memset(arena, 0xEE, sizeof(arena)); return arena; }
 static s32 ndsStageGxWriteMaterials(NdsRelocAssetStream *s) { return s->file != NULL; }
-''' + '\n'.join(function(source, n) for n in ('ndsStageGxHashBytes', 'ndsStageGxBestRange', 'ndsStageGxFirst', 'ndsStageGxForgo', 'ndsStageGxLoad')) + r'''
+''' + (gx.stage._paths.REPO_ROOT / 'src/nds/nds_word_sum.c').read_text() + '\n'.join(
+            function(source, n) for n in ('ndsStageGxSourceSum', 'ndsStageGxBestRange', 'ndsStageGxFirst', 'ndsStageGxForgo', 'ndsStageGxReadBody', 'ndsStageGxLoad')) + r'''
 int main(int argc, char **argv) {
     unsigned n, want;
     FILE *f = fopen(argv[1], "rb"); assert(argc == 2 && f);
@@ -508,6 +525,17 @@ int main(int argc, char **argv) {
                                                                   : gNdsStageGxProgram.bindings[b].world_word == NDS_STAGE_GX_NO_WORD && !in);
             assert(gNdsStageGxProgram.bindings[b].scale == binds[b].scale);
         }
+    }
+    /* A wrong byte in the tables or in a layer's words: read once more. Wrong
+     * again, the stage draws without a program, and the player is told. */
+    const u32 places[2] = { sizeof(*h) + sizeof(rows[0]) * h->segment_count + 1u,
+                            sizeof(*h) + h->table_bytes + 4u * rows[0].first_word };
+    for (u32 i = 0; i < 4; i++) {
+        void *extra = NULL;
+        limit = sizeof(arena); gNdsTaskmanHeapGeneration++; notices = 0;
+        wrong_at = places[i & 1]; wrong_times = i < 2 ? 1u : 2u;
+        assert(ndsStageGxLoad(100, &extra) == (i < 2 ? all : 0u));
+        assert(!wrong_times && notices == (i < 2 ? 0u : 1u) && gNdsCardOptional == 0);
     }
     /* A battle that has forgone its program takes nothing later. */
     void *none = NULL;

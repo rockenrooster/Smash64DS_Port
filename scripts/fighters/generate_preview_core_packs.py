@@ -4,7 +4,8 @@
 Generates checked source metadata from the decomp/O2R inputs, then
 emits FPC1 packs per include/nds/nds_preview_pack.h: u32 LE header64,
 section records32, raw BE section data, LE fixup pairs, LE span triples.
-Hashes are FNV1a32 over the emitted data/fixup/span byte arrays.
+The data's, the fixups' and the spans' sums are nds_word_sum's, the data's over its
+big-endian words.
 
 Layout per kind:
 - section 0: Main identity bytes (compact bin [0:main_len]).
@@ -40,8 +41,11 @@ import os
 import struct
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from nds_word_sum import word_sum, words as words_of  # noqa: E402
+
 MAGIC = 0x31435046  # FPC1
-VERSION = 2
+VERSION = 3
 NULL = 0xFFFFFFFF
 MAX_SECTIONS = 4
 ENDDL = 0xDF000000
@@ -62,12 +66,10 @@ class PackError(Exception):
     pass
 
 
-def fnv1a32(data: bytes) -> int:
-    h = 0x811C9DC5
-    for b in data:
-        h ^= b
-        h = (h * 0x01000193) & 0xFFFFFFFF
-    return h
+def pack_sums(data: bytes, fixups: bytes, spans: bytes) -> tuple[int, int, int]:
+    """The header's three sums, as ndsPreviewPackLoadOnce adds them up."""
+    return (word_sum(words_of(data, big=True)), word_sum(words_of(fixups)),
+            word_sum(words_of(spans)))
 
 
 def align_up(n: int, a: int) -> int:
@@ -409,8 +411,8 @@ def build_pack(kind: str, fkind: int, m: dict, raw: bytes,
         HEADER_FMT, MAGIC, VERSION,
         64 + 32 * len(sections) + data_len + len(fixup_bytes) + len(span_bytes),
         fkind, len(sections), len(fixups), len(spans), 0,
-        data_len, fnv1a32(bytes(data)), fnv1a32(fixup_bytes),
-        fnv1a32(span_bytes), main_fid, model_fid, model_raw_source_bytes, 0)
+        data_len, *pack_sums(data, fixup_bytes, span_bytes),
+        main_fid, model_fid, model_raw_source_bytes, 0)
     blob = (header
             + b"".join(struct.pack(SECTION_FMT, *s) for s in sections)
             + bytes(data) + fixup_bytes + span_bytes)
@@ -438,7 +440,7 @@ def decode_pack(blob: bytes) -> dict:
         raise PackError("short header")
     h = struct.unpack(HEADER_FMT, blob[:64])
     (magic, version, file_bytes, fkind, nsec, nfix, nspan, reserved,
-     data_bytes, data_hash, fixup_hash, span_hash,
+     data_bytes, data_sum, fixup_sum, span_sum,
      main_id, model_id, model_source_bytes, reserved_tail) = h
     if magic != MAGIC:
         raise PackError("bad magic %08x" % magic)
@@ -463,12 +465,10 @@ def decode_pack(blob: bytes) -> dict:
     fixraw = blob[data_base + data_bytes:
                   data_base + data_bytes + 8 * nfix]
     spanraw = blob[data_base + data_bytes + 8 * nfix:]
-    if fnv1a32(data) != data_hash:
-        raise PackError("data hash mismatch")
-    if fnv1a32(fixraw) != fixup_hash:
-        raise PackError("fixup hash mismatch")
-    if fnv1a32(spanraw) != span_hash:
-        raise PackError("span hash mismatch")
+    for name, sum_, built in zip(("data", "fixup", "span"), pack_sums(data, fixraw, spanraw),
+                                 (data_sum, fixup_sum, span_sum)):
+        if sum_ != built:
+            raise PackError(f"{name} sum mismatch")
     fixups = [struct.unpack(FIXUP_FMT, fixraw[8 * i:8 * (i + 1)])
               for i in range(nfix)]
     spans = [struct.unpack(SPAN_FMT, spanraw[12 * i:12 * (i + 1)])

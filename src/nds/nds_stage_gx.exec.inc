@@ -1,4 +1,4 @@
-/* The stage GX program (format 11: scripts/stages/compile_nds_stage_gx.py),
+/* The stage GX program (format 12: scripts/stages/compile_nds_stage_gx.py),
  * the renderer's half: the load, the words only the prepared stage knows
  * (textures, a material's colours and coordinates), and the DMA that sends a
  * segment. The camera and the moving worlds are the adapter's
@@ -39,35 +39,27 @@ static void *sNdsStageGxExtra;
 static u32 sNdsStageGxExtraBytes;
 static u32 sNdsStageGxPatchCount;
 static u32 sNdsStageGxPatchAt;
+static u32 sNdsStageGxPatchSum;
 /* The battle that has had its one chance at a program (ndsStageGxFirst). */
 static u32 sNdsStageGxGeneration;
 
-NDS_RENDERER_COLD static u32 ndsStageGxHashBytes(const void *data, u32 bytes, u32 hash)
+/* The packet a program was compiled from: its counts, its vertex rows and its
+ * corners, two to a word. */
+NDS_RENDERER_COLD static u32 ndsStageGxSourceSum(void)
 {
-    const u8 *p = data;
-    while (bytes-- != 0u) { hash = (hash ^ *p++) * 16777619u; }
-    return hash;
-}
+    const u32 counts[] = { NDS_NATIVE_STAGE_DENSE_VERTEX_COUNT,
+                           NDS_NATIVE_STAGE_RUN_COUNT, NDS_NATIVE_STAGE_CORNER_COUNT };
+    u64 sum = ndsWordSumAdd(0u, counts, ARRAY_COUNT(counts));
+    u32 i;
 
-NDS_RENDERER_COLD static u32 ndsStageGxSourceHash(void)
-{
-    u32 hash = 2166136261u, i;
-    u32 counts[] = { NDS_NATIVE_STAGE_DENSE_VERTEX_COUNT,
-                     NDS_NATIVE_STAGE_RUN_COUNT, NDS_NATIVE_STAGE_CORNER_COUNT };
-    hash = ndsStageGxHashBytes(counts, sizeof(counts), hash);
-    for (i = 0u; i < NDS_NATIVE_STAGE_DENSE_VERTEX_COUNT; i++)
+    sum = ndsWordSumAdd(sum, sNdsNativeStageVertices,
+                        NDS_NATIVE_STAGE_DENSE_VERTEX_COUNT * (sizeof(sNdsNativeStageVertices[0]) / 4u));
+    for (i = 0u; i < NDS_NATIVE_STAGE_CORNER_COUNT; i += 2u)
     {
-        const NDSNativeStageDenseVertex *v = &sNdsNativeStageVertices[i];
-        u32 row[] = { (u32)(s32)v->x, (u32)(s32)v->y, (u32)(s32)v->z,
-                      v->matrix_binding, v->packed_cache_shift >> NDS_NATIVE_STAGE_COORDINATE_SHIFT };
-        hash = ndsStageGxHashBytes(row, sizeof(row), hash);
+        sum = ndsWordSumOne(sum, sNdsNativeStageCorners[i] |
+            ((i + 1u < NDS_NATIVE_STAGE_CORNER_COUNT) ? (u32)sNdsNativeStageCorners[i + 1u] << 16 : 0u));
     }
-    for (i = 0u; i < NDS_NATIVE_STAGE_CORNER_COUNT; i++)
-    {
-        u32 corner = sNdsNativeStageCorners[i];
-        hash = ndsStageGxHashBytes(&corner, sizeof(corner), hash);
-    }
-    return hash;
+    return ndsWordSumValue(sum);
 }
 
 /* One program per native stage gkind; NULL where none is compiled (10 and 11
@@ -181,6 +173,7 @@ NDS_RENDERER_COLD static sb32 ndsStageGxWriteMaterials(NdsRelocAssetStream *stre
     NDSStageGxSegment *segments = (NDSStageGxSegment *)gNdsStageGxProgram.segments;
     u32 *words = gNdsStageGxProgram.words;
     NDSStageGxPatch patch[32];
+    u64 sum = 0u;
     u32 segment_index, done;
 
     for (segment_index = 0u; segment_index < NDS_NATIVE_STAGE_SEGMENT_COUNT; segment_index++)
@@ -209,6 +202,7 @@ NDS_RENDERER_COLD static sb32 ndsStageGxWriteMaterials(NdsRelocAssetStream *stre
         if (count > ARRAY_COUNT(patch)) { count = ARRAY_COUNT(patch); }
         if (!ndsRelocAssetStreamRead(stream, sNdsStageGxPatchAt + done * sizeof(patch[0]),
                                      patch, count * sizeof(patch[0]))) { return FALSE; }
+        sum = ndsWordSumAdd(sum, patch, count);
         for (i = 0u; i < count; i++)
         {
             const u32 dense = patch[i].dense & ~NDS_STAGE_GX_PATCH_COLOR;
@@ -227,6 +221,8 @@ NDS_RENDERER_COLD static sb32 ndsStageGxWriteMaterials(NdsRelocAssetStream *stre
         }
         done += count;
     }
+    /* A wrong patch may have hit a command. */
+    if (ndsWordSumValue(sum) != sNdsStageGxPatchSum) { ndsCardNotice(); return FALSE; }
     gNdsStageGxProgram.texture_serial = gNdsStageTextureSerial;
     return TRUE;
 }
@@ -280,6 +276,28 @@ NDS_RENDERER_COLD void ndsStageGxForgo(void)
     (void)ndsStageGxFirst();
 }
 
+/* The tables, and the words from word_lo up to word_hi: are they and the mask's
+ * segments what was built? */
+NDS_RENDERER_COLD static sb32 ndsStageGxReadBody(NdsRelocAssetStream *stream, const NDSStageGxHeader *h,
+                                                 void *tables, u32 *words,
+                                                 u32 word_lo, u32 word_hi, u32 mask)
+{
+    const NDSStageGxSegment *segments = tables;
+    u32 i;
+
+    if (!ndsRelocAssetStreamRead(stream, sizeof(*h), tables, h->table_bytes) ||
+        ndsWordSumValue(ndsWordSumAdd(0u, tables, h->table_bytes / 4u)) != h->table_sum ||
+        !ndsRelocAssetStreamRead(stream, sizeof(*h) + h->table_bytes + word_lo * 4u,
+                                 words, (word_hi - word_lo) * 4u)) { return FALSE; }
+    for (i = 0u; i < h->segment_count; i++)
+    {
+        if (((mask >> i) & 1u) != 0u &&
+            ndsWordSumValue(ndsWordSumAdd(0u, &words[segments[i].first_word - word_lo],
+                                          segments[i].word_count)) != segments[i].sum) { return FALSE; }
+    }
+    return TRUE;
+}
+
 NDS_RENDERER_COLD u32 ndsStageGxLoad(u32 extra_bytes, void **extra)
 {
     NdsRelocAssetStream stream = { NULL };
@@ -313,7 +331,7 @@ NDS_RENDERER_COLD u32 ndsStageGxLoad(u32 extra_bytes, void **extra)
         h.word_count > NDS_STAGE_GX_MAX_WORDS ||
         h.table_bytes != ((count * sizeof(NDSStageGxSegment) +
                            h.binding_count * sizeof(NDSStageGxBinding) + h.run_count * 2u + 3u) & ~3u) ||
-        h.source_hash != ndsStageGxSourceHash() ||
+        h.source_sum != ndsStageGxSourceSum() ||
         !ndsRelocAssetStreamRead(&stream, sizeof(h), segments, count * sizeof(segments[0]))) { goto failed; }
     for (i = 0u; i < count; i++)
     {
@@ -347,10 +365,13 @@ NDS_RENDERER_COLD u32 ndsStageGxLoad(u32 extra_bytes, void **extra)
         u8 *tables = body + word_bytes + extra_bytes;
 
         reason = 4u;
-        if (!ndsRelocAssetStreamRead(&stream, sizeof(h), tables, h.table_bytes) ||
-            ndsStageGxHashBytes(tables, h.table_bytes, 2166136261u) != h.table_hash ||
-            !ndsRelocAssetStreamRead(&stream, sizeof(h) + h.table_bytes + word_lo * 4u,
-                                     body, (word_hi - word_lo) * 4u)) { goto failed; }
+        /* Once more when it is not right. */
+        if (!ndsStageGxReadBody(&stream, &h, tables, (u32 *)(void *)body, word_lo, word_hi, mask) &&
+            !ndsStageGxReadBody(&stream, &h, tables, (u32 *)(void *)body, word_lo, word_hi, mask))
+        {
+            ndsCardNotice();
+            goto failed;
+        }
         gNdsStageGxProgram.segments = (const NDSStageGxSegment *)(void *)tables;
         gNdsStageGxProgram.bindings = (const NDSStageGxBinding *)(void *)
             (gNdsStageGxProgram.segments + count);
@@ -363,13 +384,6 @@ NDS_RENDERER_COLD u32 ndsStageGxLoad(u32 extra_bytes, void **extra)
         gNdsStageGxProgram.whole = (((mask ^ drawn) &
             ((1u << NDS_NATIVE_STAGE_SEGMENT_COUNT) - 1u)) == 0u) ? TRUE : FALSE;
         gNdsStageGxProgram.actor_segments = h.actor_segments;
-        for (i = 0u; i < count; i++)
-        {
-            if (((mask >> i) & 1u) != 0u &&
-                ndsStageGxHashBytes(&gNdsStageGxProgram.words[segments[i].first_word],
-                                    (u32)segments[i].word_count * 4u, 2166136261u) != segments[i].hash)
-            { goto failed; }
-        }
         /* A binding whose words stayed out has none. */
         for (i = 0u; i < h.binding_count; i++)
         {
@@ -381,6 +395,7 @@ NDS_RENDERER_COLD u32 ndsStageGxLoad(u32 extra_bytes, void **extra)
     }
     sNdsStageGxPatchCount = h.patch_count;
     sNdsStageGxPatchAt = sizeof(h) + h.table_bytes + h.word_count * 4u;
+    sNdsStageGxPatchSum = h.patch_sum;
     DC_FlushRange(body, word_bytes);
     reason = 5u;
     if (!ndsStageGxWriteMaterials(&stream)) { goto failed; }

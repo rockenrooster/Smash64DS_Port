@@ -19,12 +19,14 @@
 #include <string.h>
 #include <ef/effect.h>
 #include <it/item.h>
+#include <nds/nds_card_errors.h>
 #include <nds/nds_reloc_assets.h>
 #include <nds/nds_frontend_overlay.h>
 #include <nds/nds_kirby_hat_residency.h>
 #include <nds/nds_renderer.h>
 #include <nds/nds_scene_manager.h>
 #include <nds/nds_startup.h>
+#include <nds/nds_word_sum.h>
 #include <macros.h>
 #include <sc/scene.h>
 #include <sys/objman.h>
@@ -1601,9 +1603,24 @@ GObj *ndsP4EntryMakeEffect(struct EFDesc *desc, const Vec3f *pos)
 static void ndsP4TablesHalt(u32 content)
 {
     gNdsP4TablesFailure = content;
-    for (;;)
+    ndsCardStop();
+}
+
+/* What a tables' header has the sum of, read twice if it is not that. */
+static sb32 ndsP4TablesRead(FILE *file, u32 at, void *dst, u32 bytes, u32 sum)
+{
+    u32 again;
+
+    for (again = 0u; again < 2u; again++)
     {
+        if ((fseek(file, (long)at, SEEK_SET) == 0) &&
+            (fread(dst, 1u, bytes, file) == bytes) &&
+            (ndsWordSumValue(ndsWordSumAdd(0u, dst, bytes / sizeof(u32))) == sum))
+        {
+            return TRUE;
+        }
     }
+    return FALSE;
 }
 
 const NDSP4TablesHeader *ndsP4LoadTables(u32 content)
@@ -1645,7 +1662,8 @@ const NDSP4TablesHeader *ndsP4LoadTables(u32 content)
     {
         t = syTaskmanMalloc((size_t)bytes, 4);
     }
-    if (fread(t, 1u, (size_t)bytes, file) != (size_t)bytes)
+    if ((fread(t, sizeof(*t), 1u, file) != 1u) ||
+        (ndsP4TablesRead(file, sizeof(*t), t + 1, (u32)bytes - sizeof(*t), t->sum) == FALSE))
     {
         fclose(file);
         ndsFsUnlock();
@@ -2216,8 +2234,7 @@ static FTMotionDesc *ndsP4KirbyLoadMotions(void)
     if ((file == NULL) || (fread(&header, 1u, sizeof(header), file) != sizeof(header)) ||
         (header.magic != NDS_P4_TABLES_MAGIC) || (header.version != NDS_P4_TABLES_VERSION) ||
         (header.motion_count != NDS_P4_KIRBY_MOTION_COUNT) ||
-        (header.motion_off + rows > header.bytes) ||
-        (fseek(file, (long)header.motion_off, SEEK_SET) != 0))
+        (header.motion_off != sizeof(header)) || (sizeof(header) + rows != header.bytes))
     {
         if (file != NULL)
         {
@@ -2228,7 +2245,8 @@ static FTMotionDesc *ndsP4KirbyLoadMotions(void)
     }
     motions = syTaskmanMalloc(own + rows, 4);
     memcpy(motions, dFTKirbyMotionDescs, own);
-    if (fread(motions + NDS_P4_KIRBY_MOTION_FIRST, 1u, rows, file) != rows)
+    if (ndsP4TablesRead(file, sizeof(header), motions + NDS_P4_KIRBY_MOTION_FIRST,
+                        (u32)rows, header.sum) == FALSE)
     {
         fclose(file);
         ndsFsUnlock();

@@ -323,6 +323,15 @@ NDS_COLD u32 ndsCardWaitForFile(void)
     return 1u;
 }
 
+NDS_COLD void ndsCardWrong(void)
+{
+    if ((sNdsCardLoading != 0u) && (gNdsCardOptional == 0u))
+    {
+        ndsCardStop();
+    }
+    ndsCardNotice();
+}
+
 NDS_COLD void ndsCardStop(void)
 {
     gNdsCardStops++;

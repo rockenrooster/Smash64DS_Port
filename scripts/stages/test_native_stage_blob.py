@@ -64,8 +64,9 @@ class StageBlobTests(unittest.TestCase):
         for offset in offsets:
             self.assertEqual(offset % 4, 0)
         self.assertEqual(header["slab_bytes"], packet.slab_bytes())
-        self.assertEqual(header["fnv"],
-                         generator.fnv1a_bytes(blob[header_len:]))
+        self.assertEqual(len(blob) % 4, 0)
+        self.assertEqual(header["sum"],
+                         generator.word_sum(generator.words_of(blob[header_len:])))
 
     def test_blob_loader_is_in_the_compiled_source_list(self):
         makefile = makefile_text(self.root)
@@ -76,11 +77,11 @@ class StageBlobTests(unittest.TestCase):
         for name, packet in self.packets.items():
             with self.subTest(stage=name):
                 desc = get_descriptor(name)
-                size, fnv = check.verify_blob_roundtrip(packet, desc)
+                size, body_sum = check.verify_blob_roundtrip(packet, desc)
                 blob = generator.build_stage_blob(packet, desc)
                 self.assertEqual(size, len(blob))
                 header, _parsed = generator.parse_stage_blob(blob)
-                self.assertEqual(fnv, header["fnv"])
+                self.assertEqual(body_sum, header["sum"])
 
     def test_tampered_body_fails_closed(self):
         packet = self.packets["dreamland"]

@@ -81,6 +81,9 @@ extern volatile u32 gNdsAnimCacheMisses;
 const char *ndsNitroPath(const char *path, char *buf);
 const char *ndsRelocAssetGetPath(u32 asset_id);
 s32 ndsRelocAssetReadHeader(u32 asset_id, NDSRelocAssetHeader *out_header);
+/* The payload's sum (nds_word_sum.h, over its words as the N64 has them) in the
+ * header that was read last; 0: that file has none. */
+u32 ndsRelocAssetPayloadSum(void);
 s32 ndsRelocAssetReadExternFileIDs(u32 asset_id, u16 *out_file_ids,
                                    u32 capacity, u32 *out_count);
 s32 ndsRelocAssetLoadData(u32 asset_id, void *dst, size_t dst_capacity,

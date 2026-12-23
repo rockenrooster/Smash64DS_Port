@@ -3061,8 +3061,18 @@ NDS_COLD static void ndsAnimWarmLoadOne(u32 asset_id)
         /* K0 line 3 again: the warm loader swaps the same payload the miss path
          * would. It normally runs before GO, which is exactly why it is marked --
          * a warm step that slipped past GO would otherwise be invisible. */
+        s32 right;
+
         NDS_K0_MARK(gNdsK0AfterGoByteSwaps, asset_id);
-        ndsRelocReverseWords(payload, (u32)(loaded_size / sizeof(u32)));
+        gNdsCardOptional++;
+        right = ndsRelocTurnFile(asset_id, payload, header.data_size);
+        gNdsCardOptional--;
+        if (right == FALSE)
+        {
+            ndsAnimCacheArenaRelease(payload, (u32)alloc_size);
+            gNdsAnimWarmFailed++;
+            return;
+        }
     }
     {
         NDSAnimCacheEntry *entry = &sNdsAnimCache[sNdsAnimCacheCount++];

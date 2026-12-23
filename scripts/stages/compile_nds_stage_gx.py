@@ -40,6 +40,9 @@ after its layer, so that they leave in its DMA.
 
 Per frame the CPU writes a segment's camera (16 words), a painter segment's
 depth (one) and the worlds that moved.
+
+FORMAT 12 (2026-12-23): the sums of the tables, of each segment's words, of the
+patches and of the packet are nds_word_sum's, in place of FNV-1a.
 """
 import argparse
 import math
@@ -48,9 +51,10 @@ import sys
 from pathlib import Path
 
 import generate_nds_native_stage as stage
+from nds_word_sum import word_sum, words as words_of
 
 MAGIC = 0x31505847  # GXP1
-VERSION = 11
+VERSION = 12
 CAMERA_LEVEL = 30       # matrix stack level of the segment's camera
 NO_WORD = 0xFFFF
 MATRIX_SHIFT = 4        # corners in source units: world rows x 16
@@ -129,13 +133,15 @@ def actor_corners(name):
              s | (t << 16)) for v, (s, t) in zip(source(), uv)]
 
 
+def bytes_sum(data):
+    return word_sum(words_of(data))
+
+
 def signature(packet):
-    values = [len(packet.vertices), len(packet.runs), len(packet.corners)]
-    for v in packet.vertices:
-        values.extend((v.x, v.y, v.z, v.matrix_binding,
-                       stage.stage_vertex_coordinate_shift(v)))
-    values.extend(packet.corners)
-    return stage.fnv1a_u32(values)
+    """The packet's counts, vertex rows and corners, as ndsStageGxSourceSum has them."""
+    counts = struct.pack('<3I', len(packet.vertices), len(packet.runs), len(packet.corners))
+    return word_sum(words_of(counts), words_of(stage._pack_blob_table(packet, 'vertices')),
+                    words_of(stage._pack_blob_table(packet, 'corners')))
 
 
 def run_corners(packet, run):
@@ -444,7 +450,7 @@ def compile_packet(packet, name='dreamland'):
     if len(words) > 16384 or len(packet.vertices) >= PATCH_COLOR:
         raise ValueError('GX program exceeds the bounded runtime format')
     word_bytes = struct.pack(f'<{len(words)}I', *words)
-    tables = b''.join(SEGMENT.pack(*row, stage.fnv1a_bytes(word_bytes[row[0] * 4:(row[0] + row[1]) * 4]))
+    tables = b''.join(SEGMENT.pack(*row, bytes_sum(word_bytes[row[0] * 4:(row[0] + row[1]) * 4]))
                       for row in segment_rows)
     tables += b''.join(BINDING.pack(*row) for row in binding_rows)
     tables += struct.pack(f'<{len(run_rows)}H', *run_rows)
@@ -454,28 +460,28 @@ def compile_packet(packet, name='dreamland'):
     patch_bytes = b''.join(PATCH.pack(*row) for row in patches)
     return HEADER.pack(MAGIC, VERSION, stage.blob_gkind(name), signature(packet),
                        len(segment_rows), len(binding_rows), len(run_rows), actors,
-                       len(words), len(patches), len(tables), stage.fnv1a_bytes(tables),
-                       stage.fnv1a_bytes(patch_bytes), 0) + tables + word_bytes + patch_bytes
+                       len(words), len(patches), len(tables), bytes_sum(tables),
+                       bytes_sum(patch_bytes), 0) + tables + word_bytes + patch_bytes
 
 
 def decode(blob):
-    """(header, segments, bindings, runs, patches, words), hashes checked."""
+    """(header, segments, bindings, runs, patches, words), sums checked."""
     header = HEADER.unpack_from(blob)
-    magic, version, _, _, ns, nb, nr, _, nw, np, table_bytes, table_hash, patch_hash, _ = header
+    magic, version, _, _, ns, nb, nr, _, nw, np, table_bytes, table_sum, patch_sum, _ = header
     if (magic, version) != (MAGIC, VERSION) or len(blob) != HEADER.size + table_bytes + nw * 4 + np * PATCH.size:
         raise ValueError('Invalid GX header/length')
     at = HEADER.size
     tables, words, patches = (blob[at:at + table_bytes], blob[at + table_bytes:at + table_bytes + nw * 4],
                               blob[at + table_bytes + nw * 4:])
     size = ns * SEGMENT.size + nb * BINDING.size + nr * 2
-    if table_bytes != size + -size % 4 or stage.fnv1a_bytes(tables) != table_hash or (
-            stage.fnv1a_bytes(patches) != patch_hash):
+    if table_bytes != size + -size % 4 or bytes_sum(tables) != table_sum or (
+            bytes_sum(patches) != patch_sum):
         raise ValueError('Invalid GX tables')
     segments = [SEGMENT.unpack_from(tables, i * SEGMENT.size) for i in range(ns)]
     bindings = [BINDING.unpack_from(tables, ns * SEGMENT.size + i * BINDING.size) for i in range(nb)]
     runs = struct.unpack_from(f'<{nr}H', tables, ns * SEGMENT.size + nb * BINDING.size)
-    if any(first + count > nw or stage.fnv1a_bytes(words[first * 4:(first + count) * 4]) != h
-           for first, count, _, _, _, _, h in segments):
+    if any(first + count > nw or bytes_sum(words[first * 4:(first + count) * 4]) != s
+           for first, count, _, _, _, _, s in segments):
         raise ValueError('Invalid GX segment words')
     return (header, segments, bindings, runs,
             [PATCH.unpack_from(patches, i * PATCH.size) for i in range(np)], struct.unpack(f'<{nw}I', words))
