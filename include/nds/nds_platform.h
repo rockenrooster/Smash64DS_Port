@@ -296,6 +296,9 @@ void ndsPlatformPlaytestHold(void);
 /* `turn`: the 3D engine's smoothing of edges off, or on again, for the picture that
  * stands too. Whether it is on. */
 u32 ndsPlatformPlaytestEdges(u32 turn);
+/* Whether the engine waited for the next retrace with a SWAP_BUFFERS it got on line 198
+ * (bit 0), 222 (bit 1) and 100 (bit 2), asked once at the start. */
+u32 ndsPlatformPlaytestSwapWaits(void);
 u32 ndsPlatformQueueTicksToFree(u32 send);
 /* The VBlank a led frame swaps in at; `shown` when none is pending. */
 u32 ndsPlatformPresentLeadSwap(u32 shown);

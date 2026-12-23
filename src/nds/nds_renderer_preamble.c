@@ -362,8 +362,8 @@ static inline void ndsRendererGxGlScale(int x, int y, int z)
 #define glStoreMatrix(index) ndsGxs1(NDS_GX_CMD_MTX_STORE, (u32)(index))
 #define glRestoreMatrix(index) ndsGxs1(NDS_GX_CMD_MTX_RESTORE, (u32)(index))
 #define glViewport(x1, y1, x2, y2) \
-    ndsGxs1(NDS_GX_CMD_VIEWPORT, (u32)(u8)(x1) | ((u32)(u8)(y1) << 8) | \
-                ((u32)(u8)(x2) << 16) | ((u32)(u8)(y2) << 24))
+    ndsGxsViewport((u32)(u8)(x1) | ((u32)(u8)(y1) << 8) | \
+                   ((u32)(u8)(x2) << 16) | ((u32)(u8)(y2) << 24))
 #define glPolyFmt(format) ndsGxs1(NDS_GX_CMD_POLY_ATTR, (u32)(format))
 #define glBegin(mode) ndsGxs1(NDS_GX_CMD_BEGIN, (u32)(mode))
 #define glEnd() ndsGxs1(NDS_GX_CMD_END, 0u)

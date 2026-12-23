@@ -231,6 +231,37 @@ void ndsPlatformPlaytestHold(void)
     NDS_FREEZE_DIAGNOSTICS_VBLANK_WAIT();
     swiWaitForVBlank();
 }
+/* Does the engine wait for the next retrace when SWAP_BUFFERS comes to it inside the
+ * blank? Asked once at the start, on a line before it draws, on one after that, and, to
+ * compare, on one of the screen: a bit each for "it waits" (GXSTAT keeps it busy). */
+static u32 sNdsPlaytestSwapWaits;
+
+static NDS_COLD void ndsPlatformPlaytestSwaps(void)
+{
+    static const u8 lines[3] = { 198u, 222u, 100u };
+    u32 i;
+
+    for (i = 0u; i < 3u; i++)
+    {
+        swiWaitForVBlank();
+        while (REG_VCOUNT != lines[i])
+        {
+        }
+        glFlush(GL_TRANS_MANUALSORT);
+        while (REG_VCOUNT != (lines[i] + 5u))
+        {
+        }
+        sNdsPlaytestSwapWaits |= ((GFX_STATUS >> 27) & 1u) << i;
+    }
+    swiWaitForVBlank();
+    swiWaitForVBlank();
+}
+
+u32 ndsPlatformPlaytestSwapWaits(void)
+{
+    return sNdsPlaytestSwapWaits;
+}
+
 /* What of DISP3DCNT a queued frame may set. */
 static volatile u32 sNdsPlaytestControl = 0xffffu;
 
@@ -702,8 +733,9 @@ void ndsPlatformInit(void)
     consoleInit(NULL, 0, BgType_Text4bpp, BgSize_T_256x256, 15, 0, false, true);
     ndsConsolePrintf("\x1b[?25l");
     NDS_FREEZE_DIAGNOSTICS_INIT();
-
-
+#if NDS_PLAYTEST_LINES
+    ndsPlatformPlaytestSwaps();
+#endif
 }
 
 /* libnds's text console is the image's only siscanf caller: its escape parser
@@ -2357,15 +2389,15 @@ void ndsPlatformSet3DViewportSource(s32 ulx, s32 uly, s32 lrx, s32 lry)
         y1 = SCREEN_HEIGHT - 1;
     }
     ndsRendererFighterPacketDmaWait();
-    ndsGxs1(NDS_GX_CMD_VIEWPORT, (u32)x0 | ((u32)y0 << 8) | ((u32)x1 << 16) |
-                                     ((u32)y1 << 24));
+    ndsGxsViewport((u32)x0 | ((u32)y0 << 8) | ((u32)x1 << 16) |
+                   ((u32)y1 << 24));
 }
 
 void ndsPlatformReset3DViewport(void)
 {
     ndsRendererFighterPacketDmaWait();
-    ndsGxs1(NDS_GX_CMD_VIEWPORT, ((u32)(SCREEN_WIDTH - 1) << 16) |
-                                     ((u32)(SCREEN_HEIGHT - 1) << 24));
+    ndsGxsViewport(((u32)(SCREEN_WIDTH - 1) << 16) |
+                   ((u32)(SCREEN_HEIGHT - 1) << 24));
 }
 
 /* P2-1h. Apply BG2's queued affine NOW instead of at the next present.
@@ -3637,7 +3669,7 @@ static void ndsPlatformQueueAdvance(u32 retrace)
         {
             return;
         }
-        if (ndsGxsSending() != 0u)
+        if (ndsGxsUnswapped() != 0u)
         {
             ndsGxsOverdue();
             return;
@@ -3926,9 +3958,7 @@ static void ndsPlatformQueueFrame(void)
     NDSQueuedFrame *const frame = &sNdsQueue[sNdsQueueCount & 1u];
     IrqState st;
 
-    ndsGxs1(NDS_GX_CMD_SWAP, GL_TRANS_MANUALSORT);
-    /* (See ndsPlatformEndFrame's flush.) */
-    ndsGxs1(NDS_GX_CMD_SPE_EMI, 0u);
+    ndsGxsRecordSwap();
     ndsGxsRecordEnd();
     sNdsQueueRecording = FALSE;
     ndsGxsRecordedControl(&frame->control, &frame->alpha_ref);

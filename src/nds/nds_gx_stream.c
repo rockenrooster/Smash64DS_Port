@@ -24,6 +24,7 @@ NDSGxStream gNdsGxs __attribute__((section(".dtcm"))) = {
     NDS_GXS_FIFO, 0u, NDS_GXS_NO_LIMIT
 };
 volatile uint32_t gNdsGxsCount[8];
+volatile uint32_t gNdsGxsRests __attribute__((used));   /* chains that stood still */
 #if NDS_TICK_HUD
 uint32_t gNdsGxsFrameWords;     /* of the last frame recorded; segments << 16 */
 #endif
@@ -43,6 +44,8 @@ static struct
     uint32_t looked;            /* that retrace */
     uint32_t started;
     volatile uint32_t ticks;
+    uint32_t swap_after;        /* the chain to come ends a frame, */
+    volatile uint32_t swap;     /* and its SWAP_BUFFERS is still to go out */
     uint32_t serial;
     uint32_t irq_ready;
     struct
@@ -52,15 +55,117 @@ static struct
     } segment[NDS_GXS_SEGMENTS];
 } sGxs;
 
+/* ndsGxsHold's depth, and whether a chain was to start meanwhile. */
+static volatile uint32_t sGxsHeld;
+static volatile uint32_t sGxsDue;
+
+static void ndsGxsWaitSwap(void);
+
 /* Where a command goes between two recorded frames. */
 #define NDS_GXS_NO_STRAY 0xffffffffu
 static uint32_t sGxsStray = NDS_GXS_NO_STRAY;
 
-static inline void ndsGxsStart(uint32_t i)
+static inline void ndsGxsTransfer(uint32_t i)
 {
     DMA_SRC(0) = (uint32_t)(uintptr_t)sGxs.segment[i].words;
     DMA_DEST(0) = (uint32_t)(uintptr_t)NDS_GXS_FIFO;
     DMA_CR(0) = DMA_FIFO | DMA_IRQ_REQ | sGxs.segment[i].count;
+}
+
+#define NDS_GXS_LINES 263u
+#define NDS_GXS_BLANK_LINE 192u
+/* A line in the system's ticks of 64 cycles (33.3). */
+#define NDS_GXS_LINE_TICKS 34u
+
+/* THE SWAP WAITS FOR THE SCREEN. The last command of a frame, SWAP_BUFFERS, has the
+ * engine change over at the next retrace: so GBATEK says, and so does every emulator. A
+ * chain starts right behind a retrace, and a short one, as in a match's first hundred
+ * pictures, ends in the same blank, where the engine has just changed over; the next ones
+ * end on line 214, where it begins to draw. What a console does with the command there is
+ * not known (the owner's DS shows black lines in a match's first seconds, 2026-12-23), so
+ * it does not get it there: the command is no part of the chain, but goes out when the
+ * screen's first line is drawn, or behind a chain that ends later. Nothing waits for it
+ * but the next retrace: the buffer and the lists are free when the chain has ended. */
+volatile uint32_t gNdsGxsSwapLate __attribute__((used, section(".data"))) = 1u;
+/* Two that take turns: the system clears a task after its call, and one that had started
+ * itself again in there would be called at address 0 (calico's _tickTaskIsr). */
+static TickTask sGxsSwapTask[2];
+static uint32_t sGxsSwapTurn;
+static uint32_t sGxsSwapTimed;
+
+static void ndsGxsSwapTimer(TickTask *task);
+
+/* In an interrupt, or with them held. */
+static void ndsGxsSwap(void)
+{
+    const uint32_t line = REG_VCOUNT;
+
+    if ((sGxs.swap == 0u) || (sGxs.sending != 0u) || (sGxsHeld != 0u))
+    {
+        /* (Held: somebody is at the engine's ports, and ndsGxsRelease comes here.) */
+        return;
+    }
+    if ((line >= NDS_GXS_BLANK_LINE) && (line < NDS_GXS_LINES) &&
+        (gNdsGxsSwapLate != 0u))
+    {
+        if (sGxsSwapTimed == 0u)
+        {
+            sGxsSwapTimed = 1u;
+            sGxsSwapTurn ^= 1u;
+            tickTaskStart(&sGxsSwapTask[sGxsSwapTurn], ndsGxsSwapTimer,
+                          (NDS_GXS_LINES - line) * NDS_GXS_LINE_TICKS, 0u);
+        }
+        return;
+    }
+    *NDS_GXS_FIFO = NDS_GX_CMD_SWAP;
+    *NDS_GXS_FIFO = GL_TRANS_MANUALSORT;
+    /* (See ndsPlatformEndFrame's flush.) */
+    *NDS_GXS_FIFO = NDS_GX_CMD_SPE_EMI;
+    *NDS_GXS_FIFO = 0u;
+    sGxs.swap = 0u;
+}
+
+static void ndsGxsSwapTimer(TickTask *task)
+{
+    (void)task;
+    sGxsSwapTimed = 0u;
+    ndsGxsSwap();
+}
+
+void ndsGxsRecordSwap(void)
+{
+    sGxs.swap_after = 1u;
+}
+
+/* Lab, and the playtest ROM's switch: 1 keeps the chains apart from the time in which the
+ * engine draws ahead, from line 214 until the screen reads its first line. No transfer
+ * begins then, and a chain that has not ended goes on behind it. */
+#define NDS_GXS_REST_LINE 213u
+volatile uint32_t gNdsGxsRest __attribute__((used));
+static TickTask sGxsRestTask;
+
+static void ndsGxsRestOver(TickTask *task)
+{
+    (void)task;
+    if ((sGxs.sending != 0u) && (sGxs.next < sGxs.count))
+    {
+        ndsGxsTransfer(sGxs.next);
+    }
+}
+
+static void ndsGxsStart(uint32_t i)
+{
+    const uint32_t line = REG_VCOUNT;
+
+    if ((line >= NDS_GXS_REST_LINE) && (line < NDS_GXS_LINES) &&
+        (gNdsGxsRest != 0u))
+    {
+        gNdsGxsRests++;
+        tickTaskStart(&sGxsRestTask, ndsGxsRestOver,
+                      (NDS_GXS_LINES - line) * NDS_GXS_LINE_TICKS, 0u);
+        return;
+    }
+    ndsGxsTransfer(i);
 }
 
 /* A transfer has ended: the next one. */
@@ -79,6 +184,7 @@ static void ndsGxsInterrupt(void)
         {
             sGxs.ticks = cpuGetTiming() - sGxs.started;
             sGxs.sending = 0u;
+            ndsGxsSwap();
         }
     }
 }
@@ -134,6 +240,7 @@ uint32_t ndsGxsIsDirect(void)
 
 static void ndsGxsReset(void)
 {
+    sGxs.swap_after = 0u;
     sGxs.count = 0u;
     sGxs.open = sGxs.base;
     gNdsGxs.at = sGxs.base;
@@ -214,14 +321,10 @@ void ndsGxsDirect(void)
 {
     if (gNdsGxs.step == 0u)
     {
-        ndsGxsWaitSent();
+        ndsGxsWaitSwap();
         gNdsGxs.at = NDS_GXS_FIFO;
     }
 }
-
-/* ndsGxsHold's depth, and whether a chain was to start meanwhile. */
-static volatile uint32_t sGxsHeld;
-static volatile uint32_t sGxsDue;
 
 void ndsGxsSend(void)
 {
@@ -240,6 +343,8 @@ void ndsGxsSend(void)
     sGxs.seen = 0u;
     sGxs.stuck = 0u;
     sGxs.started = cpuGetTiming();
+    sGxs.swap = sGxs.swap_after;
+    sGxs.swap_after = 0u;
     sGxs.sending = 1u;
     ndsGxsStart(0u);
 }
@@ -268,14 +373,24 @@ void ndsGxsOverdue(void)
     }
     else if (++sGxs.stuck > 10u)
     {
+        tickTaskStop(&sGxsRestTask);
+        tickTaskStop(&sGxsSwapTask[0]);
+        tickTaskStop(&sGxsSwapTask[1]);
+        sGxsSwapTimed = 0u;
         DMA_CR(0) = 0u;
         sGxs.sending = 0u;
+        sGxs.swap = 0u;
     }
 }
 
 uint32_t ndsGxsSending(void)
 {
     return sGxs.sending | sGxsDue;
+}
+
+uint32_t ndsGxsUnswapped(void)
+{
+    return sGxs.sending | sGxs.swap | sGxsDue;
 }
 
 void ndsGxsWaitSent(void)
@@ -295,6 +410,17 @@ void ndsGxsWaitSent(void)
     }
 }
 
+/* ... and for its swap: what comes next goes to the engine behind it. */
+static void ndsGxsWaitSwap(void)
+{
+    const uint32_t vblank = ndsPlatformVBlankCount();
+
+    ndsGxsWaitSent();
+    while ((sGxs.swap != 0u) && ((ndsPlatformVBlankCount() - vblank) < 4u))
+    {
+    }
+}
+
 void ndsGxsHold(void)
 {
     /* First, or the next chain could start between the wait and this. */
@@ -307,10 +433,17 @@ void ndsGxsRelease(void)
 {
     const IrqState st = irqLock();
 
-    if ((--sGxsHeld == 0u) && (sGxsDue != 0u))
+    if (--sGxsHeld == 0u)
     {
-        sGxsDue = 0u;
-        ndsGxsSend();
+        if (sGxsDue != 0u)
+        {
+            sGxsDue = 0u;
+            ndsGxsSend();
+        }
+        else
+        {
+            ndsGxsSwap();
+        }
     }
     irqUnlock(st);
 }
@@ -322,6 +455,7 @@ void ndsGxsFlush(void)
         return;
     }
     ndsGxsRecordEnd();
+    ndsGxsWaitSwap();
     ndsGxsSend();
     ndsGxsDirect();
     GFX_CONTROL = (uint16_t)(sGxs.control & ~((1u << 12) | (1u << 13)));

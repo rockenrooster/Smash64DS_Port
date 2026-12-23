@@ -2217,6 +2217,9 @@ const NdsAudioStorageHealth *ndsAudioStorageHealth(void);
  *                              memory ended, the latest: from 214 on the engine draws,
  *                              and what it finds no texture for is black
  *   VB>5S 198 AT 912 LATE 0
+ *   SWAP 198 WAIT 222 WAIT 100 WAIT   whether the engine waited for the next retrace
+ *                              with a swap it got on that line, asked at the start; ONCE:
+ *                              it changed over there and then
  *   SD 310+180us WHOLE         what the card's driver takes to start a read (it
  *                              is capped at two sectors) and for a sector, and
  *                              whether clips are read in parts
@@ -2224,24 +2227,32 @@ const NdsAudioStorageHealth *ndsAudioStorageHealth(void);
  *                              ticks, the ticks that found a record missing, and
  *                              the longest wait in VBlanks
  *   QUEUE ON                   whether frames wait in the queue (nds_platform.c);
- *                              SELECT switches it while the game is paused, and
- *                              LOW and AVG start again. NONE: it is on but has
+ *                              SELECT switches it while the game is paused (ON; ON 2:
+ *                              a chain rests while the 3D engine draws ahead; ON AS IN
+ *                              1223C: a frame's swap goes out inside the blank; OFF),
+ *                              and LOW and AVG start again. NONE: it is on but has
  *                              no buffer (until GO has gone, in a match whose
  *                              fighters fill the memory). 134 MHZ: a DSi or a
  *                              3DS in DSi mode runs its CPU at full speed */
 static void ndsBattlePlaytestQueueLine(u32 live)
 {
     extern volatile u32 gNdsQueueOff;
+    extern volatile u32 gNdsGxsRest;
+    extern volatile u32 gNdsGxsSwapLate;
     extern u32 gNdsCpuFast;
 
-    ndsNetUiLine(7u, "QUEUE %s%s",
+    ndsNetUiLine(7u, "QUEUE %s%s%s",
                  (gNdsQueueOff != 0u) ? "OFF" : (live != 0u) ? "ON" : "NONE",
+                 (gNdsQueueOff != 0u) ? "" : (gNdsGxsRest != 0u) ? " 2" :
+                     (gNdsGxsSwapLate == 0u) ? " AS IN 1223C" : "",
                  (gNdsCpuFast != 0u) ? "  134 MHZ" : "");
 }
 
 static u32 ndsBattlePlaytestQueueSwitch(u32 paused)
 {
     extern volatile u32 gNdsQueueOff;
+    extern volatile u32 gNdsGxsRest;
+    extern volatile u32 gNdsGxsSwapLate;
     static u32 s_down;
     /* KEYINPUT, bit 2, down when 0. */
     const u32 down = ((*(volatile u16 *)0x04000130u >> 2) & 1u) ^ 1u;
@@ -2250,7 +2261,26 @@ static u32 ndsBattlePlaytestQueueSwitch(u32 paused)
     s_down = down;
     if (pressed != 0u)
     {
-        gNdsQueueOff ^= 1u;
+        /* On; 2, chains that rest while the engine draws ahead; as in 1223c, the swap at
+         * the chain's end, wherever that is (nds_gx_stream.c); off. */
+        if (gNdsQueueOff != 0u)
+        {
+            gNdsQueueOff = 0u;
+            gNdsGxsSwapLate = 1u;
+        }
+        else if (gNdsGxsSwapLate == 0u)
+        {
+            gNdsQueueOff = 1u;
+        }
+        else if (gNdsGxsRest != 0u)
+        {
+            gNdsGxsRest = 0u;
+            gNdsGxsSwapLate = 0u;
+        }
+        else
+        {
+            gNdsGxsRest = 1u;
+        }
         ndsBattlePlaytestQueueLine(1u);
     }
     return pressed;
@@ -2331,6 +2361,15 @@ static void ndsBattlePlaytestLines(void)
                              (unsigned long)s.retraces[i].least,
                              (unsigned long)s.least_at[i],
                              (unsigned long)s.retraces[i].dry);
+                if (i == 0u)
+                {
+                    const u32 waits = ndsPlatformPlaytestSwapWaits();
+
+                    ndsNetUiLine(10u, "SWAP 198 %s 222 %s 100 %s",
+                                 ((waits & 1u) != 0u) ? "WAIT" : "ONCE",
+                                 ((waits & 2u) != 0u) ? "WAIT" : "ONCE",
+                                 ((waits & 4u) != 0u) ? "WAIT" : "ONCE");
+                }
                 ndsNetUiLine(8u + i, "VB%s5S %lu AT %lu LATE %lu",
                              (i == 0u) ? "<" : ">",
                              (unsigned long)(192u + s.retraces[i].behind),

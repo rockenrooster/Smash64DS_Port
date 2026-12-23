@@ -72,9 +72,13 @@ frame uses up the lead its neighbours built. The price is a longer way from a bu
 the game does not run as far ahead as it could: it reads the buttons only a set reserve before the frame has to be
 ready.
 
-The recording takes 32 KB of the heap. Four fighters with large files leave no room for that (Ike and Palutena in one
-match, for example). Such a match draws its entrances the old way and starts to queue once GO! has gone from the screen:
-the sprite tiles of its letters, and those of TIME UP and GAME SET until they are needed, then hold the recording.
+The last command of a frame, the swap, is no part of that chain. It follows by itself once the screen is being drawn,
+because nobody has written down what a console does with a swap in the gap in which it has just made one.
+
+The recording takes 32 KB of the heap. A match whose fighters leave no room for that draws its entrances the old way and
+starts to queue once GO! has gone from the screen: the sprite tiles of its letters, and those of TIME UP and GAME SET
+until they are needed, then hold the recording. Since the code that only menus use left the memory a battle needs
+(2026-12-23), every match measured had the room from its first frame, Ike and Palutena in one match included.
 
 Costs are counted in ticks of the DS's 33.5 MHz timer, two ARM9 cycles each. A 60 FPS frame has 0.56 million, a 30 FPS
 frame 1.12 million. On the accurate emulator, eight matches of four CPU players ran at 59.99 FPS after GO

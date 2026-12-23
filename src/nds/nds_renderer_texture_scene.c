@@ -2300,6 +2300,7 @@ static void ndsRendererHardwareEmitIFCommonClouds(void)
         NDS_IFCOMMON_CLOUD_VERTEX(tex_left, tex_bottom, left, bottom);
         NDS_IFCOMMON_CLOUD_VERTEX(tex_right, tex_bottom, right, bottom);
 #undef NDS_IFCOMMON_CLOUD_VERTEX
+        glEnd();
         gNdsRendererIFCommonCloudEmittedCount++;
     }
     sNdsRendererHardwareBoundTextureName =

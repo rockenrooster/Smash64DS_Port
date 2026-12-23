@@ -98,6 +98,14 @@ static inline __attribute__((always_inline)) void ndsGxs1(uint32_t command,
     *ndsGxsParam(command) = word;
 }
 
+/* The viewport, outside the last list's Begin and End as GBATEK asks for it (most
+ * lists have their End, a few leave it to who comes next). */
+static inline __attribute__((always_inline)) void ndsGxsViewport(uint32_t corners)
+{
+    ndsGxs1(NDS_GX_CMD_END, 0u);
+    ndsGxs1(NDS_GX_CMD_VIEWPORT, corners);
+}
+
 static inline __attribute__((always_inline)) void
 ndsGxs2(uint32_t command, uint32_t first, uint32_t second)
 {
@@ -218,11 +226,16 @@ uint32_t ndsGxsIsDirect(void);
  * or ndsGxsDirect, a stray command goes nowhere: at the FIFO it would land inside
  * one of the chain's. */
 void ndsGxsRecordEnd(void);
+/* The chain to come ends its frame: SWAP_BUFFERS follows it, by itself, when the screen
+ * is being drawn (nds_gx_stream.c). */
+void ndsGxsRecordSwap(void);
 /* The FIFO again, once the last chain has been sent. */
 void ndsGxsDirect(void);
-/* Start the chain; TRUE while it is still on its way; wait for its end. */
+/* Start the chain; TRUE while it is still on its way; while it or its frame's swap is;
+ * wait for its end. */
 void ndsGxsSend(void);
 uint32_t ndsGxsSending(void);
+uint32_t ndsGxsUnswapped(void);
 void ndsGxsWaitSent(void);
 /* Around what writes to the engine's ports or uses DMA 0 beside the stream, as
  * libnds does in every upload. A chain starts at a retrace, by the present thread,
