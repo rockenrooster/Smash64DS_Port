@@ -24,6 +24,7 @@ in which a battle has come to need a piece fails its overlay check: run this aga
 import argparse
 import bisect
 import collections
+import fnmatch
 import re
 import struct
 import sys
@@ -40,6 +41,7 @@ MENU_ENTRIES = {
     'ndsOpeningRoomRecordDObjDrawIn', 'ndsOpeningRoomRecordDrawCamera', 'ndsOpeningRoomProbeSymbols',
     'mnStartupStartScene', 'dMNStartupTaskmanSetup', 'mnStartupFuncStart', 'mnStartupLogoThreadUpdate',   # the first scene
 }
+KEPT = {'ndsNetLinkGetUserName'}     # what another build's battles call: the wireless lab ROM's autopilot
 SMALLEST = 48       # bytes; what is smaller is not worth a name
 BRANCHES = {1, 10, 28, 29, 30, 51, 102}         # R_ARM_PC24, THM_CALL, CALL, JUMP24, THM_JUMP24, THM_JUMP19, THM_JUMP11
 MARK = re.compile(r'( *)/\* menu_only\.py (\w+) \{ \*/\n(.*?) */\* \} \*/\n', re.S)
@@ -48,7 +50,7 @@ MARK = re.compile(r'( *)/\* menu_only\.py (\w+) \{ \*/\n(.*?) */\* \} \*/\n', re
 class Image:
     """An ELF's functions and tables, and which names which."""
 
-    def __init__(self, path, placed):
+    def __init__(self, path, by_hand):
         elf = overlay.Elf32(path.read_bytes())
         self.section = {s.index: s.name for s in elf.sections}
         loaded = {s.index for s in elf.sections if s.flags & 2}
@@ -61,7 +63,8 @@ class Image:
                     self.at[a] = s
         self.starts = sorted(self.at)
         self.input = self.inputs(path.with_suffix('.map'))
-        self.placed = {a for a in self.at if self.input.get(a) in placed}
+        self.placed = {a for a, s in self.at.items() if self.section[s.section_index] in PARTS and
+                       a in self.input and not by_hand(*self.input[a])}     # by this tool, whatever its lists say now
         self.names, self.named_by = collections.defaultdict(set), collections.defaultdict(set)
         self.loose, self.taken = set(), set()       # named from outside all of them; functions named by a word
         for table in elf.sections:
@@ -74,6 +77,8 @@ class Image:
                 if r.kind == 2 and 0 <= offset <= len(data) - 4:    # a word holds the address itself
                     target = struct.unpack_from('<I', data, offset)[0]
                 to, by = self.find(target), self.find(r.offset)
+                if to is not None and self.at[to].kind == 2 and names[r.symbol_index].kind == overlay.STT_SECTION:
+                    to = self.find(target - 1)      # the end of a table before it: a function goes by its own name
                 if to is None or to == by:
                     continue
                 if self.at[to].kind == 2 and r.kind not in BRANCHES:
@@ -139,7 +144,7 @@ def chosen(image, parts):
     def fits(a):
         section, where = image.input.get(a, ('', ''))
         s = image.at[a]
-        return (len(parts[a]) == 1 and next(iter(parts[a])) in PARTS.values() and
+        return (s.name not in KEPT and len(parts[a]) == 1 and next(iter(parts[a])) in PARTS.values() and
                 '.a(' not in where and where != 'nds_frontend_overlay.o' and        # a library's; the overlay's keeper
                 section.startswith((f'.text.{s.name}', f'.rodata.{s.name}')) and
                 not re.search(r'\.\d+$', section) and       # a table the compiler has numbered: another one elsewhere
@@ -180,24 +185,12 @@ def blocks(image, parts, take):
     return out
 
 
-def placed_now(text):
-    """The input sections this tool has placed: {(section, object)}, clones too."""
-    out = set()
-    for _, _, body in MARK.findall(text):
-        for where, sections in re.findall(r':(\S+) \(([^)]*)\)', body):
-            out |= {(s, where) for s in sections.split()}
-    return out
-
-
-class Placed:
-    def __init__(self, rows):
-        self.exact = {(s, w) for s, w in rows if not s.endswith('.*')}
-
-    def __contains__(self, item):
-        if item is None:
-            return False
-        section, where = item
-        return (re.sub(r'\.(part|isra|constprop|cold|lto_priv)\.?\d*.*$', '', section), where) in self.exact
+def rows_by_hand(text):
+    """Whether the linker script takes an object's input section by a row of its own, outside the marks."""
+    rows = collections.defaultdict(list)
+    for where, sections in re.findall(r':(\S+) \(([^)]*)\)', re.sub(r'/\*.*?\*/', '', MARK.sub('', text), flags=re.S)):
+        rows[where] += sections.split()
+    return lambda section, where: any(fnmatch.fnmatchcase(section, row) for row in rows.get(where, ()))
 
 
 def main():
@@ -208,7 +201,7 @@ def main():
     text = SCRIPT.read_text(encoding='utf-8')
     if {part for _, part, _ in MARK.findall(text)} != set(PARTS.values()):
         raise SystemExit('menu_only: the linker script has not one pair of marks a part')
-    image = Image(args.elf, Placed(placed_now(text)))
+    image = Image(args.elf, rows_by_hand(text))
     parts = movable(image)
     take = chosen(image, parts)
     made = blocks(image, parts, take)

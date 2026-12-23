@@ -264,6 +264,7 @@ SECTIONS {
          * (ndsS2DSceneIsTenant), but its resident entry points. */
         :nds_source2d.o (.text .text.* .rodata .rodata.*)
         /* menu_only.py middle { */
+        :battleship_ftmanager.o (.text.ndsFTManagerSetupPreviewFilesP4 .text.ndsFTManagerSetupPreviewFilesP4.*)
         :battleship_lbparticle.o (
             .text.ndsParticleDrawOwnTextureParallelogram .text.ndsParticleDrawOwnTextureParallelogram.*)
         :battleship_mnstartup.o (.text.mnStartupFuncStart .text.mnStartupFuncStart.*
@@ -331,6 +332,7 @@ SECTIONS {
             .text.ndsOpeningRoomRecordSunlightEject .text.ndsOpeningRoomRecordSunlightEject.*
             .text.ndsOpeningRoomRecordTextureMaterialDObj .text.ndsOpeningRoomRecordTextureMaterialDObj.*
             .text.ndsOpeningRoomRecordTextureMaterialRecurse .text.ndsOpeningRoomRecordTextureMaterialRecurse.*
+            .text.ndsRelocLoadExternTreeAssetID .text.ndsRelocLoadExternTreeAssetID.*
             .text.ndsRelocRegisterSyntheticFile .text.ndsRelocRegisterSyntheticFile.*
             .text.ndsResetStartupDiagnostics .text.ndsResetStartupDiagnostics.*)
         :video_blackout.o (.text.ndsVideoSetSceneFade .text.ndsVideoSetSceneFade.*)
@@ -401,6 +403,7 @@ SECTIONS {
          * call it. */
         :nds_results_oam.o (.text .text.* .rodata .rodata.*)
         /* menu_only.py results { */
+        :battleship_efmanager.o (.text.efManagerConfettiMakeEffect .text.efManagerConfettiMakeEffect.*)
         :battleship_lbtransition.o (.text.lbTransitionMakeCamera .text.lbTransitionMakeCamera.*
             .text.lbTransitionMakeTransition .text.lbTransitionMakeTransition.*
             .text.lbTransitionSetupTransition .text.lbTransitionSetupTransition.*
@@ -451,8 +454,7 @@ SECTIONS {
             .text.ndsAudioFgmPlayWhenRoom .text.ndsAudioFgmPlayWhenRoom.*
             .text.ndsAudioFgmPrefetch .text.ndsAudioFgmPrefetch.* .text.ndsAudioFgmSettle .text.ndsAudioFgmSettle.*)
         :nds_match_config.o (.text.ndsMatchConfigItemTogglesFromRows .text.ndsMatchConfigItemTogglesFromRows.*)
-        :nds_net_link.o (.text.ndsNetLinkGetUserName .text.ndsNetLinkGetUserName.*
-            .text.ndsNetLinkStart .text.ndsNetLinkStart.*)
+        :nds_net_link.o (.text.ndsNetLinkStart .text.ndsNetLinkStart.*)
         :nds_net_lobby.o (.text.ndsNetGuestSendStartAck .text.ndsNetGuestSendStartAck.*
             .text.ndsNetHostOpen .text.ndsNetHostOpen.* .text.ndsNetHostSendLobby .text.ndsNetHostSendLobby.*
             .text.ndsNetJoinPoll .text.ndsNetJoinPoll.* .text.ndsNetJoinRequest .text.ndsNetJoinRequest.*

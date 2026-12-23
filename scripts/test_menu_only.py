@@ -73,3 +73,18 @@ def test_the_linker_script_has_each_part_once():
     assert sorted(part for _, part, _ in menu_only.MARK.findall(text)) == sorted(menu_only.PARTS.values())
     names = [n for _, _, body in menu_only.MARK.findall(text) for n in body.split() if n.startswith('.') and not n.endswith('*')]
     assert len(names) > 100 and len(set(names)) == len(names)
+
+
+def test_a_row_by_hand_is_told_from_the_lists():
+    """What a ROM has in the overlay by a list of ours is looked at anew, whatever the lists say by now."""
+    by_hand = menu_only.rows_by_hand('''
+        /* :whole.o (.text.not_this) */
+        :whole.o (.text .text.* .rodata.*)
+        :part.o (.text.one
+            .bss.table)
+        /* menu_only.py select { */
+        :part.o (.text.two .text.two.*)
+        /* } */
+''')
+    assert by_hand('.text.any', 'whole.o') and by_hand('.text.one', 'part.o') and by_hand('.bss.table', 'part.o')
+    assert not by_hand('.text.two', 'part.o') and not by_hand('.data.x', 'whole.o') and not by_hand('.text.any', 'other.o')
