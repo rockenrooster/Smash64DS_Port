@@ -57,6 +57,9 @@ u32 ndsPlatformGlLaterHasRoom(u32 bytes);
 /* Room for an upload that its caller makes there itself and gives to glTexImage2D
  * next. NULL: it does not wait, or there is none now. */
 void *ndsPlatformGlLaterRoom(u32 bytes);
+/* A copy into a texture bank that is not libnds's (`to`: the bank's place for the CPU).
+ * TRUE when it waits like theirs, FALSE when the caller is to copy at once. */
+u32 ndsPlatformGlLaterCopy(void *to, const void *from, u32 bytes);
 /* The uploads made so far, a frame's when it is finished; and so many of them into
  * their places, at its retrace. */
 u32 ndsPlatformGlLaterMade(void);
@@ -274,6 +277,25 @@ void ndsPlatformQueueShrink(u32 words);
 void ndsPlatformQueueAwaitShown(void);
 u32 ndsPlatformQueueShownAt(u32 number, u32 *vblank);
 u32 ndsPlatformQueueLastSwap(void);
+/* Playtest ROMs: what only a console can tell of its retraces, since this was last
+ * asked. */
+typedef struct NDSPlaytestRetraces
+{
+    u32 least;      /* the lines the 3D engine had in hand of its 48 while the screen read
+                     * them, by its own count (RDLINES_COUNT): the fewest, 46 at the most;
+                     * at 0 the screen runs into lines that are not drawn yet */
+    u32 dry;        /* the pictures of which it says so (DISP3DCNT, bit 12) */
+    u32 behind;     /* the lines from 192 on until a retrace's copies into texture memory
+                     * were done, the most: from 22 on the engine draws again, and what
+                     * it draws without the bank is black */
+    u32 late;       /* the retraces that took longer */
+} NDSPlaytestRetraces;
+void ndsPlatformPlaytestRetraces(NDSPlaytestRetraces *taken);
+/* One retrace of a picture that is held for the eye. */
+void ndsPlatformPlaytestHold(void);
+/* `turn`: the 3D engine's smoothing of edges off, or on again, for the picture that
+ * stands too. Whether it is on. */
+u32 ndsPlatformPlaytestEdges(u32 turn);
 u32 ndsPlatformQueueTicksToFree(u32 send);
 /* The VBlank a led frame swaps in at; `shown` when none is pending. */
 u32 ndsPlatformPresentLeadSwap(u32 shown);

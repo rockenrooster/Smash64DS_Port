@@ -416,6 +416,10 @@ NDS_RENDERER_COLD static void ndsFtrCarveCopy(u32 lcd, const void *src, u32 byte
     u32 last;
     u32 b;
 
+    if (ndsPlatformGlLaterCopy((void *)(uintptr_t)lcd, src, bytes) != FALSE)
+    {
+        return;
+    }
     if (lcd >= 0x06880000u)
     {
         /* E 0x06880000 (64 KB), F 0x06890000, G 0x06894000 (16 KB each) */

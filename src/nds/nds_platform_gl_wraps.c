@@ -456,6 +456,17 @@ static void ndsPlatformGlLater(void *to, const void *from, u32 bytes, u32 opaque
     sNdsGlLater.made++;
 }
 
+/* The same for a copy into a bank that is not libnds's: TRUE when it waits. */
+u32 ndsPlatformGlLaterCopy(void *to, const void *from, u32 bytes)
+{
+    if (ndsPlatformGlUnderPicture() == FALSE)
+    {
+        return FALSE;
+    }
+    ndsPlatformGlLater(to, from, bytes, FALSE);
+    return TRUE;
+}
+
 /* libnds's texture upload copies on DMA 0 (glTexImage2D programs DMA0SAD..
  * DMA0CNT), the channel the geometry FIFO's transfers run on, and the
  * renderer leaves a FIFO transfer running for the next writer to wait on.

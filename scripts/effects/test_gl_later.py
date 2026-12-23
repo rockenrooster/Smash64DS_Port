@@ -90,7 +90,7 @@ int main(void)
 
     ndsPlatformGlLaterSetBuffer(ring, sizeof(ring));
     CHECK((ndsPlatformGlLaterRoom(64u) != NULL) && (ndsPlatformGlLaterHasRoom(sizeof(ring)) != FALSE));
-    loading = 1u; CHECK((ndsPlatformGlUnderPicture() == FALSE) && (ndsPlatformGlLaterRoom(64u) == NULL)); loading = 0u;
+    loading = 1u; CHECK((ndsPlatformGlUnderPicture() == FALSE) && (ndsPlatformGlLaterRoom(64u) == NULL) && (ndsPlatformGlLaterCopy(vram, texels, 64u) == FALSE)); loading = 0u;
     for (frame = 0u; frame < 60000u; frame++)
     {
         const u32 heavy = dice(16u) == 0u, sheet = dice(3u) == 0u;
@@ -110,7 +110,9 @@ int main(void)
             if (i != now.count) continue;
             fill(texels, w->bytes, w->seed);
             whole += (w->bytes > sizeof(ring));
-            ndsPlatformGlLater(vram + w->at, texels, w->bytes, FALSE);
+            /* (Every second frame's as the fighters' own copy asks for it.) */
+            if (frame & 1u) CHECK(ndsPlatformGlLaterCopy(vram + w->at, texels, w->bytes) != FALSE);
+            else ndsPlatformGlLater(vram + w->at, texels, w->bytes, FALSE);
             in_retrace = 0u;
             memset(texels, 0xee, w->bytes);     /* the caller's memory is free again */
             now.count++;
@@ -158,7 +160,7 @@ def test_each_picture_has_its_uploads(tmp_path):
     host = (REPO / 'src/port/taskman_seam_battle_host.c').read_text(encoding='utf-8')
     ring = eval(re.search(r'^#define NDS_BATTLE_UPLOADS_BYTES \((.*)\)$', host, re.M)[1].replace('u', ''))
     names = ('UnderPicture', 'LaterFits', 'LaterTake', 'LaterHasRoom', 'LaterRoom', 'LaterMade', 'BankOf', 'LaterPlace',
-             'LaterCommit', 'LaterWait', 'LaterSetBuffer', 'Later')
+             'LaterCommit', 'LaterWait', 'LaterSetBuffer', 'Later', 'LaterCopy')
     text = PROGRAM.replace('/* DEFINES */', ''.join(re.findall(r'^#define NDS_GL_LATER_COPIES .*\n', SOURCE, re.M)))
     text = text.replace('/* STRUCTS */', braced(SOURCE, r'typedef struct NDSGlLaterCopy$', True) + '\n' +
                         re.search(r'^static struct\n\{\n    u8 \*ring;.*?^\} sNdsGlLater;', SOURCE, re.M | re.S)[0])
