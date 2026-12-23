@@ -48,6 +48,9 @@ def main():
     ap.add_argument('--workers', type=int, default=6)
     ap.add_argument('--timeout', type=int, default=900)
     a = ap.parse_args()
+    # A path that cannot be written fails here, not after nine minutes of tests.
+    a.out.parent.mkdir(parents=True, exist_ok=True)
+    a.out.write_text('running\n', encoding='utf-8')
     files = tracked_tests()
     with cf.ThreadPoolExecutor(a.workers) as ex:
         rows = sorted(ex.map(lambda f: run(f, a.timeout), files))
@@ -62,7 +65,6 @@ def main():
     total = (f'TOTAL files={len(rows)} pass={tot[0]} fail={tot[1]} err={tot[2]} '
              f'files_with_problems={problems}')
     lines.append(total)
-    a.out.parent.mkdir(parents=True, exist_ok=True)
     a.out.write_text('\n'.join(lines) + '\n', encoding='utf-8')
     print(total)
     return 1 if problems else 0
