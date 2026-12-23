@@ -730,6 +730,12 @@ static void ndsBattlePaceSlip(void)
 
 /* The frame just flushed: what its draw cost, and whether it made its
  * retrace. */
+#if NDS_PLAYTEST_LINES
+/* The match's start, and whether its pictures are held (ndsBattlePlaytestSlowly). */
+#define NDS_PLAYTEST_START_PICTURES 330u
+static u32 sNdsBattleSlowly;
+#endif
+
 static void ndsBattlePaceNote(u32 draw, u32 late)
 {
     const u32 a = sNdsBattlePace.draws[0];
@@ -737,6 +743,12 @@ static void ndsBattlePaceNote(u32 draw, u32 late)
     const u32 low = (a < b) ? a : b;
     const u32 high = (a < b) ? b : a;
 
+#if NDS_PLAYTEST_LINES
+    if (sNdsBattleSlowly != 0u)
+    {
+        return;
+    }
+#endif
     sNdsBattlePace.draw = (draw < low) ? low : ((draw > high) ? high : draw);
     sNdsBattlePace.draws[1] = a;
     sNdsBattlePace.draws[0] = draw;
@@ -1981,6 +1993,12 @@ u32 ndsHostBattlePlanFrame(void)
     {
         one = 1u;
     }
+#if NDS_PLAYTEST_LINES
+    if (sNdsBattleSlowly != 0u)
+    {
+        one = 1u;
+    }
+#endif
     sNdsBattlePace.planned = one;
     gNdsBattleFrameTicks = (one != 0u) ? 1u : 2u;
     if ((one != 0u) && (sNdsBattleQueueLive != 0u))
@@ -2002,6 +2020,12 @@ u32 ndsHostBattlePlanFrame(void)
  * its retrace? If not it is not drawn yet: one more tick. */
 u32 ndsHostBattleFitFrame(void)
 {
+#if NDS_PLAYTEST_LINES
+    if (sNdsBattleSlowly != 0u)
+    {
+        return gNdsBattleFrameTicks;
+    }
+#endif
     if ((gNdsBattleFrameTicks == 1u) && (gNdsBattlePace != NDS_BATTLE_PACE_60))
     {
         const u32 shown = (sNdsBattleQueueLive != 0u) ?
@@ -2185,6 +2209,14 @@ const NdsAudioStorageHealth *ndsAudioStorageHealth(void);
  *
  *   LOW 41  AVG 58.7           frames shown in the slowest second and on average
  *                              since GO, pauses left out
+ *   3D<5S 12 AT 143 DRY 3      the lines the 3D engine had in hand, 46 at the most, at
+ *                              the worst of the match's first 330 pictures, which one
+ *                              that was, and how many ran dry (black lines); the row
+ *   3D>5S 40 AT 912 DRY 0      below it the same for all after them
+ *   VB<5S 198 AT 143 LATE 0    the line on which the copies of a retrace into texture
+ *                              memory ended, the latest: from 214 on the engine draws,
+ *                              and what it finds no texture for is black
+ *   VB>5S 198 AT 912 LATE 0
  *   SD 310+180us WHOLE         what the card's driver takes to start a read (it
  *                              is capped at two sectors) and for a sector, and
  *                              whether clips are read in parts
@@ -2238,6 +2270,11 @@ static void ndsBattlePlaytestLines(void)
         u32 vblanks_all;
         u32 frames_all;
         u32 low;
+        /* The first 330 pictures, and those after them: the worst of the 3D engine's
+         * lines in hand and of a retrace's copies, and the pictures' numbers. */
+        NDSPlaytestRetraces retraces[2];
+        u32 least_at[2];
+        u32 behind_at[2];
     } s;
     const u32 now = ndsPlatformVBlankCount();
     const u32 frames = gNdsBattlePlayablePacingPresentedFrames;
@@ -2252,6 +2289,55 @@ static void ndsBattlePlaytestLines(void)
             (status == (u32)nSCBattleGameStatusPause) ? 1u : 0u) != 0u)
     {
         s.on = 0u;
+    }
+    if (frames < 3u)
+    {
+        /* (The first retrace still tells of the picture before the match.) */
+        ndsPlatformPlaytestRetraces(&s.retraces[0]);
+        ndsPlatformPlaytestRetraces(&s.retraces[0]);
+        s.retraces[1] = s.retraces[0];
+        s.least_at[0] = 0u;
+        s.least_at[1] = 0u;
+        s.behind_at[0] = 0u;
+        s.behind_at[1] = 0u;
+    }
+    else
+    {
+        const u32 after = (frames < NDS_PLAYTEST_START_PICTURES) ? 0u : 1u;
+        NDSPlaytestRetraces *const worst = &s.retraces[after];
+        NDSPlaytestRetraces last;
+
+        ndsPlatformPlaytestRetraces(&last);
+        if (last.least < worst->least)
+        {
+            worst->least = last.least;
+            s.least_at[after] = frames;
+        }
+        if (last.behind > worst->behind)
+        {
+            worst->behind = last.behind;
+            s.behind_at[after] = frames;
+        }
+        worst->dry += last.dry;
+        worst->late += last.late;
+        if ((frames & 31u) == 0u)
+        {
+            u32 i;
+
+            for (i = 0u; i <= after; i++)
+            {
+                ndsNetUiLine(2u + i, "3D%s5S %lu AT %lu DRY %lu",
+                             (i == 0u) ? "<" : ">",
+                             (unsigned long)s.retraces[i].least,
+                             (unsigned long)s.least_at[i],
+                             (unsigned long)s.retraces[i].dry);
+                ndsNetUiLine(8u + i, "VB%s5S %lu AT %lu LATE %lu",
+                             (i == 0u) ? "<" : ">",
+                             (unsigned long)(192u + s.retraces[i].behind),
+                             (unsigned long)s.behind_at[i],
+                             (unsigned long)s.retraces[i].late);
+            }
+        }
     }
     if ((status == (u32)nSCBattleGameStatusWait) || (frames < s.frames))
     {
@@ -2309,10 +2395,62 @@ static void ndsBattlePlaytestLines(void)
 }
 #endif
 
+#if NDS_PLAYTEST_LINES
+/* What is too quick to see at a match's start: SELECT held, every one of its pictures
+ * stands for a third of a second, and with R held too for as long as that is. What a
+ * picture itself has wrong stays with it, what goes wrong between two of them does not.
+ * L turns the 3D engine's smoothing of edges off and on.
+ *   PICTURE 143                which one it is, as bench.py counts them */
+static void ndsBattlePlaytestSlowly(void)
+{
+    extern volatile u32 gNdsNetSessionState;
+    static u32 s_left;
+    const u32 picture = gNdsBattlePlayablePacingPresentedFrames;
+    u32 vblanks = 20u;
+
+    if (picture == 0u)
+    {
+        if (ndsPlatformPlaytestEdges(0u) == FALSE)
+        {
+            (void)ndsPlatformPlaytestEdges(1u);
+        }
+        ndsNetUiLine(11u, "");
+    }
+    sNdsBattleSlowly = 0u;
+    while ((picture < NDS_PLAYTEST_START_PICTURES) &&
+           (gNdsNetSessionState != NDS_NET_SESSION_RUNNING) &&
+           (vblanks != 0u))
+    {
+        /* KEYINPUT: bit 2 SELECT, bit 8 R, bit 9 L, down when 0. */
+        const u32 up = *(volatile u16 *)0x04000130u;
+        const u32 left = ((up >> 9) & 1u) ^ 1u;
+
+        if ((up & (1u << 2)) != 0u)
+        {
+            return;
+        }
+        if ((sNdsBattleSlowly == 0u) || ((left != 0u) && (s_left == 0u)))
+        {
+            const u32 edges = ndsPlatformPlaytestEdges(
+                (sNdsBattleSlowly != 0u) ? 1u : 0u);
+
+            ndsNetUiLine(11u, "PICTURE %lu%s", (unsigned long)picture,
+                         (edges != 0u) ? "" : "  EDGES ROUGH");
+        }
+        s_left = left;
+        sNdsBattleSlowly = 1u;
+        NDS_FREEZE_DIAGNOSTICS_HEARTBEAT();
+        ndsPlatformPlaytestHold();
+        vblanks -= ((up & (1u << 8)) != 0u) ? 1u : 0u;
+    }
+}
+#endif
+
 void ndsHostBattlePresent(void)
 {
 #if NDS_PLAYTEST_LINES
     ndsBattlePlaytestLines();
+    ndsBattlePlaytestSlowly();
 #endif
     ndsBattlePlayablePresentRealtimeFrame();
     /* Count only updates committed to a presented frame; the source-faithful

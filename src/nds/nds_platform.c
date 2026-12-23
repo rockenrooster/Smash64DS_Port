@@ -191,6 +191,65 @@ static u32 sBattleFpsHudPrintedGx3dFaults = 0xffffffffu;
 volatile u32 gNdsGx3dUnderflowFrames;
 volatile u32 gNdsGx3dRamOverflowFrames;
 volatile u32 gNdsGx3dRdlinesMin = 46u;
+#if NDS_PLAYTEST_LINES
+/* What only a console can tell of its retraces (NDSPlaytestRetraces). */
+static NDSPlaytestRetraces sNdsPlaytestRetraces = { 46u, 0u, 0u, 0u };
+
+static void ndsPlatformGx3dNote(u32 faults)
+{
+    const u32 lines = *(vu32 *)0x04000320u & 63u;
+
+    if (lines < sNdsPlaytestRetraces.least)
+    {
+        sNdsPlaytestRetraces.least = lines;
+    }
+    sNdsPlaytestRetraces.dry += ((faults & (1u << 12)) != 0u) ? 1u : 0u;
+}
+
+static void ndsPlatformRetraceCopiesNote(void)
+{
+    const u32 line = REG_VCOUNT;
+    const u32 behind = (line >= 192u) ? (line - 192u) : (line + 71u);
+
+    if (behind > sNdsPlaytestRetraces.behind)
+    {
+        sNdsPlaytestRetraces.behind = behind;
+    }
+    sNdsPlaytestRetraces.late += (behind > 21u) ? 1u : 0u;
+}
+
+void ndsPlatformPlaytestRetraces(NDSPlaytestRetraces *taken)
+{
+    static const NDSPlaytestRetraces none = { 46u, 0u, 0u, 0u };
+
+    *taken = sNdsPlaytestRetraces;
+    sNdsPlaytestRetraces = none;
+}
+
+void ndsPlatformPlaytestHold(void)
+{
+    NDS_FREEZE_DIAGNOSTICS_VBLANK_WAIT();
+    swiWaitForVBlank();
+}
+/* What of DISP3DCNT a queued frame may set. */
+static volatile u32 sNdsPlaytestControl = 0xffffu;
+
+u32 ndsPlatformPlaytestEdges(u32 turn)
+{
+    if (turn != 0u)
+    {
+        sNdsPlaytestControl ^= GL_ANTIALIAS;
+        GFX_CONTROL = (u16)((GFX_CONTROL &
+                             ~((1u << 12) | (1u << 13) | GL_ANTIALIAS)) |
+                            (sNdsPlaytestControl & GL_ANTIALIAS));
+    }
+    return ((sNdsPlaytestControl & GL_ANTIALIAS) != 0u) ? TRUE : FALSE;
+}
+#else
+#define sNdsPlaytestControl 0xffffu
+#define ndsPlatformGx3dNote(faults) ((void)0)
+#define ndsPlatformRetraceCopiesNote() ((void)0)
+#endif
 #if NDS_MENU_SHELL
 static u32 sMenuFpsHudScreen = 0xffffffffu;
 static u32 sMenuFpsHudEnterCount = 0xffffffffu;
@@ -3528,10 +3587,13 @@ static void ndsPlatformQueueCommit(const NDSQueuedFrame *frame)
     /* The last frame's 3D faults latch until written back as 1. */
     const u32 faults = GFX_CONTROL & ((1u << 12) | (1u << 13));
 
+    ndsPlatformGx3dNote(faults);
     gNdsGx3dUnderflowFrames += ((faults & (1u << 12)) != 0u) ? 1u : 0u;
     gNdsGx3dRamOverflowFrames += ((faults & (1u << 13)) != 0u) ? 1u : 0u;
     ndsRendererCommitSealedPalettes(&frame->palettes);
-    GFX_CONTROL = (u16)((frame->control & ~((1u << 12) | (1u << 13))) | faults);
+    ndsPlatformRetraceCopiesNote();
+    GFX_CONTROL = (u16)((frame->control & sNdsPlaytestControl &
+                         ~((1u << 12) | (1u << 13))) | faults);
     GFX_ALPHA_TEST = (u16)frame->alpha_ref;
     if (frame->affine_moved != FALSE)
     {
@@ -3619,6 +3681,7 @@ static int ndsPlatformPresentThreadMain(void *arg)
 
             /* The first retrace after the flush swapped the frame in. */
             ndsRendererCommitDeferredPalettes();
+            ndsPlatformRetraceCopiesNote();
             ndsPlatformPostSwapCommit();
             sNdsPresentLeadArmed = 0u;
             (void)mailboxTrySend(&sNdsPresentMail, at);
@@ -4183,6 +4246,7 @@ void ndsPlatformEndFrame(void)
             const u32 control = GFX_CONTROL;
             const u32 rdlines = *(vu8 *)0x04000320u;
 
+            ndsPlatformGx3dNote(control);
             if (rdlines < gNdsGx3dRdlinesMin)
             {
                 gNdsGx3dRdlinesMin = rdlines;
