@@ -211,8 +211,7 @@ extern void ndsBaseGcAddDObjAnimJoint(DObj *dobj, AObjEvent32 *anim_joint,
 /* Source guard only reads translate/rotate through dobj_lookup.  This 32-row
  * maximum is shared because guard evaluation is synchronous; script scratch is
  * stack-local so it never consumes the taskman arena or static BSS. */
-static DObjDesc sNdsShieldPoseDObjScratch[NDS_SHIELD_POSE_BASE_LIMIT]
-    __attribute__((section(".sbss.shield_pose")));
+static DObjDesc sNdsShieldPoseDObjScratch[NDS_SHIELD_POSE_BASE_LIMIT];
 static void *sNdsShieldPoseLoaded[NDS_SHIELD_POSE_PACKAGES];
 static u32 sNdsShieldPoseLoadedGeneration;
 

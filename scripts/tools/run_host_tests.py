@@ -48,6 +48,8 @@ def main():
     ap.add_argument('--workers', type=int, default=6)
     ap.add_argument('--timeout', type=int, default=900)
     a = ap.parse_args()
+    if a.out.suffix == '.py':
+        sys.exit(f'{a.out} is where the results go, not the test to run: `python -m pytest FILE` runs one')
     # A path that cannot be written fails here, not after nine minutes of tests.
     a.out.parent.mkdir(parents=True, exist_ok=True)
     a.out.write_text('running\n', encoding='utf-8')

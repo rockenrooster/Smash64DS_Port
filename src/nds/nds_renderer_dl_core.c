@@ -893,7 +893,7 @@ ndsRendererRecordSetTileSize(NDSRendererStats *stats, u32 w0, u32 w1)
     ndsRendererSyncTextureTile(stats);
 }
 
-static void NDS_DELTA_PATH_CODE
+static void
 ndsRendererRecordSetImage(NDSRendererStats *stats, u32 w0, u32 w1)
 {
     if (stats == NULL)

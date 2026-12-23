@@ -1048,7 +1048,7 @@ static void ndsMPGetFCAnglef(Vec3f *angle, f32 v1x, f32 v1y, f32 v2x, f32 v2y,
  * prologue, `ndsStageCollisionLoopGeometryReady`, the per-kind O2R halfword
  * reads and the epilogue are the rest. Slice 36's board entry retired this on
  * E51's authority before measuring it, and had to withdraw that. */
-static s32 NDS_ITCM_PACK2_CODE ndsMPGetLineKindForLineID(s32 line_id)
+static s32 ndsMPGetLineKindForLineID(s32 line_id)
 {
     MPGeometryData *geometry = gMPCollisionGeometry;
     MPLineInfo *line_info;

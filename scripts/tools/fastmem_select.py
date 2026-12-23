@@ -6,13 +6,15 @@
          --train NAME... [--check NAME...] [--leave SYMBOL...]
   python scripts/tools/fastmem_select.py data BUILD [--ship ELF] [--keep BYTES]
          --train NAME... [--check NAME...] [--leave SYMBOL...]
+  python scripts/tools/fastmem_select.py lines BUILD [--choice JSON] --train NAME...
+         [--check NAME...]
 
 A four-player frame runs some 120 KB of main-RAM code through an 8 KB instruction cache
 and reads its data through 4 KB. Every 32-byte line that code fetches costs ~40 ticks and
 one of data ~18, together well over half of a heavy frame; nearly all are capacity misses,
-so ordering functions or packing variables side by side gains next to nothing (both
-simulated 2026-12-22). What lies in ITCM or DTCM is never fetched, and leaves the caches to
-the rest.
+so ordering functions or packing variables side by side gains little (both simulated
+2026-12-22). What lies in ITCM or DTCM is never fetched, and leaves the caches to the rest;
+and a function that begins on a line of its own takes half a line less each time it runs.
 
 record  runs a match on the call-tree melonDS (calltree/README.md) with MELONDS_ARM9_RUNS
         and MELONDS_ARM9_DATA set: every straight run of code and every read of FRAMES
@@ -26,6 +28,10 @@ code    replays the recordings through the ARM946E-S's rules (4 ways, one round-
         read as data.
 data    the same for variables and DTCM. Never for what the ARM7 or a DMA reads: neither
         reaches DTCM (--leave names what must stay out). Look at each newcomer.
+lines   writes linker/nds_battle_lines.ld: every main-RAM function the --train recordings
+        ran, on a cache line of its own (some 14 bytes of padding each) and in chains of
+        those that follow one another. It leaves out what is in ITCM: with --choice, what
+        will be there once code's choice-code.json is applied.
 
 --check names recordings the choice does not see. With --ship, a newcomer must be in the
 shipping ROM, code in the same size: some bodies are inlined into others only there. The
@@ -64,6 +70,10 @@ STAY = re.compile(r'^(__arm|arm|__excpt|__aeabi|__ieee|irq|sf_|_arm|__[a-z]+sf|_
 NEVER = re.compile(r'^(ndsRendererProfileSetOwner|ndsFreezeDiag|ndsTaskmanSample|ndsFxEffectCensus|ndsDiagnostics|'
                    r'tickGetCount|ndsPlatformTickHud|__\w+_from_arm|gNdsTickHud|gNdsFreezeDiag|gNdsLab|gNdsCpuProfile|'
                    r'gNds\w*(Count|Counts|Ticks|Calls|Misses|HighWater)$)')
+# Words the tools poke before a run (their stub writes main memory), and what the ARM7 or a DMA reads.
+POKED = re.compile(r'^(gNdsBattle(Pace|QueueReserve|ExactTicks)|gNdsQueueOff|gNdsFtrHoldMode|gNdsBattlePlayableFoxCpuEnabled|'
+                   r'gSCManagerSceneData|gNds\w*(Start|Frames|Requested)$)')
+SHARED = re.compile(r'Request|Prefetch|Landing|Mailbox|[Pp]xi|Ipc|Fifo|Packet(Words|s)?$|Palette|Oam|Affine|Sprite(Words|Shadow)')
 CACHE = r'''
 #include <stdint.h>
 #include <string.h>
@@ -251,7 +261,10 @@ def choose(args):
         dll.code.argtypes = [ctypes.c_int64, U16, U16, U16, U32, U32]
         dll.data.argtypes = [ctypes.c_int64, U32, U32, U32, U32]
         r = Replay(dll, table, list(dict.fromkeys(args.train + args.check)))
-        select(args, r, data, sections(elf), placeable(elf))
+        if args.what == 'lines':
+            lines(args, r, placeable(elf))
+        else:
+            select(args, r, data, sections(elf), placeable(elf))
         ctypes.windll.kernel32.FreeLibrary(ctypes.c_void_p(dll._handle))
 
 
@@ -264,19 +277,22 @@ def select(args, r, data, sizes, named):
     seen = np.zeros(r.count, bool)
     seen[used] = True
     resident = mine & (r.home >= low) & (r.home < high)
-    unseen = [(int(r.size[i]), r.name[i]) for i in np.nonzero(resident & ~seen)[0]]
+    stays = np.array([STAY.match(n) is not None for n in r.name]) & resident
+    # What no recording touches gives its place up: a word a battle does not read, a kernel of another stage.
+    unused = resident & ~seen & ~stays & np.array([n in named for n in r.name])
+    unseen = [(int(r.size[i]), r.name[i]) for i in np.nonzero(resident & ~seen & ~unused)[0]]
     ship = None
     if args.ship:
         ship = {n: s for s, n, _ in symbols(args.ship).values()}
     may = mine & seen & ~resident & (r.size <= (256 if data else 6000)) & (r.home < 0x02400000)
     for i in np.nonzero(may)[0]:
         n = r.name[i]
-        if n not in named or NEVER.match(n) or n in args.leave or (ship is not None and (
+        if n not in named or NEVER.match(n) or n in args.leave or (
+                data and (POKED.match(n) or (int(r.size[i]) > 4 and SHARED.search(n)))) or (ship is not None and (
                 n not in ship or (not data and ship[n] > int(r.size[i]) + 16))):
             may[i] = False
-    stays = np.array([STAY.match(n) is not None for n in r.name]) & resident
     # What the other fast memory holds stays there.
-    inside = r.fast.copy()
+    inside = r.fast & ~unused
     ft = sum(r.frames[n] for n in args.train)
     fc = max(1, sum(r.frames[n] for n in args.check))
 
@@ -287,16 +303,18 @@ def select(args, r, data, sizes, named):
         return (f'{cost(args.train, state) / ft / 1000:.1f}K ticks a frame'
                 + (f', unseen {cost(args.check, state) / fc / 1000:.1f}K' if args.check else ''))
 
-    taken, idle = int(room[resident & seen].sum()), int(room[resident & ~seen].sum())
+    taken, idle = int(room[(resident & seen) | unused].sum()), int(room[resident & ~seen & ~unused].sum())
     whole = DTCM_ROOM if data else MAIN - ITCM
     used_up = (sizes['.dtcm.bss'][0] + sizes['.dtcm.bss'][1] - DTCM if data else
                sizes['.itcm'][0] + sizes['.itcm'][1] - ITCM)
     # What no symbol names (alignment, vectors, tables) stays.
     args.room = whole - (used_up - taken - idle) - idle - args.keep
-    print(f'{used_up} of {whole} B used; residents read or run {taken} B, never {idle} B '
-          f'({", ".join(f"{n} {s}" for s, n in sorted(unseen, reverse=True)[:8])}); the chosen may take {args.room} B')
+    print(f'{used_up} of {whole} B used; {idle} B stay unused '
+          f'({", ".join(f"{n} {s}" for s, n in sorted(unseen, reverse=True)[:8])}), {int(room[unused].sum())} B unused leave; '
+          f'the chosen may take {args.room} B')
     print(f'refills now: {show(inside)}')
-    for step in range(16):
+    def rank(inside):
+        """The state's ticks; the residents by what a byte of them saves, the others by what a byte of them costs."""
         own = np.zeros(r.count)
         before = cost(args.train, inside, own)
         worth = {}
@@ -304,11 +322,18 @@ def select(args, r, data, sizes, named):
             without = inside.copy()
             without[i] = False
             worth[i] = (cost(args.train, without) - before) / room[i]
-        leave = sorted(worth, key=worth.get)
         enter = sorted((i for i in np.nonzero(~inside & (may | (resident & seen)))[0] if own[i] > 0),
                        key=lambda i: -own[i] / room[i])
-        trial, free, moved, gone = inside.copy(), args.room - int(room[inside & mine & seen & in_reach(r, low, high, may)].sum()), 0, 0
-        for i in enter[:60]:
+        return before, own, worth, sorted(worth, key=worth.get), enter
+
+    def left(state):
+        return args.room - int(room[state & mine & seen & in_reach(r, low, high, may)].sum())
+
+    step, few = 0, 60
+    while few > 5 and step < 24:
+        before, own, worth, leave, enter = rank(inside)
+        trial, free, moved, gone = inside.copy(), left(inside), 0, 0
+        for i in enter[:few]:
             while free < room[i] and gone < len(leave) and worth[leave[gone]] < own[i] / room[i] * 0.9:
                 trial[leave[gone]] = False
                 free += int(room[leave[gone]])
@@ -319,9 +344,33 @@ def select(args, r, data, sizes, named):
                 moved += 1
         after = cost(args.train, trial)
         print(f'  round {step}: {moved} in, {gone} out: {show(trial)}', flush=True)
+        step += 1
         if after >= before * 0.9997:
-            break
+            # Too many at once, each judged as if it came alone: fewer.
+            few //= 2
+            continue
         inside = trial
+    # Then one at a time, each tried for real.
+    for turn in range(3):
+        before, own, worth, leave, enter = rank(inside)
+        start, won = before, 0
+        for i in enter[:150]:
+            trial, free = inside.copy(), left(inside)
+            for k in leave:
+                if free >= room[i]:
+                    break
+                if trial[k] and k != i:
+                    trial[k] = False
+                    free += int(room[k])
+            if free < room[i]:
+                continue
+            trial[i] = True
+            after = cost(args.train, trial)
+            if after < before - 20 * ft:
+                inside, before, won = trial, after, won + 1
+        print(f'  one by one: {won} swaps: {show(inside)}', flush=True)
+        if start - before < 300 * ft:
+            break
     into = np.nonzero(inside & ~r.fast)[0]
     out = np.nonzero(r.fast & ~inside)[0]
     print(f'IN  ({int(room[into].sum())} B) ' + ', '.join(f'{r.name[i]} ({r.size[i]}{"" if not data else r.type[i]})' for i in into))
@@ -329,6 +378,77 @@ def select(args, r, data, sizes, named):
     with open(f'{RUNS}/choice-{args.what}.json', 'w') as f:
         json.dump({'in': [[r.name[i], int(r.size[i]), r.type[i]] for i in into],
                    'out': [[r.name[i], int(r.size[i]), r.type[i]] for i in out], 'unseen': unseen}, f, indent=1)
+
+
+def chains(r, names):
+    """The functions of `names` that run in main RAM, those that follow one another in time side by side."""
+    first, edges = {}, {}
+    for n in names:
+        k = r.runs[n][0]
+        k = k[~r.fast[k]]
+        m = max(1, len(k) // r.frames[n])
+        for i in range(0, len(k), m):
+            u, at = np.unique(k[i:i + m], return_index=True)
+            for f, g in zip(u.tolist(), at.tolist()):
+                first.setdefault(f, []).append(g / m)
+        hop = k[1:] != k[:-1]
+        pair, times = np.unique(np.minimum(k[1:], k[:-1])[hop] * r.count + np.maximum(k[1:], k[:-1])[hop],
+                                return_counts=True)
+        for p, c in zip(pair.tolist(), times.tolist()):
+            # More than some trips a frame find each other in the cache anyway.
+            edges[p] = edges.get(p, 0) + min(c / r.frames[n], 6)
+    place = {f: float(np.median(v)) for f, v in first.items()}
+    chain, home = {f: [f] for f in place}, {f: f for f in place}
+    for p in sorted(edges, key=lambda p: -edges[p]):
+        s, e = divmod(p, r.count)
+        a, b = home[s], home[e]
+        if a == b or sum(int(r.size[f]) for f in chain[a] + chain[b]) > 8192:
+            continue
+        x, y = chain[a], chain.pop(b)
+        # Joined where the two lie nearest their chains' ends.
+        if x.index(s) < len(x) / 2:
+            x = x[::-1]
+        if y.index(e) >= len(y) / 2:
+            y = y[::-1]
+        chain[a] = x + y
+        for f in y:
+            home[f] = a
+    return [f for c in sorted(chain.values(), key=lambda c: min(place[f] for f in c)) for f in c]
+
+
+def lines(args, r, named):
+    if args.choice:
+        with open(args.choice) as f:
+            choice = json.load(f)
+        for what, there in (('in', True), ('out', False)):
+            names = {n for n, _, _ in choice[what]}
+            named |= names                      # (without the mark that keeps some there now)
+            r.fast[[i for i in range(r.count) if r.name[i] in names and r.type[i] in 'tTwW']] = there
+    order = [f for f in chains(r, args.train) if r.name[f] in named and not NEVER.match(r.name[f])]
+
+    def show(what):
+        print(f'{what}: {r.ticks(args.train, r.fast) / sum(r.frames[n] for n in args.train) / 1000:.1f}K ticks a frame'
+              + (f', unseen {r.ticks(args.check, r.fast) / sum(r.frames[n] for n in args.check) / 1000:.1f}K'
+                 if args.check else ''))
+
+    keep = ~r.fast & (r.home >= MAIN)
+    r.back[keep] = r.home[keep]
+    show('refills now')
+    # (Where the list lies does not matter, only that nothing else lies there.)
+    p = 0x02400000
+    for f in order:
+        p = (p + 31) & ~31
+        r.back[f] = p
+        p += int(r.size[f])
+    show('on lines of their own')
+    path = f'{bench.LAB}/linker/nds_battle_lines.ld'
+    with open(path, 'w', newline='\n') as f:
+        f.write('/* The main-RAM functions a battle runs, each on a cache line of its own start and in chains of\n'
+                ' * those that follow one another. Generated: scripts/tools/fastmem_select.py lines. */\n')
+        for i in order:
+            name = re.sub(r'\.(constprop|part|isra)\.\d+$', r'.\1.*', r.name[i])
+            f.write(f'. = ALIGN(32); *(.text.{name})\n')
+    print(f'{len(order)} functions, {int(r.size[order].sum())} B and {p - 0x02400000 - int(r.size[order].sum())} B of padding, in {path}')
 
 
 def resident_or(may, resident):
@@ -350,7 +470,7 @@ def main():
     a.add_argument('frames', type=int)
     a.add_argument('--set', action='append', default=[])
     a.add_argument('--emulator', default='')
-    for what in ('code', 'data'):
+    for what in ('code', 'data', 'lines'):
         a = c.add_parser(what)
         a.add_argument('build')
         a.add_argument('--keep', type=int, default=100)
@@ -358,6 +478,7 @@ def main():
         a.add_argument('--train', nargs='+', required=True)
         a.add_argument('--check', nargs='+', default=[])
         a.add_argument('--leave', nargs='+', default=[])
+        a.add_argument('--choice', default='')
     args = p.parse_args()
     (record if args.what == 'record' else choose)(args)
 

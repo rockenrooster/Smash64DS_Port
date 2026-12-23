@@ -3491,7 +3491,6 @@ ndsGcPlayAnimAllBody(GObj *gobj, u32 mul)
  * point (E64) -- until today only the Master Hand wallpaper did (below). The
  * float census put the decomp body at 2.3K ticks a frame on Dream Land and
  * 6.7K on Sector Z. */
-void gcPlayAnimAll(GObj *gobj) __attribute__((section(".itcm")));
 void gcPlayAnimAll(GObj *gobj)
 {
     ndsGcPlayAnimAllBody(gobj, gNdsMObjTickMul);

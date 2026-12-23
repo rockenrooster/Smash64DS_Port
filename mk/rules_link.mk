@@ -170,6 +170,7 @@ $(dir $(OUTPUT)):
 
 $(OUTPUT).elf: $(OFILES) \
 	$(NDS_HOT_TEXT_SPECS) $(NDS_HOT_TEXT_LINKER_SCRIPT) $(NDS_MEMORY_LINKER_SCRIPT) $(NDS_FRONTEND_OVERLAY_LINKER_SCRIPT) \
+	$(PROJECT_ROOT)/linker/nds_battle_lines.ld \
 	$(NDS_DRAW_HOT_FRAGMENT) $(NDS_PARTICLE_BANKS_INC) \
 	$(NDS_BATTLE_STATIC_TEXTURE_INC) $(NDS_ENTRY_EFFECT_INC) \
 	$(NDS_NATIVE_STAGE_OWNER_INC) $(NDS_NATIVE_STAGE_YOSTER_INC) \
@@ -434,6 +435,17 @@ $(1).o: CFLAGS += -fauto-profile=$(NDS_BATTLE_PROFILE)/$(1).afdo $(NDS_BATTLE_PR
 endef
 $(foreach unit,$(NDS_BATTLE_PROFILE_UNITS),$(eval $(call NDS_BATTLE_PROFILE_RULE,$(unit))))
 endif
+# An object knows its profile only by the file's date: made without one it would stay
+# when the unit gets one, and the other way round. So the list of the last run is kept,
+# and the objects of the units that joined or left it are made anew.
+NDS_BATTLE_PROFILE_LIST := $(CURDIR)/battle-profile-units.list
+NDS_BATTLE_PROFILE_WAS := $(file <$(NDS_BATTLE_PROFILE_LIST))
+NDS_BATTLE_PROFILE_MOVED := $(strip $(filter-out $(NDS_BATTLE_PROFILE_WAS),$(NDS_BATTLE_PROFILE_UNITS)) \
+	$(filter-out $(NDS_BATTLE_PROFILE_UNITS),$(NDS_BATTLE_PROFILE_WAS)))
+ifneq ($(NDS_BATTLE_PROFILE_MOVED),)
+$(shell rm -f $(addsuffix .o,$(NDS_BATTLE_PROFILE_MOVED)))
+$(file >$(NDS_BATTLE_PROFILE_LIST),$(strip $(NDS_BATTLE_PROFILE_UNITS)))
+endif
 
 battleship_mn%.o nds_menu_shell.o nds_ui_kit.o nds_card_read.o nds_stage_preview.o: CFLAGS += -Os
 # Same rule for the other scenes that never host a battle frame: the opening
@@ -461,6 +473,11 @@ nds_p4_falco.o nds_p4_bowser.o nds_p4_marth.o nds_p4_roy.o nds_p4_wario.o nds_p4
 # from the tick-HUD ROM "in the scene it boots and in NOTHING else"; keying a
 # codegen flag on the harness ID silently broke that promise, so any new latency
 # surface belongs in this list rather than in a new ID comparison.
+#
+# Thumb again, 2026-12-22, now that a frame's fetches are known to cost more than
+# its instructions and Thumb code is a third shorter: all of it Thumb but the 60
+# functions with loops or 64-bit products +15.3K ticks a frame, with 90 left ARM,
+# chosen by a recording of both states, still +5.4K. It would free 60 KB.
 NDS_ARM_RENDERER_HARNESS_IDS := 163 164
 ifneq ($(filter $(NDS_DEV_SCENE_HARNESS_ID),$(NDS_ARM_RENDERER_HARNESS_IDS)),)
 nds_renderer.o: CFLAGS += -marm

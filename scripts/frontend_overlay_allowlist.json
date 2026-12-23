@@ -978,6 +978,21 @@
       "reason": "P5 builds rename the source grMainSetupMakeGround (battleship_grpupupu_ground.c); it selects this target only for ground kinds Bonus1/Bonus2/Bonus3, and the P5 wrapper takes every Remix kind first, so VS cannot take this branch."
     },
     {
+      "source_symbol": "ndsBaseGRCommonSetupInitAll",
+      "target_symbol": "grBonus3MakeGround",
+      "reason": "With the battle profile GCC inlines ndsBaseGRMainSetupMakeGround into its one caller: the same reviewed branch, taken only for the ground kinds Bonus1/Bonus2/Bonus3."
+    },
+    {
+      "source_symbol": "ndsBaseGRCommonSetupInitAll",
+      "target_symbol": "sc1PBonusStageInitBonus2",
+      "reason": "With the battle profile GCC inlines ndsBaseGRMainSetupMakeGround into its one caller: the same reviewed branch, taken only for the ground kinds Bonus1/Bonus2/Bonus3."
+    },
+    {
+      "source_symbol": "ndsBaseGRCommonSetupInitAll",
+      "target_symbol": "sc1PBonusStageMakeBonus1Ground",
+      "reason": "With the battle profile GCC inlines ndsBaseGRMainSetupMakeGround into its one caller: the same reviewed branch, taken only for the ground kinds Bonus1/Bonus2/Bonus3."
+    },
+    {
       "source_symbol": "grWallpaperMakeDecideKind",
       "target_symbol": "sc1PGameBossInitWallpaper",
       "reason": "grWallpaperMakeDecideKind calls this only for gkind == nGRKindLast (Final Destination), a 1P Game stage the VS stage select cannot choose."

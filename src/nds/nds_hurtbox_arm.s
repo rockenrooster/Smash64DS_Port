@@ -290,6 +290,9 @@ ndsHbNodeMake:
 @                  const FTDamageColl *coll, const NDSHbRoot *root)
 @ The hurtbox `coll` on `node`. 0: a value is outside the guards. 2: the rows are
 @ scaled, and what follows from their lengths is the caller's to put right.
+	/* Main RAM since the choice of 2026-12-23: its 560 B hold more there. */
+	.section .text.ndsHbBoxMake,"ax",%progbits
+	.align	2
 	.global	ndsHbBoxMake
 	.type	ndsHbBoxMake, %function
 ndsHbBoxMake:

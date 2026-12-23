@@ -1,7 +1,7 @@
 """What battles run, for the compiler: GCC auto-profiles made from recorded matches.
 
   python scripts/tools/battle_profile.py record BUILD DIR [NAME...]
-  python scripts/tools/battle_profile.py make BUILD OUTDIR DIR [--symbolizer EXE]
+  python scripts/tools/battle_profile.py make BUILD OUTDIR DIR [--hot SHARE] [--rare RUNS] [--symbolizer EXE]
 
 A frame runs some 120 KB of main-RAM code, most of it once or twice, through an 8 KB
 instruction cache, and fetching a line of it costs two to three times what running it
@@ -19,6 +19,13 @@ make    turns the counts of every CSV in DIR into OUTDIR/<compile unit>.afdo, th
         their callers. Functions of these units that nothing ran are listed with no
         counts, which has GCC compile them for size. BUILD's ELF and map must be the
         ones that were recorded. Needs llvm-symbolizer (LLVM-MinGW has it).
+
+GCC takes every line with a count for hot, however small the count, and lets a call there
+grow the code: with all that ever ran in twenty matches the image grew by 43 KB. And what a
+frame runs once or less starts from an empty cache each time and costs what it is long. So a
+function counts only if in some match a frame ran at least --hot of its own instructions
+(0.3); the rest go with those that never ran. Within the others a line that runs in fewer
+than --rare of the frames (0.02) is an idle one.
 
 The build picks the files up from NDS_BATTLE_PROFILE (mk/rules_link.mk). One file a
 unit, because GCC refuses a profile another compile has open; a unit without one is
@@ -220,18 +227,23 @@ def make(args):
     runs = sorted(glob.glob(f'{args.dir}/*.csv'))
     if not runs:
         sys.exit(f'no recordings in {args.dir}')
-    count = collections.Counter()
-    for path in runs:
-        with open(path, newline='') as f:
-            for row in csv.DictReader(f):
-                count[int(row['pc'], 16)] += int(row['instructions'])
     functions = functions_of(elf)
     starts = [f[0] for f in functions]
-    ran = set()
-    for a, n in count.items():
-        i = bisect.bisect_right(starts, a) - 1
-        if n and i >= 0 and a < functions[i][0] + functions[i][1]:
-            ran.add(i)
+    count = collections.Counter()
+    ran, hot = set(), set()
+    for path in runs:
+        spent = collections.Counter()
+        with open(path, newline='') as f:
+            for row in csv.DictReader(f):
+                a, n = int(row['pc'], 16), int(row['instructions'])
+                i = bisect.bisect_right(starts, a) - 1
+                if n and i >= 0 and a < functions[i][0] + functions[i][1]:
+                    count[a] += n
+                    # In shares of the function, whichever of the two widths its instructions have.
+                    spent[i] += n * (4 if row['mode'] == 'arm' else 2) / functions[i][1]
+        ran.update(spent)
+        hot.update(i for i, share in spent.items() if share >= args.hot * FRAMES)
+    rare = args.rare * FRAMES * len(runs)
     # Every instruction of a function that ran: a line without a count is an idle one.
     text = subprocess.run([BIN + 'objdump.exe', '-d', elf], capture_output=True, text=True, errors='replace').stdout
     want = []
@@ -263,10 +275,12 @@ def make(args):
             key = (offset(frames[k]), plain(frames[k - 1]['FunctionName']))
             at = at.calls.setdefault(key, Inst(key[1]))
         o = offset(frames[0])
-        at.pos[o] = max(at.pos.get(o, 0), count.get(a, 0))
+        at.pos[o] = max(at.pos.get(o, 0), count[a] if count[a] >= rare else 0)
     unit_of = unit_finder(elf[:-4] + '.map')
     units = collections.defaultdict(list)
     for i, r in copies.items():
+        if i not in hot:
+            continue
         u = unit_of(functions[i][0])
         if u:
             units[u].append(r)
@@ -274,7 +288,7 @@ def make(args):
     known = {u: {r.name for r in rs} for u, rs in units.items()}
     for i, (a, size, name) in enumerate(functions):
         u, n = unit_of(a), plain(name)
-        if i not in ran and u in units and n not in known[u] and re.fullmatch(r'\w+', n):
+        if i not in hot and u in units and n not in known[u] and re.fullmatch(r'\w+', n):
             known[u].add(n)
             units[u].append(Inst(n))
             idle += 1
@@ -296,7 +310,7 @@ def make(args):
         path = f'{args.outdir}/{u}.afdo'
         write(path, sorted(final.values(), key=lambda r: r.name))
         total += os.path.getsize(path)
-    print(f'{len(runs)} matches; {len(ran)} functions ran, {idle} of the same units did not ({idle_bytes} B, for size); '
+    print(f'{len(runs)} matches; {len(ran)} functions ran, {len(hot)} count; {idle} of the same units for size ({idle_bytes} B); '
           f'{len(units)} units, {total} B in {args.outdir}')
 
 
@@ -312,6 +326,8 @@ def main():
     a.add_argument('outdir')
     a.add_argument('dir')
     a.add_argument('--symbolizer', default='')
+    a.add_argument('--hot', type=float, default=0.3)
+    a.add_argument('--rare', type=float, default=0.02)
     args = p.parse_args()
     (record if args.what == 'record' else make)(args)
 

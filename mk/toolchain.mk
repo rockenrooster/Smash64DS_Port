@@ -286,7 +286,7 @@ NDS_MN_UI_SURFACE_ASSET := $(PROJECT_ROOT)/assets/menus/mn_surfaces.bin
 # depends on the kit's source as well as its own for exactly that reason.
 NDS_MN_TITLE_ANIM_INC := \
 	$(PROJECT_ROOT)/src/nds/generated/mn_title_anim.generated.inc
-LDFLAGS := -specs=$(NDS_HOT_TEXT_SPECS) -g $(ARCH) \
+LDFLAGS := -specs=$(NDS_HOT_TEXT_SPECS) -g $(ARCH) -L$(PROJECT_ROOT)/linker \
 	-Wl,-Map,$(NDS_OUTPUT_BASENAME).map,--gc-sections,--emit-relocs \
 	-Wl,--wrap=nitroromGetSelf,--wrap=dvmMountVolume,--wrap=dvmUnmountVolume \
 	-Wl,--wrap=cpuGetTiming \
