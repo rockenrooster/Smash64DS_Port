@@ -1298,13 +1298,6 @@ volatile u32 gNdsNativeStagePrepareRunTexture[8];
  * is accepted. Dream Land never sets it. */
 volatile u32 gNdsNativeStageWarmUploads;
 volatile u32 gNdsNativeStageWarmUploadCount;
-/* The stage select's preview spreads a stage's first uploads over several
- * draws: once a prepare has uploaded one texture and spent this many ticks
- * since it began, it declines at the next miss (0: no limit, the battle's
- * warm). Both counts restart at every prepare. */
-volatile u32 gNdsNativeStageWarmUploadLimit;
-static u32 sNdsNativeStageWarmUploadsThisPrepare;
-static u32 sNdsNativeStageWarmPrepareStart;
 /* Non-point texture-filter phase witness, reset once per taskman heap/scene
  * generation. Keep these exported even when no C code reads them: the scene
  * probe is the consumer and --gc-sections has dropped unreferenced diagnostics
@@ -1562,13 +1555,8 @@ static s32 ndsRendererNativeStagePrepareRun(
          * carries its own pin set, the first prepare after a blob load may
          * upload through the live path once and retry the lookup. */
         ((gNdsNativeStageWarmUploads == 0u) ||
-         ((gNdsNativeStageWarmUploadLimit != 0u) &&
-          (sNdsNativeStageWarmUploadsThisPrepare != 0u) &&
-          ((cpuGetTiming() - sNdsNativeStageWarmPrepareStart) >=
-           gNdsNativeStageWarmUploadLimit)) ||
          (ndsRendererHardwareEndBatch(),
           gNdsNativeStageWarmUploadCount++,
-          sNdsNativeStageWarmUploadsThisPrepare++,
           ndsRendererHardwareResolveOrBindTexture(
               stats, frame->config, state, NULL, TRUE) == FALSE) ||
          (ndsRendererHardwareResolveStageSourceFrameTexture(
@@ -2473,16 +2461,6 @@ static void ndsRendererNativeStageSetNoZColumn(
     }
 }
 
-/* The stage select's preview (battleship_mnmaps.c) draws a packet whose
- * no-Z runs are the battle's: mnMapsModelPriProcDisplay and
- * mnMapsModelSecProcDisplay (mnmaps.c:970-990) set G_ZBUFFER and a ZB render
- * mode before every layer, so the source preview depth-tests the layers a
- * battle paints without Z (Saffron's layers 0 and 3). Painted, Saffron's
- * Silph front (layer 3) covered its roof walkway and the garage roof
- * (owner, 2026-10-12). While the preview is armed those runs keep their
- * depth. */
-extern volatile u32 gNdsRendererAdapterStagePreviewArmed;
-
 /* Keep the bounded no-Z matrix setup in main RAM. Expanded fighter owners
  * put the four-CPU build 336 bytes past the hard ITCM limit (2026-09-06);
  * this 512-byte helper returns room without moving the per-vertex loop.
@@ -2507,10 +2485,7 @@ static void __attribute__((noinline)) ndsRendererNativeStageLoadNoZMatrix(
             &sNdsNativeStageOwnerExecution.binding_composed[binding_index],
             &matrix, coordinate_shift);
     }
-    if (gNdsRendererAdapterStagePreviewArmed == 0u)
-    {
-        ndsRendererNativeStageSetNoZColumn(&matrix, projected_z);
-    }
+    ndsRendererNativeStageSetNoZColumn(&matrix, projected_z);
     ndsRendererCopyMtx20p12ToM4x4(&matrix, &hardware);
     glLoadMatrix4x4(&hardware);
     ndsRendererProfileRecordMatrixLoad();
@@ -2552,14 +2527,7 @@ static void ndsRendererNativeStageEmitClippedVertex(
     matrix.m[3][0] = ndsRendererRoundShiftS32Signed(vertex->clip.x, 8u);
     matrix.m[3][1] = ndsRendererRoundShiftS32Signed(vertex->clip.y, 8u);
     matrix.m[3][3] = ndsRendererRoundShiftS32Signed(vertex->clip.w, 8u);
-    if (gNdsRendererAdapterStagePreviewArmed != 0u)
-    {
-        matrix.m[3][2] = ndsRendererRoundShiftS32Signed(vertex->clip.z, 8u);
-    }
-    else
-    {
-        ndsRendererNativeStageSetNoZColumn(&matrix, projected_z);
-    }
+    ndsRendererNativeStageSetNoZColumn(&matrix, projected_z);
     ndsRendererCopyMtx20p12ToM4x4(&matrix, &hardware);
     glLoadMatrix4x4(&hardware);
     ndsRendererProfileRecordMatrixLoad();
@@ -2923,11 +2891,6 @@ s32 ndsRendererPrepareNativeStageOwner(
         gNdsNativeStageRoofSnapValid[roof_snap_run_index] = 0u;
     }
     sNdsNativeStageEmitShortfallSnapshot.active = 0u;
-    sNdsNativeStageWarmUploadsThisPrepare = 0u;
-    if (gNdsNativeStageWarmUploadLimit != 0u)
-    {
-        sNdsNativeStageWarmPrepareStart = cpuGetTiming();
-    }
     if (sNdsNativeStageFilterPhaseHeapGeneration != gNdsTaskmanHeapGeneration)
     {
         gNdsNativeStageFilterPhase8RunCount = 0u;

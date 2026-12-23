@@ -285,11 +285,6 @@ static void ndsRendererAdapterApplyMvpRecalc(
             }
         }
     }
-    if ((has_battle_camera == FALSE) &&
-        (ndsRendererAdapterIsStagePreviewCamera(cobj) != FALSE))
-    {
-        has_battle_camera = TRUE;
-    }
     if ((cobj == NULL) || (has_battle_camera == FALSE) ||
         (projection == NULL) || (projection_ptr == NULL) ||
         (modelview == NULL) || (modelview_ptr == NULL) ||
