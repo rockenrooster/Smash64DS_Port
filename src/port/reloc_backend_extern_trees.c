@@ -525,7 +525,7 @@ static void ndsRelocProbeOpeningRoomFirstEventData(NDSRelocLoadedFile *loaded)
     }
 }
 
-static void ndsRelocProbeOpeningRoomSymbols(void **files)
+static void __attribute__((noinline)) ndsOpeningRoomProbeSymbols(void **files)
 {
     u32 probe_mask = 0;
     u32 first_event_mask = 0;

@@ -877,7 +877,6 @@
 . = ALIGN(32); *(.text.ndsLinkBoomerangProcDisplay)
 . = ALIGN(32); *(.text.wpDisplayDLHead1)
 . = ALIGN(32); *(.text.wpDisplayMain)
-. = ALIGN(32); *(.text.ndsOpeningRoomRecordDObjDraw)
 . = ALIGN(32); *(.text.gcDrawDObjDLHead1)
 . = ALIGN(32); *(.text.ndsStageGCDrawAllLoopSubmitTaruCannDObjForCamera)
 . = ALIGN(32); *(.text.ndsStageGCDrawAllLoopRecordDObjDraw)

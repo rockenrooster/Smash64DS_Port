@@ -31,7 +31,13 @@
  * Cells are cached by image, size and cut; when bank E, the cell table or the
  * palette is full the cache is wiped at the next frame's start and everything
  * visible is baked again. Anything still not presentable records a native
- * sprite failure, never a silent empty draw. */
+ * sprite failure, never a silent empty draw.
+ *
+ * Code and tables lie in the frontend overlay, beside the scenes they serve:
+ * 24 KB that a battle borrows. What every scene's frame calls is resident
+ * (linker/nds_frontend_overlay.ld) and goes further only in one of those
+ * scenes (ndsS2DIsHome): a battle's first frame still finds the tenant of the
+ * held frame before it, whose code is gone. */
 
 #include <stddef.h>
 #include <stdint.h>
@@ -46,6 +52,7 @@
 #include <nds/nds_platform.h>
 #include <nds/nds_reloc_assets.h>
 #include <nds/nds_renderer.h>
+#include <nds/nds_scene_manager.h>
 #include <nds/nds_source2d.h>
 #include <sc/scene.h>
 #include <sys/obj.h>
@@ -2010,7 +2017,7 @@ static s32 ndsS2DMapCoord(s32 source, s32 origin, u32 scale_q16)
 
 /* ---- the BG2 background ---- */
 
-static void ndsS2DClearBackground(void)
+static void __attribute__((noinline)) ndsS2DClearBackground(void)
 {
     u16 *layer;
     u32 pitch;
@@ -2502,7 +2509,13 @@ static s32 ndsS2DSceneIsTenant(u32 scene)
     }
 }
 
-static void ndsS2DEnterNow(void)
+/* The running scene is one of those above, so the overlay is in memory. */
+static s32 ndsS2DIsHome(void)
+{
+    return ndsS2DSceneIsTenant(gNdsSceneManagerCurrKind);
+}
+
+static void __attribute__((noinline)) ndsS2DEnterNow(void)
 {
     sNdsS2DEnterPending = 0u;
     ndsS2DResetCache();
@@ -2559,7 +2572,7 @@ void ndsSource2DEnterForScene(u32 scene)
 
 void ndsSource2DEnterPending(void)
 {
-    if (sNdsS2DEnterPending != 0u)
+    if ((sNdsS2DEnterPending != 0u) && (ndsS2DIsHome() != FALSE))
     {
         ndsS2DEnterNow();
     }
@@ -2597,14 +2610,15 @@ void ndsSource2DExit(void)
 
 s32 ndsSource2DIsActive(void)
 {
-    return ((sNdsS2DActive != 0u) || (sNdsS2DEnterPending != 0u)) ? 1 : 0;
+    return (((sNdsS2DActive != 0u) || (sNdsS2DEnterPending != 0u)) &&
+            (ndsS2DIsHome() != FALSE)) ? 1 : 0;
 }
 
 void ndsSource2DBeginFrame(void)
 {
     s32 first_previous;
 
-    if (sNdsS2DActive == 0u)
+    if ((sNdsS2DActive == 0u) || (ndsS2DIsHome() == FALSE))
     {
         return;
     }
@@ -2662,30 +2676,35 @@ s32 ndsSource2DDrawGObjModulated(struct GObj *gobj, u32 modulate_rgb)
     return 1;
 }
 
+static void __attribute__((noinline)) ndsS2DCommitPalette(void)
+{
+    vu16 *dst = (vu16 *)(void *)SPRITE_PALETTE;
+    u32 bank;
+    u32 i;
+
+    for (bank = 0u; bank < sNdsS2DBankCount; bank++)
+    {
+        for (i = 0u; i < 16u; i++)
+        {
+            dst[(bank * 16u) + i] = sNdsS2DBanks[bank].colors[i];
+        }
+    }
+    for (i = sNdsS2DHighFloor; i < 256u; i++)
+    {
+        dst[i] = sNdsS2DHighColors[i];
+    }
+    sNdsS2DPaletteDirty = 0u;
+}
+
 void ndsSource2DCommit(void)
 {
-    if (sNdsS2DActive == 0u)
+    if ((sNdsS2DActive == 0u) || (ndsS2DIsHome() == FALSE))
     {
         return;
     }
     if (sNdsS2DPaletteDirty != 0u)
     {
-        vu16 *dst = (vu16 *)(void *)SPRITE_PALETTE;
-        u32 bank;
-        u32 i;
-
-        for (bank = 0u; bank < sNdsS2DBankCount; bank++)
-        {
-            for (i = 0u; i < 16u; i++)
-            {
-                dst[(bank * 16u) + i] = sNdsS2DBanks[bank].colors[i];
-            }
-        }
-        for (i = sNdsS2DHighFloor; i < 256u; i++)
-        {
-            dst[i] = sNdsS2DHighColors[i];
-        }
-        sNdsS2DPaletteDirty = 0u;
+        ndsS2DCommitPalette();
     }
     if (sNdsS2DFrameNeedsCommit != 0u)
     {

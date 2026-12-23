@@ -89,6 +89,7 @@ only the delay changes).
 | `load_ledger.ps1 -Build [-Seconds] [-Frames]` | S4's load ledger on a walk ROM: per scene change, the VBlanks from the old scene's exit hold to the new scene's first present; `-Frames` adds the VBlanks between frames per scene (menu spikes: frames past two VBlanks; a gdb stop a frame, slow) |
 | `profile_set.ps1 -Build -Tag [-Set cast|heavy|mixes|all] [-NoSplit]` | P0's profile census on a profiling gate ROM (`-Extra NDS_CPU_PROFILE=1,NDS_CPU_PROFILE_START=200,NDS_CPU_PROFILE_FRAMES=384`): per-function cycles for the cast, the heavy roster and the mixes, one runner slot a run; `-NoSplit` when the per-frame regions do not fit DTCM |
 | `vram_census.ps1 -Build [-Gkinds] [-Kinds] [-Content]` | texture VRAM over a four-CPU match on a gate ROM built with `-Extra NDS_DIAG_COUNTERS=1`: free bytes and the largest free run at GO, live and at their minimum, peak texel and palette bytes (loop V) |
+| `menu_only.py ELF [--write]` | which single functions and tables of the main program only menus reach, and their lists in `linker/nds_frontend_overlay.ld`: a battle borrows the overlay's range, so they cost it nothing there. Again after a merge that moves much code, or when `check_frontend_overlay.py` stops a build |
 | `ram_ledger.py MAP [--diff OLD_MAP] [--section NAME]` | a build's RAM from its link map: the image, VS battle, 1P battle and menu totals, the TCMs, the image by object and by family; `--diff` the change from an older build, largest first (R0) |
 
 ## Readability (Phase C)

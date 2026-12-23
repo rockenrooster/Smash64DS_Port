@@ -748,16 +748,6 @@
       "reason": "Overlay owner uses the linker range as addresses for the exclusive scene-asset loan, not as executable code."
     },
     {
-      "source_symbol": "ndsOpeningRoomCaptureCloseUpOverlayCreation",
-      "target_symbol": "mvOpeningRoomCloseUpOverlayProcDisplay",
-      "reason": "Opening capture compares a callback address for identity; it never calls the target."
-    },
-    {
-      "source_symbol": "ndsOpeningRoomCapturePencilsCreation",
-      "target_symbol": "mvOpeningRoomCommonProcUpdate",
-      "reason": "Opening capture compares a callback address for identity; it never calls the target."
-    },
-    {
       "source_symbol": "ndsResultsEmblemRecordCapturedDisplay",
       "target_symbol": "ndsVSResultsEmblemGObj",
       "reason": "The caller returns unless scene_curr is VSResults before invoking this getter. Results dispatch reloads the frontend before scene entry."
@@ -1301,6 +1291,76 @@
       "source_symbol": "syMainThread5",
       "target_symbol": "sSYMainThread6Stack",
       "reason": "Boot-only canary write / ignored stack top: the port runs the source's threads 1-6 on coroutine stacks of its own (libultra_os.c osStartThread uses `sp` for GObj threads only), so these arrays in the overlay BSS are written once before the first frontend load and never read (syMainVerifyStackProbes is not linked)."
+    },
+    {
+      "source_symbol": "ndsSource2DEnterForScene",
+      "target_symbol": "nds_source2d.c::ndsS2DEnterNow",
+      "reason": "The 2D presenter's code and tables lie beside the scenes it serves; the resident caller goes on only while one of those scenes runs (ndsS2DIsHome, or the scene kind it is entered with), and those scenes' own code is in the same section."
+    },
+    {
+      "source_symbol": "ndsSource2DEnterPending",
+      "target_symbol": "nds_source2d.c::ndsS2DEnterNow",
+      "reason": "The 2D presenter's code and tables lie beside the scenes it serves; the resident caller goes on only while one of those scenes runs (ndsS2DIsHome, or the scene kind it is entered with), and those scenes' own code is in the same section."
+    },
+    {
+      "source_symbol": "ndsSource2DBeginFrame",
+      "target_symbol": "nds_source2d.c::ndsS2DClearBackground",
+      "reason": "The 2D presenter's code and tables lie beside the scenes it serves; the resident caller goes on only while one of those scenes runs (ndsS2DIsHome, or the scene kind it is entered with), and those scenes' own code is in the same section."
+    },
+    {
+      "source_symbol": "ndsSource2DCommit",
+      "target_symbol": "nds_source2d.c::ndsS2DCommitPalette",
+      "reason": "The 2D presenter's code and tables lie beside the scenes it serves; the resident caller goes on only while one of those scenes runs (ndsS2DIsHome, or the scene kind it is entered with), and those scenes' own code is in the same section."
+    },
+    {
+      "source_symbol": "lbCommonDrawSObjAttr",
+      "target_symbol": "ndsSource2DDrawGObjModulated",
+      "reason": "The 2D presenter's code and tables lie beside the scenes it serves; the resident caller goes on only while one of those scenes runs (ndsS2DIsHome, or the scene kind it is entered with), and those scenes' own code is in the same section."
+    },
+    {
+      "source_symbol": "gcDrawDObjTreeForGObj",
+      "target_symbol": "scene_backend.c::ndsOpeningRoomRecordDObjDrawIn",
+      "reason": "Only while nSCKindOpeningRoom runs, whose own code is in the same section."
+    },
+    {
+      "source_symbol": "gcDrawDObjTreeDLLinksForGObj",
+      "target_symbol": "scene_backend.c::ndsOpeningRoomRecordDObjDrawIn",
+      "reason": "Only while nSCKindOpeningRoom runs, whose own code is in the same section."
+    },
+    {
+      "source_symbol": "gcDrawDObjDLLinksForGObj",
+      "target_symbol": "scene_backend.c::ndsOpeningRoomRecordDObjDrawIn",
+      "reason": "Only while nSCKindOpeningRoom runs, whose own code is in the same section."
+    },
+    {
+      "source_symbol": "gcDrawDObjDLHead0",
+      "target_symbol": "scene_backend.c::ndsOpeningRoomRecordDObjDrawIn",
+      "reason": "Only while nSCKindOpeningRoom runs, whose own code is in the same section."
+    },
+    {
+      "source_symbol": "gcDrawDObjDLHead1",
+      "target_symbol": "scene_backend.c::ndsOpeningRoomRecordDObjDrawIn",
+      "reason": "Only while nSCKindOpeningRoom runs, whose own code is in the same section."
+    },
+    {
+      "source_symbol": "func_80017EC0",
+      "target_symbol": "scene_backend.c::ndsOpeningRoomRecordDrawCamera",
+      "reason": "Only while nSCKindOpeningRoom runs, whose own code is in the same section."
+    },
+    {
+      "source_symbol": "lbRelocLoadFilesExtern",
+      "target_symbol": "scene_backend.c::ndsOpeningRoomProbeSymbols",
+      "reason": "Only while nSCKindOpeningRoom runs, whose own code is in the same section."
+    },
+    {
+      "source_symbol": "ndsBaseSCManagerRunLoop",
+      "target_symbol": "mnStartupStartScene",
+      "reason": "The first scene: the dispatcher loads the overlay for every scene but a VS battle (ndsFrontendOverlayPrepareDispatch)."
+    },
+    {
+      "source_symbol": "dMNStartupTaskmanSetup",
+      "target_symbol": "mnStartupFuncStart",
+      "reason": "The first scene: the dispatcher loads the overlay for every scene but a VS battle (ndsFrontendOverlayPrepareDispatch)."
     }
   ],
   "select_pairs": [

@@ -1461,7 +1461,9 @@ static void ndsOpeningRoomRecordTextureMaterialCandidates(GObj *gobj,
         gobj, dobj, callback_marker, &visited);
 }
 
-static void ndsOpeningRoomRecordDObjDraw(GObj *gobj, u32 callback_marker)
+/* In the frontend overlay, with all else that only this movie runs. */
+static void __attribute__((noinline)) ndsOpeningRoomRecordDObjDrawIn(
+    GObj *gobj, u32 callback_marker)
 {
     DObj *dobj = (gobj != NULL) ? DObjGetStruct(gobj) : NULL;
     Gfx *first_dl = NULL;
@@ -1469,10 +1471,6 @@ static void ndsOpeningRoomRecordDObjDraw(GObj *gobj, u32 callback_marker)
     DObj *first_dobj;
     DObj *material_dobj;
 
-    if (gSCManagerSceneData.scene_curr != nSCKindOpeningRoom)
-    {
-        return;
-    }
     gNdsOpeningRoomDrawDObjCallbackCount++;
     gNdsOpeningRoomDrawBlocker =
         NDS_OPENING_ROOM_DRAW_BLOCKER_DOBJ_DISPLAY_LIST;
@@ -1681,7 +1679,8 @@ gcCaptureCameraGObj(GObj *camera_gobj, sb32 is_tag_mask_or_id)
     }
 }
 
-static void ndsOpeningRoomRecordDrawCamera(GObj *gobj, CObj *cobj)
+static void __attribute__((noinline)) ndsOpeningRoomRecordDrawCamera(
+    GObj *gobj, CObj *cobj)
 {
     if ((gobj == NULL) || (cobj == NULL))
     {
@@ -1751,6 +1750,15 @@ void func_80017DBC(GObj *gobj)
     }
     gcCaptureCameraGObj(
         gobj, (cobj->flags & COBJ_FLAG_IDENTIFIER) ? TRUE : FALSE);
+}
+
+/* Every object a battle draws comes past here. */
+static inline void ndsOpeningRoomRecordDObjDraw(GObj *gobj, u32 callback_marker)
+{
+    if (gSCManagerSceneData.scene_curr == nSCKindOpeningRoom)
+    {
+        ndsOpeningRoomRecordDObjDrawIn(gobj, callback_marker);
+    }
 }
 
 NDS_COLD void func_80017EC0(GObj *gobj)

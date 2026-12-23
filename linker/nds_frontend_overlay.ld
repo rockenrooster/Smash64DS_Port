@@ -27,6 +27,16 @@ SECTIONS {
             .text.ndsResultsOamExit.* .text.ndsResultsOamBeginFrame
             .text.ndsResultsOamBeginFrame.* .text.ndsResultsOamCommit
             .text.ndsResultsOamCommit.*)
+        /* The same of the 2D presenter; the rest of it is beside its scenes. */
+        :nds_source2d.o (.text.ndsSource2DEnterForScene .text.ndsSource2DEnterForScene.*
+            .text.ndsSource2DEnterPending .text.ndsSource2DEnterPending.*
+            .text.ndsSource2DExit .text.ndsSource2DExit.*
+            .text.ndsSource2DIsActive .text.ndsSource2DIsActive.*
+            .text.ndsSource2DBeginFrame .text.ndsSource2DBeginFrame.*
+            .text.ndsSource2DCommit .text.ndsSource2DCommit.*
+            .text.ndsS2DSceneIsTenant .text.ndsS2DSceneIsTenant.*
+            .text.ndsS2DIsHome .text.ndsS2DIsHome.*
+            .text.ndsS2DResetCache .text.ndsS2DResetCache.*)
         . = ALIGN(4);
     } >main AT>lma9 :main = 0xff
 }
@@ -51,6 +61,11 @@ SECTIONS {
         __nds_frontend_start = .;
         :battleship_sc1ptrainingmode.o (.text .text.* .rodata .rodata.*)
         :battleship_sc1pgame_runtime.o (.text.ndsSC1PLoadCommonFiles)
+        /* Single functions and tables of other files, in every part: what only
+         * that part reaches (scripts/tools/menu_only.py writes the lists). */
+        /* menu_only.py training { */
+        :nds_ifcommon_oam.o (.text.ndsIFCommonTrainingFillRect .text.ndsIFCommonTrainingFillRect.*)
+        /* } */
         . = ALIGN(32);
         __nds_frontend_training_end = .;
     } AT>ovlmem :ovl_frontend = 0xff
@@ -86,6 +101,22 @@ SECTIONS {
             .data.dSC1PManager1PChallengerOverlay .data.dSC1PManagerEndingOverlay
             .data.dSC1PManagerStaffrollOverlay .data.dSC1PManagerCongraOverlay
             .data.dSC1PManagerMessageOverlay)
+        /* menu_only.py head { */
+        :battleship_ftcommon_entry.o (.text.ftCommonAppearSetPosition .text.ftCommonAppearSetPosition.*)
+        :battleship_gmcamera.o (.text.gmCameraSetStatusAnim .text.gmCameraSetStatusAnim.*)
+        :battleship_ifcommon.o (
+            .text.ifCommonBattleBossDefeatSetGameStatus .text.ifCommonBattleBossDefeatSetGameStatus.*)
+        :nds_kirby_hat_residency.o (.text.ndsKirbyHatPrepare1PMatch .text.ndsKirbyHatPrepare1PMatch.*)
+        :nds_p7_progress.o (.text.ndsP7SetFighterUnlocked .text.ndsP7SetFighterUnlocked.*
+            .text.ndsP7SetStageUnlocked .text.ndsP7SetStageUnlocked.*)
+        :nds_p7_records.o (.text.ndsP7OnePParentBegin .text.ndsP7OnePParentBegin.*
+            .text.ndsP7OnePParentEnd .text.ndsP7OnePParentEnd.*)
+        :nds_p7_unlocks.o (.rodata.sNdsP7UnlockRows .rodata.sNdsP7UnlockRows.*
+            .text.ndsP7UnlockCompanions .text.ndsP7UnlockCompanions.*
+            .text.ndsP7UnlockCompiled .text.ndsP7UnlockCompiled.* .text.ndsP7UnlockDeliver .text.ndsP7UnlockDeliver.*
+            .text.ndsP7UnlockMatch .text.ndsP7UnlockMatch.* .text.ndsP7UnlockPending .text.ndsP7UnlockPending.*
+            .text.ndsP7UnlockRow .text.ndsP7UnlockRow.*)
+        /* } */
         . = ALIGN(32);
         __nds_frontend_1p_gdonkey = .;
     } AT>ovlmem :ovl_frontend = 0xff
@@ -228,6 +259,82 @@ SECTIONS {
         :battleship_scautodemofiles.o (.text .text.* .rodata .rodata.*)
         :battleship_scexplain.o (.text .text.* .rodata .rodata.*)
         :battleship_scexplainfiles.o (.text .text.* .rodata .rodata.*)
+        /* The 2D presenter of the 1P intro, stage clear, continue, challenger,
+         * message, staff roll and congratulations scenes, all in this section
+         * (ndsS2DSceneIsTenant), but its resident entry points. */
+        :nds_source2d.o (.text .text.* .rodata .rodata.*)
+        /* menu_only.py middle { */
+        :battleship_lbparticle.o (
+            .text.ndsParticleDrawOwnTextureParallelogram .text.ndsParticleDrawOwnTextureParallelogram.*)
+        :battleship_mnstartup.o (.text.mnStartupFuncStart .text.mnStartupFuncStart.*
+            .text.mnStartupLogoThreadUpdate .text.mnStartupLogoThreadUpdate.*
+            .text.mnStartupStartScene .text.mnStartupStartScene.*)
+        :battleship_scsubsyscontroller.o (
+            .text.scSubsysControllerGetPlayerStickInRangeLR .text.scSubsysControllerGetPlayerStickInRangeLR.*
+            .text.scSubsysControllerGetPlayerStickInRangeUD .text.scSubsysControllerGetPlayerStickInRangeUD.*
+            .text.scSubsysControllerGetPlayerStickLR .text.scSubsysControllerGetPlayerStickLR.*
+            .text.scSubsysControllerGetPlayerStickUD .text.scSubsysControllerGetPlayerStickUD.*)
+        :battleship_sys_video.o (.text.syVideoSetCenterOffsets .text.syVideoSetCenterOffsets.*
+            .text.syVideoSetFlags .text.syVideoSetFlags.*)
+        :nds_audio_assets.o (.text.ndsAudioAssetDiagnosticsReset .text.ndsAudioAssetDiagnosticsReset.*)
+        :nds_audio_bgm.o (.text.ndsAudioBgmDiagnosticsReset .text.ndsAudioBgmDiagnosticsReset.*)
+        :nds_audio_fgm.o (.text.ndsAudioFgmDiagnosticsReset .text.ndsAudioFgmDiagnosticsReset.*)
+        :nds_platform.o (.text.ndsPlatformClearOriginalSpritePreview .text.ndsPlatformClearOriginalSpritePreview.*
+            .text.ndsPlatformSet3DViewportSource .text.ndsPlatformSet3DViewportSource.*
+            .text.ndsPlatformTransitionSnapshotToN64Frame .text.ndsPlatformTransitionSnapshotToN64Frame.*)
+        :scene_backend.o (.text.ndsCollisionRuntimeDiagnosticsReset .text.ndsCollisionRuntimeDiagnosticsReset.*
+            .text.ndsOpeningMarioRecordRunTick .text.ndsOpeningMarioRecordRunTick.*
+            .text.ndsOpeningNameRecordRunTick .text.ndsOpeningNameRecordRunTick.*
+            .text.ndsOpeningNameRecordStart .text.ndsOpeningNameRecordStart.*
+            .text.ndsOpeningRoomCObjViewportIsSet .text.ndsOpeningRoomCObjViewportIsSet.*
+            .text.ndsOpeningRoomCaptureBossShadowCountsBefore .text.ndsOpeningRoomCaptureBossShadowCountsBefore.*
+            .text.ndsOpeningRoomCaptureBossShadowCreation .text.ndsOpeningRoomCaptureBossShadowCreation.*
+            .text.ndsOpeningRoomCaptureCloseUpOverlayCameraCountsBefore .text.ndsOpeningRoomCaptureCloseUpOverlayCameraCountsBefore.*
+            .text.ndsOpeningRoomCaptureCloseUpOverlayCameraCreation .text.ndsOpeningRoomCaptureCloseUpOverlayCameraCreation.*
+            .text.ndsOpeningRoomCaptureCloseUpOverlayCreation .text.ndsOpeningRoomCaptureCloseUpOverlayCreation.*
+            .text.ndsOpeningRoomCaptureDeskCountsBefore .text.ndsOpeningRoomCaptureDeskCountsBefore.*
+            .text.ndsOpeningRoomCaptureDeskCreation .text.ndsOpeningRoomCaptureDeskCreation.*
+            .text.ndsOpeningRoomCaptureHazeCountsBefore .text.ndsOpeningRoomCaptureHazeCountsBefore.*
+            .text.ndsOpeningRoomCaptureHazeCreation .text.ndsOpeningRoomCaptureHazeCreation.*
+            .text.ndsOpeningRoomCaptureLogoCameraCountsBefore .text.ndsOpeningRoomCaptureLogoCameraCountsBefore.*
+            .text.ndsOpeningRoomCaptureLogoCameraCreation .text.ndsOpeningRoomCaptureLogoCameraCreation.*
+            .text.ndsOpeningRoomCaptureLogoCountsBefore .text.ndsOpeningRoomCaptureLogoCountsBefore.*
+            .text.ndsOpeningRoomCaptureLogoCreation .text.ndsOpeningRoomCaptureLogoCreation.*
+            .text.ndsOpeningRoomCaptureOutsideCountsBefore .text.ndsOpeningRoomCaptureOutsideCountsBefore.*
+            .text.ndsOpeningRoomCaptureOutsideCreation .text.ndsOpeningRoomCaptureOutsideCreation.*
+            .text.ndsOpeningRoomCapturePencilsCountsBefore .text.ndsOpeningRoomCapturePencilsCountsBefore.*
+            .text.ndsOpeningRoomCapturePencilsCreation .text.ndsOpeningRoomCapturePencilsCreation.*
+            .text.ndsOpeningRoomCaptureScene1CameraCountsBefore .text.ndsOpeningRoomCaptureScene1CameraCountsBefore.*
+            .text.ndsOpeningRoomCaptureScene1CameraCreation .text.ndsOpeningRoomCaptureScene1CameraCreation.*
+            .text.ndsOpeningRoomCaptureScene2CameraCountsBefore .text.ndsOpeningRoomCaptureScene2CameraCountsBefore.*
+            .text.ndsOpeningRoomCaptureScene2CameraCreation .text.ndsOpeningRoomCaptureScene2CameraCreation.*
+            .text.ndsOpeningRoomCaptureScene2CameraEjectBefore .text.ndsOpeningRoomCaptureScene2CameraEjectBefore.*
+            .text.ndsOpeningRoomCaptureSpotlightCountsBefore .text.ndsOpeningRoomCaptureSpotlightCountsBefore.*
+            .text.ndsOpeningRoomCaptureSpotlightCreation .text.ndsOpeningRoomCaptureSpotlightCreation.*
+            .text.ndsOpeningRoomCaptureSunlightCountsBefore .text.ndsOpeningRoomCaptureSunlightCountsBefore.*
+            .text.ndsOpeningRoomCaptureSunlightCreation .text.ndsOpeningRoomCaptureSunlightCreation.*
+            .text.ndsOpeningRoomCaptureWallpaperCameraCountsBefore .text.ndsOpeningRoomCaptureWallpaperCameraCountsBefore.*
+            .text.ndsOpeningRoomCaptureWallpaperCameraCreation .text.ndsOpeningRoomCaptureWallpaperCameraCreation.*
+            .text.ndsOpeningRoomDObjDrawableForCallback .text.ndsOpeningRoomDObjDrawableForCallback.*
+            .text.ndsOpeningRoomFindDObjCandidateRecurse .text.ndsOpeningRoomFindDObjCandidateRecurse.*
+            .text.ndsOpeningRoomGetDObjDLForCallback .text.ndsOpeningRoomGetDObjDLForCallback.*
+            .text.ndsOpeningRoomMakeDObjMeta .text.ndsOpeningRoomMakeDObjMeta.*
+            .text.ndsOpeningRoomMakeTextureMObjMask .text.ndsOpeningRoomMakeTextureMObjMask.*
+            .text.ndsOpeningRoomProbeSymbols .text.ndsOpeningRoomProbeSymbols.*
+            .text.ndsOpeningRoomReadPointerArrayEntry .text.ndsOpeningRoomReadPointerArrayEntry.*
+            .text.ndsOpeningRoomRecordBossShadowEject .text.ndsOpeningRoomRecordBossShadowEject.*
+            .text.ndsOpeningRoomRecordDObjDrawIn .text.ndsOpeningRoomRecordDObjDrawIn.*
+            .text.ndsOpeningRoomRecordDrawCamera .text.ndsOpeningRoomRecordDrawCamera.*
+            .text.ndsOpeningRoomRecordLogoEject .text.ndsOpeningRoomRecordLogoEject.*
+            .text.ndsOpeningRoomRecordOverlayEject .text.ndsOpeningRoomRecordOverlayEject.*
+            .text.ndsOpeningRoomRecordScene2CameraEject .text.ndsOpeningRoomRecordScene2CameraEject.*
+            .text.ndsOpeningRoomRecordSunlightEject .text.ndsOpeningRoomRecordSunlightEject.*
+            .text.ndsOpeningRoomRecordTextureMaterialDObj .text.ndsOpeningRoomRecordTextureMaterialDObj.*
+            .text.ndsOpeningRoomRecordTextureMaterialRecurse .text.ndsOpeningRoomRecordTextureMaterialRecurse.*
+            .text.ndsRelocRegisterSyntheticFile .text.ndsRelocRegisterSyntheticFile.*
+            .text.ndsResetStartupDiagnostics .text.ndsResetStartupDiagnostics.*)
+        :video_blackout.o (.text.ndsVideoSetSceneFade .text.ndsVideoSetSceneFade.*)
+        /* } */
         /* 1P-only TUs (2026-09-28): Training CSS, bonus stages, Master Hand
          * (fighter, bullet, Final Destination wallpaper), Race to the Finish
          * ground and its two ground items. Every resident entry is selected by
@@ -293,6 +400,15 @@ SECTIONS {
          * Results' own scene code and the sprite backend's VSResults branch
          * call it. */
         :nds_results_oam.o (.text .text.* .rodata .rodata.*)
+        /* menu_only.py results { */
+        :battleship_lbtransition.o (.text.lbTransitionMakeCamera .text.lbTransitionMakeCamera.*
+            .text.lbTransitionMakeTransition .text.lbTransitionMakeTransition.*
+            .text.lbTransitionSetupTransition .text.lbTransitionSetupTransition.*
+            .text.ndsBaseLBTransitionSetupTransition .text.ndsBaseLBTransitionSetupTransition.*)
+        :battleship_sys_controller.o (.text.ndsControllerEdgeTelemetryReset .text.ndsControllerEdgeTelemetryReset.*)
+        :controller_backend.o (.text.ndsControllerLiveButtons .text.ndsControllerLiveButtons.*)
+        :nds_p7_records.o (.text.ndsP7RecordsAddMatch .text.ndsP7RecordsAddMatch.*)
+        /* } */
         . = ALIGN(32);
     } AT>ovlmem :ovl_frontend = 0xff
 
@@ -319,6 +435,48 @@ SECTIONS {
         /* The native sound test (nds_menu_shell.o) names these. */
         :battleship_mnsoundtest.o (.data.dMNSoundTestMusicIDs
             .data.dMNSoundTestSoundIDs .data.dMNSoundTestVoiceIDs)
+        /* menu_only.py select { */
+        :battleship_ftmanager.o (
+            .text.ndsFTManagerRestoreKirbyPreviewMainMotion .text.ndsFTManagerRestoreKirbyPreviewMainMotion.*)
+        :battleship_lbbackup.o (.text.lbBackupClear1PHighScore .text.lbBackupClear1PHighScore.*
+            .text.lbBackupClearAllData .text.lbBackupClearAllData.*
+            .text.lbBackupClearBonusStageTime .text.lbBackupClearBonusStageTime.*
+            .text.lbBackupClearNewcomers .text.lbBackupClearNewcomers.*
+            .text.lbBackupClearPrize .text.lbBackupClearPrize.*
+            .text.lbBackupClearVSRecord .text.lbBackupClearVSRecord.*
+            .text.lbBackupCorrectErrors .text.lbBackupCorrectErrors.*)
+        :nds_audio_bgm.o (.text.ndsAudioBgmSetVolumeFade .text.ndsAudioBgmSetVolumeFade.*
+            .text.syAudioSetBGMVolumeFade .text.syAudioSetBGMVolumeFade.*)
+        :nds_audio_fgm.o (.text.ndsAudioFgmLendTail .text.ndsAudioFgmLendTail.*
+            .text.ndsAudioFgmPlayWhenRoom .text.ndsAudioFgmPlayWhenRoom.*
+            .text.ndsAudioFgmPrefetch .text.ndsAudioFgmPrefetch.* .text.ndsAudioFgmSettle .text.ndsAudioFgmSettle.*)
+        :nds_match_config.o (.text.ndsMatchConfigItemTogglesFromRows .text.ndsMatchConfigItemTogglesFromRows.*)
+        :nds_net_link.o (.text.ndsNetLinkGetUserName .text.ndsNetLinkGetUserName.*
+            .text.ndsNetLinkStart .text.ndsNetLinkStart.*)
+        :nds_net_lobby.o (.text.ndsNetGuestSendStartAck .text.ndsNetGuestSendStartAck.*
+            .text.ndsNetHostOpen .text.ndsNetHostOpen.* .text.ndsNetHostSendLobby .text.ndsNetHostSendLobby.*
+            .text.ndsNetJoinPoll .text.ndsNetJoinPoll.* .text.ndsNetJoinRequest .text.ndsNetJoinRequest.*
+            .text.ndsNetJoinRooms .text.ndsNetJoinRooms.* .text.ndsNetJoinScanOpen .text.ndsNetJoinScanOpen.*
+            .text.ndsNetJoinSend .text.ndsNetJoinSend.* .text.ndsNetLobbyGuestSnapshot .text.ndsNetLobbyGuestSnapshot.*
+            .text.ndsNetLobbyHostPublish .text.ndsNetLobbyHostPublish.*
+            .text.ndsNetLobbyHostSetPhase .text.ndsNetLobbyHostSetPhase.*
+            .text.ndsNetLobbyHostStartMatch .text.ndsNetLobbyHostStartMatch.*
+            .text.ndsNetLobbyHostTakeProposal .text.ndsNetLobbyHostTakeProposal.*
+            .text.ndsNetLobbyMatchOver .text.ndsNetLobbyMatchOver.*
+            .text.ndsNetLobbyP7FighterOpen .text.ndsNetLobbyP7FighterOpen.*
+            .text.ndsNetLobbyP7StageOpen .text.ndsNetLobbyP7StageOpen.* .text.ndsNetLobbyPump .text.ndsNetLobbyPump.*
+            .text.ndsNetLobbyReadyMask .text.ndsNetLobbyReadyMask.* .text.ndsNetLobbyReceive .text.ndsNetLobbyReceive.*
+            .text.ndsNetLobbyRulesText .text.ndsNetLobbyRulesText.* .text.ndsNetRadioUp .text.ndsNetRadioUp.*)
+        :nds_net_session.o (.text.ndsNetLockstepConfigure .text.ndsNetLockstepConfigure.*)
+        :nds_net_ui.o (.text.ndsNetUiLobbyStatus .text.ndsNetUiLobbyStatus.*)
+        :nds_p7_progress.o (.text.ndsP7ClearAll .text.ndsP7ClearAll.*
+            .text.ndsP7ClearFighters .text.ndsP7ClearFighters.* .text.ndsP7ClearStages .text.ndsP7ClearStages.*
+            .text.ndsP7UnlockAll .text.ndsP7UnlockAll.*)
+        :nds_p7_records.o (.text.ndsP7OnePRecordsClear .text.ndsP7OnePRecordsClear.*
+            .text.ndsP7OnePRecordsVisit .text.ndsP7OnePRecordsVisit.* .text.ndsP7RecordsClear .text.ndsP7RecordsClear.*
+            .text.ndsP7RecordsReadRange .text.ndsP7RecordsReadRange.*)
+        :nds_platform.o (.text.ndsPlatformSetTitleFireFrame .text.ndsPlatformSetTitleFireFrame.*)
+        /* } */
         . = ALIGN(32);
         __nds_frontend_select_end = .;
     } AT>ovlmem :ovl_frontend = 0xff
@@ -381,6 +539,9 @@ SECTIONS {
         :nds_stage_preview.o (.bss.sView)
         :nds_fighter_preview.o (.bss.sPreviews)
         :nds_menu_shell.o (.bss.sCssCard)
+        /* What the kit's Enter reads from the card, and what it copies through. */
+        :nds_ui_kit.o (.bss.sNdsUiKitGlyphs .bss.sNdsUiKitStaging
+            .bss.sNdsUiKitTitleAnimLine)
         :battleship_mnscreenadjust.o (.bss.sMNScreenAdjustStatusBuffer)
         :battleship_mnscreenadjust.o (.bss.sMNScreenAdjustForceStatusBuffer)
         :battleship_sc1pstageclear.o (.bss.sSC1PStageClearForceStatusBuffer)
@@ -412,6 +573,9 @@ SECTIONS {
         /* The Results OBJ tenant's tables (P8 R6), which its Enter rebuilds. */
         :nds_results_oam.o (.bss.sNdsResultsCells .bss.sNdsResultsPalettes
             .bss.sNdsResultsPlanMemo .bss.sNdsResultsIndexedScratch)
+        /* The 2D presenter's tables: its Enter starts them empty. */
+        :nds_source2d.o (.bss.sNdsS2DPlanMemo .bss.sNdsS2DCells .bss.sNdsS2DBanks
+            .bss.sNdsS2DCI8 .bss.sNdsS2DHighColors .bss.sNdsS2DScratch)
         :battleship_mntraining.o (.bss.sMNPlayers1PTrainingStatusBuffer)
         :battleship_mntraining.o (.bss.sMNPlayers1PTrainingForceStatusBuffer)
         . = ALIGN(32);

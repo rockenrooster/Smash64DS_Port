@@ -123,8 +123,10 @@ works very differently, so **no N64 graphics commands are interpreted on the DS*
 | ARM7's own WRAM | 64 KB | The ARM7 program. Full; parts of the ARM7's work run from main RAM. |
 
 The menus' code and data live in an **overlay**: a region of memory a battle borrows for its own data while no menu
-runs, loaded again when a menu needs it. Each screen also gets a memory arena that is cleared when the next screen
-starts.
+runs, loaded again when a menu needs it. A script finds what else in the program only menus reach and moves it there
+(`scripts/tools/menu_only.py`); every build checks that a battle never calls into it. Each screen also gets a memory
+arena that is cleared when the next screen starts. What a battle leaves free holds fighter motions, so that fewer are
+read from the card.
 
 The current numbers are in [P8/P8_STATUS.md](P8/P8_STATUS.md), and how RAM is budgeted is in
 [RAM_RECOVERY_PLAN.md](RAM_RECOVERY_PLAN.md).

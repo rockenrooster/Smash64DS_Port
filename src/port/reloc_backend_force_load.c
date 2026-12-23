@@ -1245,7 +1245,7 @@ NDS_COLD size_t lbRelocLoadFilesExtern(u32 *ids, u32 len, void **files, void *he
             ((gNdsOpeningRoomRelocPointerFixupMask & NDS_RELOC_OPENING_ROOM_FILE_MASK) ==
              NDS_RELOC_OPENING_ROOM_FILE_MASK))
         {
-            ndsRelocProbeOpeningRoomSymbols(files);
+            ndsOpeningRoomProbeSymbols(files);
         }
         /* Full data fixup still requires mixed-width struct fixups and
          * renderer-specific texture/display-list fixups. Keep the existing
