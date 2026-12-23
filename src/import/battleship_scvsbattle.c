@@ -128,6 +128,46 @@ static u32 sNdsSCVSBattleLastBattleFree = 0xffffffffu;
  * one: it shares the card (the ARM7's sReport says how long its packets took). */
 __attribute__((used)) volatile u32 gNdsLabLoadMusic;
 #endif
+/* Whose files the load takes with player `i`'s: the contents on his kind, in the
+ * players' order, and then the kind itself (ftManagerSetupFilesAllKind). */
+static u32 ndsSCVSBattleReadAheadKind(uint16_t *keys, s32 i, sb32 pair)
+{
+    const SCPlayerData *players = gSCManagerBattleState->players;
+    const s32 fkind = players[i].fkind;
+    sb32 is_kind = FALSE;
+    u32 count = 0u;
+    s32 k;
+
+    for (k = 0; k < GMCOMMON_PLAYERS_MAX; k++)
+    {
+        if ((players[k].pkind == nFTPlayerKindNot) || (players[k].fkind != fkind))
+        {
+            continue;
+        }
+        if (k < i)
+        {
+            return 0u;                  /* they came with that player */
+        }
+#if NDS_P4
+        if (gNdsP4PlayerContent[k] != 0u)
+        {
+            keys[count++] = NDS_LOAD_AHEAD_CONTENT(gNdsP4PlayerContent[k]);
+            continue;
+        }
+#endif
+        is_kind = TRUE;
+    }
+    if (is_kind != FALSE)
+    {
+        keys[count++] = NDS_LOAD_AHEAD_KIND(fkind);
+        if (pair != FALSE)
+        {
+            keys[count++] = NDS_LOAD_AHEAD_PAIR(fkind);
+        }
+    }
+    return count;
+}
+
 /* What this match reads from here on, ahead of it. */
 static void ndsSCVSBattleReadAhead(void)
 {
@@ -143,21 +183,10 @@ static void ndsSCVSBattleReadAhead(void)
     keys[count++] = NDS_LOAD_AHEAD_STAGE(gSCManagerBattleState->gkind);
     for (i = 0; i < GMCOMMON_PLAYERS_MAX; i++)
     {
-        const SCPlayerData *player = &gSCManagerBattleState->players[i];
-
-        if (player->pkind == nFTPlayerKindNot)
+        if (gSCManagerBattleState->players[i].pkind != nFTPlayerKindNot)
         {
-            continue;
+            count += ndsSCVSBattleReadAheadKind(&keys[count], i, pair);
         }
-#if NDS_P4
-        if (gNdsP4PlayerContent[i] != 0u)
-        {
-            keys[count++] = NDS_LOAD_AHEAD_CONTENT(gNdsP4PlayerContent[i]);
-            continue;
-        }
-#endif
-        keys[count++] = NDS_LOAD_AHEAD_KIND(player->fkind);
-        if (pair != FALSE) keys[count++] = NDS_LOAD_AHEAD_PAIR(player->fkind);
     }
     ndsLoadAheadBegin(keys, count);
 }

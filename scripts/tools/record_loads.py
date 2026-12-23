@@ -53,6 +53,11 @@ PORT = 7820
 # many times as it would have to takes them in turns.
 RESTLESS = 3
 PHASES_MOST = 32
+# A file's next sector is listed right behind the one before it when the load
+# comes to it so many sectors later or sooner: a card begins anew less often.
+NEAR = 48
+# What only fighters read: two matches on a stage may have one in common.
+FIGHTERS_OWN = ("animation/", "reloc/reloc_animations/")
 
 
 def registry(build: Path) -> tuple[list[tuple[str, int, int, str]], dict[int, str]]:
@@ -64,7 +69,7 @@ def registry(build: Path) -> tuple[list[tuple[str, int, int, str]], dict[int, st
         fighters.append(("content", int(m[1]), kind_of[m[3]], m[2]))
     stages = dict(STAGES)
     header = build / "p5/nds_p5_native_stages.generated.h"
-    for m in re.finditer(r"X\((\d+), \w+, (\w+),", header.read_text() if header.is_file() else ""):
+    for m in re.finditer(r"X\((\d+), [A-Z]\w*, ([a-z]\w*),", header.read_text() if header.is_file() else ""):
         if int(m[1]) in P5_VERSUS:
             stages[int(m[1])] = m[2]
     return fighters, stages
@@ -174,12 +179,14 @@ def whose(found: dict[str, list], keys: dict[str, set]) -> dict[tuple[str, int],
         for unit in reads:
             where[unit].add(match)
     lists: dict[tuple[str, int], list[str]] = {}
-    known: dict[frozenset, list[str]] = {}
+    known: dict[tuple[frozenset, bool], list[str]] = {}
     for unit, seen in where.items():
-        key = frozenset(seen)
+        own = unit[0].startswith(FIGHTERS_OWN)
+        key = (frozenset(seen), own)
         if key not in known:
             left, chosen = set(seen), []
-            fitting = [k for k, there in keys.items() if there <= seen]
+            fitting = [k for k, there in keys.items() if there <= seen and
+                       not (own and k.startswith("stage"))]
             while left and fitting:
                 best = max(fitting, key=lambda k: (len(keys[k] & left), -len(keys[k])))
                 if not keys[best] & left:
@@ -189,6 +196,20 @@ def whose(found: dict[str, list], keys: dict[str, set]) -> dict[tuple[str, int],
             known[key] = chosen
         lists[unit] = known[key]
     return lists
+
+
+def together(units: list[tuple[str, int]], rank: dict[tuple[str, int], float]) -> list[tuple[str, int]]:
+    """In the order of their ranks, a file's sectors one behind the other as far as they are wanted about then."""
+    left, out = set(units), []
+    for unit in sorted(units, key=lambda u: (rank[u], u)):
+        while unit in left:
+            left.remove(unit)
+            out.append(unit)
+            after = (unit[0], unit[1] + 1)
+            if after not in left or abs(rank[after] - rank[unit]) > NEAR:
+                break
+            unit = after
+    return out
 
 
 def arrange(found: dict[str, list], keys: dict[str, set], lists: dict, scene: str) -> tuple[dict, list[int]]:
@@ -233,8 +254,8 @@ def arrange(found: dict[str, list], keys: dict[str, set], lists: dict, scene: st
     for (owner, unit), at in entry.items():
         rows[owner][2 * (bisect.bisect_right(marks, at) - 1) + 1].append(unit)
     for owner, phases in rows.items():
-        for units in phases.values():
-            units.sort(key=lambda u: place[u] if owner == scene else inner[owner, u])
+        for phase, units in phases.items():
+            phases[phase] = together(units, {u: place[u] if owner == scene else inner[owner, u] for u in units})
     turns = []
     for phase in range(1, 2 * len(marks), 2):
         fighters = {u: o for o in rows if o.split()[0] in ("kind", "content") for u in rows[o].get(phase, ())}

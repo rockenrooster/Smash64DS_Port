@@ -20,6 +20,9 @@ then takes a little longer and is as right as ever. So a row whose file the ROM
 does not have (version A has neither Ike nor Palutena), or that lies behind a
 file's end, is left out, and so is what is too much; the build says so once.
 
+A file is opened by the page of names.bin that has its name. So before the files
+that lie together come the pages with their names, which the text does not say.
+
 The rows of loads.bin are places in the finished ROM, and the file has to be in
 it before ndstool lays it out: the ROM recipe (mk/rules_arm7.mk) reserves it and
 fills it in last, as it does names.bin.
@@ -37,7 +40,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from nds_nitrofs_names import rom_files  # noqa: E402
+from nds_nitrofs_names import NAME as NAMES, page_of, rom_files  # noqa: E402
 
 LISTS = HERE / "loads/load_lists.txt"
 NAME = "loads.bin"
@@ -97,7 +100,11 @@ class Lists:
 
 def rows_of(rows, places: dict[str, tuple[int, int]], turns: int) -> tuple[list[int], int]:
     """One list's words, and how many of its rows this ROM does not have."""
-    parts: list[list[int]] = []         # phase, first sector, sector behind the last
+    names = places.get(NAMES, (0, 0))
+    pages = (names[1] - names[0]) // SECTOR - 1         # the first sector is its head
+    parts: list[list] = []      # phase, first sector, sector behind the last, pages of names
+    opened: set[str] = set()
+    known: set[int] = set()
     gone = 0
     for phase, path, start, size in sorted(rows, key=lambda row: row[0]):
         place = places.get(path)
@@ -109,18 +116,24 @@ def rows_of(rows, places: dict[str, tuple[int, int]], turns: int) -> tuple[list[
         if parts and parts[-1][0] == phase and parts[-1][1] <= first <= parts[-1][2] + HOLE:
             parts[-1][2] = max(parts[-1][2], last)
         else:
-            parts.append([phase, first, last])
+            parts.append([phase, first, last, []])
+        if pages > 0 and path not in opened:
+            opened.add(path)
+            page = names[0] // SECTOR + 1 + page_of(path, pages)
+            if page not in known:
+                known.add(page)
+                parts[-1][3].append(page)
     words = []
-    for phase, first, last in parts:
+    for phase, first, last, needed in parts:
         most = TURN if turns >> phase & 1 else MOST
-        while first < last:
-            count = min(most, last - first)
+        pieces = [(page, page + 1) for page in sorted(needed)] + [
+            (at, min(at + most, last)) for at in range(first, last, most)]
+        for at, end in pieces:
             # Behind what a row can name, or more than the game takes of a list.
-            if last > SECTORS or len(words) == ROWS_MOST:
+            if end > SECTORS or len(words) == ROWS_MOST:
                 gone += 1
                 break
-            words.append(first | count << 19 | phase << 27)
-            first += count
+            words.append(at | (end - at) << 19 | phase << 27)
     return words, gone
 
 
@@ -153,14 +166,15 @@ def table(lists: Lists, places: dict[str, tuple[int, int]], own: int, files: int
 
 def reserve(folder: Path, lists: Lists) -> int:
     """As large as it can get: every file on its own, none next to another, a row
-    more for each hole that is read along, and before each list, to keep it in one
-    sector, no more than its own size."""
+    more for each hole that is read along and one for each page of names, and
+    before each list, to keep it in one sector, no more than its own size."""
     places, at = {}, 0
     for path in sorted(p for p in folder.rglob("*") if p.is_file()):
         size = path.stat().st_size
         places[path.relative_to(folder).as_posix()] = (at, at + size)
         at += (-(-size // SECTOR) + HOLE + 1) * SECTOR
-    words = HEAD + sum(1 + 2 * (len(rows_of(rows, places, lists.turns)[0]) + len(rows) + 1)
+    places.pop(NAMES, None)
+    words = HEAD + sum(1 + 2 * (len(rows_of(rows, places, lists.turns)[0]) + 2 * len(rows) + 1)
                        for rows in lists.rows.values())
     empty = b"\xff" * (-(-4 * words // SECTOR) * SECTOR)
     target = folder / NAME

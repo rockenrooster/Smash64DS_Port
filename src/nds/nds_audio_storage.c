@@ -628,7 +628,10 @@ int ndsAudioStorageFindFile(const char *path)
             gNdsAudioStorageNameReads++;
             /* Without it a name is found all the same: no load waits for it. */
             gNdsCardOptional++;
-            read = ndsAudioStorageCall(NDS_AUDIO_STORAGE_READ_CARD,
+            read = (ndsLoadAheadTake(sStorageNamesOffset + page * NDS_STORAGE_SECTOR,
+                                     sStorageNames, sizeof(sStorageNames)) ==
+                    sizeof(sStorageNames)) ||
+                   ndsAudioStorageCall(NDS_AUDIO_STORAGE_READ_CARD,
                                        sStorageNamesOffset + page * NDS_STORAGE_SECTOR,
                                        sStorageNames, sizeof(sStorageNames));
             gNdsCardOptional--;

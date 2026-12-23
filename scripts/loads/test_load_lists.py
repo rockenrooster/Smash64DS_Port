@@ -108,6 +108,27 @@ def test_rows_are_the_places_in_this_rom():
     assert gone == 2 and 0x413 not in found
 
 
+def test_the_names_come_before_the_files_that_need_them():
+    files = {"a/one": 700, "a/two": 512, "b/map": 5000, "names.bin": 17 * 512, "loads.bin": 2048}
+    data, place = rom(files)
+    _, filled, gone = tool.filled(data, tool.Lists("""
+[scene 22]
+0 a/one
+0 a/two
+1 b/map 512 100
+1 a/one
+3 b/map 2048 512
+"""))
+    sector = {name: at[0] // 512 for name, at in place.items()}
+    page = lambda path: sector["names.bin"] + 1 + tool.page_of(path, 16)  # noqa: E731
+    pages = sorted({page("a/one"), page("a/two")})
+    want = [(0, at, 1) for at in pages] + [(0, sector["a/one"], 3)]
+    want += [] if page("b/map") in pages else [(1, page("b/map"), 1)]
+    # Each page once, and none before a file that has been open.
+    want += [(1, sector["b/map"] + 1, 1), (1, sector["a/one"], 2), (3, sector["b/map"] + 4, 1)]
+    assert lists_in(filled)[0x116] == want and gone == 0
+
+
 def test_a_stale_text_never_stops_a_build(tmp_path, monkeypatch, capsys):
     folder = tmp_path / "nitrofs"
     (folder / "a").mkdir(parents=True)
@@ -157,7 +178,8 @@ def test_what_is_reserved_is_always_enough():
             made = (Path(tmp) / "loads.bin").stat().st_size
         order = list(files)
         chance.shuffle(order)
-        data, _ = rom({**{name: files[name] for name in order}, "loads.bin": made}, gap=chance.choice((0, 0, 512, 5120)))
+        data, _ = rom({**{name: files[name] for name in order}, "loads.bin": made, "names.bin": 512 * chance.choice((1, 17, 129))},
+                      gap=chance.choice((0, 0, 512, 5120)))
         tool.filled(data, lists)
 
 
@@ -168,6 +190,16 @@ def test_the_text_of_this_tree(capsys):
     assert "record_loads.py" in header
     for key, rows in lists.rows.items():
         assert all(path and not path.startswith("/") for _, path, _, _ in rows), hex(key)
+
+
+def test_a_files_sectors_stay_together():
+    rank = {("a", 0): 0, ("b", 0): 1, ("a", 1): 2, ("b", 1): 3, ("c", 0): 4, ("a", 2): 200, ("c", 1): 4}
+    units = list(rank)
+    assert record_loads.together(units, rank) == [("a", 0), ("a", 1), ("b", 0), ("b", 1), ("c", 0), ("c", 1), ("a", 2)]
+    chance = random.Random(3)
+    for _ in range(50):
+        rank = {(f"f{chance.randrange(9)}", s): chance.randrange(400) for s in range(120)}
+        assert sorted(record_loads.together(list(rank), rank)) == sorted(rank)
 
 
 def test_the_recorder_finds_whose_a_file_is():
