@@ -536,7 +536,7 @@ ndsFtrLeanLookEach(const u32 *words, u32 count, const NDSFtrLeanLook *look,
             }
             params += n;
         }
-        i += (params != 0u) ? params : 1u;
+        i += params + ndsFtrLeanPackPad(header);
     }
     return ((i == count) && (w == end) && (palette == 0xffffffffu)) ?
         TRUE : FALSE;

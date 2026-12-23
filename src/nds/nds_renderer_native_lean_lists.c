@@ -19,15 +19,19 @@ typedef struct NDSFtrLeanPacker
     u32 capacity;
     u32 cmd_word;
     u32 cmd_slot;
-    u32 header_params;
+    u32 last_params;            /* of the open header's last command */
     u32 header_valid;
     u32 fault;
 } NDSFtrLeanPacker;
 
 /* The packed GX command: a header word carries up to four opcodes and
- * each opcode's parameters follow in order; a header whose commands take no
- * parameters at all gets one dummy word before the next header. Returns the
- * index of the command's first parameter word. */
+ * each opcode's parameters follow in order. The last one must have a parameter
+ * (GBATEK, GXFIFO: "top-most packed command MUST have parameters"; libnds,
+ * glCallList: "sometimes a problem"; an emulator accepts it silently), so a
+ * header whose last command has none gets one dummy word, a 0: its parameter to
+ * a chip that takes one, a header of NOPs to one that does not. Every walk over
+ * packed words steps over it (ndsFtrLeanPackPad). Returns the index of the
+ * command's first parameter word. */
 static u32 ndsFtrLeanPack(NDSFtrLeanPacker *pk, u32 opcode, u32 param_count)
 {
     u32 first;
@@ -38,7 +42,7 @@ static u32 ndsFtrLeanPack(NDSFtrLeanPacker *pk, u32 opcode, u32 param_count)
     }
     if (pk->cmd_slot >= 4u)
     {
-        if ((pk->header_valid != 0u) && (pk->header_params == 0u))
+        if ((pk->header_valid != 0u) && (pk->last_params == 0u))
         {
             if (pk->count >= pk->capacity)
             {
@@ -55,7 +59,6 @@ static u32 ndsFtrLeanPack(NDSFtrLeanPacker *pk, u32 opcode, u32 param_count)
         pk->cmd_word = pk->count++;
         pk->words[pk->cmd_word] = 0u;
         pk->cmd_slot = 0u;
-        pk->header_params = 0u;
         pk->header_valid = 1u;
     }
     if (pk->count + param_count > pk->capacity)
@@ -65,7 +68,7 @@ static u32 ndsFtrLeanPack(NDSFtrLeanPacker *pk, u32 opcode, u32 param_count)
     }
     pk->words[pk->cmd_word] |= opcode << (pk->cmd_slot * 8u);
     pk->cmd_slot++;
-    pk->header_params += param_count;
+    pk->last_params = param_count;
     first = pk->count;
     pk->count += param_count;
     return first;
@@ -1068,7 +1071,7 @@ static void ndsFtrLeanPackClose(NDSFtrLeanPacker *pk)
     {
         return;
     }
-    if ((pk->header_valid != 0u) && (pk->header_params == 0u))
+    if ((pk->header_valid != 0u) && (pk->last_params == 0u))
     {
         if (pk->count >= pk->capacity)
         {
@@ -1079,7 +1082,7 @@ static void ndsFtrLeanPackClose(NDSFtrLeanPacker *pk)
     }
     pk->cmd_slot = 4u;
     pk->header_valid = 0u;
-    pk->header_params = 0u;
+    pk->last_params = 0u;
 }
 
 /* A donor's block is still what a walk would write: its textures are the
@@ -1166,10 +1169,22 @@ static const u8 sNdsFtrLeanGxParams[0x42] = {
     [0x40] = 1u,  [0x41] = 0u,
 };
 
+/* The dummy word behind a header's parameters (ndsFtrLeanPack): 1 if its last
+ * command takes none. */
+static u32 ndsFtrLeanPackPad(u32 header)
+{
+    while (header > 0xffu)
+    {
+        header >>= 8;
+    }
+    return ((header < sizeof(sNdsFtrLeanGxParams)) &&
+            (sNdsFtrLeanGxParams[header] == 0u)) ? 1u : 0u;
+}
+
 /* Add `delta` (mod 64) to the polygon ID of every POLYGON_ATTR in a block of
  * packed commands (the packer's layout: a header of four opcodes, their
- * parameters, a dummy word after a header whose opcodes take none). FALSE
- * when the block does not parse. */
+ * parameters, a dummy word where the last opcode takes none). FALSE when the
+ * block does not parse. */
 static u32 ndsFtrLeanRebasePolyIds(u32 *words, u32 count, u32 delta)
 {
     u32 i = 0u;
@@ -1199,7 +1214,7 @@ static u32 ndsFtrLeanRebasePolyIds(u32 *words, u32 count, u32 delta)
             }
             params += n;
         }
-        i += (params != 0u) ? params : 1u;
+        i += params + ndsFtrLeanPackPad(header);
     }
     return (i == count) ? TRUE : FALSE;
 }
@@ -2044,19 +2059,18 @@ ndsFtrLeanMatShade(NDSFtrLeanMat *m, const NDSNativeEpoch *epoch,
     {                                                                      \
         if (slot >= 4u)                                                    \
         {                                                                  \
-            if ((hv != 0u) && (hp == 0u))                                  \
+            if ((hv != 0u) && (lp == 0u))                                  \
             {                                                              \
                 w[n++] = 0u;                                               \
             }                                                              \
             cw = n++;                                                      \
             w[cw] = 0u;                                                    \
             slot = 0u;                                                     \
-            hp = 0u;                                                       \
             hv = 1u;                                                       \
         }                                                                  \
         w[cw] |= (u32)(opcode) << (slot * 8u);                             \
         slot++;                                                            \
-        hp += (params);                                                    \
+        lp = (params);                                                     \
     } while (0)
 
 static void ndsFtrLeanMatCorners(NDSFtrLeanMat *m, const u16 *refs, u32 count,
@@ -2075,7 +2089,7 @@ static void ndsFtrLeanMatCorners(NDSFtrLeanMat *m, const u16 *refs, u32 count,
     u32 cap = pk->capacity;
     u32 cw = pk->cmd_word;
     u32 slot = pk->cmd_slot;
-    u32 hp = pk->header_params;
+    u32 lp = pk->last_params;
     u32 hv = pk->header_valid;
     u32 shade_op = (run_unlit != FALSE) ? FIFO_COLOR : FIFO_NORMAL;
     u32 texgen = (m->texgen_group != NDS_FIGHTER_PACKET_TEXGEN_GROUP_NONE) ?
@@ -2211,7 +2225,7 @@ static void ndsFtrLeanMatCorners(NDSFtrLeanMat *m, const u16 *refs, u32 count,
     pk->count = n;
     pk->cmd_word = cw;
     pk->cmd_slot = slot;
-    pk->header_params = hp;
+    pk->last_params = lp;
     pk->header_valid = hv;
 }
 
@@ -3543,7 +3557,7 @@ ndsFtrLeanMaterialize(u32 battle_slot, u32 entry, const u32 *key,
     }
     if (reason == 0u)
     {
-        if ((m.pk.header_valid != 0u) && (m.pk.header_params == 0u))
+        if ((m.pk.header_valid != 0u) && (m.pk.last_params == 0u))
         {
             if (m.pk.count < m.pk.capacity)
             {
