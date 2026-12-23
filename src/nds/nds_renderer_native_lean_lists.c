@@ -216,7 +216,7 @@ typedef struct NDSFtrLeanRootRec
     /* A run's POLYGON_ATTR carries the walk's combine count (mod 64) as its
      * polygon ID, a count that runs on across roots: the count at the
      * block's start and the combines the block applied, so a copy re-bases
-     * the IDs (ndsFtrLeanRebasePolyIds) and advances the count. */
+     * the IDs (ndsFtrLeanCopyWords) and advances the count. */
     u8 combine_base;
     u8 combine_count;
     u8 texgen_first;            /* packet->texgen_groups it appended */
@@ -273,7 +273,7 @@ typedef struct NDSFtrLeanBlockSrc
     const NDSFighterPacketTexgenGroup *texgens; /* the block's own */
     const NDSFighterPacketTexgenSite *texgen_sites; /* by their first_site */
     const NDSFighterPacketTexture *textures;    /* rec->tex_mask's table */
-    u32 texture_count;
+    const NDSFighterPacket *list;       /* NULL: a block of the store */
     u32 old_tints;      /* the tile set has moved since its binds were written */
     u32 plan_any;       /* what the roots of its list wrote */
 } NDSFtrLeanBlockSrc;
@@ -1255,20 +1255,64 @@ static u32 ndsFtrLeanPackPad(u32 header)
             (sNdsFtrLeanGxParams[header] == 0u)) ? 1u : 0u;
 }
 
-/* Add `delta` (mod 64) to the polygon ID of every POLYGON_ATTR in a block of
- * packed commands (the packer's layout: a header of four opcodes, their
- * parameters, a dummy word where the last opcode takes none). FALSE when the
- * block does not parse. */
-static u32 ndsFtrLeanRebasePolyIds(u32 *words, u32 count, u32 delta)
+/* TRUE for a header of four corner commands (0x20-0x27) of one parameter each: any
+ * but VTX_16. Nearly every header of a list is one, and a walk over its words may
+ * step over it at once. */
+static inline u32 ndsFtrLeanFourCorners(u32 header)
 {
-    u32 i = 0u;
+    return (((header & 0xf8f8f8f8u) == 0x20202020u) &&
+            ((((header ^ 0x23232323u) + 0x7f7f7f7fu) & 0x80808080u) ==
+             0x80808080u)) ? TRUE : FALSE;
+}
 
-    while (i < count)
+/* Copy whole blocks of packed commands (the packer's layout: a header of four
+ * opcodes, their parameters, a dummy word where the last opcode takes none) and
+ * add `delta` (mod 64) to the polygon ID of every POLYGON_ATTR in them. FALSE when
+ * they do not parse. In one pass: the words written are not in the data cache, and
+ * to read them back took as long as the copy. Nearly every header is four corner
+ * commands, of one parameter each unless the corners are VTX_16. */
+static u32 __attribute__((noinline, target("arm"), optimize("O2")))
+ndsFtrLeanCopyWords(u32 *to, const u32 *from, u32 count, u32 delta, u32 vtx10)
+{
+    const u32 *const end = from + count;
+
+    if (delta == 0u)
     {
-        const u32 header = words[i++];
-        u32 params = 0u;
+        memcpy(to, from, count * sizeof(u32));
+        return TRUE;
+    }
+    while (from < end)
+    {
+        u32 header = *from;
+        u32 params = 1u;
         u32 slot;
 
+        if ((vtx10 != 0u) && ((header & 0xf8f8f8f8u) == 0x20202020u))
+        {
+#if defined(__arm__)
+            /* (Five words at a time: a store by itself costs the bus twice what
+             * one of a burst does.) */
+            __asm__ volatile(
+                "0:\tldmia\t%1!, {r4, r5, r6, r7, r8}\n\t"
+                "stmia\t%0!, {r4, r5, r6, r7, r8}\n\t"
+                "cmp\t%1, %2\n\t"
+                "bhs\t1f\n\t"
+                "ldr\tr4, [%1]\n\t"
+                "and\tr4, r4, %3\n\t"
+                "cmp\tr4, %4\n\t"
+                "beq\t0b\n"
+                "1:"
+                : "+r"(to), "+r"(from)
+                : "r"(end), "r"(0xf8f8f8f8u), "r"(0x20202020u)
+                : "r4", "r5", "r6", "r7", "r8", "cc", "memory");
+#else
+            for (slot = 0u; slot < 5u; slot++)
+            {
+                *to++ = *from++;
+            }
+#endif
+            continue;
+        }
         for (slot = 0u; slot < 4u; slot++)
         {
             const u32 op = (header >> (slot * 8u)) & 0xffu;
@@ -1279,18 +1323,34 @@ static u32 ndsFtrLeanRebasePolyIds(u32 *words, u32 count, u32 delta)
             {
                 return FALSE;
             }
-            if ((op == 0x29u) && ((i + params) < count))
+            if ((op == 0x29u) && (from + params < end))
             {
-                u32 *w = &words[i + params];
+                const u32 attr = from[params];
 
-                *w = (*w & ~((u32)NDS_RENDERER_POLY_ID_MASK << 24)) |
-                    ((((*w >> 24) + delta) & NDS_RENDERER_POLY_ID_MASK) << 24);
+                to[params] = (attr & ~((u32)NDS_RENDERER_POLY_ID_MASK << 24)) |
+                    ((((attr >> 24) + delta) & NDS_RENDERER_POLY_ID_MASK) <<
+                     24);
+            }
+            else
+            {
+                u32 k;
+
+                for (k = params; k < params + n; k++)
+                {
+                    to[k] = from[k];
+                }
             }
             params += n;
         }
-        i += params + ndsFtrLeanPackPad(header);
+        to[0] = header;
+        if (ndsFtrLeanPackPad(header) != 0u)
+        {
+            to[params++] = 0u;
+        }
+        from += params;
+        to += params;
     }
-    return (i == count) ? TRUE : FALSE;
+    return (from == end) ? TRUE : FALSE;
 }
 
 /* A held list's block `k` as a source; FALSE when its record is not sound. */
@@ -1317,7 +1377,7 @@ static u32 ndsFtrLeanBlockOfDonor(const NDSFtrLeanDonor *donor, u32 k,
     src->texgens = &packet->texgen_groups[rec->texgen_first];
     src->texgen_sites = packet->texgen_sites;
     src->textures = donor->textures;
-    src->texture_count = packet->texture_count;
+    src->list = packet;
     src->old_tints = donor->old_tints;
     src->plan_any = donor->plan_any;
     return TRUE;
@@ -1335,276 +1395,269 @@ static u32 ndsFtrLeanTintBindNow(const NDSFighterPacketTintBind *t,
              (*pltt == 0xffffffffu))) ? TRUE : FALSE;
 }
 
-/* Copy block `from` (record `src`) as this list's root `root_index`: the words
- * at a fresh header, the root entry, sites, tint binds, texgen groups and
- * textures re-based, the counters added. With a `look` the copy shows that
- * one's textures instead, as the block of `key`. FALSE (nothing written) when a
- * table would overflow, a tint's tile is gone or the look does not fit. */
+/* Copy the `n` blocks from `source`'s on (ndsFtrLeanRunOf) as this list's roots
+ * from `first` on: the words at a fresh header, the root entries, records, sites,
+ * tint binds, texgen groups and textures re-based, the counters added. A block
+ * with a look shows that one's textures instead. FALSE (nothing written but words
+ * behind the list's end) when a table would overflow, a tint's tile is gone or
+ * the look does not fit.
+ * (2026-12-23: in one go. A new list is another's but for a root or two; root by
+ * root the copy took 3.2K ticks each.) */
 static u32 NDS_FIGHTER_PACKET_COLD_CODE
-ndsFtrLeanRootCopy(NDSFtrLeanMat *m, u32 root_index,
-                   const NDSFtrLeanBlockSrc *from,
-                   const NDSFtrLeanRootRec *src,
-                   const NDSRendererNativeFighterRoot *inputs,
-                   NDSRendererStats *stats, const NDSFtrLeanLook *look,
-                   u32 key, NDSFtrLeanRootRec *out)
+ndsFtrLeanBlocksCopy(NDSFtrLeanMat *m, u32 first, u32 n,
+                     const NDSFtrLeanSource *source,
+                     const NDSRendererNativeFighterRoot *inputs,
+                     NDSRendererStats *stats)
 {
-    NDSFighterPacket *packet = m->packet;
-    NDSFtrLeanPacker *pk = &m->pk;
-    const u32 len = (u32)src->end - (u32)src->start;
-    NDSFighterPacketRoot *to_root = &packet->roots[root_index];
+    const NDSFtrLeanBlockSrc *const from = &source->from;
+    const NDSFtrLeanRootRec *const recs = source->rec;
+    const NDSFtrLeanRootRec *const last = &recs[n - 1u];
+    const NDSFtrLeanLook *const look = source->look;
     const NDSFighterPacketTexture *const textures = (look != NULL) ?
         (const NDSFighterPacketTexture *)(const void *)(look + 1) :
         from->textures;
-    const u32 textures_mask = (look != NULL) ?
-        ((1u << look->texture_count) - 1u) : src->tex_mask;
-    u32 new_textures = 0u;
-    u32 tex_mask = 0u;
+    const NDSFighterPacketShadeSite *site = from->sites;
+    const NDSFighterPacketTintBind *tint = from->tints;
+    const NDSFighterPacketTexgenGroup *group = from->texgens;
+    const u32 count = (u32)last->end - recs->start;
+    const u32 sites = (u32)last->site_first + last->site_count -
+        recs->site_first;
+    const u32 tints = (u32)last->tint_first + last->tint_count -
+        recs->tint_first;
+    const u32 groups = (u32)last->texgen_first + last->texgen_count -
+        recs->texgen_first;
+    NDSFighterPacket *const packet = m->packet;
+    NDSFtrLeanPacker *const pk = &m->pk;
+    u32 *const words = &pk->words[pk->count];
+    const u32 delta = pk->count - recs->start;
+    const u32 ids = (stats->texture_combine_count - recs->combine_base) &
+        NDS_RENDERER_POLY_ID_MASK;
+    NDSFtrLeanRootRec *out;
+    u8 texture_at[NDS_FIGHTER_PACKET_TEXTURE_MAX];
+    u32 bound = (look != NULL) ? ((1u << look->texture_count) - 1u) : 0u;
+    u32 texture_count = packet->texture_count;
+    u32 texgen_sites = packet->texgen_site_count;
     u32 mask;
-    u32 site_first;
-    u32 tint_first;
-    u32 texgen_sites;
-    s32 delta;
     u32 i;
+    u32 k;
 
-    if ((((u32)packet->site_count + src->site_count) >
-         NDS_FIGHTER_PACKET_SITE_MAX) ||
-        (((u32)packet->tint_bind_count + src->tint_count) >
-         NDS_FIGHTER_PACKET_TINT_BIND_MAX) ||
-        (((u32)packet->texgen_group_count + src->texgen_count) >
-         NDS_FIGHTER_PACKET_TEXGEN_GROUP_MAX))
+    if ((packet->site_count + sites > NDS_FIGHTER_PACKET_SITE_MAX) ||
+        (packet->tint_bind_count + tints > NDS_FIGHTER_PACKET_TINT_BIND_MAX) ||
+        (packet->texgen_group_count + groups >
+         NDS_FIGHTER_PACKET_TEXGEN_GROUP_MAX) ||
+        (pk->fault != 0u) || (pk->count + count > pk->capacity) ||
+        (pk->count + count > 0xffffu))
     {
         return FALSE;
     }
-    texgen_sites = 0u;
-    for (i = 0u; i < src->texgen_count; i++)
+    for (i = 0u; i < groups; i++)
     {
-        texgen_sites += from->texgens[i].site_count;
+        texgen_sites += group[i].site_count;
     }
-    texgen_sites += packet->texgen_site_count;
-    if (texgen_sites > ndsFtrLeanTexgenSiteRoom(packet))
+    if (texgen_sites > NDS_FIGHTER_PACKET_TEXGEN_SITE_MAX)
     {
-        if (texgen_sites > NDS_FIGHTER_PACKET_TEXGEN_SITE_MAX)
-        {
-            return FALSE;
-        }
-        packet->root_rec_count = 0u;        /* the records go */
+        return FALSE;
     }
-    for (i = 0u; (from->old_tints != 0u) && (i < src->tint_count); i++)
+    for (i = 0u; (from->old_tints != 0u) && (i < tints); i++)
     {
         u32 teximage;
         u32 pltt;
 
-        if (ndsFtrLeanTintBindNow(&from->tints[i], &teximage, &pltt) == FALSE)
+        if (ndsFtrLeanTintBindNow(&tint[i], &teximage, &pltt) == FALSE)
         {
             return FALSE;
         }
     }
-    mask = textures_mask;
-    while (mask != 0u)
+    for (i = 0u; (look == NULL) && (i < n); i++)
+    {
+        bound |= recs[i].tex_mask;
+    }
+    for (mask = bound; mask != 0u; mask &= mask - 1u)
     {
         const u32 b = (u32)__builtin_ctz(mask);
-        u32 k;
 
-        mask &= mask - 1u;
-        for (k = 0u; k < (u32)packet->texture_count; k++)
+        /* (Two lists of a fighter have their tables alike.) */
+        k = b;
+        if ((b >= (u32)packet->texture_count) ||
+            (packet->textures[b].slot_plus1 != textures[b].slot_plus1))
         {
-            if (packet->textures[k].slot_plus1 == textures[b].slot_plus1)
+            for (k = 0u; (k < (u32)packet->texture_count) &&
+                         (packet->textures[k].slot_plus1 !=
+                          textures[b].slot_plus1); k++)
             {
-                break;
             }
         }
         if (k == (u32)packet->texture_count)
         {
-            new_textures++;
+            texture_count++;
+            k = 0xffu;
         }
+        texture_at[b] = (u8)k;
     }
-    if (((u32)packet->texture_count + new_textures) >
-        NDS_FIGHTER_PACKET_TEXTURE_MAX)
+    if (texture_count > NDS_FIGHTER_PACKET_TEXTURE_MAX)
     {
         return FALSE;
     }
-    if (m->hw_texgen != 0u)
-    {
-        /* The previous run's GX texgen matrix stops here, as the block's
-         * first run would stop it (MatRun): the block was recorded behind a
-         * root that left none. */
-        ndsFtrLeanPack1(pk, REG2ID(MATRIX_CONTROL), (u32)GL_TEXTURE);
-        (void)ndsFtrLeanPack(pk, REG2ID(MATRIX_IDENTITY), 0u);
-        ndsFtrLeanPack1(pk, REG2ID(MATRIX_CONTROL), (u32)GL_MODELVIEW);
-        m->hw_texgen = 0u;
-    }
-    ndsFtrLeanPackClose(pk);
-    if ((pk->fault != 0u) || ((pk->count + len) > pk->capacity) ||
-        (pk->count + len > 0xffffu))
+    if ((ndsFtrLeanCopyWords(words, &from->words[recs->start], count, ids,
+                             m->vtx10) == FALSE) ||
+        ((look != NULL) && (ndsFtrLeanLookApply(words, count, look) == FALSE)))
     {
         return FALSE;
     }
-    delta = (s32)pk->count - (s32)src->start;
-    memcpy(&pk->words[pk->count], &from->words[src->start],
-           len * sizeof(u32));
-    if ((look != NULL) &&
-        (ndsFtrLeanLookApply(&pk->words[pk->count], len, look) == FALSE))
+    NDS_FTR_LEAN_CTR(gNdsFtrLean.root_copy_words += count);
+    NDS_FTR_LEAN_CTR(gNdsFtrLean.root_copies += n);
+    if (texgen_sites > ndsFtrLeanTexgenSiteRoom(packet))
     {
-        return FALSE;
+        packet->root_rec_count = 0u;        /* the records go */
     }
-    NDS_FTR_LEAN_CTR(gNdsFtrLean.root_copy_words += len);
-    i = (stats->texture_combine_count - (u32)src->combine_base) &
-        NDS_RENDERER_POLY_ID_MASK;
-    if ((i != 0u) &&
-        (ndsFtrLeanRebasePolyIds(&pk->words[pk->count], len, i) == FALSE))
+    out = &ndsFtrLeanRootRecs(packet)[first];
+    texture_count = packet->texture_count;
+    pk->count += count;
+    k = packet->site_count;
+    for (i = 0u; i < n; i++)
     {
-        return FALSE;
-    }
-    out->combine_base =
-        (u8)(stats->texture_combine_count & NDS_RENDERER_POLY_ID_MASK);
-    out->combine_count = src->combine_count;
-    stats->texture_combine_count += src->combine_count;
-    out->start = (u16)pk->count;
-    pk->count += len;
-    out->end = (u16)pk->count;
-    *to_root = *from->root;
-    if (to_root->seed_index != NDS_FIGHTER_PACKET_INDEX_NONE)
-    {
-        to_root->seed_index = (u16)((s32)to_root->seed_index + delta);
-    }
-    site_first = packet->site_count;
-    for (i = 0u; i < src->site_count; i++)
-    {
-        NDSFighterPacketShadeSite *site = &packet->sites[packet->site_count++];
+        const NDSFtrLeanRootRec *const rec = &recs[i];
+        const u32 root = first + i;
+        const u32 seed = from->root[i].seed_index;
+        u32 tex_mask = 0u;
+        u32 c;
 
-        *site = from->sites[i];
-        site->index = (u16)((s32)site->index + delta);
-        site->root = (u8)root_index;
-    }
-    tint_first = packet->tint_bind_count;
-    for (i = 0u; i < src->tint_count; i++)
-    {
-        NDSFighterPacketTintBind *bind =
-            &packet->tint_binds[packet->tint_bind_count++];
-
-        *bind = from->tints[i];
-        bind->tex_index = (u16)((s32)bind->tex_index + delta);
-        if (bind->pal_index != NDS_FIGHTER_PACKET_INDEX_NONE)
+        for (mask = (look != NULL) ? bound : rec->tex_mask; mask != 0u;
+             mask &= mask - 1u)
         {
-            bind->pal_index = (u16)((s32)bind->pal_index + delta);
-        }
-        bind->root = (u8)root_index;
-        if (from->old_tints != 0u)
-        {
-            u32 teximage;
-            u32 pltt;
+            const u32 b = (u32)__builtin_ctz(mask);
 
-            (void)ndsFtrLeanTintBindNow(bind, &teximage, &pltt);
-            pk->words[bind->tex_index] = teximage;
-            if (bind->pal_index != NDS_FIGHTER_PACKET_INDEX_NONE)
+            if (texture_at[b] == 0xffu)
             {
-                pk->words[bind->pal_index] = pltt;
+                texture_at[b] = (u8)texture_count;
+                packet->textures[texture_count++] = textures[b];
+            }
+            tex_mask |= 1u << texture_at[b];
+        }
+        if (packet->root_rec_count != 0u)
+        {
+            out[i] = *rec;
+            out[i].key = (look != NULL) ? source->key : rec->key;
+            out[i].start = (u16)(rec->start + delta);
+            out[i].end = (u16)(rec->end + delta);
+            out[i].site_first = (u8)packet->site_count;
+            out[i].tint_first = packet->tint_bind_count;
+            out[i].texgen_first = packet->texgen_group_count;
+            out[i].combine_base =
+                (u8)((rec->combine_base + ids) & NDS_RENDERER_POLY_ID_MASK);
+            out[i].tex_mask = tex_mask;
+        }
+        packet->roots[root].seed_index =
+            (seed != NDS_FIGHTER_PACKET_INDEX_NONE) ? (u16)(seed + delta) :
+                                                      (u16)seed;
+        for (c = rec->site_count; c != 0u; c--, site++)
+        {
+            NDSFighterPacketShadeSite *const to =
+                &packet->sites[packet->site_count++];
+
+            *to = *site;
+            to->index = (u16)(to->index + delta);
+            to->root = (u8)root;
+        }
+        for (c = rec->tint_count; c != 0u; c--, tint++)
+        {
+            NDSFighterPacketTintBind *const to =
+                &packet->tint_binds[packet->tint_bind_count++];
+
+            *to = *tint;
+            to->tex_index = (u16)(to->tex_index + delta);
+            to->root = (u8)root;
+            if (to->pal_index != NDS_FIGHTER_PACKET_INDEX_NONE)
+            {
+                to->pal_index = (u16)(to->pal_index + delta);
+            }
+            if (from->old_tints != 0u)
+            {
+                u32 teximage;
+                u32 pltt;
+
+                (void)ndsFtrLeanTintBindNow(to, &teximage, &pltt);
+                pk->words[to->tex_index] = teximage;
+                if (to->pal_index != NDS_FIGHTER_PACKET_INDEX_NONE)
+                {
+                    pk->words[to->pal_index] = pltt;
+                }
             }
         }
-    }
-    out->texgen_first = packet->texgen_group_count;
-    out->texgen_count = src->texgen_count;
-    for (i = 0u; i < src->texgen_count; i++)
-    {
-        NDSFighterPacketTexgenGroup *group =
-            &packet->texgen_groups[packet->texgen_group_count++];
-        u32 k;
-
-        *group = from->texgens[i];
-        if (group->reserved[1] != 0u)
+        for (c = rec->texgen_count; c != 0u; c--, group++)
         {
-            /* GX texgen: origin_s names the first word of its matrix. */
-            group->origin_s = (u32)((s32)group->origin_s + delta);
-        }
-        group->first_site = packet->texgen_site_count;
-        group->root = (u8)root_index;
-        for (k = 0u; k < (u32)group->site_count; k++)
-        {
-            NDSFighterPacketTexgenSite *site =
-                &packet->texgen_sites[packet->texgen_site_count++];
+            NDSFighterPacketTexgenGroup *const to =
+                &packet->texgen_groups[packet->texgen_group_count++];
+            const NDSFighterPacketTexgenSite *corner =
+                &from->texgen_sites[group->first_site];
+            u32 corners;
 
-            *site = from->texgen_sites[from->texgens[i].first_site + k];
-            site->index = (u16)((s32)site->index + delta);
-        }
-    }
-    i = (u32)packet->tint_bind_seen + src->tint_seen;
-    packet->tint_bind_seen = (u8)((i > 0xffu) ? 0xffu : i);
-    mask = textures_mask;
-    while (mask != 0u)
-    {
-        const u32 b = (u32)__builtin_ctz(mask);
-        u32 k;
-
-        mask &= mask - 1u;
-        for (k = 0u; k < (u32)packet->texture_count; k++)
-        {
-            if (packet->textures[k].slot_plus1 == textures[b].slot_plus1)
+            *to = *group;
+            if (to->reserved[1] != 0u)
             {
-                break;
+                to->origin_s += delta;  /* GX texgen: its matrix's first word */
+            }
+            to->first_site = packet->texgen_site_count;
+            to->root = (u8)root;
+            for (corners = to->site_count; corners != 0u; corners--, corner++)
+            {
+                NDSFighterPacketTexgenSite *const at =
+                    &packet->texgen_sites[packet->texgen_site_count++];
+
+                *at = *corner;
+                at->index = (u16)(at->index + delta);
             }
         }
-        if (k == (u32)packet->texture_count)
+        c = (u32)packet->tint_bind_seen + rec->tint_seen;
+        packet->tint_bind_seen = (u8)((c > 0xffu) ? 0xffu : c);
+        if ((rec->flags & NDS_FTR_LEAN_ROOT_FENCE) != 0u)
         {
-            packet->textures[packet->texture_count++] = textures[b];
+            packet->needs_fence = 1u;
         }
-        tex_mask |= 1u << k;
-    }
-    if ((src->flags & NDS_FTR_LEAN_ROOT_FENCE) != 0u)
-    {
-        packet->needs_fence = 1u;
-    }
-    m->run_count += (u32)src->raw_runs + (u32)src->cross_runs;
-    m->triangle_count += src->triangles;
-    m->raw_triangles += src->raw_triangles;
-    m->raw_reuse += (u32)src->raw_triangles - (u32)src->raw_runs;
-    m->cross_triangles += src->cross_triangles;
-    m->cross_reuse += (u32)src->cross_triangles - (u32)src->cross_runs;
-    m->vertex_loads += src->vertex_loads;
-    m->prepare_begin += src->prepare_begin;
-    m->prepare_reuse += src->prepare_reuse;
-    m->texture_binds += src->texture_binds;
-    m->tint_binds += src->tint_binds;
-    if (((src->flags & NDS_FTR_LEAN_ROOT_LIT) != 0u) &&
-        (m->light_written == FALSE))
-    {
-        /* MatShade's first lit epoch: the head's vector (patched per draw
-         * where the root's preamble carries one). */
-        const NDSRendererNativeFighterPreamble *pre =
-            inputs[root_index].preamble;
+        if (((rec->flags & NDS_FTR_LEAN_ROOT_LIT) != 0u) &&
+            (m->light_written == FALSE))
+        {
+            /* MatShade's first lit epoch: the head's vector (patched per draw
+             * where the root's preamble carries one). */
+            const NDSRendererNativeFighterPreamble *const pre =
+                inputs[root].preamble;
 
-        packet->light_root = (u8)root_index;
-        packet->light_valid = 1u;
-        pk->words[packet->light_index] =
-            ((pre != NULL) &&
-             ((pre->flags & NDS_RENDERER_NATIVE_PREAMBLE_LIGHT_VALID) != 0u)) ?
-                ndsFighterPacketLightWord(pre->light_dir_x, pre->light_dir_y,
-                                          pre->light_dir_z) :
-                ndsFighterPacketLightWord(stats->light_dir_x,
-                                          stats->light_dir_y,
-                                          stats->light_dir_z);
-        m->light_written = TRUE;
+            packet->light_root = (u8)root;
+            packet->light_valid = 1u;
+            pk->words[packet->light_index] =
+                ((pre != NULL) &&
+                 ((pre->flags & NDS_RENDERER_NATIVE_PREAMBLE_LIGHT_VALID) !=
+                  0u)) ?
+                    ndsFighterPacketLightWord(pre->light_dir_x,
+                                              pre->light_dir_y,
+                                              pre->light_dir_z) :
+                    ndsFighterPacketLightWord(stats->light_dir_x,
+                                              stats->light_dir_y,
+                                              stats->light_dir_z);
+            m->light_written = TRUE;
+        }
+        stats->texture_combine_count += rec->combine_count;
+        m->run_count += (u32)rec->raw_runs + rec->cross_runs;
+        m->triangle_count += rec->triangles;
+        m->raw_triangles += rec->raw_triangles;
+        m->raw_reuse += (u32)rec->raw_triangles - rec->raw_runs;
+        m->cross_triangles += rec->cross_triangles;
+        m->cross_reuse += (u32)rec->cross_triangles - rec->cross_runs;
+        m->vertex_loads += rec->vertex_loads;
+        m->prepare_begin += rec->prepare_begin;
+        m->prepare_reuse += rec->prepare_reuse;
+        m->texture_binds += rec->texture_binds;
+        m->tint_binds += rec->tint_binds;
     }
-    ndsFtrLeanRederiveSites(packet, site_first, src->site_count, inputs,
-                            packet->tint_modulate);
-    out->key = key;
-    out->geo = src->geo;
-    out->site_first = (u8)site_first;
-    out->site_count = src->site_count;
-    out->tint_first = (u8)tint_first;
-    out->tint_count = src->tint_count;
-    out->tex_mask = tex_mask;
-    out->triangles = src->triangles;
-    out->vertex_loads = src->vertex_loads;
-    out->raw_triangles = src->raw_triangles;
-    out->cross_triangles = src->cross_triangles;
-    out->raw_runs = src->raw_runs;
-    out->cross_runs = src->cross_runs;
-    out->prepare_begin = src->prepare_begin;
-    out->prepare_reuse = src->prepare_reuse;
-    out->texture_binds = src->texture_binds;
-    out->tint_binds = src->tint_binds;
-    out->tint_seen = src->tint_seen;
-    out->flags = src->flags;
+    packet->texture_count = (u8)texture_count;
+    /* A list has its shade words at the tint and the prims it was drawn in. */
+    if ((from->list == NULL) || (from->root != &from->list->roots[first]) ||
+        (from->list->tint_modulate != packet->tint_modulate) ||
+        (from->list->tint_prim_hash != packet->tint_prim_hash))
+    {
+        ndsFtrLeanRederiveSites(packet, k, sites, inputs,
+                                packet->tint_modulate);
+    }
     return TRUE;
 }
 
@@ -1698,9 +1751,10 @@ ndsFtrLeanDonorsOf(u32 battle_slot, u32 entry, u32 wide, u32 vtx10,
 /* The held block of a root: the one of `key`, in the plan's donors or the store;
  * else a donor's of the same `geo`, with the look that makes it that of `key`.
  * FALSE when there is none; `rec` is then the block a look would do for, or
- * NULL. */
+ * NULL. A list of the fighter has it at the root's own place, `at`, nearly
+ * always: it is asked there first. */
 static u32 NDS_FIGHTER_PACKET_COLD_CODE
-ndsFtrLeanPlanSource(u32 key, u32 geo, NDSFtrLeanBlockSrc *src,
+ndsFtrLeanPlanSource(u32 at, u32 key, u32 geo, NDSFtrLeanBlockSrc *src,
                      const NDSFtrLeanRootRec **rec,
                      const NDSFtrLeanLook **look)
 {
@@ -1716,10 +1770,13 @@ ndsFtrLeanPlanSource(u32 key, u32 geo, NDSFtrLeanBlockSrc *src,
         {
             const NDSFtrLeanDonor *donor = &sNdsFtrLeanPlan.donors[d];
             const NDSFtrLeanRootRec *recs = ndsFtrLeanRootRecs(donor->packet);
-            u32 k;
+            const u32 count = donor->packet->root_rec_count;
+            u32 k = at;
+            u32 left;
 
-            for (k = 0u; k < (u32)donor->packet->root_rec_count; k++)
+            for (left = count; left != 0u; left--, k++)
             {
+                k = (k < count) ? k : 0u;
                 if (((pass == 0u) ? (recs[k].key != key) :
                                     (recs[k].geo != geo)) ||
                     ((recs[k].flags & NDS_FTR_LEAN_ROOT_COPY) == 0u) ||
@@ -1765,7 +1822,7 @@ ndsFtrLeanPlanSourceOf(u32 i, u32 key)
     if ((source->ring != sNdsFtrLeanRingSerial + 1u) ||
         (source->key != key) || (source->fence != fence))
     {
-        source->held = ndsFtrLeanPlanSource(key, sNdsFtrLeanPlan.geo[i],
+        source->held = ndsFtrLeanPlanSource(i, key, sNdsFtrLeanPlan.geo[i],
                                             &source->from, &source->rec,
                                             &source->look);
         source->key = key;
@@ -1773,6 +1830,45 @@ ndsFtrLeanPlanSourceOf(u32 i, u32 key)
         source->ring = sNdsFtrLeanRingSerial + 1u;
     }
     return source;
+}
+
+/* How many roots from `first` on, whose block `source` is, that block's list has
+ * side by side: they are copied in one go. */
+static u32 NDS_FIGHTER_PACKET_COLD_CODE
+ndsFtrLeanRunOf(const NDSFtrLeanSource *source, u32 first, u32 root_count)
+{
+    const NDSFighterPacket *const list = source->from.list;
+    const NDSFtrLeanRootRec *rec = source->rec;
+    u32 n = 1u;
+
+    if ((list == NULL) || (source->look != NULL) ||
+        (source->from.old_tints != 0u) ||
+        /* (a root reads the colours the ones before it leave) */
+        ((sNdsFtrLeanPlan.any_blend | sNdsFtrLeanPlan.light_roots) != 0u)
+#if NDS_TICK_HUD
+        || (gNdsFtrLeanBlocksVerify != 0u)      /* each is walked again */
+#endif
+        )
+    {
+        return 1u;
+    }
+    for (; first + n < root_count; n++, rec++)
+    {
+        const NDSFtrLeanSource *const next = ndsFtrLeanPlanSourceOf(
+            first + n, sNdsFtrLeanPlan.key[first + n]);
+
+        /* (One list's records are in order: what each adds follows on what the
+         * one before it added.) */
+        if ((next->held == FALSE) || (next->look != NULL) ||
+            (next->from.list != list) || (next->rec != rec + 1) ||
+            (rec[1].start != rec->end) ||
+            (rec[1].combine_base != ((rec->combine_base + rec->combine_count) &
+                                     NDS_RENDERER_POLY_ID_MASK)))
+        {
+            break;
+        }
+    }
+    return n;
 }
 
 /* What a root's materials write. */
@@ -2105,13 +2201,7 @@ ndsFtrLeanMatShade(NDSFtrLeanMat *m, const NDSNativeEpoch *epoch,
             /* Lean lists carry a tinted site's colour in its tile bind, which
              * ndsFtrLeanPatchTintTiles re-points: the site re-derives as the
              * no-material raw light it is (prim-independent), like any other
-             * site. Slice 6: reserved[0] names it tinted, as the recorder's
-             * site does, so ApplyTint fails closed where the old path's
-             * replay does (any root's prim moved) and the lean patch mirrors
-             * the re-record that follows (see ndsFtrLeanPacketPatch). */
-            site->reserved[0] = (tinted != 0u) ? 1u : 0u;
-            site->reserved[1] = 0u;
-            site->reserved[2] = 0u;
+             * site. */
             site->light_color_1 = stats->light_color_1;
             site->light_color_2 = stats->light_color_2;
             site->material_color = (tinted != 0u) ? 0u : material_color;
@@ -3232,10 +3322,6 @@ ndsFtrLeanMaterialize(u32 battle_slot, u32 entry, const u32 *key,
         ndsFtrLeanWordCapacity();
     u32 no_copy = (((entry & NDS_FTR_LEAN_ENTRY_NOCOPY) != 0u) ||
                    (gNdsFtrLeanRootCopyOff != 0u)) ? TRUE : FALSE;
-    /* Slice 6: the fence the old path's key would carry for this record --
-     * built before its execute, so before any bind below uploads. */
-    u32 record_fence = sNdsRendererHardwareTextureKeyGeneration ^
-        (sNdsRendererRuntimeTextureCacheEvictCount << 16);
 
     sNdsFtrLeanLastVtxFail = 0u;
     if ((sNdsFtrLeanPlan.for_slot != battle_slot) ||
@@ -3370,6 +3456,13 @@ ndsFtrLeanMaterialize(u32 battle_slot, u32 entry, const u32 *key,
         m.light_cmd_slot = m.pk.cmd_slot - 1u;
     }
     es->donor_mask = 0u;
+    for (i = 0u; i < root_count; i++)
+    {
+        if (sNdsNativeProductionResolvedTables[i] != owner_tables)
+        {
+            es->donor_mask |= 1u << i;
+        }
+    }
     NDS_FTR_LEAN_CTR(gNdsFtrLean.root_plans += (record != FALSE) ? 1u : 0u);
     NDS_FTR_LEAN_CTR(gNdsFtrLean.root_donor_plans +=
                          (sNdsFtrLeanPlan.donor_count != 0u) ? 1u : 0u);
@@ -3395,10 +3488,6 @@ ndsFtrLeanMaterialize(u32 battle_slot, u32 entry, const u32 *key,
         NDSFtrLeanMat snap;
 
         ndsFtrLeanSelectRoot(root_index);
-        if (sNdsNativeFighterActiveTables != owner_tables)
-        {
-            es->donor_mask |= 1u << root_index;
-        }
         if (record != FALSE)
         {
             root_key = sNdsFtrLeanPlan.key[root_index];
@@ -3418,9 +3507,7 @@ ndsFtrLeanMaterialize(u32 battle_slot, u32 entry, const u32 *key,
         if ((record != FALSE) && (no_copy == FALSE))
         {
             const NDSFtrLeanSource *source;
-            const NDSFtrLeanLook *look;
-            NDSFtrLeanRootRec copy_rec;
-            u32 held;
+            u32 copied = 0u;
 
 #if NDS_TICK_HUD
             sNdsFtrLeanBlockCheck.words = NULL;
@@ -3430,9 +3517,7 @@ ndsFtrLeanMaterialize(u32 battle_slot, u32 entry, const u32 *key,
             }
 #endif
             source = ndsFtrLeanPlanSourceOf(root_index, root_key);
-            held = source->held;
-            look = source->look;
-            if ((held == FALSE) && (source->rec != NULL) &&
+            if ((source->held == FALSE) && (source->rec != NULL) &&
                 (sNdsFtrLeanPlan.any_blend == 0u))
             {
                 /* A held block shows this root with other textures: these take
@@ -3447,19 +3532,23 @@ ndsFtrLeanMaterialize(u32 battle_slot, u32 entry, const u32 *key,
                                          stats, state);
                 ndsFtrLeanSelectRoot(root_index);
                 source = ndsFtrLeanPlanSourceOf(root_index, root_key);
-                held = source->held;
-                look = source->look;
             }
-            if ((held != FALSE) &&
-                (ndsFtrLeanRootCopy(&m, root_index, &source->from, source->rec,
-                                    inputs, stats, look, root_key,
-                                    &copy_rec) != FALSE))
+            if (source->held != FALSE)
             {
-                if (packet->root_rec_count != 0u)
+                ndsFtrLeanPackClose(&m.pk);
+                copied = ndsFtrLeanRunOf(source, root_index, root_count);
+                if (ndsFtrLeanBlocksCopy(&m, root_index, copied, source, inputs,
+                                         stats) == FALSE)
                 {
-                    ndsFtrLeanRootRecs(packet)[root_index] = copy_rec;
+                    /* (A table is full before the run ends.) */
+                    copied = ((copied > 1u) &&
+                              (ndsFtrLeanBlocksCopy(&m, root_index, 1u, source,
+                                                    inputs, stats) != FALSE)) ?
+                        1u : 0u;
                 }
-                NDS_FTR_LEAN_CTR(gNdsFtrLean.root_copies++);
+            }
+            if (copied != 0u)
+            {
                 if ((sNdsFtrLeanPlan.any_blend |
                      sNdsFtrLeanPlan.light_roots) != 0u)
                 {
@@ -3469,10 +3558,14 @@ ndsFtrLeanMaterialize(u32 battle_slot, u32 entry, const u32 *key,
                 }
 #if NDS_TICK_HUD
                 if ((gNdsFtrLeanBlocksVerify == 0u) ||
-                    (ndsFtrLeanBlockCheckUndo(&m, packet, stats, &copy_rec) ==
-                     FALSE))
+                    (packet->root_rec_count == 0u) ||
+                    (ndsFtrLeanBlockCheckUndo(
+                         &m, packet, stats,
+                         &ndsFtrLeanRootRecs(packet)[root_index]) == FALSE))
 #endif
                 {
+                    root_index += copied - 1u;
+                    ndsFtrLeanSelectRoot(root_index);
                     continue;
                 }
             }
@@ -3723,10 +3816,6 @@ ndsFtrLeanMaterialize(u32 battle_slot, u32 entry, const u32 *key,
                          (packet->tint_bind_overflow != 0u))) ? 1u : 0u;
     es->fence = sNdsRendererHardwareTextureKeyGeneration ^
         (sNdsRendererRuntimeTextureCacheEvictCount << 16);
-    /* Slice 6: the lean list's own key words are unused (the entry state
-     * holds its key); key[5] is the fence of its last (virtual) record, as the
-     * old path's packet keys it -- see ndsFtrLeanPacketPatch. */
-    packet->key[5] = record_fence;
     es->all_pinned = 1u;
     for (i = 0u; i < (u32)packet->texture_count; i++)
     {

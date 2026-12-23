@@ -1988,121 +1988,6 @@ void ndsFtrLeanVerifyEntries(u32 battle_slot, u32 held, u32 fresh)
 #endif
 }
 
-/* The packet recorder (deleted 2026-10-05) re-recorded whenever its key's
- * words moved (or the packet was invalidated); the lean path re-derives its
- * shade words at those moments (ndsFtrLeanEntryResetShade). This is that
- * key's shadow over the lean inputs: the material identity (the live
- * MObj keys, pointers included), the roots' display fields and chain shapes,
- * and the lean key's owner / file / program / head words for the tables and
- * heap generation. The tint-tile set generation is left out: a moved set is
- * handled where it is seen (the fold-free repatch below, a TintSet event). */
-u32 ndsFtrLeanRerecordKey(u32 ident, const u32 *key,
-                          const NDSRendererNativeFighterRoot *inputs,
-                          u32 input_count)
-{
-    u32 h = 2166136261u;
-    u32 i;
-
-    if ((key == NULL) || (inputs == NULL))
-    {
-        return 0u;
-    }
-    for (i = 0u; i < input_count; i++)
-    {
-        const NDSRendererNativeFighterRoot *input = &inputs[i];
-        const NDSRendererNativeFighterPreamble *preamble = input->preamble;
-
-        h = ndsFighterPacketMix(h, input->root_offset);
-        if (preamble != NULL)
-        {
-            h = ndsFighterPacketMix(h, preamble->geometry_mode);
-            h = ndsFighterPacketMix(h, preamble->cycle_type);
-            h = ndsFighterPacketMix(h, preamble->render_mode);
-            h = ndsFighterPacketMix(h, preamble->env_color);
-            h = ndsFighterPacketMix(h, preamble->flags);
-        }
-        if (input->config != NULL)
-        {
-            h = ndsFighterPacketMix(h, input->config->initial_geometry_mode);
-        }
-        h = ndsFighterPacketMix(h, input->material_count);
-        h = ndsFighterPacketMix(h,
-            (u32)input->gx_parent_slot |
-                ((u32)input->gx_store_slot << 8) |
-                ((u32)input->gx_local_count << 16) |
-                ((u32)input->gx_seed_is_identity << 24) |
-                ((u32)input->gx_valid << 25));
-    }
-    h = ndsFighterPacketMix(h, ident);
-    for (i = 1u; i < NDS_FTR_LEAN_KEY_WORDS; i++)
-    {
-        h = ndsFighterPacketMix(h, key[i]);
-    }
-    return ndsFighterPacketMix(h, input_count);
-}
-
-/* An entry switch stands for the re-record the old path made when its
- * packet's key moved: every shade word derived again from this draw's prims,
- * at the live colour modulate (ApplyTint's derivation). The old recorder
- * derived them at modulate 0 while naming the live one, so a steady modulate
- * never reached them after a re-record -- a Kirby holding MRGAW's power
- * (colour 1 a full blend to black, held) drew pink after the first texture
- * fence move (BUGS.md, 2026-10-14), as would a team's shaded fighter. */
-void NDS_FIGHTER_PACKET_COLD_CODE
-ndsFtrLeanEntryResetShade(u32 battle_slot, const NDSFtrLeanPatchView *view)
-{
-    NDSFtrLeanEntryState *es;
-    NDSFighterPacket *packet = ndsFtrLeanActive(battle_slot, &es);
-    u32 prim_hash = 2166136261u;
-    u32 i;
-
-    if ((packet == NULL) || (view == NULL) ||
-        (packet->root_count != view->root_count))
-    {
-        return;
-    }
-    for (i = 0u; i < packet->root_count; i++)
-    {
-        prim_hash = ndsFighterPacketMix(prim_hash,
-                                        NDS_FTR_LEAN_VIEW_PRE(view, i)->prim_color);
-    }
-    for (i = 0u; i < packet->site_count; i++)
-    {
-        const NDSFighterPacketShadeSite *site = &packet->sites[i];
-        u32 material_color = site->material_color;
-        u32 diffuse;
-        u32 ambient;
-        u32 word;
-
-        if ((site->prim_from_root != 0u) &&
-            ((u32)site->root < packet->root_count))
-        {
-            material_color =
-                NDS_FTR_LEAN_VIEW_PRE(view, site->root)->prim_color;
-        }
-        diffuse = ndsRendererMaterialColor15(
-            site->light_color_1, material_color, site->use_material,
-            view->modulate);
-        ambient = ndsRendererMaterialColor15(
-            site->light_color_2, material_color, site->use_material,
-            view->modulate);
-        diffuse = ndsRendererClampDiffuseToMaterial(
-            diffuse, ambient, material_color, site->use_material,
-            view->modulate);
-        word = diffuse | (ambient << 16);
-        if (packet->words[site->index] != word)
-        {
-            packet->words[site->index] = word;
-            ndsFtrLeanMarkDirty(es, packet->words, site->index, 1u);
-        }
-    }
-    packet->tint_modulate = view->modulate;
-    packet->tint_prim_hash = prim_hash;
-    /* Slice 6: this stands for an old-path record, which keys the texture
-     * fence of now (ndsFtrLeanPacketPatch's fence mirror). */
-    packet->key[5] = ndsFtrLeanFenceNow();
-}
-
 u32
 ndsFtrLeanPacketModelviewSites(u32 battle_slot, u32 **sites,
                                    u32 root_count)
@@ -2305,8 +2190,6 @@ u32 ndsFtrLeanPacketPatch(u32 battle_slot, const NDSFtrLeanPatchView *view,
     NDSFtrLeanEntryState *state;
     NDSFighterPacket *packet;
     u32 *words;
-    u32 tint_modulate;
-    u32 tint_prim_hash;
     u32 i;
 #if NDS_FTR_LEAN_TIMED
     u32 mark = NDS_FTR_LEAN_CLOCK();
@@ -2336,31 +2219,14 @@ u32 ndsFtrLeanPacketPatch(u32 battle_slot, const NDSFtrLeanPatchView *view,
     }
     if (state->tint_repatch != 0u)
     {
-        /* The moved set is in the old path's packet key: it re-records this
-         * draw, so the shade words take that record's derivation too. */
-        state->tint_repatch = 0u;
+        state->tint_repatch = 0u;       /* the moved set's tiles are in */
         state->tint_set_generation = gNdsFighterTintSetGeneration;
-        ndsFtrLeanEntryResetShade(battle_slot, view);
         NDS_FTR_LEAN_CTR(gNdsFtrLean.tint_repatches++);
     }
     NDS_FTR_LEAN_PART(patch_part_ticks, 0u, mark);
-    tint_modulate = packet->tint_modulate;
-    tint_prim_hash = packet->tint_prim_hash;
-    if ((packet->needs_fence != 0u) && (state->fence_needed == 0u) &&
-        (packet->key[5] != ndsFtrLeanFenceNow()))
-    {
-        /* Slice 6: a list whose only unvalidated binds are tint tiles stays
-         * current when the global texture fence moves (the tiles are proved
-         * per tile) -- but the old path's packet kept that fence in its key
-         * (needs_fence, key[5]) and re-recorded on the move. The list takes
-         * that record's derivation here (at the live modulate); key[5] of a
-         * lean list holds the fence of its last (virtual) record. */
-        ndsFtrLeanEntryResetShade(battle_slot, view);
-        NDS_FTR_LEAN_CTR(gNdsFtrLean.fence_rerecords_mirrored++);
-    }
-    /* With the prims unchanged since the last patch, ApplyTint's own early
-     * out reduces to the modulate compare; skip its prim hash walk. */
-    else if ((pre_same == FALSE) || (tint_modulate != view->modulate))
+    /* The shade words. (With the last patch's preambles only the modulate can
+     * have moved.) */
+    if ((pre_same == FALSE) || (packet->tint_modulate != view->modulate))
     {
         u32 prims[NDS_FIGHTER_PACKET_ROOT_MAX];
 
@@ -2369,23 +2235,12 @@ u32 ndsFtrLeanPacketPatch(u32 battle_slot, const NDSFtrLeanPatchView *view,
             prims[i] = NDS_FTR_LEAN_VIEW_PRE(view, i)->prim_color;
         }
         if (ndsFighterPacketApplyTintPrims(packet, prims,
-                                           view->modulate) == FALSE)
+                                           view->modulate) != FALSE)
         {
-            /* Slice 6: ApplyTint failed closed on a tinted site (reserved[0])
-             * because a root's prim moved -- where the old path's replay
-             * re-recorded this draw. The list's words take that record's
-             * derivation (at the live modulate); the tile words were
-             * re-pointed above. */
-            ndsFtrLeanEntryResetShade(battle_slot, view);
-            NDS_FTR_LEAN_CTR(gNdsFtrLean.tint_rerecords_mirrored++);
-        }
-    }
-    if ((packet->tint_modulate != tint_modulate) ||
-        (packet->tint_prim_hash != tint_prim_hash))
-    {
-        for (i = 0u; i < packet->site_count; i++)
-        {
-            ndsFtrLeanMarkDirty(state, words, packet->sites[i].index, 1u);
+            for (i = 0u; i < packet->site_count; i++)
+            {
+                ndsFtrLeanMarkDirty(state, words, packet->sites[i].index, 1u);
+            }
         }
     }
     NDS_FTR_LEAN_PART(patch_part_ticks, 1u, mark);
@@ -2718,10 +2573,7 @@ u32 ndsFtrLeanPacketSteady(u32 battle_slot, const NDSFtrLeanSteadyList *list)
     {
         return FALSE;
     }
-    if (((state->fence_needed != 0u) &&
-         (state->fence != ndsFtrLeanFenceNow())) ||
-        ((state->fence_needed == 0u) && (packet->needs_fence != 0u) &&
-         (packet->key[5] != ndsFtrLeanFenceNow())))
+    if ((state->fence_needed != 0u) && (state->fence != ndsFtrLeanFenceNow()))
     {
         return FALSE;
     }
@@ -2756,11 +2608,11 @@ u32 ndsFtrLeanPacketSteadyTint(
     {
         prims[i] = preambles[event_index[i]].prim_color;
     }
-    if ((ndsFtrLeanActive(battle_slot, &state) != packet) ||
-        (ndsFighterPacketApplyTintPrims(packet, prims, modulate) == FALSE))
+    if (ndsFtrLeanActive(battle_slot, &state) != packet)
     {
         return FALSE;
     }
+    (void)ndsFighterPacketApplyTintPrims(packet, prims, modulate);
     for (i = 0u; i < packet->site_count; i++)
     {
         ndsFtrLeanMarkDirty(state, packet->words, packet->sites[i].index, 1u);

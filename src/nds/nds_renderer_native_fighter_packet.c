@@ -68,16 +68,16 @@ static void ndsFighterPacketTouchTextures(const NDSFighterPacket *packet)
     }
 }
 
-/* Re-derive every shade site's DIF_AMB word for the live prim/modulate.
- * Skipped when neither moved since the words were last derived.
+/* Every shade site's DIF_AMB word for the roots' prim colours and the modulate.
+ * FALSE, and nothing touched, when the list notes these two already: a word is a
+ * pure function of its site, the prim and the modulate, and whoever else writes one
+ * (the walk, a copied block) writes that for what the list notes. So an event need
+ * not derive them again to stand for the record the old recorder made there
+ * (2026-12-23: 7K ticks an event).
  *
- * Slice 5: one core for both callers -- the replay's (the roots' prims read
- * from its production inputs) and the lean path's (read from its patch view,
- * NDSFtrLeanPatchView) -- taking the roots' prim colours as an array. A site
- * whose inputs (both light colours, the material colour, use_material) equal
- * the previous site's takes that site's word: the word is a pure function of
- * those inputs and the modulate, and under a flashing modulate each
- * MaterialColor15 costs three divides a channel. */
+ * A site whose inputs (both light colours, the material colour, use_material)
+ * equal the previous site's takes that site's word: under a flashing modulate
+ * each MaterialColor15 costs three divides a channel. */
 static s32
 ndsFighterPacketApplyTintPrims(NDSFighterPacket *packet, const u32 *prims,
                                u32 modulate)
@@ -97,24 +97,7 @@ ndsFighterPacketApplyTintPrims(NDSFighterPacket *packet, const u32 *prims,
     if ((packet->tint_modulate == modulate) &&
         (packet->tint_prim_hash == prim_hash))
     {
-        return TRUE;
-    }
-    /* A TINT TILE IS PART OF THE RECORDED BIND, SO A NEW PRIM CANNOT BE
-     * RE-DERIVED INTO IT. A tinted site's colour lives in the tile the packet
-     * binds, not in its shade word; when the roots' prim changes, the live draw
-     * would look up a different tile, and re-deriving the words here would
-     * replay the old one. Fail closed and let the owner re-record. A modulate
-     * change alone is fine: it acts on the raw-light word, which is exactly
-     * what the live draw re-derives for a tinted epoch. */
-    if (packet->tint_prim_hash != prim_hash)
-    {
-        for (i = 0u; i < packet->site_count; i++)
-        {
-            if (packet->sites[i].reserved[0] != 0u)
-            {
-                return FALSE;
-            }
-        }
+        return FALSE;
     }
     for (i = 0u; i < packet->site_count; i++)
     {

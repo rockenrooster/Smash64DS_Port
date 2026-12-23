@@ -21,6 +21,7 @@ PARAMS = {0x10: 1, 0x11: 0, 0x12: 1, 0x13: 1, 0x14: 1, 0x15: 0, 0x16: 16, 0x17: 
 HEAD = r'''
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 #ifdef _WIN32
 #include <fcntl.h>
 #include <io.h>
@@ -33,16 +34,17 @@ typedef uint8_t u8; typedef uint32_t u32;
 MAIN = r'''
 int main(void)
 {
-    static u32 words[65536], params[16]; u32 unrolled, count, op, takes, i;
+    static u32 words[65536], moved[65536], params[16]; u32 unrolled, count, op, takes, i;
 #ifdef _WIN32
     _setmode(_fileno(stdin), _O_BINARY); _setmode(_fileno(stdout), _O_BINARY);
 #endif
     while (fread(&unrolled, 4, 1, stdin) == 1) {
         NDSFtrLeanPacker pack = { words, 0, 65536, 0, 4, 0, 0, 0 }, *pk = &pack;
-        u32 ok;
+        u32 ok, vtx10 = TRUE;
         fread(&count, 4, 1, stdin);
         while (count--) {
             fread(&op, 4, 1, stdin); fread(&takes, 4, 1, stdin); fread(params, 4, takes, stdin);
+            if (op == 0x23u) vtx10 = FALSE;
             if (unrolled) {
                 u32 *w = pk->words, n = pk->count, cw = pk->cmd_word, slot = pk->cmd_slot, lp = pk->last_params, hv = pk->header_valid;
                 NDS_FTR_LEAN_OP(op, takes);
@@ -55,8 +57,8 @@ int main(void)
         }
         ndsFtrLeanPackClose(pk);
         fwrite(&pk->count, 4, 1, stdout); fwrite(words, 4, pk->count, stdout);
-        ok = ndsFtrLeanRebasePolyIds(words, pk->count, 5u);
-        fwrite(&ok, 4, 1, stdout); fwrite(words, 4, pk->count, stdout);
+        ok = ndsFtrLeanCopyWords(moved, words, pk->count, 5u, vtx10);
+        fwrite(&ok, 4, 1, stdout); fwrite(moved, 4, pk->count, stdout);
     }
     return 0;
 }
@@ -82,9 +84,9 @@ def build(tmp_path):
     macro = re.search(r'^#define NDS_FTR_LEAN_OP\(.*?while \(0\)$', source, re.M | re.S).group()
     parts = [HEAD, packer] + [definition(source, name) for name in ('ndsFtrLeanPack', 'ndsFtrLeanPackClose')]
     parts += [definition(source, 'sNdsFtrLeanGxParams') + ';']
-    parts += [definition(source, name) for name in ('ndsFtrLeanPackPad', 'ndsFtrLeanRebasePolyIds')]
+    parts += [definition(source, name) for name in ('ndsFtrLeanPackPad', 'ndsFtrLeanCopyWords')]
     c = tmp_path / 'packing.c'
-    c.write_text('\n'.join(parts + [macro, MAIN]), encoding='utf-8')
+    c.write_text(re.sub(r'__attribute__\(\((?:[^()]|\([^()]*\))*\)\)', '', '\n'.join(parts + [macro, MAIN])), encoding='utf-8')
     exe = tmp_path / 'packing.exe'
     subprocess.run(['gcc', '-O2', '-Wall', '-Wno-unused-result', str(c), '-o', str(exe)], check=True)
     return exe
@@ -112,8 +114,11 @@ def sequences():
     none = [op for op, n in PARAMS.items() if n == 0]
     for k in range(3000):
         share = (0.0, 0.1, 0.5, 1.0)[k % 4]          # of the commands that take no parameter
+        some = [o for o in PARAMS if PARAMS[o]]
+        if k % 8 >= 4:
+            some = [0x21, 0x22, 0x24] * 12 + [0x29]      # a run of corners, as nearly all of a list is
         yield [(op, tuple(rng.getrandbits(32) for _ in range(PARAMS[op])))
-               for op in (rng.choice(none) if rng.random() < share else rng.choice([o for o in PARAMS if PARAMS[o]])
+               for op in (rng.choice(none) if rng.random() < share else rng.choice(some)
                           for _ in range(rng.randint(1, 60)))]
 
 

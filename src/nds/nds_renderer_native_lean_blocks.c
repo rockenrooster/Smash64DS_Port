@@ -157,14 +157,14 @@ ndsFtrLeanBlockFind(u32 key, NDSFtrLeanBlockSrc *src,
                                        src->texgens[0].first_site : 0u);
             p += block->texgen_sites * sizeof(NDSFighterPacketTexgenSite);
             src->textures = (const NDSFighterPacketTexture *)(const void *)p;
-            src->texture_count = block->texture_count;
+            src->list = NULL;
             p += block->texture_count * sizeof(NDSFighterPacketTexture);
             src->words = (const u32 *)(const void *)p - block->rec.start;
             src->old_tints =
                 (block->tint_generation != gNdsFighterTintSetGeneration) ?
                     1u : 0u;
             src->plan_any = block->plan_any;
-            if (ndsFtrLeanRootRecResident(src->textures, src->texture_count,
+            if (ndsFtrLeanRootRecResident(src->textures, block->texture_count,
                                           &block->rec) == FALSE)
             {
                 ndsFtrLeanBlockForget(i);
@@ -492,6 +492,11 @@ ndsFtrLeanLookEach(const u32 *words, u32 count, const NDSFtrLeanLook *look,
         u32 params = 0u;
         u32 slot;
 
+        if (ndsFtrLeanFourCorners(header) != FALSE)
+        {
+            i += 4u;
+            continue;
+        }
         for (slot = 0u; slot < 4u; slot++)
         {
             const u32 op = (header >> (slot * 8u)) & 0xffu;

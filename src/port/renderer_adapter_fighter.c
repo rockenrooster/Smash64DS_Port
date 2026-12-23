@@ -681,7 +681,9 @@ void gcDrawMObjForDObj(DObj *dobj, Gfx **dls)
  * gDPSetFogColor is a macro the import shim owns. The shim calls
  * ndsFighterDisplayContractHeadBoundary from it, one-shot per capture.
  *
- * On a hit the walk is collapsed rather than skipped: gNdsFtrDrawMemoSkipRoot
+ * On a hit the walk is collapsed rather than skipped, and since 2026-12-23 on
+ * most misses too, ndsFighterDisplayWalk having filled the contract:
+ * gNdsFtrDrawMemoSkipRoot
  * is pointed at this fighter's live root DObj, and the shim's DObjGetStruct
  * hands ftDisplayMainDrawAll an empty HIDDEN stub instead. Nothing in the live
  * tree is written, and ftDisplayMainDrawDefault(stub) is a flag test and a
@@ -694,9 +696,11 @@ void gcDrawMObjForDObj(DObj *dobj, Gfx **dls)
  *  - sFTDisplayMainSkyFogAlpha / sFTDisplayMainIsShadeFog, the two head statics
  *    ftDisplayMainDecideFogDraw reads inside the walk;
  *  - the fp fields the walk and ftDisplayMainDrawAll read directly
- *    (colanim.skeleton_id, fkind, shade, costume, detail_curr, lr,
+ *    (colanim.skeleton_id, fkind, shade, costume, detail_curr,
  *    display_mode, attr) and the tree root pointer, so a rebuilt fighter tree
- *    invalidates by construction. Not colanim.is_use_color1: it only chooses
+ *    invalidates by construction. Not the facing, which only turns a light of
+ *    the colour animation's own (a head output); until 2026-12-23 each turn
+ *    walked the parts. Not colanim.is_use_color1: it only chooses
  *    the source's fog colour, which the contract does not hold -- a flash is
  *    the list's tint (ndsRendererAdapterFighterColorModulate), every draw's own.
  *    It was here until 2026-12-23, and a flash that comes and goes every few
@@ -726,7 +730,7 @@ void gcDrawMObjForDObj(DObj *dobj, Gfx **dls)
  * fighter's list (ndsFighterDrawAfterImage), so the walk does not know of it.
  * ========================================================================= */
 
-#define NDS_FTR_DRAW_MEMO_KEY_WORDS 16u
+#define NDS_FTR_DRAW_MEMO_KEY_WORDS 14u
 
 typedef struct NDSFtrDrawMemoSlot {
     u32 key[NDS_FTR_DRAW_MEMO_KEY_WORDS];
@@ -757,7 +761,8 @@ static u32 sNdsFtrDrawMemoSlotIndex;
  * too, so both caches share the same writer-side invalidation generation. */
 static u32 sNdsFighterStatusGeneration[GMCOMMON_PLAYERS_MAX];
 /* 0 = not a candidate, 1 = armed and awaiting the head boundary, 2 = the
- * boundary fired and the key is built, so the result is cacheable. */
+ * boundary fired and the key is built, so the result is cacheable, 3 = it fired
+ * and is not, 4 = as 1 for a capture that is never kept (an entrance). */
 static u32 sNdsFtrDrawMemoState;
 static u32 sNdsFtrDrawMemoHit;
 static u32 sNdsFtrDrawMemoKey[NDS_FTR_DRAW_MEMO_KEY_WORDS];
@@ -818,6 +823,8 @@ void ndsFighterRendererInvalidateSlotDrawCaches(u32 slot)
     }
     sNdsFighterStatusGeneration[slot]++;
     sNdsFtrDrawMemo[slot].valid = 0u;
+    sNdsFtrDrawMemo[slot].event_count = 0u;     /* nor its head
+                                                   (ndsFtrHeadReplay) */
 }
 
 static u32 ndsFtrDrawMemoMixBytes(const void *data, u32 bytes)
@@ -852,12 +859,147 @@ static void ndsFtrDrawMemoBuildKey(u32 *k, const FTStruct *fp,
     k[11] = (((u32)(u8)fp->colanim.skeleton_id) << 8) |
             (((u32)(u8)fp->shade) << 16) |
             (((u32)(u8)fp->costume) << 24);
-    k[12] = ((u32)(u8)fp->detail_curr) |
-            (((u32)(u8)fp->is_modelpart_modify) << 8);
+    k[12] = ((u32)(u8)fp->detail_curr) | ((u32)fp->display_mode << 8);
     k[13] = (u32)fp->fkind;
-    k[14] = (u32)fp->lr;
-    k[15] = (u32)fp->display_mode;
 }
+
+/* THE WALK, for a fighter drawn by his own parts and nothing more (2026-12-23).
+ * ftDisplayMainDrawDefault's order and tests (ftdisplaymain.c:757-846) over the
+ * live tree, and each list noted as ndsFighterDisplayContractSelectDL notes it
+ * between the shims of its joint: with the joint, or, the first of a pair, with
+ * the joint and its parent's matrix. 37 joints took the source's recursion 11K
+ * ticks, and whatever gives a fighter another hand or face needs a walk.
+ * `shared` is the head's part of every list's preamble. Returns how many it noted,
+ * or NDS_FTR_WALK_LEFT for the source's own walk: he wears an accessory, is drawn
+ * as his bones, or has more lists than the contract holds. */
+#define NDS_FTR_WALK_LEFT 0xffffffffu
+#define NDS_FTR_WALK_PASS 0x0c080000u       /* G_RM_PASS */
+#define NDS_FTR_WALK_FOG 0xc4000000u        /* G_RM_FOG_PRIM_A */
+static u32 __attribute__((noinline))
+ndsFighterDisplayWalk(const FTStruct *fp, const DObj *dobj,
+                      const NDSRendererNativeFighterPreamble *shared,
+                      u32 sky_fog_alpha, NDSFighterDisplayContractEvent *events,
+                      NDSRendererNativeFighterPreamble *preambles)
+{
+    const u32 fogged = NDS_FTR_WALK_FOG | ((sky_fog_alpha == 0xffu) ?
+        G_RM_AA_ZB_OPA_SURF2 : G_RM_AA_ZB_XLU_SURF2);
+    /* The two the source gives an accessory (ftdisplaymain.c:776, :819). */
+    const u32 wears = ((fp->fkind == nFTKindPurin) ||
+                       (fp->fkind == nFTKindPikachu)) ? TRUE : FALSE;
+    NDSRendererNativeFighterPreamble preamble = *shared;
+    u32 n = 0u;
+
+    if (fp->colanim.skeleton_id != 0)
+    {
+        return NDS_FTR_WALK_LEFT;
+    }
+    for (;;)
+    {
+        const DObj *next = NULL;
+
+        if ((dobj->flags & DOBJ_FLAG_HIDDEN) == 0)
+        {
+            const FTParts *const parts = ftGetParts(dobj);
+
+            next = dobj->child;
+            if (parts != NULL)
+            {
+                const u32 pair = parts->flags & 0xfu;
+                u32 list;
+
+                if ((wears != FALSE) && (parts->gobj != NULL))
+                {
+                    return NDS_FTR_WALK_LEFT;
+                }
+                for (list = 0u; (pair < 2u) && (list <= pair) &&
+                     (dobj->dv != NULL) &&
+                     ((dobj->flags & DOBJ_FLAG_NOTEXTURE) == 0); list++)
+                {
+                    const Gfx *const dl = (pair != 0u) ? dobj->dls[list] :
+                                                         dobj->dl;
+                    NDSFighterDisplayContractEvent *event;
+
+                    if (dl == NULL)
+                    {
+                        continue;
+                    }
+                    if ((fp->nds_p4_content != 0u) &&
+                        ((((const u32 *)dl)[0] >> 24) == 0xdfu) &&
+                        (((const u32 *)dl)[1] == 0u))
+                    {
+                        continue;
+                    }
+                    if (n == NDS_FIGHTER_DL_ALL_DRAW_MAX_SELECTED)
+                    {
+                        return NDS_FTR_WALK_LEFT;
+                    }
+                    event = &events[n];
+                    event->dl = dl;
+                    event->dobj = (DObj *)dobj;
+                    event->matrix_dobj = (DObj *)dobj;
+                    event->material_dobj = (DObj *)dobj;
+                    if (list != pair)
+                    {
+                        event->matrix_dobj =
+                            (dobj->parent != DOBJ_PARENT_NULL) ? dobj->parent :
+                                                                 NULL;
+                        event->material_dobj = NULL;
+                    }
+                    preamble.render_mode =
+                        ((parts->flags & FTPARTS_FLAG_NOFOG) != 0) ?
+                            (NDS_FTR_WALK_PASS | G_RM_AA_ZB_OPA_SURF2) : fogged;
+                    preambles[n++] = preamble;
+                }
+            }
+        }
+        /* Its children, then what follows it, or the first of its parents that
+         * is followed. */
+        if (next != NULL)
+        {
+            if (next->sib_prev != NULL)
+            {
+                return NDS_FTR_WALK_LEFT;
+            }
+            dobj = next;
+            continue;
+        }
+        while (dobj->sib_next == NULL)
+        {
+            dobj = dobj->parent;
+            if ((dobj == NULL) || (dobj == DOBJ_PARENT_NULL))
+            {
+                if ((n != 0u) && (gNdsFighterDisplayContractSelectedCount == 0u))
+                {
+                    gNdsFighterDisplayContractCycleType = preamble.cycle_type;
+                    gNdsFighterDisplayContractRenderMode =
+                        preambles[0].render_mode;
+                }
+                return n;
+            }
+        }
+        dobj = dobj->sib_next;
+    }
+}
+
+#if NDS_TICK_HUD
+/* Lab (gNdsFtrSteadyVerify): what the walk noted, as one word, for the same after
+ * the source's. */
+extern volatile u32 gNdsFtrSteadyVerify;
+static u32 sNdsFtrWalkHash;
+volatile u32 gNdsFtrWalkVerified[3];    /* compared, that differ, left to it */
+
+static u32 ndsFighterDisplayWalkHash(
+    const NDSFighterDisplayContractEvent *events,
+    const NDSRendererNativeFighterPreamble *preambles, u32 n)
+{
+    u32 h = (2166136261u ^ n) * 16777619u;
+
+    h = (h ^ ndsFtrDrawMemoMixBytes(events, n * sizeof(events[0]))) * 16777619u;
+    h = (h ^ ndsFtrDrawMemoMixBytes(preambles, n * sizeof(preambles[0]))) *
+        16777619u;
+    return (h != 0u) ? h : 1u;
+}
+#endif
 
 /* Called from src/import/battleship_ftdisplaymain.c's gDPSetFogColor, i.e. from
  * ftDisplayMainProcDisplay's last contract-visible head action. One-shot: the
@@ -868,10 +1010,11 @@ void ndsFighterDisplayContractHeadBoundary(u32 sky_fog_alpha, u32 is_shade_fog,
                                            u32 display_mode_master)
 {
     const FTStruct *fp = sNdsFtrDrawMemoFp;
+    const u32 state = sNdsFtrDrawMemoState;
     const NDSFtrDrawMemoSlot *slot;
-    u32 i;
+    u32 i = 0u;
 
-    if (sNdsFtrDrawMemoState != 1u)
+    if ((state != 1u) && (state != 4u))
     {
         return;
     }
@@ -880,23 +1023,64 @@ void ndsFighterDisplayContractHeadBoundary(u32 sky_fog_alpha, u32 is_shade_fog,
     {
         return;
     }
-    ndsFtrDrawMemoBuildKey(sNdsFtrDrawMemoKey, fp,
-                           (const void *)sNdsFtrDrawMemoGObj->obj,
-                           sky_fog_alpha, is_shade_fog);
-    sNdsFtrDrawMemoState = 2u;
-    slot = &sNdsFtrDrawMemo[sNdsFtrDrawMemoSlotIndex];
-    if (slot->valid == 0u)
+    if (state == 1u)
     {
-        return;
-    }
-    for (i = 0u; i < NDS_FTR_DRAW_MEMO_KEY_WORDS; i++)
-    {
-        if (slot->key[i] != sNdsFtrDrawMemoKey[i])
+        ndsFtrDrawMemoBuildKey(sNdsFtrDrawMemoKey, fp,
+                               (const void *)sNdsFtrDrawMemoGObj->obj,
+                               sky_fog_alpha, is_shade_fog);
+        sNdsFtrDrawMemoState = 2u;
+        slot = &sNdsFtrDrawMemo[sNdsFtrDrawMemoSlotIndex];
+        while ((slot->valid != 0u) && (i < NDS_FTR_DRAW_MEMO_KEY_WORDS) &&
+               (slot->key[i] == sNdsFtrDrawMemoKey[i]))
         {
-            return;
+            i++;
         }
     }
-    sNdsFtrDrawMemoHit = 1u;
+    if (i == NDS_FTR_DRAW_MEMO_KEY_WORDS)
+    {
+        sNdsFtrDrawMemoHit = 1u;
+    }
+    else
+    {
+        NDSFighterDisplayContract *const contract = &sNdsFighterDisplayContract;
+        const u32 lit = (contract->light_valid != 0u) ? TRUE : FALSE;
+        const NDSRendererNativeFighterPreamble shared = {
+            .geometry_mode = contract->geometry_mode,
+            .cycle_type = contract->cycle_type,
+            .prim_color = contract->prim_color,
+            .env_color = contract->env_color,
+            .light_dir_x = (lit != FALSE) ? contract->light.l.dir[0] : 0,
+            .light_dir_y = (lit != FALSE) ? contract->light.l.dir[1] : 0,
+            .light_dir_z = (lit != FALSE) ? contract->light.l.dir[2] : 0,
+            .flags = NDS_RENDERER_NATIVE_PREAMBLE_VALID |
+                ((lit != FALSE) ? NDS_RENDERER_NATIVE_PREAMBLE_LIGHT_VALID : 0u)
+        };
+
+        i = ndsFighterDisplayWalk(fp, sNdsFtrDrawMemoGObj->obj, &shared,
+                                  sky_fog_alpha, contract->events,
+                                  sNdsFighterDisplayContractPreambles);
+        if (i == NDS_FTR_WALK_LEFT)
+        {
+#if NDS_TICK_HUD
+            gNdsFtrWalkVerified[2]++;
+#endif
+            return;
+        }
+#if NDS_TICK_HUD
+        if (gNdsFtrSteadyVerify != 0u)
+        {
+            /* The source's own, over it. */
+            if (sNdsFtrWalkHash == 0u)
+            {
+                sNdsFtrWalkHash = ndsFighterDisplayWalkHash(
+                    contract->events, sNdsFighterDisplayContractPreambles, i);
+            }
+            return;
+        }
+#endif
+        contract->event_count = i;
+        gNdsFighterDisplayContractSelectedCount += i;
+    }
     sNdsFtrDrawMemoStub.flags = DOBJ_FLAG_HIDDEN;
     sNdsFtrDrawMemoStub.parent_gobj = sNdsFtrDrawMemoGObj;
     gNdsFtrDrawMemoSkipRoot = (void *)sNdsFtrDrawMemoGObj->obj;
@@ -910,6 +1094,19 @@ static void ndsFtrDrawMemoFinish(void)
 
     gNdsFtrDrawMemoSkipRoot = gNdsFtrDrawMemoStubRoot;
     sNdsFtrLeanMemoFromSlot = 0u;
+#if NDS_TICK_HUD
+    if (sNdsFtrWalkHash != 0u)
+    {
+        gNdsFtrWalkVerified[0]++;
+        gNdsFtrWalkVerified[1] +=
+            (sNdsFtrWalkHash !=
+             ndsFighterDisplayWalkHash(sNdsFighterDisplayContract.events,
+                                       sNdsFighterDisplayContractPreambles,
+                                       sNdsFighterDisplayContract.event_count)) ?
+                1u : 0u;
+        sNdsFtrWalkHash = 0u;
+    }
+#endif
     if (sNdsFtrDrawMemoState != 2u)
     {
         sNdsFtrDrawMemoState = 0u;
@@ -1113,7 +1310,8 @@ static void ndsFtrCameraRefresh(CObj *cobj)
  * SOUNDNESS above), and the scene light it finds
  * and leaves; what the walk reads is the memo's own business, invalidated by
  * its writers. Anything else -- off screen, invisible, another camera, the
- * magnifier's second draw, an entry -- takes the head.
+ * magnifier's second draw, an entry -- takes the head. Where he has taken another
+ * hand or face and nothing else has moved, only the walk runs (2026-12-23).
  * ========================================================================= */
 #define NDS_FTR_HEAD_INPUT_WORDS 14u
 
@@ -1150,8 +1348,7 @@ static void ndsFtrHeadInputs(u32 *in, const FTStruct *fp, const void *root)
             (((u32)(u8)fp->shade) << 16) |
             (((u32)(u8)fp->costume) << 24);
     in[1] = ((u32)(u8)fp->detail_curr) |
-            (((u32)(u8)fp->is_modelpart_modify) << 8) |
-            (((u32)(u8)fp->lr) << 16) |
+            ((anim->is_use_light != FALSE) ? ((u32)(u8)fp->lr << 16) : 0u) |
             (((u32)(u8)fp->display_mode) << 24);
     in[2] = (u32)fp->fkind;
     in[3] = (u32)(uintptr_t)root;
@@ -1284,12 +1481,12 @@ static s32 ndsFtrHeadReplay(FTStruct *fp, const u32 *in, const CObj *cobj)
 {
     extern Vec3f gLBCommonScale;
     const u32 index = (u32)fp->nds_slot;
-    const NDSFtrDrawMemoSlot *slot = &sNdsFtrDrawMemo[index];
+    NDSFtrDrawMemoSlot *slot = &sNdsFtrDrawMemo[index];
     const NDSFtrHeadMemo *head = &sNdsFtrHeadMemo[index];
     u32 i;
 
-    if ((slot->valid == 0u) || (head->valid == 0u) ||
-        (fp->is_invisible != FALSE) ||
+    if (((slot->valid == 0u) && (slot->event_count == 0u)) ||
+        (head->valid == 0u) || (fp->is_invisible != FALSE) ||
         (sNdsFighterMagnifyFp != NULL) || (gGCCurrentCamera == NULL) ||
         (gGCCurrentCamera->id != nGCCommonKindMainCamera))
     {
@@ -1308,6 +1505,30 @@ static s32 ndsFtrHeadReplay(FTStruct *fp, const u32 *in, const CObj *cobj)
         (ndsFtrHeadOnScreen(fp, cobj) == FALSE))
     {
         return FALSE;
+    }
+    if (slot->valid == 0u)
+    {
+        /* Only his parts have moved (whoever moves one drops the memo): the head
+         * would leave what it left, and the lists are walked into the memo. The
+         * head's part of a preamble is every list's, the fog alpha the key's. */
+        i = ndsFighterDisplayWalk(fp, DObjGetStruct(fp->fighter_gobj),
+                                  &slot->preambles[0], slot->key[8] & 0xffffu,
+                                  slot->events, slot->preambles);
+        if (i == NDS_FTR_WALK_LEFT)
+        {
+            return FALSE;
+        }
+#if NDS_TICK_HUD
+        if (gNdsFtrSteadyVerify != 0u)
+        {
+            sNdsFtrWalkHash = ndsFighterDisplayWalkHash(slot->events,
+                                                        slot->preambles, i);
+            return FALSE;                   /* the source's own, over it */
+        }
+#endif
+        slot->event_count = i;
+        slot->valid = 1u;
+        sNdsFtrLeanMemoFill[index]++;
     }
     fp->is_magnify_show = FALSE;
     gLBCommonScale.x = 1.0F;
@@ -1443,7 +1664,7 @@ static void ndsFighterDisplayContractCapture(GObj *fighter_gobj)
     sNdsFtrDrawMemoFp = fp;
     sNdsFtrDrawMemoGObj = fighter_gobj;
     sNdsFtrDrawMemoHit = 0u;
-    sNdsFtrDrawMemoState = memo;
+    sNdsFtrDrawMemoState = (memo != 0u) ? 1u : 4u;
     sNdsFtrDrawMemoSlotIndex = (fp != NULL) ? (u32)fp->nds_slot : 0u;
     ndsBaseFTDisplayMainProcDisplay(fighter_gobj);
     if ((sNdsFtrDrawMemoState == 2u) && (battle != FALSE))
@@ -2752,12 +2973,6 @@ __attribute__((used)) volatile u32 gNdsFtrDeclineIndex;
 __attribute__((used)) volatile u32 gNdsFtrDeclineAssetId;
 __attribute__((used)) volatile u32 gNdsFtrDeclineDetail;
 __attribute__((used)) volatile u32 gNdsFtrRootProgramsTried;
-/* The live (asset, root offset) vector the plan resolver last examined. */
-__attribute__((used)) volatile u32 gNdsFtrPlanVectorCount;
-__attribute__((used)) volatile u32 gNdsFtrPlanVectorAsset[
-    NDS_FIGHTER_DL_ALL_DRAW_MAX_SELECTED];
-__attribute__((used)) volatile u32 gNdsFtrPlanVectorOffset[
-    NDS_FIGHTER_DL_ALL_DRAW_MAX_SELECTED];
 
 static sb32 ndsFighterNativeLoadedFileAllowed(
     u32 owner_slot, u32 expected_asset_id,
@@ -2808,13 +3023,93 @@ static sb32 ndsFighterNativeLoadedFileAllowed(
     return FALSE;
 }
 
+/* The file root `i`'s list lies in, or NULL, with the witnesses set, for one the
+ * owner may not draw. (`owner_file`: the file of the roots before it.) */
+static NDSRelocLoadedFile *ndsFighterDrawPlanLocate(
+    u32 owner_slot, u32 expected_asset_id, u32 selected_count, u32 i,
+    const Gfx *native_dl, const NDSRelocLoadedFile *owner_file)
+{
+    NDSRelocLoadedFile *loaded =
+        ndsRelocFindLoadedFileContaining(native_dl, sizeof(*native_dl));
+    const sb32 foreign_donor =
+        ((loaded != NULL) &&
+         (loaded->asset_id != expected_asset_id) &&
+         (ndsFighterNativeLoadedFileAllowed(
+              owner_slot, expected_asset_id, loaded, native_dl) != FALSE)) ?
+            TRUE : FALSE;
+    if ((native_dl == NULL) || (loaded == NULL) ||
+        (loaded->data == NULL) ||
+        (ndsFighterNativeLoadedFileAllowed(
+             owner_slot, expected_asset_id, loaded, native_dl) == FALSE) ||
+        ((owner_file != NULL) && (loaded != owner_file) &&
+         (foreign_donor == FALSE)) ||
+        ((owner_file == NULL) && (foreign_donor != FALSE)) ||
+        (loaded->data_size < sizeof(*native_dl)) ||
+        ((uintptr_t)native_dl < (uintptr_t)loaded->data) ||
+        (((uintptr_t)native_dl - (uintptr_t)loaded->data) >
+         (loaded->data_size - sizeof(*native_dl))))
+    {
+        gNdsFtrDeclineStage =
+            ((owner_slot == NDS_RENDERER_NATIVE_FIGHTER_OWNER_LINK) &&
+             (loaded != NULL) &&
+             (loaded->asset_id != expected_asset_id)) ? 13u : 2u;
+        /* WHICH of the eight clauses, and against what.
+         *
+         * The identical test below in ndsFighterMarioFoxDLAllDrawForSlot
+         * already records this, but THIS resolver is the copy that runs
+         * first and returns, so a debugger at the 1P halt read stage 2
+         * with clause 0 and no asset ids -- the witness was on the
+         * unreachable twin (2026-09-21, Kirby's copy hats). Both copies
+         * must publish it or the record names the wrong refusal. */
+        gNdsFtrDeclineDisplayListClause =
+            (native_dl == NULL) ? 1u :
+            (loaded == NULL) ? 2u :
+            (loaded->data == NULL) ? 3u :
+            (ndsFighterNativeLoadedFileAllowed(
+                 owner_slot, expected_asset_id, loaded,
+                 native_dl) == FALSE) ? 4u :
+            ((owner_file != NULL) && (loaded != owner_file)) ? 5u :
+            ((owner_file == NULL) && (foreign_donor != FALSE)) ? 6u :
+            (loaded->data_size < sizeof(*native_dl)) ? 7u : 8u;
+        gNdsFtrDeclineDisplayListAsset =
+            (loaded != NULL) ? loaded->asset_id : 0xffffffffu;
+        gNdsFtrDeclineDisplayListExpected = expected_asset_id;
+        gNdsFtrDeclineDisplayListOwnerAsset =
+            (owner_file != NULL) ? owner_file->asset_id : 0xffffffffu;
+        gNdsFtrDeclineSelected = selected_count;
+        gNdsFtrDeclineIndex = i;
+        gNdsFtrDeclineAssetId =
+            (loaded != NULL) ? loaded->asset_id : 0xffffffffu;
+        gNdsFtrDeclineDetail =
+            ((loaded != NULL) && (loaded->data != NULL)) ?
+                ndsRelocNativeRootOffset(loaded, native_dl) :
+                (u32)(uintptr_t)native_dl;
+        return NULL;
+    }
+    return loaded;
+}
+
+/* The roots of the fighter's last plan: one that is drawn again lies in the owner's
+ * file where it did. (A look into the table of files and two into the file's own
+ * for each of twenty roots, 220 ticks a root, where a hand has changed.) */
+typedef struct NDSFighterDrawPlanHeld
+{
+    NDSRelocLoadedFile *file;       /* the owner's */
+    const Gfx *const *dl;
+    const void *const *base;        /* its file's data */
+    const u32 *offsets;
+    u32 count;                      /* 0: none */
+} NDSFighterDrawPlanHeld;
+
 static NDSFighterDrawPlanResult ndsFighterDrawPlanResolve(
     u32 owner_slot, u32 expected_asset_id,
     const NDSFighterDLAllDrawCollection *collection,
+    const NDSFighterDrawPlanHeld *held,
     NDSRendererAdapterNativeOwnerWorkspace *workspace,
     NDSRelocLoadedFile **out_owner_file)
 {
     NDSRelocLoadedFile *owner_file = NULL;
+    u32 at = 0u;                    /* in `held` */
     u32 i;
     *out_owner_file = NULL;
     if ((collection->selected_count == 0u) ||
@@ -2824,32 +3119,6 @@ static NDSFighterDrawPlanResult ndsFighterDrawPlanResolve(
         gNdsFtrDeclineSelected = collection->selected_count;
         return nNDSFighterDrawPlanSelected;
     }
-    /* The whole live vector, not just the entry that refused.
-     *
-     * A mixed-file program is defined by (asset, root offset) for EVERY
-     * selected DObj: the one offending entry names the donor but not the
-     * position the donor occupies, and the resolver returns at the first
-     * refusal, so the workspace holds nothing past it. Kirby's copied-Fox
-     * furniture needs that vector to be baked (2026-09-21). */
-    for (i = 0u; i < collection->selected_count; i++)
-    {
-        const NDSFighterDisplayContractEvent *witness_event =
-            (sNdsFighterDisplayContractPlayback != FALSE) ?
-                &sNdsFighterDisplayReplayEvents[collection->indices[i]] : NULL;
-        const Gfx *witness_dl =
-            (witness_event != NULL) ? witness_event->dl :
-                                      collection->dobjs[i]->dl;
-        NDSRelocLoadedFile *witness_file =
-            ndsRelocFindLoadedFileContaining(witness_dl, sizeof(*witness_dl));
-
-        gNdsFtrPlanVectorAsset[i] =
-            (witness_file != NULL) ? witness_file->asset_id : 0xffffffffu;
-        gNdsFtrPlanVectorOffset[i] =
-            ((witness_file != NULL) && (witness_file->data != NULL)) ?
-                ndsRelocNativeRootOffset(witness_file, witness_dl) :
-                0xffffffffu;
-    }
-    gNdsFtrPlanVectorCount = collection->selected_count;
     for (i = 0u; i < collection->selected_count; i++)
     {
         const NDSFighterDisplayContractEvent *event =
@@ -2860,74 +3129,43 @@ static NDSFighterDrawPlanResult ndsFighterDrawPlanResolve(
             (event != NULL) ? event->dl : collection->dobjs[i]->dl;
         DObj *material_dobj =
             (event != NULL) ? event->material_dobj : collection->dobjs[i];
-        NDSRelocLoadedFile *loaded =
-            ndsRelocFindLoadedFileContaining(
-                native_dl, sizeof(*native_dl));
-        sb32 foreign_donor =
-            ((loaded != NULL) &&
-             (loaded->asset_id != expected_asset_id) &&
-             (ndsFighterNativeLoadedFileAllowed(
-                  owner_slot, expected_asset_id, loaded, native_dl) != FALSE)) ?
-                TRUE : FALSE;
+        NDSRelocLoadedFile *loaded = NULL;
         MObj *mobj;
         u32 material_count = 0u;
+        u32 k = at;
 
-        if ((native_dl == NULL) || (loaded == NULL) ||
-            (loaded->data == NULL) ||
-            (ndsFighterNativeLoadedFileAllowed(
-                 owner_slot, expected_asset_id, loaded, native_dl) == FALSE) ||
-            ((owner_file != NULL) && (loaded != owner_file) &&
-             (foreign_donor == FALSE)) ||
-            ((owner_file == NULL) && (foreign_donor != FALSE)) ||
-            (loaded->data_size < sizeof(*native_dl)) ||
-            ((uintptr_t)native_dl < (uintptr_t)loaded->data) ||
-            (((uintptr_t)native_dl - (uintptr_t)loaded->data) >
-             (loaded->data_size - sizeof(*native_dl))))
+        /* (They keep their order.) */
+        while ((k < held->count) &&
+               ((held->dl[k] != native_dl) ||
+                (held->base[k] != held->file->data)))
         {
-            *out_owner_file = owner_file;
-            gNdsFtrDeclineStage =
-                ((owner_slot == NDS_RENDERER_NATIVE_FIGHTER_OWNER_LINK) &&
-                 (loaded != NULL) &&
-                 (loaded->asset_id != expected_asset_id)) ? 13u : 2u;
-            /* WHICH of the eight clauses, and against what.
-             *
-             * The identical test below in ndsFighterMarioFoxDLAllDrawForSlot
-             * already records this, but THIS resolver is the copy that runs
-             * first and returns, so a debugger at the 1P halt read stage 2
-             * with clause 0 and no asset ids -- the witness was on the
-             * unreachable twin (2026-09-21, Kirby's copy hats). Both copies
-             * must publish it or the record names the wrong refusal. */
-            gNdsFtrDeclineDisplayListClause =
-                (native_dl == NULL) ? 1u :
-                (loaded == NULL) ? 2u :
-                (loaded->data == NULL) ? 3u :
-                (ndsFighterNativeLoadedFileAllowed(
-                     owner_slot, expected_asset_id, loaded,
-                     native_dl) == FALSE) ? 4u :
-                ((owner_file != NULL) && (loaded != owner_file)) ? 5u :
-                ((owner_file == NULL) && (foreign_donor != FALSE)) ? 6u :
-                (loaded->data_size < sizeof(*native_dl)) ? 7u : 8u;
-            gNdsFtrDeclineDisplayListAsset =
-                (loaded != NULL) ? loaded->asset_id : 0xffffffffu;
-            gNdsFtrDeclineDisplayListExpected = expected_asset_id;
-            gNdsFtrDeclineDisplayListOwnerAsset =
-                (owner_file != NULL) ? owner_file->asset_id : 0xffffffffu;
-            gNdsFtrDeclineSelected = collection->selected_count;
-            gNdsFtrDeclineIndex = i;
-            gNdsFtrDeclineAssetId =
-                (loaded != NULL) ? loaded->asset_id : 0xffffffffu;
-            gNdsFtrDeclineDetail =
-                ((loaded != NULL) && (loaded->data != NULL)) ?
-                    ndsRelocNativeRootOffset(loaded, native_dl) :
-                    (u32)(uintptr_t)native_dl;
-            return nNDSFighterDrawPlanDisplayList;
+            k++;
+        }
+        if ((k < held->count) &&
+            ((owner_file == NULL) || (owner_file == held->file)))
+        {
+            at = k + 1u;
+            loaded = held->file;
+            workspace->root_offsets[i] = held->offsets[k];
+        }
+        else
+        {
+            loaded = ndsFighterDrawPlanLocate(owner_slot, expected_asset_id,
+                                              collection->selected_count, i,
+                                              native_dl, owner_file);
+            if (loaded == NULL)
+            {
+                *out_owner_file = owner_file;
+                return nNDSFighterDrawPlanDisplayList;
+            }
+            workspace->root_offsets[i] =
+                ndsRelocNativeRootOffset(loaded, native_dl);
         }
         if (owner_file == NULL)
         {
             owner_file = loaded;
         }
         workspace->loaded[i] = loaded;
-        workspace->root_offsets[i] = ndsRelocNativeRootOffset(loaded, native_dl);
         workspace->matrix_bindings[i] =
             (event != NULL) ? event->matrix_dobj : collection->dobjs[i];
         workspace->material_dobjs[i] = material_dobj;
