@@ -301,6 +301,10 @@ static u32 ndsFtrLeanPoolMatch(const NDSFtrLeanPoolHead *h, const u32 *key,
                                u32 fence)
 {
     const NDSFtrLeanEntryState *es = &h->state;
+    const u32 *const list = (const u32 *)(const void *)h +
+        NDS_FTR_LEAN_POOL_HEAD_WORDS;
+    const u32 words = NDS_FTR_LEAN_VARIANT_WORDS(
+        ((const NDSFighterPacket *)(const void *)list)->texture_count);
     const u32 *tail;
     u32 r;
 
@@ -315,13 +319,12 @@ static u32 ndsFtrLeanPoolMatch(const NDSFtrLeanPoolHead *h, const u32 *key,
     {
         return 0u;
     }
-    tail = (const u32 *)(const void *)h + NDS_FTR_LEAN_POOL_HEAD_WORDS +
-        NDS_FTR_LEAN_STRUCT_WORDS + h->list_words +
-        (es->variant_count * NDS_FTR_LEAN_VARIANT_WORDS);
+    tail = list + NDS_FTR_LEAN_STRUCT_WORDS + h->list_words +
+        (es->variant_count * words);
     for (r = 0u; r < es->variant_count; r++)
     {
         const NDSFtrLeanVariant *v = (const NDSFtrLeanVariant *)(const void *)
-            (tail - ((r + 1u) * NDS_FTR_LEAN_VARIANT_WORDS));
+            (tail - ((r + 1u) * words));
 
         if ((r != es->variant_cur) &&
             ((v->fence_needed == 0u) || (v->fence == fence)) &&
@@ -375,7 +378,8 @@ static void __attribute__((noinline)) ndsFtrLeanPoolStore(
     }
     src = ndsFtrLeanEntryBase(battle_slot, e);
     floor = ndsFtrLeanPoolFloor(es, (const NDSFighterPacket *)(const void *)src);
-    records = es->variant_count * NDS_FTR_LEAN_VARIANT_WORDS;
+    records = es->variant_count * NDS_FTR_LEAN_VARIANT_WORDS(
+        ((const NDSFighterPacket *)(const void *)src)->texture_count);
     if ((floor + records) > ndsFtrLeanWordCapacity())
     {
         return;
@@ -433,7 +437,9 @@ static u32 __attribute__((noinline)) ndsFtrLeanPoolRevive(
     const u32 *src = (const u32 *)(const void *)found +
         NDS_FTR_LEAN_POOL_HEAD_WORDS;
     const u32 floor = found->list_words;
-    const u32 records = found->state.variant_count * NDS_FTR_LEAN_VARIANT_WORDS;
+    const u32 records = found->state.variant_count *
+        NDS_FTR_LEAN_VARIANT_WORDS(
+            ((const NDSFighterPacket *)(const void *)src)->texture_count);
     NDSFighterPacket *packet;
 
     /* Nothing may still be streaming the victim's old words. */
@@ -460,11 +466,21 @@ static u32 __attribute__((noinline)) ndsFtrLeanPoolRevive(
     return victim | bits;
 }
 
+/* Two keys of one form: the owner in the same detail and costume, as many roots
+ * and the same program. What differs is a hand, a face, a picture. */
+static inline u32 ndsFtrLeanKeyForm(const u32 *a, const u32 *b)
+{
+    return ((a[1] == b[1]) && (a[4] == b[4])) ? TRUE : FALSE;
+}
+
 /* The miss path, with `victim` chosen: the code of the spare's list for `key`,
  * swapped in as `victim` (NONE when the spare does not hold it), else the
  * victim's valid list parked in the spare before it is overwritten -- the
  * spare's own list going to the pool first -- and `key`'s parked copy, if the
- * pool holds one, copied back as the victim. */
+ * pool holds one, copied back as the victim. The spare keeps a list of the new
+ * one's form from a victim of another: most of its roots are the new list's. (Until
+ * 2026-12-23 two lists of Sonic rolled up, one root each, pushed out the one of him
+ * standing, and all fourteen were walked when he got up, 680K ticks.) */
 u32 ndsFtrLeanSpareTake(u32 battle_slot, u32 victim, const u32 *key)
 {
     NDSFtrLeanSlotState *s;
@@ -543,6 +559,19 @@ u32 ndsFtrLeanSpareTake(u32 battle_slot, u32 victim, const u32 *key)
         s->spare_gen = gNdsTaskmanHeapGeneration;
         s->entry[NDS_FTR_LEAN_SPARE].valid = 0u;
         NDS_FTR_LEAN_CTR(gNdsFtrLean.spare_allocs++);
+    }
+    if ((s->entry[NDS_FTR_LEAN_SPARE].valid != 0u) &&
+        (ndsFtrLeanKeyForm(s->entry[NDS_FTR_LEAN_SPARE].key, key) != FALSE) &&
+        (ndsFtrLeanKeyForm(s->entry[victim].key, key) == FALSE))
+    {
+        if (pool != FALSE)
+        {
+            ndsFtrLeanPoolStore(battle_slot, victim, pooled);
+        }
+        s->entry[victim].valid = 0u;
+        return (pooled != NULL) ?
+            ndsFtrLeanPoolRevive(battle_slot, victim, pooled, pooled_bits) :
+            NDS_FTR_LEAN_ENTRY_NONE;
     }
     /* The swap overwrites the spare's list: keep it in the pool first. */
     if (pool != FALSE)
@@ -1071,7 +1100,7 @@ ndsFtrLeanLearnVariant(u32 battle_slot, u32 fresh)
     u32 i;
     u32 word_capacity = ndsFtrLeanWordCapacity();
     u32 mask_words = ndsFtrLeanMaskWords();
-    /* The differing words, in index order, until a seventeenth rejects. */
+    /* The differing words, in index order, until one too many rejects. */
     u16 diff_index[NDS_FTR_LEAN_VARIANT_DIFF_MAX];
 
     if ((battle_slot >= NDS_FIGHTER_PACKET_SLOTS) ||
@@ -1117,7 +1146,7 @@ ndsFtrLeanLearnVariant(u32 battle_slot, u32 fresh)
         word_capacity - mask_words;
     ndsFtrLeanPatchMask(a, mask);
     /* One pass (2026-10-06): the differences are recorded as they are found
-     * and the scan stops at the seventeenth, where it used to count every
+     * and the scan stops at one too many, where it used to count every
      * difference in the list and then walk it again to record them -- two
      * reads of two ~16 KB lists from main RAM after every materialization,
      * the learn's whole cost (~46K cycles a marked frame, 4 x Yoshi). Same
@@ -1573,14 +1602,14 @@ ndsFtrLeanShapeHash(const NDSFighterPacket *p, const NDSFtrLeanEntryState *es)
     return h;
 }
 
-/* A wide entry's hold block for a list of `count` words and `records`
- * records -- in the learn's scratch (its mask, the block, then the copy)
- * when there is one, else in the region above the list -- or NULL when
- * neither has room. */
+/* A wide entry's hold block for a list of `count` words, `textures` and `records`
+ * records -- in the learn's scratch (behind the list's packet its mask, the
+ * block, then the copy) when there is one, else in the region above the list
+ * -- or NULL when neither has room. */
 static NDSFtrLeanWideHold *ndsFtrLeanWideHoldAt(u32 battle_slot, u32 count,
-                                                u32 records)
+                                                u32 textures, u32 records)
 {
-    const u32 top = records * NDS_FTR_LEAN_VARIANT_WORDS;
+    const u32 top = records * NDS_FTR_LEAN_VARIANT_WORDS(textures);
     const u32 capacity = ndsFtrLeanWideCapacity();
     u32 *scratch;
 
@@ -1591,7 +1620,8 @@ static NDSFtrLeanWideHold *ndsFtrLeanWideHoldAt(u32 battle_slot, u32 count,
     scratch = ndsFtrLeanWideScratch(count, FALSE);
     if ((scratch != NULL) && ((top + count) <= capacity))
     {
-        return (NDSFtrLeanWideHold *)(void *)(scratch + ((count + 31u) / 32u));
+        return (NDSFtrLeanWideHold *)(void *)(scratch +
+            NDS_FTR_LEAN_STRUCT_WORDS + ((count + 31u) / 32u));
     }
     if ((top + count + NDS_FTR_LEAN_WIDE_RELEARN_WORDS(count)) > capacity)
     {
@@ -1613,12 +1643,85 @@ u32 NDS_FIGHTER_PACKET_COLD_CODE ndsFtrLeanMatchRoom(void)
     const u32 bytes = NDS_FTR_LEAN_STAGE_BYTES +
         (NDS_FTR_LEAN_BLOCK_RING_WORDS * (u32)sizeof(u32)) +
         (NDS_FTR_LEAN_TEXMEMO_ROWS * (u32)sizeof(NDSFtrLeanTexMemo)) +
-        (5u * NDS_FTR_LEAN_WIDE_SCRATCH_STEP * (u32)sizeof(u32));
+        ((NDS_FTR_LEAN_STRUCT_WORDS + 4096u) * (u32)sizeof(u32));
 
     return (((uintptr_t)gSYTaskmanGeneralHeap.end >
              (uintptr_t)gSYTaskmanGeneralHeap.ptr) &&
             ((uintptr_t)gSYTaskmanGeneralHeap.end -
              (uintptr_t)gSYTaskmanGeneralHeap.ptr >= bytes)) ? TRUE : FALSE;
+}
+
+/* The list of entry `e`, whose words are at `words` in the learn's buffer, stays
+ * the donor of the next one: its packet goes ahead of them. */
+static void NDS_FIGHTER_PACKET_COLD_CODE
+ndsFtrLeanHoldDonor(u32 battle_slot, u32 e, u32 *scratch, u32 *words)
+{
+    const NDSFtrLeanEntryState *es = &sNdsFtrLeanSlots[battle_slot].entry[e];
+    NDSFighterPacket *kept = (NDSFighterPacket *)(void *)scratch;
+
+    memcpy(kept, ndsFtrLeanEntryPacket(battle_slot, e), sizeof(*kept));
+    kept->words = words;
+    sNdsFtrLeanHeldDonor.packet = kept;
+    sNdsFtrLeanHeldDonor.textures = kept->textures;
+    sNdsFtrLeanHeldDonor.touched = 0u;
+    sNdsFtrLeanHeldDonor.old_tints =
+        ((es->tint_set_generation != gNdsFighterTintSetGeneration) ||
+         (es->tint_repatch != 0u)) ? 1u : 0u;
+    sNdsFtrLeanHeldDonor.plan_any = es->plan_any;
+    sNdsFtrLeanHeldVtx10 = es->vtx10;
+    sNdsFtrLeanHeldFor = battle_slot + 1u;
+}
+
+/* The next list is written over the one the slot draws (one of them is wide):
+ * keep that one whole beside it, so the new one copies the roots they share. A
+ * wide list had no donor but the spare until 2026-12-23: Meta Knight in his
+ * tornado, a hand of Palutena's walked every root the ring did not hold. ~20K
+ * ticks, a root is 25K to 60K. */
+void NDS_FIGHTER_PACKET_COLD_CODE ndsFtrLeanKeepDonor(u32 battle_slot, u32 wide)
+{
+    NDSFtrLeanSlotState *s;
+    NDSFighterPacket *packet;
+    u32 *scratch;
+
+    if ((battle_slot >= NDS_FIGHTER_PACKET_SLOTS) ||
+        (sNdsFtrLeanHeldFor == (battle_slot + 1u)))
+    {
+        return;
+    }
+    s = &sNdsFtrLeanSlots[battle_slot];
+    if ((s->active >= NDS_FTR_LEAN_ENTRIES) ||
+        (s->entry[s->active].valid == 0u) ||
+        ((wide == FALSE) &&
+         ((s->entry[s->active].valid & NDS_FTR_LEAN_VALID_WIDE) == 0u)))
+    {
+        return;
+    }
+    packet = ndsFtrLeanEntryPacket(battle_slot, s->active);
+    if (((const void *)packet == (const void *)s->spare_buf) ||
+        (packet->root_rec_count == 0u) ||
+        ((scratch = ndsFtrLeanWideScratch(
+              (packet->word_count > NDS_FTR_LEAN_WIDE_FIRST_WORDS) ?
+                  packet->word_count : NDS_FTR_LEAN_WIDE_FIRST_WORDS,
+              TRUE)) == NULL))
+    {
+        return;
+    }
+    if ((s->entry[s->active].variant_count != 0u) &&
+        (s->entry[s->active].variant_cur != 0u))
+    {
+        /* Its records hold for the words at the base. */
+        (void)ndsFtrLeanVariantSwitch(battle_slot, s->active, 0u);
+    }
+    memcpy(scratch + NDS_FTR_LEAN_STRUCT_WORDS, packet->words,
+           packet->word_count * sizeof(u32));
+    ndsFtrLeanHoldDonor(battle_slot, s->active, scratch,
+                        scratch + NDS_FTR_LEAN_STRUCT_WORDS);
+}
+
+/* The new list stands: the buffer is free again. */
+void ndsFtrLeanKeepDone(void)
+{
+    sNdsFtrLeanHeldFor = 0u;
 }
 
 u32 NDS_FIGHTER_PACKET_COLD_CODE ndsFtrLeanWideHoldBegin(u32 battle_slot)
@@ -1627,6 +1730,8 @@ u32 NDS_FIGHTER_PACKET_COLD_CODE ndsFtrLeanWideHoldBegin(u32 battle_slot)
     NDSFtrLeanEntryState *es;
     NDSFighterPacket *packet;
     NDSFtrLeanWideHold *hold;
+    u32 *scratch;
+    u32 *copy;
     u32 i;
 
     if (battle_slot >= NDS_FIGHTER_PACKET_SLOTS)
@@ -1642,7 +1747,7 @@ u32 NDS_FIGHTER_PACKET_COLD_CODE ndsFtrLeanWideHoldBegin(u32 battle_slot)
     }
     packet = ndsFtrLeanEntryPacket(battle_slot, 0u);
     hold = ndsFtrLeanWideHoldAt(battle_slot, packet->word_count,
-                                es->variant_max);
+                                packet->texture_count, es->variant_max);
     if (hold == NULL)
     {
         return FALSE;
@@ -1652,8 +1757,13 @@ u32 NDS_FIGHTER_PACKET_COLD_CODE ndsFtrLeanWideHoldBegin(u32 battle_slot)
     {
         (void)ndsFtrLeanVariantSwitch(battle_slot, 0u, 0u);
     }
-    memcpy((u32 *)(void *)hold + NDS_FTR_LEAN_WIDE_HOLD_WORDS, packet->words,
-           packet->word_count * sizeof(u32));
+    copy = (u32 *)(void *)hold + NDS_FTR_LEAN_WIDE_HOLD_WORDS;
+    memcpy(copy, packet->words, packet->word_count * sizeof(u32));
+    scratch = ndsFtrLeanWideScratch(packet->word_count, FALSE);
+    if ((scratch != NULL) && (packet->root_rec_count != 0u))
+    {
+        ndsFtrLeanHoldDonor(battle_slot, 0u, scratch, copy);
+    }
     hold->magic = NDS_FTR_LEAN_WIDE_HOLD_MAGIC;
     hold->word_count = packet->word_count;
     hold->shape = ndsFtrLeanShapeHash(packet, es);
@@ -1701,7 +1811,8 @@ void NDS_FIGHTER_PACKET_COLD_CODE ndsFtrLeanWideLearn(u32 battle_slot)
     packet = ndsFtrLeanEntryPacket(battle_slot, 0u);
     count = packet->word_count;
     /* Where the held list's block sat if the fresh list has its shape. */
-    hold = ndsFtrLeanWideHoldAt(battle_slot, count, es->variant_max);
+    hold = ndsFtrLeanWideHoldAt(battle_slot, count, packet->texture_count,
+                                es->variant_max);
     if ((hold == NULL) || (hold->magic != NDS_FTR_LEAN_WIDE_HOLD_MAGIC) ||
         (hold->word_count != count) ||
         (hold->variant_max != es->variant_max) ||

@@ -327,6 +327,7 @@ static struct
     u32 any;                    /* what its roots write (NDS_FTR_LEAN_ANY_*) */
     u32 any_blend;              /* one of them may set the blend colour */
     u32 blend_roots;            /* ... and these read what the last left */
+    u32 light_roots;            /* these read the lights the last left */
     u32 donor_count;
     NDSFtrLeanDonor donors[3];
     u32 key[NDS_FTR_LEAN_ROOT_RECS];
@@ -361,6 +362,7 @@ static struct
     u32 site_count;
     u32 combines;
     u32 blend_color;
+    u32 light_color[2];
     u32 light_word;
     u8 tint_bind_count;
     u8 tint_bind_seen;
@@ -382,6 +384,8 @@ ndsFtrLeanBlockCheckBegin(const NDSFtrLeanMat *m, const NDSFighterPacket *packet
     sNdsFtrLeanBlockCheck.site_count = packet->site_count;
     sNdsFtrLeanBlockCheck.combines = stats->texture_combine_count;
     sNdsFtrLeanBlockCheck.blend_color = stats->blend_color;
+    sNdsFtrLeanBlockCheck.light_color[0] = stats->light_color_1;
+    sNdsFtrLeanBlockCheck.light_color[1] = stats->light_color_2;
     sNdsFtrLeanBlockCheck.light_word = packet->words[packet->light_index];
     sNdsFtrLeanBlockCheck.tint_bind_count = packet->tint_bind_count;
     sNdsFtrLeanBlockCheck.tint_bind_seen = packet->tint_bind_seen;
@@ -412,6 +416,8 @@ ndsFtrLeanBlockCheckUndo(NDSFtrLeanMat *m, NDSFighterPacket *packet,
     packet->site_count = sNdsFtrLeanBlockCheck.site_count;
     stats->texture_combine_count = sNdsFtrLeanBlockCheck.combines;
     stats->blend_color = sNdsFtrLeanBlockCheck.blend_color;
+    stats->light_color_1 = sNdsFtrLeanBlockCheck.light_color[0];
+    stats->light_color_2 = sNdsFtrLeanBlockCheck.light_color[1];
     packet->words[packet->light_index] = sNdsFtrLeanBlockCheck.light_word;
     packet->tint_bind_count = sNdsFtrLeanBlockCheck.tint_bind_count;
     packet->tint_bind_seen = sNdsFtrLeanBlockCheck.tint_bind_seen;
@@ -534,6 +540,7 @@ typedef struct NDSFtrLeanSelfImage
     const NDSNativeFighterRuntimeTables *tables;
     u32 oh_bits;
     u32 any;
+    u32 tiles_one;      /* tiles every SETTILE puts at one place in TMEM */
 } NDSFtrLeanSelfImage;
 static NDSFtrLeanSelfImage sNdsFtrLeanSelfImages[NDS_FTR_LEAN_SELF_IMAGES];
 static u32 sNdsFtrLeanSelfImageGen;
@@ -543,6 +550,9 @@ static const NDSFtrLeanSelfImage *NDS_FIGHTER_PACKET_COLD_CODE
 ndsFtrLeanSelfImageOf(const NDSNativeFighterRuntimeTables *tables)
 {
     NDSFtrLeanSelfImage *img;
+    u16 tile_at[8];
+    u32 tiles = 0u;
+    u32 moved = 0u;
     u32 i;
 
     if (sNdsFtrLeanSelfImageGen != gNdsTaskmanHeapGeneration + 1u)
@@ -585,7 +595,23 @@ ndsFtrLeanSelfImageOf(const NDSNativeFighterRuntimeTables *tables)
         {
             img->any |= NDS_FTR_LEAN_ANY_LIGHT;
         }
+        else if (d->effect == NDS_NATIVE_STATE_TILE)
+        {
+            const u32 tile = (d->w1 >> 24) & 7u;
+            const u16 at = (u16)(d->w0 & 0x1ffu);
+
+            if (((tiles >> tile) & 1u) == 0u)
+            {
+                tiles |= 1u << tile;
+                tile_at[tile] = at;
+            }
+            else if (tile_at[tile] != at)
+            {
+                moved |= 1u << tile;
+            }
+        }
     }
+    img->tiles_one = tiles & ~moved;
     return img;
 }
 
@@ -597,17 +623,23 @@ ndsFtrLeanSelfImageOf(const NDSNativeFighterRuntimeTables *tables)
  * one). The blend colour is in no list word: a list reads it only for the
  * G_AC_THRESHOLD decline (ndsFtrLeanMatRun), so such a root keys the carried
  * colour's decline bit (ndsFtrLeanRootKeyCarriedBlend) and a copy of it leaves
- * the colour as its walk would (ndsFtrLeanRootBlendEnd) -- 2026-10-18: Captain
+ * the colour as its walk would (ndsFtrLeanRootLeaves) -- 2026-10-18: Captain
  * Falcon's tables set one, and two thirds of the cast's materializations
- * walked every root for it (~300K ticks each, the P95 tail).
+ * walked every root for it (~300K ticks each, the P95 tail). And with
+ * NDS_FTR_LEAN_SELF_LIGHT when an epoch is shaded in the lights they left: it
+ * keys those (2026-12-23: a tool of Mr. Game & Watch and two pieces of Meta
+ * Knight's set none; each list with one walked every root, 560K ticks).
  *   every run      the combine
  *   textured run   G_TEXTURE, an image, a block or tile load, the render
  *                  tile's SETTILE and SETTILESIZE, a TLUT load where anything
  *                  loads one, and every othermode_h bit any root writes
- *   shaded epoch   both light colours where anything moves them (the root's
- *                  light preamble counts), and the preamble's light direction
- *                  where any root's preamble carries one
- *   a load         its tile's SETTILE first. */
+ *   shaded epoch   the preamble's light direction where any root's preamble
+ *                  carries one
+ *   a load         its tile's SETTILE first. It takes nothing of it but the place
+ *                  in TMEM, so another root's does where they all name one
+ *                  (2026-12-23: a piece of Meta Knight's loads through the tile
+ *                  the list before it set, and each of his fifteen roots was
+ *                  walked for it, ~450K ticks; a material sets tile 5 alone). */
 #define NDS_FTR_LEAN_HAVE_COMBINE 1u
 #define NDS_FTR_LEAN_HAVE_TEXTURE 2u
 #define NDS_FTR_LEAN_HAVE_IMAGE 4u
@@ -618,11 +650,13 @@ ndsFtrLeanSelfImageOf(const NDSNativeFighterRuntimeTables *tables)
 #define NDS_FTR_LEAN_HAVE_LIGHT2 128u
 #define NDS_FTR_LEAN_SELF_OK 1u
 #define NDS_FTR_LEAN_SELF_BLEND 2u
+#define NDS_FTR_LEAN_SELF_LIGHT 4u
 typedef struct NDSFtrLeanSelfWalk
 {
     u32 have;
     u32 oh;
     u32 tiles;
+    u32 load_tiles;             /* ... and those a load may go through unset */
     u32 sizes;
     u32 render_tile;
     u32 bad;
@@ -661,6 +695,7 @@ static void ndsFtrLeanSelfSpan(const NDSNativeFighterRuntimeTables *tables,
             break;
         case NDS_NATIVE_STATE_TILE:
             w->tiles |= 1u << tile;
+            w->load_tiles |= 1u << tile;
             w->tile_fmt[tile] = (u8)((d->w0 >> 21) & 7u);
             break;
         case NDS_NATIVE_STATE_TILE_SIZE:
@@ -668,14 +703,14 @@ static void ndsFtrLeanSelfSpan(const NDSNativeFighterRuntimeTables *tables,
             break;
         case NDS_NATIVE_STATE_LOAD_BLOCK:
         case NDS_NATIVE_STATE_LOAD_TILE:
-            if ((w->tiles & (1u << tile)) == 0u)
+            if ((w->load_tiles & (1u << tile)) == 0u)
             {
                 w->bad = 1u;
             }
             w->have |= NDS_FTR_LEAN_HAVE_LOAD;
             break;
         case NDS_NATIVE_STATE_LOAD_TLUT:
-            if ((w->tiles & (1u << tile)) == 0u)
+            if ((w->load_tiles & (1u << tile)) == 0u)
             {
                 w->bad = 1u;
             }
@@ -713,6 +748,7 @@ static void ndsFtrLeanSelfMaterial(const NDSRendererNativeMaterial *material,
         const u32 tile = (material->palette_tile_w1 >> 24) & 7u;
 
         w->tiles |= 1u << tile;
+        w->load_tiles |= 1u << tile;
         w->tile_fmt[tile] = (u8)((material->palette_tile_w0 >> 21) & 7u);
         w->have |= NDS_FTR_LEAN_HAVE_TLUT;
     }
@@ -730,7 +766,8 @@ static void ndsFtrLeanSelfMaterial(const NDSRendererNativeMaterial *material,
     }
     if ((fx & NDS_RENDERER_NATIVE_MATERIAL_LOAD_BLOCK) != 0u)
     {
-        if ((w->tiles & (1u << ((material->load_block_w1 >> 24) & 7u))) == 0u)
+        if ((w->load_tiles &
+             (1u << ((material->load_block_w1 >> 24) & 7u))) == 0u)
         {
             w->bad = 1u;
         }
@@ -759,10 +796,11 @@ ndsFtrLeanRootSelfContained(const NDSNativeFighterRuntimeTables *tables,
 {
     const NDSRendererNativeFighterPreamble *preamble = input->preamble;
     NDSFtrLeanSelfWalk w;
-    u32 carried_blend = 0u;
+    u32 carried = 0u;
     u32 e;
 
     memset(&w, 0, sizeof(w));
+    w.load_tiles = img->tiles_one;
     if (light_ok != FALSE)
     {
         w.have |= NDS_FTR_LEAN_HAVE_LIGHT1 | NDS_FTR_LEAN_HAVE_LIGHT2;
@@ -798,8 +836,7 @@ ndsFtrLeanRootSelfContained(const NDSNativeFighterRuntimeTables *tables,
                             NDS_FTR_LEAN_HAVE_LIGHT2)) !=
                  (NDS_FTR_LEAN_HAVE_LIGHT1 | NDS_FTR_LEAN_HAVE_LIGHT2)))
             {
-                NDS_FTR_LEAN_CTR(gNdsFtrLean.root_self_fail[1]++);
-                return FALSE;
+                carried |= NDS_FTR_LEAN_SELF_LIGHT;
             }
             if (((any & NDS_FTR_LEAN_ANY_LIGHT_DIR) != 0u) &&
                 ((preamble == NULL) ||
@@ -822,7 +859,7 @@ ndsFtrLeanRootSelfContained(const NDSNativeFighterRuntimeTables *tables,
         if (((any & NDS_FTR_LEAN_ANY_BLEND) != 0u) &&
             ((w.have & NDS_FTR_LEAN_HAVE_BLEND) == 0u))
         {
-            carried_blend = NDS_FTR_LEAN_SELF_BLEND;
+            carried |= NDS_FTR_LEAN_SELF_BLEND;
         }
         if ((family == NDS_NATIVE_DIRECT_POLICY_TEXTURED_LIT) ||
             (family == NDS_NATIVE_DIRECT_POLICY_TEXTURED_PASS2))
@@ -852,25 +889,31 @@ ndsFtrLeanRootSelfContained(const NDSNativeFighterRuntimeTables *tables,
             }
         }
     }
-    if (carried_blend != 0u)
+    if ((carried & NDS_FTR_LEAN_SELF_BLEND) != 0u)
     {
         NDS_FTR_LEAN_CTR(gNdsFtrLean.root_self_fail[4]++);
     }
-    return NDS_FTR_LEAN_SELF_OK | carried_blend;
+    if ((carried & NDS_FTR_LEAN_SELF_LIGHT) != 0u)
+    {
+        NDS_FTR_LEAN_CTR(gNdsFtrLean.root_self_fail[1]++);
+    }
+    return NDS_FTR_LEAN_SELF_OK | carried;
 }
 
-/* The blend colour a walk of `root` leaves, from `carried`: the last
- * G_SETBLENDCOLOR of its state spans and materials, in walk order (before
- * span, material, after span per epoch, then the tail). */
-static u32 NDS_FIGHTER_PACKET_COLD_CODE
-ndsFtrLeanRootBlendEnd(const NDSNativeFighterRuntimeTables *tables,
-                       const NDSNativeRoot *root,
-                       const NDSRendererNativeFighterRoot *input, u32 carried)
+/* What a walk of `root` leaves in `stats` that a root behind it may read: the
+ * blend colour and the lights, by the light preamble, the state spans and the
+ * materials in walk order (before span, material, after span per epoch, then the
+ * tail). */
+static void NDS_FIGHTER_PACKET_COLD_CODE
+ndsFtrLeanRootLeaves(const NDSNativeFighterRuntimeTables *tables,
+                     const NDSNativeRoot *root,
+                     const NDSRendererNativeFighterRoot *input,
+                     NDSRendererStats *stats)
 {
-    u32 blend = carried;
     u32 e;
     u32 pass;
 
+    ndsRendererNativeApplyRootLightPreamble(root, stats);
     for (e = 0u; e <= (u32)root->epoch_count; e++)
     {
         const NDSNativeEpoch *epoch = (e < (u32)root->epoch_count) ?
@@ -907,22 +950,42 @@ ndsFtrLeanRootBlendEnd(const NDSNativeFighterRuntimeTables *tables,
 
                     if (d->effect == NDS_NATIVE_STATE_BLEND)
                     {
-                        blend = d->w1;
+                        stats->blend_color = d->w1;
+                    }
+                    else if (d->effect == NDS_NATIVE_STATE_LIGHT_COLOR)
+                    {
+                        ndsRendererRecordLightColorMoveWord(
+                            stats, d->w0 & NDS_RENDERER_MOVEWORD_OFFSET_MASK,
+                            d->w1);
                     }
                 }
             }
             if ((epoch != NULL) && (pass == 0u) &&
                 (epoch->material_slot != NDS_NATIVE_MATERIAL_NONE) &&
                 ((u32)epoch->material_slot < input->material_count) &&
-                (input->materials != NULL) &&
-                ((input->materials[epoch->material_slot].effects &
-                  NDS_RENDERER_NATIVE_MATERIAL_BLEND) != 0u))
+                (input->materials != NULL))
             {
-                blend = input->materials[epoch->material_slot].blend_color;
+                const NDSRendererNativeMaterial *material =
+                    &input->materials[epoch->material_slot];
+
+                if ((material->effects &
+                     NDS_RENDERER_NATIVE_MATERIAL_BLEND) != 0u)
+                {
+                    stats->blend_color = material->blend_color;
+                }
+                if ((material->effects &
+                     NDS_RENDERER_NATIVE_MATERIAL_LIGHT1) != 0u)
+                {
+                    ndsRendererRecordLightColor(stats, 1u, material->light1);
+                }
+                if ((material->effects &
+                     NDS_RENDERER_NATIVE_MATERIAL_LIGHT2) != 0u)
+                {
+                    ndsRendererRecordLightColor(stats, 2u, material->light2);
+                }
             }
         }
     }
-    return blend;
 }
 
 /* A root reading the carried blend colour keys what its walk reads of it:
@@ -932,6 +995,17 @@ static inline u32 ndsFtrLeanRootKeyCarriedBlend(u32 key, u32 blend_color)
     u32 h = (key ^ (((blend_color & 0xf0u) != 0u) ? 0x5bd1e995u :
                                                    0x27d4eb2fu)) * 16777619u;
 
+    h ^= h >> 15;
+    return (h != 0u) ? h : 1u;
+}
+
+/* A root shaded in the carried lights keys them: they are in its words. */
+static inline u32 ndsFtrLeanRootKeyCarriedLight(u32 key,
+                                                const NDSRendererStats *stats)
+{
+    u32 h = (key ^ stats->light_color_1) * 16777619u;
+
+    h = (h ^ stats->light_color_2) * 16777619u;
     h ^= h >> 15;
     return (h != 0u) ? h : 1u;
 }
@@ -1545,22 +1619,36 @@ ndsFtrLeanRootCopy(NDSFtrLeanMat *m, u32 root_index,
     return TRUE;
 }
 
-/* The slot's other lists that a list for entry `entry` may copy from. */
+/* The list the slot draws, kept whole in the learn's buffer because the next one
+ * is written over it (ndsFtrLeanKeepDonor). */
+static NDSFtrLeanDonor sNdsFtrLeanHeldDonor;
+static u32 sNdsFtrLeanHeldVtx10;
+static u32 sNdsFtrLeanHeldFor;          /* battle slot + 1, 0: none */
+
+/* The lists of the slot that a list for entry `entry` may copy from: those it is
+ * not written over. A wide list takes both entries' halves, where only the one
+ * in the spare buffer still stands, and any list lands on a wide one. */
 static u32 NDS_FIGHTER_PACKET_COLD_CODE
-ndsFtrLeanDonorsOf(u32 battle_slot, u32 entry, u32 vtx10,
+ndsFtrLeanDonorsOf(u32 battle_slot, u32 entry, u32 wide, u32 vtx10,
                    NDSFtrLeanDonor *donors)
 {
     const NDSFtrLeanSlotState *slot_state = &sNdsFtrLeanSlots[battle_slot];
     u32 donor_count = 0u;
     u32 e;
 
+    if ((sNdsFtrLeanHeldFor == (battle_slot + 1u)) &&
+        (sNdsFtrLeanHeldVtx10 == vtx10))
+    {
+        donors[donor_count++] = sNdsFtrLeanHeldDonor;
+    }
     for (e = 0u; e <= NDS_FTR_LEAN_SPARE; e++)
     {
         const NDSFtrLeanEntryState *des = &slot_state->entry[e];
         NDSFtrLeanDonor *donor;
         NDSFighterPacket *dp;
 
-        if ((e == entry) || (des->valid == 0u) ||
+        if ((des->valid == 0u) ||
+            ((des->valid & NDS_FTR_LEAN_VALID_WIDE) != 0u) ||
             ((e < NDS_FTR_LEAN_ENTRIES) &&
              (ndsFtrLeanEntryUsable(e) == FALSE)) ||
             ((e == NDS_FTR_LEAN_SPARE) &&
@@ -1571,7 +1659,10 @@ ndsFtrLeanDonorsOf(u32 battle_slot, u32 entry, u32 vtx10,
             continue;
         }
         dp = ndsFtrLeanEntryPacket(battle_slot, e);
-        if ((dp->valid == 0u) || (dp->root_rec_count == 0u))
+        if ((dp->valid == 0u) || (dp->root_rec_count == 0u) ||
+            ((wide != FALSE) ?
+                 ((const void *)dp != (const void *)slot_state->spare_buf) :
+                 (e == entry)))
         {
             continue;
         }
@@ -1750,7 +1841,7 @@ static void ndsFtrLeanPlanKey(const NDSRendererNativeFighterRoot *inputs, u32 i,
  * Returns the roots whose material rows the materializer will read: those with
  * no held block, and every one when a root may set the blend colour. */
 static u32 NDS_FIGHTER_PACKET_COLD_CODE
-ndsFtrLeanPlanBlocks(u32 battle_slot, u32 entry,
+ndsFtrLeanPlanBlocks(u32 battle_slot, u32 entry, u32 wide,
                      const NDSRendererNativeFighterRoot *inputs, u32 root_count,
                      const void *asset_base, u32 vtx10)
 {
@@ -1774,7 +1865,7 @@ ndsFtrLeanPlanBlocks(u32 battle_slot, u32 entry,
     if (gNdsFtrLeanRootCopyOff == 0u)
     {
         sNdsFtrLeanPlan.donor_count = ndsFtrLeanDonorsOf(
-            battle_slot, entry, vtx10, sNdsFtrLeanPlan.donors);
+            battle_slot, entry, wide, vtx10, sNdsFtrLeanPlan.donors);
     }
     for (i = 0u; i < root_count; i++)
     {
@@ -1802,6 +1893,7 @@ ndsFtrLeanPlanStands(const NDSRendererNativeFighterRoot *inputs, u32 root_count,
 
     sNdsFtrLeanPlan.any = 0u;
     sNdsFtrLeanPlan.blend_roots = 0u;
+    sNdsFtrLeanPlan.light_roots = 0u;
     if (root_count > NDS_FTR_LEAN_ROOT_RECS)
     {
         return FALSE;
@@ -1867,6 +1959,10 @@ ndsFtrLeanPlanStands(const NDSRendererNativeFighterRoot *inputs, u32 root_count,
         if ((self & NDS_FTR_LEAN_SELF_BLEND) != 0u)
         {
             sNdsFtrLeanPlan.blend_roots |= 1u << i;
+        }
+        if ((self & NDS_FTR_LEAN_SELF_LIGHT) != 0u)
+        {
+            sNdsFtrLeanPlan.light_roots |= 1u << i;
         }
     }
     return TRUE;
@@ -3014,7 +3110,8 @@ u32 ndsFtrLeanPlan(u32 battle_slot, u32 entry,
         return 0u;
     }
     missing = ndsFtrLeanPlanBlocks(battle_slot,
-                                   entry & ~NDS_FTR_LEAN_ENTRY_FLAGS, inputs,
+                                   entry & ~NDS_FTR_LEAN_ENTRY_FLAGS,
+                                   entry & NDS_FTR_LEAN_ENTRY_WIDE, inputs,
                                    input_count, asset_base,
                                    ndsFtrLeanEntryVtx10(entry));
     return ((entry & NDS_FTR_LEAN_ENTRY_NOCOPY) != 0u) ? 0xffffffffu : missing;
@@ -3322,6 +3419,13 @@ ndsFtrLeanMaterialize(u32 battle_slot, u32 entry, const u32 *key,
                 root_key = ndsFtrLeanRootKeyCarriedBlend(root_key,
                                                          stats->blend_color);
             }
+            if ((sNdsFtrLeanPlan.light_roots & (1u << root_index)) != 0u)
+            {
+                root_key = ndsFtrLeanRootKeyCarriedLight(root_key, stats);
+                sNdsFtrLeanPlan.geo[root_index] =
+                    ndsFtrLeanRootKeyCarriedLight(
+                        sNdsFtrLeanPlan.geo[root_index], stats);
+            }
         }
         if ((record != FALSE) && (no_copy == FALSE))
         {
@@ -3368,12 +3472,12 @@ ndsFtrLeanMaterialize(u32 battle_slot, u32 entry, const u32 *key,
                     ndsFtrLeanRootRecs(packet)[root_index] = copy_rec;
                 }
                 NDS_FTR_LEAN_CTR(gNdsFtrLean.root_copies++);
-                if (sNdsFtrLeanPlan.any_blend != 0u)
+                if ((sNdsFtrLeanPlan.any_blend |
+                     sNdsFtrLeanPlan.light_roots) != 0u)
                 {
-                    /* The roots after it read the colour its walk leaves. */
-                    stats->blend_color = ndsFtrLeanRootBlendEnd(
-                        sNdsNativeFighterActiveTables, root, input,
-                        stats->blend_color);
+                    /* The roots after it read the colours its walk leaves. */
+                    ndsFtrLeanRootLeaves(sNdsNativeFighterActiveTables, root,
+                                         input, stats);
                 }
 #if NDS_TICK_HUD
                 if ((gNdsFtrLeanBlocksVerify == 0u) ||
@@ -3729,7 +3833,7 @@ ndsFtrLeanMaterialize(u32 battle_slot, u32 entry, const u32 *key,
         }
         es->variant_max = (floor >= word_capacity) ? 0u :
             ((word_capacity - floor) /
-             NDS_FTR_LEAN_VARIANT_WORDS);
+             NDS_FTR_LEAN_VARIANT_WORDS(packet->texture_count));
         if ((wide != FALSE) && (es->variant_max < 2u))
         {
             es->variant_max = 0u;
