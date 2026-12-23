@@ -272,7 +272,7 @@ $bakeChunk = {
         $p = Start-Process -FilePath $melon -ArgumentList @((Join-Path $root "$romDir\smash64ds.nds")) `
             -WorkingDirectory (Split-Path $melon) -WindowStyle Minimized -PassThru
         Wait-MelonDSGdbListener -Process $p -Port $port | Out-Null
-        $g = @('set pagination off', 'set confirm off', "target remote localhost:$port",
+        $g = @('set pagination off', 'set confirm off', 'set remotetimeout 60', "target remote localhost:$port",
                'set $job = 0', 'set $poked = 0', 'set $cap = 0',
                'break sc1PManagerUpdateScene', 'commands', 'silent', 'if $poked == 0') + $mgr + @(
                'set $poked = 1', 'end', 'continue', 'end',
