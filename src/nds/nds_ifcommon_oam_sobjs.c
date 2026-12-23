@@ -514,7 +514,7 @@ s32 ndsIFCommonNativeOamBakeItemArrow(const Sprite *sprite)
     return TRUE;
 }
 
-/* ndsIFCommonReadI8 without a file range to check against: the bitmap comes
+/* An I8 texel without a file range to check against: the bitmap comes
  * from a live SObj whose shape the loader already validated, so only the
  * pointer and the TEXSHUF walk remain. */
 static s32 ndsIFCommonReadTagI8(const Sprite *sprite, u32 source_x,

@@ -51,8 +51,12 @@ static u32 cpuGetTiming(void) { return 1; }
 static SpriteSize ndsIFCommonSpriteSize(u32 w,u32 h) { assert(w&&h); return 1; }
 static void dmaFillHalfWords(u16 value,void *dst,u32 bytes)
 { assert(value==0);assert((u16*)dst>=vram&&((u8*)dst+bytes)<=(u8*)(vram+32768)); memset(dst,0,bytes); ++writes; }
-static u16 ndsIFCommonDecodePrefilteredGoPixel(const Sprite *s,const void *f,size_t n,u32 x,u32 y)
-{ (void)s;(void)f;(void)n; return (u16)(0x8000u|((x+y)&0x7fff)); }
+/* (The pixels themselves: test_ifcommon_bake.py.) */
+typedef struct { int unused; } NDSIFCommonSource;
+static s32 ndsIFCommonOpenSource(NDSIFCommonSource *o,const Sprite *s,const void *f,size_t n,u32 bits)
+{ (void)o;(void)f;(void)n; return s!=NULL&&bits==32u; }
+static void ndsIFCommonBakeGoRow(const NDSIFCommonSource *o,u32 x,u32 y,u32 count,u16 *out)
+{ (void)o; for (; count!=0u; --count, ++x) *out++ = (u16)(0x8000u|((x+y)&0x7fff)); }
 /* The classic path: the letters' pixels are resident (not the compact,
  * pre-baked bank images), and the common letters reset is a no-op here. */
 static u32 sNdsIFCommonCompact;

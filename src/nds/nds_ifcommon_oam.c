@@ -696,190 +696,168 @@ static s32 ndsIFCommonReadRgba32(const Sprite *sprite,
     return FALSE;
 }
 
-static u8 ndsIFCommonBilerpChannel(u32 c00, u32 c10,
-                                   u32 c01, u32 c11,
-                                   u32 fraction_x, u32 fraction_y)
+/* The HUD's pictures are made of their N64 originals while a match loads. A
+ * source is opened once: where each of its rows begins, and how the texels are
+ * shuffled there (every other row has the halves of its 64- or 128-bit groups
+ * exchanged, and bytes lie in words of the DS's order). Asked for every texel,
+ * four a pixel, that search was a third of the loading's work until 2026-12-23
+ * (36M ticks of 110M; the pictures are the same). */
+#define NDS_IFCOMMON_SOURCE_ROWS 96u
+#if defined(__arm__)
+#define NDS_IFCOMMON_BAKE_CODE __attribute__((noinline, target("arm")))
+#else
+#define NDS_IFCOMMON_BAKE_CODE __attribute__((noinline))
+#endif
+
+typedef struct NDSIFCommonSource
 {
-    u32 inverse_x = 256u - fraction_x;
-    u32 inverse_y = 256u - fraction_y;
-    u32 top = (c00 * inverse_x) + (c10 * fraction_x);
-    u32 bottom = (c01 * inverse_x) + (c11 * fraction_x);
+    const u8 *row[NDS_IFCOMMON_SOURCE_ROWS];
+    u8 flip[NDS_IFCOMMON_SOURCE_ROWS];  /* a texel's number, exclusive or */
+    u32 width;
+    u32 height;
+} NDSIFCommonSource;
 
-    return (u8)(((top * inverse_y) + (bottom * fraction_y) +
-                 0x8000u) >> 16);
-}
-
-static void ndsIFCommonBilerpPremultipliedRgba(
-    const u32 taps[4], u32 fraction_x, u32 fraction_y, u8 rgba[4])
+/* `bits` a texel: 32, 8 or 4. FALSE for a picture that does not lie wholly in
+ * the file, or has a row that no bitmap gives in full. */
+static s32 ndsIFCommonOpenSource(NDSIFCommonSource *source,
+                                 const Sprite *sprite, const void *file_data,
+                                 size_t file_size, u32 bits)
 {
-    u32 weights[4];
-    u32 weighted_alpha = 0u;
-    u32 tap_index;
+    u32 found = 0u;
+    u32 from = 0u;
+    u32 index;
 
-    weights[0] = (256u - fraction_x) * (256u - fraction_y);
-    weights[1] = fraction_x * (256u - fraction_y);
-    weights[2] = (256u - fraction_x) * fraction_y;
-    weights[3] = fraction_x * fraction_y;
-    for (tap_index = 0u; tap_index < 4u; tap_index++)
-    {
-        weighted_alpha +=
-            (taps[tap_index] & 0xffu) * weights[tap_index];
-    }
-    rgba[3] = (u8)((weighted_alpha + 0x8000u) >> 16);
-    if (weighted_alpha == 0u)
-    {
-        rgba[0] = rgba[1] = rgba[2] = 0u;
-    }
-    else
-    {
-        static const u8 shifts[3] = { 24u, 16u, 8u };
-        u32 channel;
-
-        for (channel = 0u; channel < 3u; channel++)
-        {
-            /* The four bilinear weights sum to exactly 65536. Therefore:
-             *   weighted_alpha <= 255 * 65536 = 16,711,680
-             *   weighted_premultiplied <= 255 * 255 * 65536
-             *                            = 4,261,478,400
-             * and adding weighted_alpha / 2 still stays below UINT32_MAX.
-             * Keep this DS hot/setup loop in native 32-bit arithmetic instead
-             * of paying libgcc's software 64-bit multiply/divide helpers. */
-            u32 weighted_premultiplied = 0u;
-
-            for (tap_index = 0u; tap_index < 4u; tap_index++)
-            {
-                u32 alpha = taps[tap_index] & 0xffu;
-                u32 color = (taps[tap_index] >> shifts[channel]) & 0xffu;
-
-                weighted_premultiplied +=
-                    color * alpha * weights[tap_index];
-            }
-            rgba[channel] = (u8)((weighted_premultiplied +
-                                  (weighted_alpha / 2u)) /
-                                 weighted_alpha);
-        }
-    }
-}
-
-static s32 ndsIFCommonSamplePrefilteredGoPixel(
-    const Sprite *sprite, const void *file_data, size_t file_size,
-    u32 destination_x, u32 destination_y, u8 rgba[4])
-{
-    u32 source_x_q8 = (destination_x * 320u) + 32u;
-    u32 source_y_q8 = (destination_y * 320u) + 32u;
-    u32 source_x = source_x_q8 >> 8;
-    u32 source_y = source_y_q8 >> 8;
-    u32 next_x = source_x + 1u;
-    u32 next_y = source_y + 1u;
-    u32 rgba00;
-    u32 rgba10;
-    u32 rgba01;
-    u32 rgba11;
-    u32 taps[4];
-    if ((sprite == NULL) || (rgba == NULL) ||
-        (next_x >= (u32)(u16)sprite->width))
-    {
-        next_x = source_x;
-    }
-    if (next_y >= (u32)(u16)sprite->height)
-    {
-        next_y = source_y;
-    }
-    if ((ndsIFCommonReadRgba32(sprite, file_data, file_size,
-                               source_x, source_y, &rgba00) == FALSE) ||
-        (ndsIFCommonReadRgba32(sprite, file_data, file_size,
-                               next_x, source_y, &rgba10) == FALSE) ||
-        (ndsIFCommonReadRgba32(sprite, file_data, file_size,
-                               source_x, next_y, &rgba01) == FALSE) ||
-        (ndsIFCommonReadRgba32(sprite, file_data, file_size,
-                               next_x, next_y, &rgba11) == FALSE))
+    source->width = (u32)(u16)sprite->width;
+    source->height = (u32)(u16)sprite->height;
+    if ((source->width == 0u) || (source->height > NDS_IFCOMMON_SOURCE_ROWS))
     {
         return FALSE;
     }
-
-    taps[0] = rgba00;
-    taps[1] = rgba10;
-    taps[2] = rgba01;
-    taps[3] = rgba11;
-    ndsIFCommonBilerpPremultipliedRgba(
-        taps, source_x_q8 & 0xffu, source_y_q8 & 0xffu, rgba);
-    return TRUE;
-}
-
-static u16 ndsIFCommonDecodePrefilteredGoPixel(
-    const Sprite *sprite, const void *file_data, size_t file_size,
-    u32 destination_x, u32 destination_y)
-{
-    u8 rgba[4];
-
-    if ((ndsIFCommonSamplePrefilteredGoPixel(
-             sprite, file_data, file_size,
-             destination_x, destination_y, rgba) == FALSE) ||
-        (rgba[3] < NDS_IFCOMMON_GO_ALPHA_THRESHOLD))
+    memset(source->row, 0, sizeof(source->row));
+    for (index = 0u; (index < (u32)(u16)sprite->nbitmaps) &&
+                     (from < source->height); index++)
     {
-        return 0u;
-    }
-    return ndsIFCommonPackRgb15(rgba[0], rgba[1], rgba[2]);
-}
+        const Bitmap *bitmap = &sprite->bitmap[index];
+        const u8 *pixels = (const u8 *)bitmap->buf;
+        const u32 width = (u32)(u16)bitmap->width;
+        const u32 width_img = ((u32)(u16)bitmap->width_img != 0u) ?
+            (u32)(u16)bitmap->width_img : width;
+        const u32 bytes = (bits == 4u) ? ((width_img + 1u) / 2u) :
+            (width_img * (bits / 8u));
+        const u32 advance = (u32)(u16)sprite->bmheight;
+        const u32 height = ((u32)(u16)bitmap->actualHeight != 0u) ?
+            (u32)(u16)bitmap->actualHeight : advance;
+        u32 y;
 
-static s32 ndsIFCommonReadI8(const Sprite *sprite,
-                             const void *file_data, size_t file_size,
-                             u32 source_x, u32 source_y, u8 *intensity)
-{
-    const Bitmap *bitmap = sprite->bitmap;
-    u32 out_y = 0u;
-    u32 bitmap_index;
-
-    for (bitmap_index = 0u;
-         (bitmap_index < (u32)(u16)sprite->nbitmaps) &&
-         (out_y < (u32)(u16)sprite->height);
-         bitmap_index++)
-    {
-        const Bitmap *current = &bitmap[bitmap_index];
-        u32 width = (u32)(u16)current->width;
-        u32 width_img = (u32)(u16)current->width_img;
-        u32 height = (u32)(u16)current->actualHeight;
-        u32 advance = (u32)(u16)sprite->bmheight;
-        u32 local_y;
-        u32 shuffled_x;
-        const u8 *pixels;
-
-        if (width == 0u)
-        {
-            break;
-        }
-        if (width_img == 0u)
-        {
-            width_img = width;
-        }
-        if (height == 0u)
-        {
-            height = advance;
-        }
-        if (advance == 0u)
-        {
-            advance = height;
-        }
-        if ((source_y < out_y) || (source_y >= (out_y + height)) ||
-            (source_x >= width))
-        {
-            out_y += advance;
-            continue;
-        }
-
-        local_y = source_y - out_y;
-        shuffled_x = source_x ^ ((local_y & 1u) != 0u ? 4u : 0u);
-        pixels = (const u8 *)current->buf;
-        if (ndsIFCommonRangeValid(file_data, file_size, pixels,
-                                  (size_t)width_img * height) == FALSE)
+        if ((width < source->width) ||
+            (((bytes | (uintptr_t)pixels) & 3u) != 0u) ||
+            (ndsIFCommonRangeValid(file_data, file_size, pixels,
+                                   (size_t)bytes * height) == FALSE))
         {
             return FALSE;
         }
-        *intensity = pixels[((size_t)local_y * width_img + shuffled_x) ^
-                            3u];
-        return TRUE;
+        for (y = 0u; (y < height) && ((from + y) < source->height); y++)
+        {
+            /* (A bitmap may go on under the next one: the first keeps it.) */
+            if (source->row[from + y] == NULL)
+            {
+                source->row[from + y] = pixels + (y * bytes);
+                source->flip[from + y] =
+                    (u8)((bits == 32u) ? ((y & 1u) << 1) :
+                         (bits == 8u) ? (((y & 1u) << 2) ^ 3u) :
+                                        ((y & 1u) << 3));
+                found++;
+            }
+        }
+        from += (advance != 0u) ? advance : height;
     }
-    return FALSE;
+    return ((found != 0u) && (found == source->height)) ? TRUE : FALSE;
+}
+
+/* The bilinear mean of four texels (0xRRGGBBAA), each weighted by its alpha;
+ * 0 when its own alpha is below `least`. The weights sum to 65536, so nothing
+ * here passes 255 * 255 * 65536 + 255 * 32768, which 32 bits hold. */
+static inline u32 ndsIFCommonBlendTexels(u32 t00, u32 t10, u32 t01, u32 t11,
+                                         u32 fraction_x, u32 fraction_y,
+                                         u32 least)
+{
+    u32 w00 = (256u - fraction_x) * (256u - fraction_y);
+    u32 w10 = fraction_x * (256u - fraction_y);
+    u32 w01 = (256u - fraction_x) * fraction_y;
+    u32 w11 = fraction_x * fraction_y;
+    const u32 weight = ((t00 & 0xffu) * w00) + ((t10 & 0xffu) * w10) +
+        ((t01 & 0xffu) * w01) + ((t11 & 0xffu) * w11);
+    const u32 alpha = (weight + 0x8000u) >> 16;
+    const u32 solid = (weight == (255u << 16)) ? 1u : 0u;
+    u32 rgba = 0u;
+    u32 shift;
+
+    if ((weight == 0u) || (alpha < least))
+    {
+        return 0u;
+    }
+    if (solid == 0u)
+    {
+        w00 *= t00 & 0xffu;
+        w10 *= t10 & 0xffu;
+        w01 *= t01 & 0xffu;
+        w11 *= t11 & 0xffu;
+    }
+    for (shift = 24u; shift != 0u; shift -= 8u)
+    {
+        const u32 sum = (((t00 >> shift) & 0xffu) * w00) +
+            (((t10 >> shift) & 0xffu) * w10) +
+            (((t01 >> shift) & 0xffu) * w01) +
+            (((t11 >> shift) & 0xffu) * w11);
+
+        /* All four opaque: the alphas cancel, and the division with them. */
+        rgba |= ((solid != 0u) ? ((sum + 0x8000u) >> 16) :
+                 ((sum + (weight / 2u)) / weight)) << shift;
+    }
+    return rgba | alpha;
+}
+
+/* `count` pixels of an RGBA32 picture at 0.8, from (x, y) on, in the DS's
+ * direct colour. Halfwords: `out` may be VRAM. */
+static void NDS_IFCOMMON_BAKE_CODE ndsIFCommonBakeGoRow(
+    const NDSIFCommonSource *source, u32 x, u32 y, u32 count, u16 *out)
+{
+    const u32 y_q8 = (y * 320u) + 32u;
+    const u32 upper_y = y_q8 >> 8;
+    const u32 lower_y = ((upper_y + 1u) < source->height) ?
+        (upper_y + 1u) : upper_y;
+    const u32 *upper;
+    const u32 *lower;
+    u32 flip_upper;
+    u32 flip_lower;
+    u32 x_q8 = (x * 320u) + 32u;
+
+    if (upper_y >= source->height)
+    {
+        return;
+    }
+    upper = (const u32 *)(const void *)source->row[upper_y];
+    lower = (const u32 *)(const void *)source->row[lower_y];
+    flip_upper = source->flip[upper_y];
+    flip_lower = source->flip[lower_y];
+    for (; count != 0u; count--, x_q8 += 320u, out++)
+    {
+        const u32 left = x_q8 >> 8;
+        const u32 right = ((left + 1u) < source->width) ? (left + 1u) : left;
+        u32 rgba;
+
+        if (left >= source->width)
+        {
+            break;
+        }
+        rgba = ndsIFCommonBlendTexels(
+            upper[left ^ flip_upper], upper[right ^ flip_upper],
+            lower[left ^ flip_lower], lower[right ^ flip_lower],
+            x_q8 & 0xffu, y_q8 & 0xffu, NDS_IFCOMMON_GO_ALPHA_THRESHOLD);
+        *out = (rgba == 0u) ? 0u :
+            ndsIFCommonPackRgb15((u8)(rgba >> 24), (u8)(rgba >> 16),
+                                 (u8)(rgba >> 8));
+    }
 }
 
 static s32 ndsIFCommonReadI4(const Sprite *sprite,
@@ -947,196 +925,174 @@ static s32 ndsIFCommonReadI4(const Sprite *sprite,
     return FALSE;
 }
 
-static s32 ndsIFCommonReadTrafficRgba(
-    const Sprite *sprite, const NDSIFCommonAssetSpec *spec,
-    const void *file_data, size_t file_size,
-    u32 source_x, u32 source_y, u32 *rgba)
+/* A lamp's or the housing's picture: IA8 (its prim and env colours mixed by
+ * the intensity) or I4 (its prim colour, the intensity its alpha). */
+typedef struct NDSIFCommonTrafficSource
 {
-    u8 value;
-    u8 red;
-    u8 green;
-    u8 blue;
-    u8 alpha;
+    NDSIFCommonSource rows;
+    u32 is_ia8;
+    u32 shade[16];
+} NDSIFCommonTrafficSource;
 
-    if ((sprite->bmfmt == G_IM_FMT_IA) &&
-        (sprite->bmsiz == G_IM_SIZ_8b))
-    {
-        u32 intensity;
-        u32 inverse;
+static s32 ndsIFCommonOpenTrafficSource(
+    NDSIFCommonTrafficSource *source, const Sprite *sprite,
+    const NDSIFCommonAssetSpec *spec, const void *file_data, size_t file_size)
+{
+    u32 step;
 
-        if (ndsIFCommonReadI8(sprite, file_data, file_size,
-                              source_x, source_y, &value) == FALSE)
-        {
-            return FALSE;
-        }
-        intensity = (u32)(value >> 4) * 17u;
-        inverse = 255u - intensity;
-        red = (u8)(((u32)spec->red * intensity +
-                    (u32)spec->env_red * inverse + 127u) / 255u);
-        green = (u8)(((u32)spec->green * intensity +
-                      (u32)spec->env_green * inverse + 127u) / 255u);
-        blue = (u8)(((u32)spec->blue * intensity +
-                     (u32)spec->env_blue * inverse + 127u) / 255u);
-        alpha = (u8)((value & 0x0fu) * 17u);
-    }
-    else if ((sprite->bmfmt == G_IM_FMT_I) &&
-             (sprite->bmsiz == G_IM_SIZ_4b))
-    {
-        if (ndsIFCommonReadI4(sprite, file_data, file_size,
-                              source_x, source_y, &value) == FALSE)
-        {
-            return FALSE;
-        }
-        red = spec->red;
-        green = spec->green;
-        blue = spec->blue;
-        alpha = (u8)(value * 17u);
-    }
-    else
+    source->is_ia8 = ((sprite->bmfmt == G_IM_FMT_IA) &&
+                      (sprite->bmsiz == G_IM_SIZ_8b)) ? TRUE : FALSE;
+    if ((source->is_ia8 == FALSE) && ((sprite->bmfmt != G_IM_FMT_I) ||
+                                      (sprite->bmsiz != G_IM_SIZ_4b)))
     {
         return FALSE;
     }
-    *rgba = ((u32)red << 24) | ((u32)green << 16) |
-            ((u32)blue << 8) | alpha;
+    for (step = 0u; step < 16u; step++)
+    {
+        const u32 intensity = (source->is_ia8 != FALSE) ? (step * 17u) : 255u;
+        const u32 inverse = 255u - intensity;
+        const u32 red = (((u32)spec->red * intensity) +
+                         ((u32)spec->env_red * inverse) + 127u) / 255u;
+        const u32 green = (((u32)spec->green * intensity) +
+                           ((u32)spec->env_green * inverse) + 127u) / 255u;
+        const u32 blue = (((u32)spec->blue * intensity) +
+                          ((u32)spec->env_blue * inverse) + 127u) / 255u;
+
+        source->shade[step] = (red << 24) | (green << 16) | (blue << 8);
+    }
+    return ndsIFCommonOpenSource(&source->rows, sprite, file_data, file_size,
+                                 (source->is_ia8 != FALSE) ? 8u : 4u);
+}
+
+static inline u32 ndsIFCommonTrafficTexel(
+    const NDSIFCommonTrafficSource *source, u32 x, u32 y)
+{
+    const u8 *row = source->rows.row[y];
+    const u32 at = x ^ source->rows.flip[y];
+    u32 value;
+
+    if (source->is_ia8 != FALSE)
+    {
+        value = row[at];
+        return source->shade[value >> 4] | ((value & 0x0fu) * 17u);
+    }
+    value = row[(at >> 1) ^ 3u];
+    value = ((at & 1u) == 0u) ? (value >> 4) : (value & 0x0fu);
+    return source->shade[value] | (value * 17u);
+}
+
+/* Pixel (x, y) of the picture at 0.8; FALSE outside it. */
+static s32 NDS_IFCOMMON_BAKE_CODE ndsIFCommonSampleTraffic(
+    const NDSIFCommonTrafficSource *source, u32 x, u32 y, u8 rgba[4])
+{
+    const u32 x_q8 = (x * 320u) + 32u;
+    const u32 y_q8 = (y * 320u) + 32u;
+    const u32 left = x_q8 >> 8;
+    const u32 upper = y_q8 >> 8;
+    const u32 right = ((left + 1u) < source->rows.width) ? (left + 1u) : left;
+    const u32 lower = ((upper + 1u) < source->rows.height) ?
+        (upper + 1u) : upper;
+    u32 value;
+
+    if ((left >= source->rows.width) || (upper >= source->rows.height))
+    {
+        return FALSE;
+    }
+    value = ndsIFCommonBlendTexels(
+        ndsIFCommonTrafficTexel(source, left, upper),
+        ndsIFCommonTrafficTexel(source, right, upper),
+        ndsIFCommonTrafficTexel(source, left, lower),
+        ndsIFCommonTrafficTexel(source, right, lower),
+        x_q8 & 0xffu, y_q8 & 0xffu, 0u);
+    rgba[0] = (u8)(value >> 24);
+    rgba[1] = (u8)(value >> 16);
+    rgba[2] = (u8)(value >> 8);
+    rgba[3] = (u8)value;
     return TRUE;
 }
 
-static s32 ndsIFCommonSamplePrefilteredTrafficPixel(
-    const Sprite *sprite, const NDSIFCommonAssetSpec *spec,
-    const void *file_data, size_t file_size,
-    u32 destination_x, u32 destination_y, u8 rgba[4])
+/* Where `count` pixels from `from` on lie on an axis of the source, Q8: pixel
+ * n at n * step + offset, held at the first and the last texel. */
+static void ndsIFCommonSampleAxis(u32 from, u32 count, u32 step, s32 offset,
+                                  u32 extent, u8 *texel, u8 *fraction)
 {
-    u32 source_x_q8 = (destination_x * 320u) + 32u;
-    u32 source_y_q8 = (destination_y * 320u) + 32u;
-    u32 source_x = source_x_q8 >> 8;
-    u32 source_y = source_y_q8 >> 8;
-    u32 next_x = source_x + 1u;
-    u32 next_y = source_y + 1u;
-    u32 taps[4];
+    u32 i;
 
-    if (next_x >= (u32)(u16)sprite->width)
+    for (i = 0u; i < count; i++)
     {
-        next_x = source_x;
+        s32 at = (s32)((from + i) * step) + offset;
+
+        at = (at < 0) ? 0 : at;
+        if (((u32)at >> 8) + 1u >= extent)
+        {
+            at = (s32)((extent - 1u) << 8);
+        }
+        texel[i] = (u8)((u32)at >> 8);
+        fraction[i] = (u8)at;
     }
-    if (next_y >= (u32)(u16)sprite->height)
-    {
-        next_y = source_y;
-    }
-    if ((ndsIFCommonReadTrafficRgba(
-             sprite, spec, file_data, file_size,
-             source_x, source_y, &taps[0]) == FALSE) ||
-        (ndsIFCommonReadTrafficRgba(
-             sprite, spec, file_data, file_size,
-             next_x, source_y, &taps[1]) == FALSE) ||
-        (ndsIFCommonReadTrafficRgba(
-             sprite, spec, file_data, file_size,
-             source_x, next_y, &taps[2]) == FALSE) ||
-        (ndsIFCommonReadTrafficRgba(
-             sprite, spec, file_data, file_size,
-             next_x, next_y, &taps[3]) == FALSE))
-    {
-        return FALSE;
-    }
-    ndsIFCommonBilerpPremultipliedRgba(
-        taps, source_x_q8 & 0xffu, source_y_q8 & 0xffu, rgba);
-    return TRUE;
 }
 
-static s32 ndsIFCommonSampleI8Q8(
-    const Sprite *sprite, const void *file_data, size_t file_size,
-    s32 source_x_q8, s32 source_y_q8, u8 *out_intensity)
+/* A light (at 0.8) or its contour (doubled) of an I8 picture into its place in
+ * an atlas, by `texels`, one for each intensity. The number of pixels that are
+ * not empty, or -1. */
+static s32 NDS_IFCOMMON_BAKE_CODE ndsIFCommonBakeCloud(
+    const NDSIFCommonSource *source, const NDSIFCommonCloudSpec *cloud,
+    const u8 texels[256], u8 *pixels, u32 pitch)
 {
-    u32 source_x;
-    u32 source_y;
-    u32 next_x;
-    u32 next_y;
-    u32 fraction_x;
-    u32 fraction_y;
-    u8 intensity00;
-    u8 intensity10;
-    u8 intensity01;
-    u8 intensity11;
+    const u32 step = (cloud->kind == nNDSIFCommonCloudLight) ? 320u : 128u;
+    const s32 offset = (cloud->kind == nNDSIFCommonCloudLight) ? 32 : -64;
+    u16 mixed[NDS_IFCOMMON_CLOUD_ATLAS_HEIGHT + 1u];
+    u8 at_x[NDS_IFCOMMON_CLOUD_ATLAS_HEIGHT];
+    u8 at_y[NDS_IFCOMMON_CLOUD_ATLAS_HEIGHT];
+    u8 part_x[NDS_IFCOMMON_CLOUD_ATLAS_HEIGHT];
+    u8 part_y[NDS_IFCOMMON_CLOUD_ATLAS_HEIGHT];
+    s32 filled = 0;
+    u32 y;
 
-    if ((sprite == NULL) || (out_intensity == NULL) ||
-        (sprite->width <= 0) || (sprite->height <= 0))
+    if ((cloud->width > NDS_IFCOMMON_CLOUD_ATLAS_HEIGHT) ||
+        (cloud->height > NDS_IFCOMMON_CLOUD_ATLAS_HEIGHT) ||
+        (source->width > NDS_IFCOMMON_CLOUD_ATLAS_HEIGHT))
     {
-        return FALSE;
+        return -1;
     }
-    if (source_x_q8 <= 0)
+    ndsIFCommonSampleAxis(cloud->source_x, cloud->width, step, offset,
+                          source->width, at_x, part_x);
+    ndsIFCommonSampleAxis(cloud->source_y, cloud->height, step, offset,
+                          source->height, at_y, part_y);
+    mixed[source->width] = 0u;
+    for (y = 0u; y < cloud->height; y++, pixels += pitch)
     {
-        source_x = next_x = fraction_x = 0u;
-    }
-    else
-    {
-        source_x = (u32)source_x_q8 >> 8;
-        fraction_x = (u32)source_x_q8 & 0xffu;
-        if (source_x + 1u >= (u32)(u16)sprite->width)
+        const u32 part = part_y[y];
+        const u32 upper_y = at_y[y];
+        const u32 lower_y = upper_y + ((part != 0u) ? 1u : 0u);
+        const u8 *upper = source->row[upper_y];
+        const u8 *lower = source->row[lower_y];
+        const u32 flip_upper = source->flip[upper_y];
+        const u32 flip_lower = source->flip[lower_y];
+        u32 x;
+
+        /* First down, a whole source row at once, then across. */
+        for (x = 0u; x < source->width; x++)
         {
-            source_x = (u32)(u16)sprite->width - 1u;
-            next_x = source_x;
-            fraction_x = 0u;
+            mixed[x] = (u16)((upper[x ^ flip_upper] * (256u - part)) +
+                             (lower[x ^ flip_lower] * part));
         }
-        else
+        for (x = 0u; x < cloud->width; x++)
         {
-            next_x = source_x + 1u;
+            const u32 across = part_x[x];
+            const u16 *from = &mixed[at_x[x]];
+            const u8 texel = texels[((from[0] * (256u - across)) +
+                                     (from[1] * across) + 0x8000u) >> 16];
+
+            if (texel != 0u)
+            {
+                pixels[x] = texel;
+                filled++;
+            }
         }
     }
-    if (source_y_q8 <= 0)
-    {
-        source_y = next_y = fraction_y = 0u;
-    }
-    else
-    {
-        source_y = (u32)source_y_q8 >> 8;
-        fraction_y = (u32)source_y_q8 & 0xffu;
-        if (source_y + 1u >= (u32)(u16)sprite->height)
-        {
-            source_y = (u32)(u16)sprite->height - 1u;
-            next_y = source_y;
-            fraction_y = 0u;
-        }
-        else
-        {
-            next_y = source_y + 1u;
-        }
-    }
-    if ((ndsIFCommonReadI8(sprite, file_data, file_size,
-                           source_x, source_y, &intensity00) == FALSE) ||
-        (ndsIFCommonReadI8(sprite, file_data, file_size,
-                           next_x, source_y, &intensity10) == FALSE) ||
-        (ndsIFCommonReadI8(sprite, file_data, file_size,
-                           source_x, next_y, &intensity01) == FALSE) ||
-        (ndsIFCommonReadI8(sprite, file_data, file_size,
-                           next_x, next_y, &intensity11) == FALSE))
-    {
-        return FALSE;
-    }
-    *out_intensity = ndsIFCommonBilerpChannel(
-        intensity00, intensity10, intensity01, intensity11,
-        fraction_x, fraction_y);
-    return TRUE;
+    return filled;
 }
-
-static s32 ndsIFCommonPrefilterCloudIntensity(
-    const Sprite *sprite, const void *file_data, size_t file_size,
-    u32 destination_x, u32 destination_y, u8 *out_intensity)
-{
-    return ndsIFCommonSampleI8Q8(
-        sprite, file_data, file_size,
-        (s32)(destination_x * 128u) - 64,
-        (s32)(destination_y * 128u) - 64, out_intensity);
-}
-
-static s32 ndsIFCommonPrefilterLightIntensity(
-    const Sprite *sprite, const void *file_data, size_t file_size,
-    u32 destination_x, u32 destination_y, u8 *out_intensity)
-{
-    return ndsIFCommonSampleI8Q8(
-        sprite, file_data, file_size,
-        (s32)(destination_x * 320u) + 32,
-        (s32)(destination_y * 320u) + 32, out_intensity);
-}
-
 
 static void ndsIFCommonReleaseCloudAtlases(void)
 {
@@ -1185,7 +1141,10 @@ static s32 ndsIFCommonFillCloudAtlas(u8 *pixels, u32 bytes,
         const NDSIFCommonCloudSpec *cloud =
             &sNdsIFCommonCloudSpecs[cloud_index];
         const NDSIFCommonNativeAsset *asset;
-        u32 y;
+        NDSIFCommonSource source;
+        u8 texels[256];
+        s32 filled;
+        u32 step;
 
         if (cloud->atlas_index != context->atlas_index)
         {
@@ -1202,45 +1161,26 @@ static s32 ndsIFCommonFillCloudAtlas(u8 *pixels, u32 bytes,
             return FALSE;
         }
         asset = &sNdsIFCommonAssets[cloud->asset_index];
-        for (y = 0u; y < cloud->height; y++)
+        /* An intensity's texel: its alpha of 31 steps over the colour. */
+        for (step = 0u; step < 256u; step++)
         {
-            u32 x;
-
-            for (x = 0u; x < cloud->width; x++)
-            {
-                u8 intensity;
-                u8 alpha;
-                s32 sampled =
-                    (cloud->kind == nNDSIFCommonCloudLight) ?
-                    ndsIFCommonPrefilterLightIntensity(
-                        asset->sprite, context->file_data,
-                        context->file_size,
-                        (u32)cloud->source_x + x,
-                        (u32)cloud->source_y + y, &intensity) :
-                    ndsIFCommonPrefilterCloudIntensity(
-                        asset->sprite, context->file_data,
-                        context->file_size,
-                        (u32)cloud->source_x + x,
-                        (u32)cloud->source_y + y, &intensity);
-
-                if (sampled == FALSE)
-                {
-                    gNdsIFCommonNativeOamPrepareCloudFailureStage = 2u;
-                    return FALSE;
-                }
-                if (intensity < NDS_IFCOMMON_CLOUD_ALPHA_THRESHOLD)
-                {
-                    continue;
-                }
-                alpha = (u8)(((u32)intensity * 31u + 127u) / 255u);
-                gNdsIFCommonNativeOamPrepareCloudNonzeroTexels[
-                    cloud_index]++;
-                pixels[((u32)cloud->atlas_y + y) *
-                           atlas_width +
-                       (u32)cloud->atlas_x + x] =
-                    (u8)((alpha << 3) | cloud->palette_index);
-            }
+            texels[step] = (step < NDS_IFCOMMON_CLOUD_ALPHA_THRESHOLD) ? 0u :
+                (u8)((((step * 31u) + 127u) / 255u) << 3 |
+                     cloud->palette_index);
         }
+        filled = (ndsIFCommonOpenSource(&source, asset->sprite,
+                                        context->file_data, context->file_size,
+                                        8u) == FALSE) ? -1 :
+            ndsIFCommonBakeCloud(&source, cloud, texels,
+                                 &pixels[((u32)cloud->atlas_y * atlas_width) +
+                                         cloud->atlas_x], atlas_width);
+        if (filled < 0)
+        {
+            gNdsIFCommonNativeOamPrepareCloudFailureStage = 2u;
+            return FALSE;
+        }
+        gNdsIFCommonNativeOamPrepareCloudNonzeroTexels[cloud_index] +=
+            (u32)filled;
     }
     return TRUE;
 }
@@ -1306,13 +1246,28 @@ static u32 ndsIFCommonColorDistance(u16 left, u16 right)
                  (delta_blue * delta_blue));
 }
 
+/* The nearest entry; the shades of the housing come back again and again, so
+ * the last colour of each of 64 places is kept. */
+typedef struct NDSIFCommonPaletteMemo
+{
+    u16 color[64];
+    u8 index[64];       /* 0: nothing there, no entry is nearest to that */
+} NDSIFCommonPaletteMemo;
+
 static u32 ndsIFCommonPaletteIndex(
-    const u16 palette[32], u8 red, u8 green, u8 blue)
+    const u16 palette[32], NDSIFCommonPaletteMemo *memo,
+    u8 red, u8 green, u8 blue)
 {
     u16 source = ndsIFCommonRgb15(red, green, blue);
+    const u32 place = (source ^ (source >> 5) ^ (source >> 9)) & 63u;
     u32 best_index = 1u;
     u32 best_distance = UINT32_MAX;
     u32 index;
+
+    if ((memo->index[place] != 0u) && (memo->color[place] == source))
+    {
+        return memo->index[place];
+    }
 
     for (index = 1u; index < 32u; index++)
     {
@@ -1324,6 +1279,8 @@ static u32 ndsIFCommonPaletteIndex(
             best_index = index;
         }
     }
+    memo->color[place] = source;
+    memo->index[place] = (u8)best_index;
     return best_index;
 }
 
@@ -1376,12 +1333,11 @@ static const char sNdsIFCommonGoLampGlyph[NDS_IFCOMMON_GO_LAMP_GLYPH_HEIGHT]
 
 /* The mean colour of the lettering sprite's texels above half coverage, in
  * this colouring (its prim/env lerp by intensity). */
-static s32 ndsIFCommonGoLampInk(
-    const Sprite *sprite, const NDSIFCommonAssetSpec *spec,
-    const void *file_data, size_t file_size, u8 ink[3])
+static s32 ndsIFCommonGoLampInk(const NDSIFCommonTrafficSource *source,
+                                u8 ink[3])
 {
-    u32 width = (u32)(u16)sprite->width;
-    u32 height = (u32)(u16)sprite->height;
+    const u32 width = source->rows.width;
+    const u32 height = source->rows.height;
     u32 sum_red = 0u;
     u32 sum_green = 0u;
     u32 sum_blue = 0u;
@@ -1394,13 +1350,8 @@ static s32 ndsIFCommonGoLampInk(
 
         for (x = 0u; x < width; x++)
         {
-            u32 texel;
+            const u32 texel = ndsIFCommonTrafficTexel(source, x, y);
 
-            if (ndsIFCommonReadTrafficRgba(sprite, spec, file_data,
-                                           file_size, x, y, &texel) == FALSE)
-            {
-                return FALSE;
-            }
             if ((texel & 0xffu) > 128u)
             {
                 sum_red += texel >> 24;
@@ -1431,6 +1382,8 @@ static s32 ndsIFCommonFillTrafficAtlas(
 {
     const NDSIFCommonTrafficFillContext *context =
         (const NDSIFCommonTrafficFillContext *)user_data;
+    NDSIFCommonPaletteMemo memo;
+    NDSIFCommonTrafficSource source;
     u32 traffic_index;
 
     if ((pixels == NULL) || (context == NULL) ||
@@ -1439,6 +1392,7 @@ static s32 ndsIFCommonFillTrafficAtlas(
         return FALSE;
     }
     memset(pixels, 0, bytes);
+    memset(&memo, 0, sizeof(memo));
     for (traffic_index = 0u;
          traffic_index < NDS_IFCOMMON_TRAFFIC_SPEC_COUNT; traffic_index++)
     {
@@ -1460,6 +1414,13 @@ static s32 ndsIFCommonFillTrafficAtlas(
         }
         asset = &sNdsIFCommonAssets[traffic->asset_index];
         asset_spec = &sNdsIFCommonAssetSpecs[traffic->asset_index];
+        if (ndsIFCommonOpenTrafficSource(&source, asset->sprite, asset_spec,
+                                         context->file_data,
+                                         context->file_size) == FALSE)
+        {
+            gNdsIFCommonNativeOamPrepareCloudFailureStage = 2u;
+            return FALSE;
+        }
         if ((traffic->asset_index == nNDSIFCommonAssetShadowInitial) ||
             (traffic->asset_index == nNDSIFCommonAssetShadowGo))
         {
@@ -1468,15 +1429,13 @@ static s32 ndsIFCommonFillTrafficAtlas(
 
             if ((traffic->width != NDS_IFCOMMON_GO_LAMP_GLYPH_WIDTH) ||
                 (traffic->height != NDS_IFCOMMON_GO_LAMP_GLYPH_HEIGHT) ||
-                (ndsIFCommonGoLampInk(asset->sprite, asset_spec,
-                                      context->file_data, context->file_size,
-                                      ink) == FALSE))
+                (ndsIFCommonGoLampInk(&source, ink) == FALSE))
             {
                 gNdsIFCommonNativeOamPrepareCloudFailureStage = 2u;
                 return FALSE;
             }
             palette_index = ndsIFCommonPaletteIndex(
-                sNdsIFCommonTrafficPalette, ink[0], ink[1], ink[2]);
+                sNdsIFCommonTrafficPalette, &memo, ink[0], ink[1], ink[2]);
             for (y = 0u; y < NDS_IFCOMMON_GO_LAMP_GLYPH_HEIGHT; y++)
             {
                 u32 x;
@@ -1510,10 +1469,7 @@ static s32 ndsIFCommonFillTrafficAtlas(
                 u32 alpha3;
                 u32 palette_index;
 
-                if (ndsIFCommonSamplePrefilteredTrafficPixel(
-                        asset->sprite, asset_spec,
-                        context->file_data, context->file_size,
-                        x, y, rgba) == FALSE)
+                if (ndsIFCommonSampleTraffic(&source, x, y, rgba) == FALSE)
                 {
                     gNdsIFCommonNativeOamPrepareCloudFailureStage = 2u;
                     return FALSE;
@@ -1551,7 +1507,7 @@ static s32 ndsIFCommonFillTrafficAtlas(
                     blue = (u8)(((u32)rgba[2] * rgba[3] + 127u) / 255u);
                 }
                 palette_index = ndsIFCommonPaletteIndex(
-                    sNdsIFCommonTrafficPalette,
+                    sNdsIFCommonTrafficPalette, &memo,
                     red, green, blue);
                 gNdsIFCommonNativeOamPrepareCloudNonzeroTexels[
                     NDS_IFCOMMON_TRAFFIC_PROOF_OFFSET + traffic_index]++;

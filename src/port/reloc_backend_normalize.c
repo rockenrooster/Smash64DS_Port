@@ -2616,10 +2616,13 @@ static s32 ndsRelocNormalizeBattleInterfaceSprites(
         return TRUE;
     }
 
+    /* (Whose row it is, is asked here: a match's loading asks some 200 files
+     * for all 950 rows, and the calls alone were 6M ticks of it.) */
     for (i = 0; i < ARRAY_COUNT(sNdsBattleInterfaceSpriteDescs); i++)
     {
-        if (ndsRelocNormalizeSpriteDesc(
-                loaded, &sNdsBattleInterfaceSpriteDescs[i]) == FALSE)
+        if ((sNdsBattleInterfaceSpriteDescs[i].asset_id == loaded->asset_id) &&
+            (ndsRelocNormalizeSpriteDesc(
+                loaded, &sNdsBattleInterfaceSpriteDescs[i]) == FALSE))
         {
             return FALSE;
         }
@@ -2643,6 +2646,10 @@ static s32 ndsRelocNormalizeBattleInterfaceSprites(
                 const NDSP4SpriteDesc *row = &p4->sprites[i];
                 NDSRelocSpriteNormalizeDesc desc;
 
+                if (row->file_id != loaded->asset_id)
+                {
+                    continue;
+                }
                 desc.asset_id = row->file_id;
                 desc.offset = row->offset;
                 desc.width = row->width;
@@ -2669,7 +2676,8 @@ static s32 ndsRelocNormalizeBattleInterfaceSprites(
 
         for (i = 0u; kOnePArt[i].asset_id != 0u; i++)
         {
-            if (ndsRelocNormalizeSpriteDesc(loaded, &kOnePArt[i]) == FALSE)
+            if ((kOnePArt[i].asset_id == loaded->asset_id) &&
+                (ndsRelocNormalizeSpriteDesc(loaded, &kOnePArt[i]) == FALSE))
             {
                 return FALSE;
             }

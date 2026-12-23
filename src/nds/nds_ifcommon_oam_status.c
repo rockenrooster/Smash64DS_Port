@@ -79,11 +79,15 @@ static s32 ndsIFCommonBakeDirectAssetTo(u32 asset_index,
     NDSIFCommonNativeAsset *asset = &sNdsIFCommonAssets[asset_index];
     const Sprite *sprite = asset->sprite;
     u32 to_vram = (dest == (u16 *)SPRITE_GFX) ? TRUE : FALSE;
+    NDSIFCommonSource source;
     u32 tile_index;
     u32 cursor = vram_base;
 
     if ((sprite == NULL) || (spec->tile_count > NDS_IFCOMMON_MAX_TILES) ||
-        (vram_base < origin))
+        (vram_base < origin) ||
+        ((fill != FALSE) &&
+         (ndsIFCommonOpenSource(&source, sprite, file_data, file_size,
+                                32u) == FALSE)))
     {
         return FALSE;
     }
@@ -134,19 +138,11 @@ static s32 ndsIFCommonBakeDirectAssetTo(u32 asset_index,
             }
             for (y = 0u; y < tile_spec->content_height; y++)
             {
-                u32 x;
-
-                for (x = 0u; x < tile_spec->content_width; x++)
-                {
-                    u16 color = ndsIFCommonDecodePrefilteredGoPixel(
-                            sprite, file_data, file_size,
-                            (u32)tile_spec->source_x + x,
-                            (u32)tile_spec->source_y + y);
-
-                    pixels[(((u32)tile_spec->pad_y + y) *
-                                tile_spec->cell_width) +
-                           tile_spec->pad_x + x] = color;
-                }
+                ndsIFCommonBakeGoRow(
+                    &source, tile_spec->source_x,
+                    (u32)tile_spec->source_y + y, tile_spec->content_width,
+                    &pixels[(((u32)tile_spec->pad_y + y) *
+                             tile_spec->cell_width) + tile_spec->pad_x]);
             }
         }
         cursor += bytes;
