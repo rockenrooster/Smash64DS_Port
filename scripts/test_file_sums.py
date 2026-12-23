@@ -150,8 +150,10 @@ def test_a_file_that_is_wrong_is_read_once_more():
 #define NDS_RELOC_ASSET_NMARIO_MODEL 90u
 #define NDS_RELOC_ASSET_NNESS_MODEL 100u
 static volatile u32 gNdsRelocWrongFiles;
-static u32 in_header, wrong_times, reads, told, refuses;
-static void card(u8 *to) { memcpy(to, payload, 1024); if (wrong_times) { wrong_times--; to[1023] ^= 0x80; } reads++; }
+static u32 in_header, wrong_times, reads, told, refuses, forgot;
+/* A second reading is the card's: nothing kept or read ahead may answer it. */
+static void ndsAudioStorageForget(void) { forgot = reads; }
+static void card(u8 *to) { assert(!reads || forgot == reads); memcpy(to, payload, 1024); if (wrong_times) { wrong_times--; to[1023] ^= 0x80; } reads++; }
 static u32 ndsRelocAssetPayloadSum(void) { return in_header; }
 static void ndsCardWrong(void) { told++; }
 static s32 ndsRelocAssetLoadData(u32 asset, void *to, size_t bytes, void *header)

@@ -1311,8 +1311,14 @@ static s32 ndsRelocTurnFile(u32 asset_id, void *data, u32 bytes)
         gNdsRelocWrongFiles++;
         if ((again != 0u) ||
             ((asset_id >= NDS_RELOC_ASSET_NMARIO_MODEL) &&
-             (asset_id <= NDS_RELOC_ASSET_NNESS_MODEL)) ||
-            (ndsRelocAssetLoadData(asset_id, data, bytes, NULL) == FALSE))
+             (asset_id <= NDS_RELOC_ASSET_NNESS_MODEL)))
+        {
+            ndsCardWrong();
+            return FALSE;
+        }
+        /* From the card, not from what was read ahead. */
+        ndsAudioStorageForget();
+        if (ndsRelocAssetLoadData(asset_id, data, bytes, NULL) == FALSE)
         {
             ndsCardWrong();
             return FALSE;
@@ -1382,15 +1388,9 @@ __attribute__((used)) volatile u32
     gNdsRelocInternalFixupRing[NDS_RELOC_INTERNAL_FIXUP_RING];
 __attribute__((used)) volatile u32 gNdsRelocInternalFixupRingCount;
 
-/* P2-2p8 Phase 3 (A7): while non-NULL, the internal fixup walk records each
- * slot it patches (as its word index) so a file can later be copied into a
- * compact image and have every internal pointer re-seated exactly. */
+/* reserved[0] of IFCommonGameStatus: its offsets go through a span table
+ * (ndsRelocLoadIfGameStatus). */
 #define NDS_RELOC_IF_COMPACT_MARK 0xe7u
-static u16 *sNdsRelocSlotCapture;
-static u32 sNdsRelocSlotCaptureActive;
-static u32 sNdsRelocSlotCaptureCap;
-static u32 sNdsRelocSlotCaptureCount;
-static u32 sNdsRelocSlotCaptureOverflow;
 
 /* P4 file slots whose relocation names a target past the file's end. */
 __attribute__((used)) volatile u32 gNdsP4RelocOutOfRangeSlots;
@@ -1458,19 +1458,6 @@ static s32 ndsRelocApplyInternalPointerFixups(NDSRelocLoadedFile *loaded)
 
         target = (u8 *)loaded->data + target_offset;
         ndsRelocWriteNativePointer(slot, target);
-        if ((sNdsRelocSlotCaptureActive != FALSE) &&
-            (sNdsRelocSlotCapture != NULL))
-        {
-            if (sNdsRelocSlotCaptureCount < sNdsRelocSlotCaptureCap)
-            {
-                sNdsRelocSlotCapture[sNdsRelocSlotCaptureCount++] =
-                    reloc_intern;
-            }
-            else
-            {
-                sNdsRelocSlotCaptureOverflow = TRUE;
-            }
-        }
 
         fixed_count++;
         reloc_intern = next_reloc;

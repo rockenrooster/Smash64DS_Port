@@ -204,7 +204,6 @@ static void ndsRunMarioFoxProofUpdate(volatile u32 *counter)
     u32 phase_start = start;
 #endif
 
-    ndsFxEffectsUpdate();
     ndsSeamSceneUpdate();
 #if NDS_TICK_HUD
     {
@@ -1427,6 +1426,7 @@ NDS_COLD void ndsHostBattlePrepare(void)
     ndsBattleUploadsPrepare();
     ndsFighterPrepareMatch();
     ndsFTCommonPrepareEntrances();
+    (void)ndsAnimCachePreloadFinish();
 }
 
 void ndsHostBattleIterationBegin(void)

@@ -21,6 +21,8 @@
 #include <nds/nds_reloc_assets.h>
 #include <nds/nds_renderer.h>
 #include <nds/nds_kirby_hat_residency.h>
+#include <nds/nds_load_ahead.h>
+#include <nds/nds_p4.h>
 #include <nds/nds_startup.h>
 #include <nds/nds_net_session.h>
 #include <reloc_data.h>
@@ -121,10 +123,79 @@ static u32 sNdsSCVSBattleLastBattleFree = 0xffffffffu;
  * otherwise it announces itself by voice alone
  * (battleship_ifcommon.c ifCommonSuddenDeathMakeInterface) rather than run
  * the heap out. The bonus boards and the 1P game load their own list. */
+#if defined(NDS_LAB_FOURCPU_WORDS) && NDS_LAB_FOURCPU_WORDS
+/* LAB: a song under the whole load (its id + 1), as the other scenes' loads have
+ * one: it shares the card (the ARM7's sReport says how long its packets took). */
+__attribute__((used)) volatile u32 gNdsLabLoadMusic;
+#endif
+/* Whose files the load takes with player `i`'s: the contents on his kind, in the
+ * players' order, and then the kind itself (ftManagerSetupFilesAllKind). */
+static u32 ndsSCVSBattleReadAheadKind(uint16_t *keys, s32 i, sb32 pair)
+{
+    const SCPlayerData *players = gSCManagerBattleState->players;
+    const s32 fkind = players[i].fkind;
+    sb32 is_kind = FALSE;
+    u32 count = 0u;
+    s32 k;
+
+    for (k = 0; k < GMCOMMON_PLAYERS_MAX; k++)
+    {
+        if ((players[k].pkind == nFTPlayerKindNot) || (players[k].fkind != fkind))
+        {
+            continue;
+        }
+        if (k < i)
+        {
+            return 0u;                  /* they came with that player */
+        }
+#if NDS_P4
+        if (gNdsP4PlayerContent[k] != 0u)
+        {
+            keys[count++] = NDS_LOAD_AHEAD_CONTENT(gNdsP4PlayerContent[k]);
+            continue;
+        }
+#endif
+        is_kind = TRUE;
+    }
+    if (is_kind != FALSE)
+    {
+        keys[count++] = NDS_LOAD_AHEAD_KIND(fkind);
+        if (pair != FALSE)
+        {
+            keys[count++] = NDS_LOAD_AHEAD_PAIR(fkind);
+        }
+    }
+    return count;
+}
+
+/* What this match reads from here on, ahead of it. */
+static void ndsSCVSBattleReadAhead(void)
+{
+    const sb32 pair = ndsAnimCacheRosterIsPair();
+    uint16_t keys[NDS_LOAD_AHEAD_KEYS];
+    u32 count = 0u;
+    s32 i;
+
+#if defined(NDS_LAB_FOURCPU_WORDS) && NDS_LAB_FOURCPU_WORDS
+    if (gNdsLabLoadMusic != 0u) syAudioPlayBGM(0, (s32)gNdsLabLoadMusic - 1);
+#endif
+    keys[count++] = NDS_LOAD_AHEAD_SCENE(nSCKindVSBattle);
+    keys[count++] = NDS_LOAD_AHEAD_STAGE(gSCManagerBattleState->gkind);
+    for (i = 0; i < GMCOMMON_PLAYERS_MAX; i++)
+    {
+        if (gSCManagerBattleState->players[i].pkind != nFTPlayerKindNot)
+        {
+            count += ndsSCVSBattleReadAheadKind(&keys[count], i, pair);
+        }
+    }
+    ndsLoadAheadBegin(keys, count);
+}
+
 static void ndsSCVSBattleLoadCommonFiles(void)
 {
     u32 count = ARRAY_COUNT(dGMCommonFileIDs);
 
+    ndsSCVSBattleReadAhead();
     if (dGMCommonFileIDs[count - 1u] == (u32)&llIFCommonAnnounceCommonFileID)
     {
         u32 letters = (u32)lbRelocGetAllocSize(&dGMCommonFileIDs[count - 1u], 1u);
@@ -334,8 +405,9 @@ static void ndsSCVSBattleStartPlayBGM(void)
 {
     ndsKirbyHatPrepareMatch();
     ndsEFManagerPrepareScripts();
+    /* The clips themselves come behind the match's last large allocations
+     * (ndsHostBattlePrepare), which pushed most of them out again. */
     ndsAnimCachePreloadMatch();
-    (void)ndsAnimCachePreloadFinish();
     mpCollisionSetPlayBGM();
 }
 

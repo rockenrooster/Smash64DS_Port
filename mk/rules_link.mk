@@ -162,6 +162,12 @@ frontend-overlay-rom-check: $(OUTPUT).elf
 	@echo FRONTEND_OVERLAY_PASS: $(notdir $(OUTPUT).elf)
 $(OUTPUT).nds: | frontend-overlay-rom-check
 
+# What writes video memory halfword by halfword must not have become a memset.
+.PHONY: vram-stores-rom-check
+vram-stores-rom-check: $(OUTPUT).elf
+	@python "$(PROJECT_ROOT)/scripts/check_vram_stores.py" "$(OUTPUT).elf"
+$(OUTPUT).nds: | vram-stores-rom-check
+
 # Custom lab output roots need not exist yet. Directory timestamps never
 # invalidate the ELF; this only ensures the linker can create its output.
 $(OUTPUT).elf: | $(dir $(OUTPUT))
@@ -550,7 +556,6 @@ nds_sqrtf.o: CFLAGS += -marm
 
 scene_backend.o: $(SCENE_BACKEND_SLICES) $(NDS_SCENE_HARNESS_CONFIG)
 scene_harness.o battleship_grinishie_scale.o: $(NDS_SCENE_HARNESS_CONFIG)
-nds_ifcommon_oam.o: $(NDS_FX_HIT_SPARKS_INC)
 
 $(NDS_BATTLESHIP_IMPORT_OVERLAY_STAMP): \
 		$(NDS_BATTLESHIP_IMPORT_OVERLAY_GENERATOR) \

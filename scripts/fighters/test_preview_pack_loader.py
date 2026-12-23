@@ -214,6 +214,9 @@ static void ndsRelocWriteNativePointer(void *addr, const void *target)
 }
 /* The card gives one byte of the file wrong, `sWrongTimes` times. */
 static long sWrongAt; static int sWrongTimes;
+/* What is kept or read ahead of the card goes before a second reading. */
+static int sForgot;
+static void ndsAudioStorageForget(void) { sForgot++; }
 static size_t card_read(void *to, size_t size, size_t count, FILE *file)
 {
     const long at = ftell(file);
@@ -568,9 +571,9 @@ int main(void)
           const u32 reasons[3] = { 15u, 6u, 7u };
           for (i = 0u; i < 3u; i++) {
             /* Wrong once: read again, and as good as ever. */
-            sWrongAt = (long)places[i]; sWrongTimes = 1;
-            CHECK(read_pack(b, len, &load) == 0u && !sWrongTimes, "%s wrong once %u",
-                  NAMES[k], i);
+            sWrongAt = (long)places[i]; sWrongTimes = 1; sForgot = 0;
+            CHECK(read_pack(b, len, &load) == 0u && !sWrongTimes && sForgot == 1,
+                  "%s wrong once %u", NAMES[k], i);
             { u32 j; for (j = 0u; j < h.fixup_count; j++) {
                 NDSPreviewPackFixup f; u32 value;
                 memcpy(&f, b + at + h.data_bytes + 8 * j, sizeof(f));

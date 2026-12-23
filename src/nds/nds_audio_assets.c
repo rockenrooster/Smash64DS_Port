@@ -12,6 +12,13 @@
 #include <PR/ultratypes.h>
 #include <nds/nds_audio_fgm.h>
 
+/* The N64's sound tables are only counted here, 780 KB of small reads at every
+ * boot, and only the battle harness reads the counts: it asks for them
+ * (CPPFLAGS=-DNDS_AUDIO_TABLE_CHECK=1). The game's sounds are the FGM pack's. */
+#ifndef NDS_AUDIO_TABLE_CHECK
+#define NDS_AUDIO_TABLE_CHECK 0
+#endif
+
 #define NDS_AUDIO_O2R_RAW_SIZE_OFFSET 0x40L
 #define NDS_AUDIO_O2R_DATA_OFFSET 0x44L
 /* The CTL parse's three offset sets live on the boot thread's stack (thread 5,
@@ -69,6 +76,7 @@ static u16 ndsAudioReadBe16(const u8 *data)
     return (u16)(((u16)data[0] << 8) | data[1]);
 }
 
+#if NDS_AUDIO_TABLE_CHECK
 static u32 ndsAudioReadBe32(const u8 *data)
 {
     return ((u32)data[0] << 24) | ((u32)data[1] << 16) |
@@ -599,6 +607,8 @@ static s32 ndsAudioParsePackage(const char *path, u32 raw_expected,
     return TRUE;
 }
 
+#endif
+
 void ndsAudioAssetDiagnosticsReset(void)
 {
     ndsAudioFgmDiagnosticsReset();
@@ -638,6 +648,7 @@ void ndsAudioAssetLoadFenced(void)
     sNdsAudioAssetLoaded = 1u;
     ndsAudioFgmLoadFenced();
 
+#if NDS_AUDIO_TABLE_CHECK
     if ((ndsAudioParseSeq() != FALSE) &&
         (ndsAudioParseCtlAssets() != FALSE) &&
         (ndsAudioParseFgmUnk() != FALSE) &&
@@ -651,4 +662,5 @@ void ndsAudioAssetLoadFenced(void)
     {
         gNdsAudioAssetResult = NDS_AUDIO_ASSET_PASS;
     }
+#endif
 }

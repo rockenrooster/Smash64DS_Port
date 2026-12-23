@@ -30,7 +30,7 @@ stages/dreamland/    the Dream Land family: world mesh, camera oracle,
 sfx/                 audio pack generators (FGM phase pack)
 sfx/bgm/             BGM renderers
 sfx/items/           item sounds, when they exist
-2d_vfx/              sprite-effect generators (Task 39 hit sparks + census)
+2d_vfx/              the effect census and the particles' ledgers
 3d_vfx/              3D effect generators, when they exist
 menus/               menu tooling, when it exists
 publish/             minimal-export audit tooling
@@ -54,7 +54,7 @@ adding it to `_AREA_DIRS` in `_paths.py`.
 - `check-melonds-policy.ps1` scans `scripts/` **recursively** (fixed
   2026-07-30 — before that, a `.ps1` moved into a subfolder silently escaped
   the Start-Process/hidden-window policy). Keep any future scanner recursive.
-- Callers that name a script by path: the Makefile (`2d_vfx` hit sparks),
+- Callers that name a script by path: the Makefile (`2d_vfx` census),
   `build.ps1` (audio + native-owner generators), and the `check-*` wrappers.
   Moving a file means fixing those in the same commit; `rg` for the basename
   before and after.

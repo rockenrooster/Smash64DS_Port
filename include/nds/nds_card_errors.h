@@ -68,6 +68,9 @@ void ndsCardSceneLoads(void);
 uint32_t ndsCardWaitForFile(void);
 /* A file that was read holds what cannot be used: tells the player and stays. */
 void ndsCardStop(void) __attribute__((noreturn));
+/* A file is not what was built: it is read once more, and from the card, not
+ * from what was read ahead or kept of it (nds_audio_storage.c). */
+void ndsAudioStorageForget(void);
 /* A file was read twice and is not what was built: a scene that loads ends here
  * (ndsCardStop), any other goes on without it, and the player is told. */
 void ndsCardWrong(void);

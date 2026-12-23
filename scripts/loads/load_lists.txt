@@ -1,0 +1,744 @@
+# What the loads of versus matches read, in their order: phase, file and, where it is not
+# the whole file, from which byte and how many. The build makes the ROM's loads.bin of it
+# (scripts/nds_load_lists.py, which says more), and the ARM7 reads by that ahead of the load.
+# Written by a tool; to have it anew:
+#     python scripts/tools/record_loads.py gate
+
+turns 13
+
+[scene 22]
+0 reloc/reloc_interface/IFCommonAnnounceCommon 0 1024
+0 reloc/reloc_interface/IFCommonPlayer
+0 reloc/reloc_interface/IFCommonPlayerDamage 0 1024
+0 reloc/reloc_interface/IFCommonTimer 0 1024
+0 reloc/reloc_interface/IFCommonDigits 0 1024
+0 reloc/reloc_interface/IFCommonBattlePause 0 1024
+0 reloc/reloc_interface/IFCommonPlayerTags 0 1024
+0 menus/game_status.bin
+0 reloc/reloc_interface/IFCommonPlayerDamage 1024 4720
+0 reloc/reloc_interface/IFCommonTimer 1024 3792
+0 reloc/reloc_interface/IFCommonDigits 1024 1392
+0 reloc/reloc_interface/IFCommonBattlePause 1024 5472
+0 reloc/reloc_interface/IFCommonPlayerTags 1024 2896
+2 reloc/reloc_items/ITCommonData
+2 reloc/reloc_extern_data/MiscData086
+2 reloc/reloc_interface/IFCommonItem
+4 reloc/reloc_fighters_common/FTManagerCommon
+4 reloc/reloc_extern_data/MiscData201
+6 reloc/reloc_effects/EFCommonEffects1
+6 reloc/reloc_effects/EFCommonEffects2
+6 reloc/reloc_effects/EFCommonEffects3
+8 particles/efcommon_particle_quads.a5i3.bin 139264 1088
+8 particles/efcommon_particle_quads.a5i3.bin 0 73728
+8 particles/grpupupu_whispy_native.ds.bin
+8 particles/efcommon_particle_textures.ds.bin 113664 1536
+8 particles/efcommon_particle_textures.ds.bin 217088 1024
+10 p4/entry_texels.bin 28672 4096
+12 fighters/admission.bin 0 512
+14 menus/battle_hud.bin
+
+[stage 0 castle]
+1 reloc/reloc_stages/GRCastleMap
+1 reloc/reloc_extern_data/ExternDataBank106
+1 reloc/reloc_extern_data/MiscDataBank156
+1 stages/native_stage_castle.bin
+9 p4/entry_texels.bin 8192 512
+9 p4/entry_texels.bin 16384 1024
+13 stages/castle.gxp
+15 wallpapers/native_wallpaper_castle.bin
+
+[stage 1 sector]
+1 reloc/reloc_stages/GRSectorMap
+1 reloc/reloc_extern_data/ExternDataBank109
+1 reloc/reloc_extern_data/MiscDataBank153 0 1024
+1 reloc/reloc_fighters_main/FoxSpecial3 0 1024
+1 reloc/reloc_extern_data/MiscDataBank153 1024 6740
+1 reloc/reloc_fighters_main/FoxSpecial3 1024 11222
+1 stages/native_stage_sector.bin
+9 p4/entry_texels.bin 1536 6144
+13 stages/sector.gxp
+15 wallpapers/native_wallpaper_sector.bin
+
+[stage 2 jungle]
+1 reloc/reloc_stages/GRJungleMap
+1 reloc/reloc_extern_data/ExternDataBank108
+1 reloc/reloc_extern_data/MiscDataBank158
+1 stages/native_stage_jungle.bin
+1 reloc/reloc_extern_data/ExternDataBank107
+9 p4/entry_texels.bin 8192 512
+9 p4/entry_texels.bin 16384 1024
+13 stages/jungle.gxp
+15 wallpapers/native_wallpaper_jungle.bin
+
+[stage 3 zebes]
+1 reloc/reloc_stages/GRZebesMap
+1 reloc/reloc_extern_data/ExternDataBank105
+1 reloc/reloc_extern_data/MiscDataBank157
+1 stages/native_stage_zebes.bin
+13 stages/zebes.gxp
+15 wallpapers/native_wallpaper_zebes.bin
+
+[stage 4 hyrule]
+1 reloc/reloc_stages/GRHyruleMap
+1 reloc/reloc_extern_data/ExternDataBank113
+1 stages/native_stage_hyrule.bin
+9 particles/grhyrule_native.ds.bin 6144 672
+9 particles/grhyrule_native.ds.bin 0 6144
+13 stages/hyrule.gxp
+15 wallpapers/native_wallpaper_hyrule.bin
+
+[stage 5 yoster]
+1 reloc/reloc_stages/GRYosterMap
+1 reloc/reloc_extern_data/ExternDataBank111
+1 reloc/reloc_extern_data/ExternDataBank110 0 1024
+1 reloc/reloc_extern_data/MiscDataBank154 0 1024
+1 reloc/reloc_extern_data/ExternDataBank110 1024 20096
+1 reloc/reloc_extern_data/MiscDataBank154 1024 768
+1 stages/native_stage_yoster.bin
+9 p4/entry_texels.bin 512 1024
+13 stages/yoster.gxp
+15 wallpapers/native_wallpaper_yoster.bin
+
+[stage 6 pupupu]
+1 reloc/reloc_stages/GRPupupuMap
+1 reloc/reloc_extern_data/ExternDataBank104
+1 reloc/reloc_extern_data/ExternDataBank103
+1 reloc/reloc_extern_data/MiscDataBank152
+7 renderer/battle_static_textures.rgb5a1.bin 64512 2178
+7 renderer/battle_static_textures.rgb5a1.bin 0 62464
+9 p4/entry_texels.bin 8192 512
+13 stages/dreamland.gxp
+15 wallpapers/native_wallpaper_pupupu.bin
+
+[stage 7 yamabuki]
+1 reloc/reloc_stages/GRYamabukiMap
+1 reloc/reloc_extern_data/ExternDataBank112
+1 reloc/reloc_extern_data/MiscDataBank160 0 1024
+1 reloc/reloc_extern_data/MiscDataBank159 0 1024
+1 reloc/reloc_extern_data/MiscDataBank160 1024 1772
+1 reloc/reloc_extern_data/MiscDataBank159 1024 10032
+1 stages/native_stage_yamabuki.bin
+13 stages/yamabuki.gxp
+15 wallpapers/native_wallpaper_yamabuki.bin
+
+[stage 8 inishie]
+1 reloc/reloc_stages/GRInishieMap
+1 reloc/reloc_extern_data/ExternDataBank107
+1 reloc/reloc_extern_data/MiscDataBank155
+1 stages/native_stage_inishie.bin
+13 stages/inishie.gxp
+15 wallpapers/native_wallpaper_inishie.bin
+
+[stage 13 metal]
+1 reloc/reloc_stages/GRMetalMap
+1 reloc/reloc_extern_data/ExternDataBank117
+1 stages/native_stage_metal.bin
+9 p4/entry_texels.bin 8192 512
+13 fighters/p4_admission.bin 0 512
+13 stages/metal.gxp
+15 wallpapers/native_wallpaper_metal.bin
+
+[stage 14 zako]
+1 reloc/reloc_stages/GRZakoMap
+1 reloc/reloc_extern_data/ExternDataBank116
+1 stages/native_stage_zako.bin
+13 stages/zako.gxp
+15 wallpapers/native_wallpaper_zako.bin
+
+[stage 16 last]
+1 reloc/reloc_stages/GRLastMap
+1 reloc/reloc_extern_data/ExternDataBank114
+1 stages/native_stage_last.bin
+13 stages/last.gxp
+15 wallpapers/native_wallpaper_last.bin
+
+[stage 41 firstdest]
+1 reloc/p4/0877
+1 reloc/p4/0878
+1 stages/native_stage_firstdest.bin
+13 stages/firstdest.gxp
+15 wallpapers/native_wallpaper_p5_firstdest.bin
+
+[stage 42 bowserst]
+1 reloc/p4/08ca
+1 reloc/p4/08cb
+1 stages/native_stage_bowserst.bin
+3 reloc/p4/09b2
+3 reloc/p4/09b1
+9 p4/entry_corners.bin 40960 1548
+9 p4/entry_texels.bin 8192 512
+11 p4/entry_texels.bin 104448 2948
+13 stages/bowserst.gxp
+15 wallpapers/native_wallpaper_p5_bowserst.bin
+
+[stage 43 hyruletemple]
+1 reloc/p4/0981
+1 reloc/p4/0982
+1 stages/native_stage_hyruletemple.bin
+9 p4/entry_corners.bin 10752 512
+13 stages/hyruletemple.gxp
+15 wallpapers/native_wallpaper_p5_hyruletemple.bin
+
+[stage 44 dinoland]
+1 reloc/p4/1247
+1 reloc/p4/1246
+1 stages/native_stage_dinoland.bin
+13 stages/dinoland.gxp
+15 wallpapers/native_wallpaper_p5_dinoland.bin
+
+[kind 0 mario]
+5 fighters/mariofox_low.bin
+7 fighters/battle/00.fpc
+7 fighters/shield_pose/00.bin
+7 fighters/battle/00.ext
+7 reloc/reloc_fighters_main/MarioMainMotion
+7 reloc/reloc_fighters_main/MarioSpecial2
+7 reloc/reloc_fighters_main/MarioSpecial1
+7 reloc/reloc_fighters_main/MarioSpecial3
+7 animation/ftanim_stream_pack.bin 13312 2048
+9 p4/entry_texels.bin 0 1536
+13 fighters/admission.bin 1536 2048
+
+[kind 1 fox]
+5 fighters/mariofox_low.bin
+7 fighters/battle/01.fpc
+7 fighters/shield_pose/01.bin
+7 fighters/battle/01.ext
+7 reloc/reloc_fighters_main/FoxMainMotion
+7 reloc/reloc_fighters_main/FoxSpecial2
+7 reloc/reloc_fighters_main/FoxSpecial3
+7 reloc/reloc_fighters_main/FoxSpecial1
+7 reloc/reloc_fighters_main/FoxSpecial4
+7 reloc/reloc_extern_data/MiscData315
+7 animation/ftanim_stream_pack.bin 449536 2560
+9 p4/entry_texels.bin 512 7680
+13 fighters/admission.bin 4608 2048
+
+[kind 2 donkey]
+5 fighters/donkey_low.bin
+7 fighters/battle/02.fpc
+7 fighters/shield_pose/02.bin
+7 fighters/battle/02.ext
+7 reloc/reloc_fighters_main/DonkeyMainMotion
+7 reloc/reloc_fighters_main/DonkeySpecial2
+7 animation/ftanim_stream_pack.bin 905216 11264
+9 p4/entry_texels.bin 7680 1536
+13 fighters/admission.bin 17920 10752
+
+[kind 3 samus]
+5 fighters/samus_low.bin
+7 fighters/battle/03.fpc
+7 fighters/shield_pose/03.bin
+7 fighters/battle/03.ext
+7 reloc/reloc_fighters_main/SamusMainMotion
+7 reloc/reloc_fighters_main/SamusSpecial2
+7 reloc/reloc_fighters_main/SamusSpecial1
+7 reloc/reloc_fighters_main/SamusSpecial3
+7 animation/ftanim_stream_pack.bin 1333760 1536
+9 p4/entry_texels.bin 8704 512
+13 fighters/admission.bin 39424 11264
+
+[kind 4 luigi]
+5 fighters/luigi_low.bin
+7 fighters/battle/04.fpc
+7 fighters/battle/04.ext
+7 reloc/reloc_fighters_main/LuigiMainMotion
+7 reloc/reloc_fighters_main/MarioSpecial2
+7 reloc/reloc_fighters_main/LuigiSpecial1
+7 reloc/reloc_fighters_main/MarioSpecial3
+7 reloc/reloc_fighters_main/MarioShieldPose
+7 animation/ftanim_stream_pack.bin 1718272 2048
+9 p4/entry_texels.bin 0 512
+13 fighters/admission.bin 52224 2560
+
+[kind 5 link]
+5 fighters/link_low.bin
+7 fighters/battle/05.fpc
+7 fighters/shield_pose/05.bin
+7 fighters/battle/05.ext
+7 reloc/reloc_fighters_main/LinkMainMotion
+7 reloc/reloc_fighters_main/LinkSpecial2
+7 reloc/reloc_fighters_main/LinkSpecial1
+7 reloc/reloc_fighters_main/LinkSpecial3
+7 reloc/reloc_extern_data/MiscData326
+7 animation/ftanim_stream_pack.bin 1762816 1536
+9 p4/entry_texels.bin 16384 1024
+13 fighters/admission.bin 59904 6144
+
+[kind 6 yoshi]
+5 fighters/yoshi_low.bin
+7 fighters/battle/06.fpc
+7 fighters/shield_pose/06.bin
+7 fighters/battle/06.ext
+7 reloc/reloc_fighters_main/YoshiMainMotion
+7 reloc/reloc_fighters_main/YoshiSpecial2
+7 reloc/reloc_fighters_main/YoshiSpecial3
+7 animation/ftanim_stream_pack.bin 3934208 4096
+7 animation/ftanim_p4_stream.bin 0 512
+9 p4/entry_texels.bin 9216 1024
+13 fighters/admission.bin 79360 13824
+
+[kind 7 captain]
+5 fighters/captain_low.bin
+7 fighters/battle/07.fpc
+7 fighters/shield_pose/07.bin
+7 fighters/battle/07.ext
+7 reloc/reloc_fighters_main/CaptainMainMotion
+7 reloc/reloc_fighters_main/CaptainSpecial3
+7 reloc/reloc_fighters_main/CaptainSpecial2
+7 animation/ftanim_stream_pack.bin 2922496 11264
+9 p4/entry_texels.bin 8704 8704
+13 fighters/admission.bin 113152 16896
+
+[kind 8 kirby]
+5 fighters/kirby_low.bin
+7 fighters/battle/08.fpc
+7 fighters/shield_pose/08.bin
+7 fighters/battle/08.ext
+7 reloc/reloc_fighters_main/KirbyMainMotion
+7 reloc/reloc_fighters_main/KirbySpecial2
+7 reloc/reloc_extern_data/MiscData326
+7 reloc/reloc_extern_data/MiscData315
+7 p4/kirby.tab
+7 reloc/p4/1900
+7 animation/ftanim_stream_pack.bin 2172416 1536
+13 fighters/admission.bin 176128 51200
+
+[kind 9 pikachu]
+5 fighters/pikachu_low.bin
+7 fighters/battle/09.fpc
+7 fighters/shield_pose/09.bin
+7 fighters/battle/09.ext
+7 reloc/reloc_fighters_main/PikachuMainMotion
+7 reloc/reloc_fighters_main/PikachuSpecial2
+7 reloc/reloc_fighters_main/PikachuSpecial1
+7 reloc/reloc_fighters_main/PikachuSpecial3
+7 animation/ftanim_stream_pack.bin 4387840 7168
+13 fighters/admission.bin 236544 10240
+
+[kind 10 purin]
+5 fighters/purin_low.bin
+7 fighters/battle/10.fpc
+7 fighters/shield_pose/10.bin
+7 fighters/battle/10.ext
+7 reloc/reloc_fighters_main/PurinMainMotion
+7 reloc/reloc_fighters_main/PurinSpecial2
+7 animation/ftanim_stream_pack.bin 2846720 8704
+7 animation/ftanim_p4_stream.bin 0 512
+9 p4/entry_texels.bin 512 1024
+13 fighters/admission.bin 250368 5120
+13 fighters/p4_admission.bin 0 512
+
+[kind 11 ness]
+5 fighters/ness_low.bin
+7 fighters/battle/11.fpc
+7 animation/ftanim_p4_stream.bin 0 512
+7 fighters/shield_pose/11.bin
+7 fighters/battle/11.ext
+7 reloc/reloc_fighters_main/NessMainMotion
+7 reloc/reloc_fighters_main/NessSpecial2
+7 reloc/reloc_fighters_main/NessSpecial1
+7 reloc/reloc_fighters_main/NessSpecial3
+7 animation/ftanim_stream_pack.bin 3439104 4096
+9 p4/entry_texels.bin 512 1024
+13 fighters/admission.bin 257536 3632
+13 fighters/p4_admission.bin 0 512
+13 reloc/reloc_animations/FTNessAnim135
+13 reloc/reloc_animations/FTNessAnim137
+13 reloc/reloc_animations/FTNessAnim138
+
+[pair 0 mario]
+13 reloc/reloc_animations/FTMarioAnim134
+13 animation/ftanim_stream_pack.bin 15360 5632
+13 animation/ftanim_stream_pack.bin 35840 2560
+13 animation/ftanim_stream_pack.bin 41984 6656
+13 animation/ftanim_stream_pack.bin 49152 5120
+13 animation/ftanim_stream_pack.bin 54784 5120
+13 animation/ftanim_stream_pack.bin 60416 5120
+13 animation/ftanim_stream_pack.bin 72704 1536
+13 animation/ftanim_stream_pack.bin 76800 2048
+13 animation/ftanim_stream_pack.bin 85504 2560
+13 animation/ftanim_stream_pack.bin 88576 3584
+13 animation/ftanim_stream_pack.bin 98816 3584
+13 animation/ftanim_stream_pack.bin 110592 10240
+13 animation/ftanim_stream_pack.bin 121344 3072
+13 animation/ftanim_stream_pack.bin 124928 3072
+13 animation/ftanim_stream_pack.bin 129536 4096
+13 animation/ftanim_stream_pack.bin 135680 2048
+13 animation/ftanim_stream_pack.bin 138240 4608
+13 animation/ftanim_stream_pack.bin 143360 2048
+13 animation/ftanim_stream_pack.bin 145920 3584
+13 animation/ftanim_stream_pack.bin 164864 7680
+13 animation/ftanim_stream_pack.bin 173056 3584
+13 animation/ftanim_stream_pack.bin 182784 1024
+13 animation/ftanim_stream_pack.bin 184320 2048
+13 animation/ftanim_stream_pack.bin 186880 4608
+13 animation/ftanim_stream_pack.bin 192000 3072
+13 animation/ftanim_stream_pack.bin 195584 11264
+13 animation/ftanim_stream_pack.bin 221184 3584
+13 animation/ftanim_stream_pack.bin 379392 3072
+13 animation/ftanim_stream_pack.bin 382976 4096
+13 animation/ftanim_stream_pack.bin 394752 12288
+13 animation/ftanim_stream_pack.bin 423424 2560
+13 animation/ftanim_stream_pack.bin 426496 13312
+13 animation/ftanim_stream_pack.bin 440320 5632
+
+[pair 1 fox]
+13 reloc/reloc_animations/FTFoxAnim135
+13 reloc/reloc_animations/FTFoxAnim136
+13 animation/battlepack_fox.bin
+
+[content 1 falco]
+5 fighters/falco_low.bin
+7 p4/falco.tab
+7 fighters/battle/65.fpc
+7 fighters/preview/65.ext
+7 reloc/p4/1700
+7 reloc/reloc_fighters_main/FoxSpecial2
+7 reloc/reloc_fighters_main/FoxSpecial3
+7 reloc/reloc_fighters_main/FoxSpecial1
+7 reloc/reloc_fighters_main/FoxSpecial4
+7 reloc/reloc_extern_data/MiscData315
+7 fighters/shield_pose/01.bin
+7 animation/ftanim_p4_stream.bin 4096 512
+7 animation/ftanim_p4_stream.bin 1384960 10752
+9 p4/entry_texels.bin 512 7680
+13 fighters/p4_admission.bin 2048 2560
+13 reloc/reloc_animations/FTFoxAnim136
+
+[content 2 ganondorf]
+5 fighters/ganondorf_low.bin
+7 p4/ganondorf.tab
+7 fighters/battle/66.fpc
+7 fighters/preview/66.ext
+7 reloc/p4/1710
+7 reloc/p4/08ae
+7 reloc/p4/08af
+7 fighters/shield_pose/07.bin
+7 animation/ftanim_stream_pack.bin 2922496 11264
+9 p4/entry_corners.bin 0 1536
+9 p4/entry_texels.bin 16384 1024
+11 p4/entry_texels.bin 17408 5632
+13 fighters/p4_admission.bin 20480 16384
+13 animation/ftanim_p4_stream.bin 4096 512
+13 animation/ftanim_p4_stream.bin 1380864 3584
+
+[content 3 wolf]
+5 fighters/wolf_low.bin
+7 p4/wolf.tab
+7 fighters/battle/67.fpc
+7 fighters/preview/67.ext
+7 reloc/p4/1720
+7 animation/ftanim_p4_stream.bin 0 512
+7 reloc/p4/0b76
+7 reloc/p4/0b77
+7 reloc/p4/0b5a
+7 reloc/p4/0b5b
+7 reloc/p4/0b47
+7 fighters/shield_pose/67.bin
+7 animation/ftanim_p4_stream.bin 6144 512
+7 animation/ftanim_p4_stream.bin 1963520 2560
+9 p4/entry_corners.bin 0 5120
+9 p4/entry_texels.bin 22528 3072
+9 p4/entry_texels.bin 2048 1024
+9 p4/entry_texels.bin 7680 512
+9 p4/entry_texels.bin 7168 512
+11 p4/entry_texels.bin 25600 3072
+13 fighters/p4_admission.bin 0 512
+13 fighters/p4_admission.bin 38400 2560
+
+[content 4 bowser]
+5 fighters/bowser_low.bin
+7 animation/ftanim_p4_stream.bin 0 512
+7 p4/bowser.tab
+7 fighters/battle/68.fpc
+7 fighters/preview/68.ext
+7 reloc/p4/1730
+7 reloc/p4/0a59
+7 reloc/reloc_fighters_main/YoshiSpecial3
+7 fighters/shield_pose/68.bin
+7 animation/ftanim_p4_stream.bin 2560 512
+7 animation/ftanim_p4_stream.bin 616960 5632
+9 p4/entry_corners.bin 4608 3584
+9 p4/entry_texels.bin 28160 512
+13 fighters/p4_admission.bin 0 512
+13 fighters/p4_admission.bin 61952 21504
+13 animation/ftanim_p4_stream.bin 4096 512
+13 animation/ftanim_p4_stream.bin 1265152 16896
+
+[content 5 marth]
+5 fighters/marth_low.bin
+7 p4/marth.tab
+7 fighters/battle/69.fpc
+7 fighters/preview/69.ext
+7 reloc/p4/1740
+7 reloc/p4/0da7
+7 reloc/reloc_fighters_main/CaptainSpecial2
+7 fighters/shield_pose/69.bin
+7 animation/ftanim_p4_stream.bin 8704 512
+7 animation/ftanim_p4_stream.bin 2145792 2048
+9 p4/entry_corners.bin 7680 2048
+9 p4/entry_texels.bin 8704 7680
+11 p4/entry_texels.bin 32768 1024
+13 fighters/p4_admission.bin 95232 11776
+13 animation/ftanim_p4_stream.bin 9728 512
+13 animation/ftanim_p4_stream.bin 2724864 4096
+
+[content 6 roy]
+5 fighters/roy_low.bin
+7 p4/roy.tab
+7 fighters/battle/70.fpc
+7 fighters/preview/70.ext
+7 reloc/p4/1750
+7 reloc/p4/0da7
+7 reloc/reloc_fighters_main/CaptainSpecial2
+7 fighters/shield_pose/70.bin
+7 animation/ftanim_p4_stream.bin 0 512
+7 animation/ftanim_p4_stream.bin 8704 512
+7 animation/ftanim_p4_stream.bin 2145792 2048
+9 p4/entry_corners.bin 9216 1536
+9 p4/entry_texels.bin 8704 7680
+13 fighters/p4_admission.bin 0 512
+13 fighters/p4_admission.bin 120832 11776
+13 animation/ftanim_p4_stream.bin 9728 512
+13 animation/ftanim_p4_stream.bin 2724864 4096
+
+[content 7 wario]
+5 fighters/wario_low.bin
+7 p4/wario.tab
+7 fighters/battle/71.fpc
+7 fighters/preview/71.ext
+7 reloc/p4/1760
+7 reloc/reloc_fighters_main/MarioSpecial2
+7 reloc/reloc_fighters_main/MarioSpecial1
+7 reloc/reloc_fighters_main/MarioSpecial3
+7 fighters/shield_pose/00.bin
+7 animation/ftanim_p4_stream.bin 172544 9728
+9 p4/entry_texels.bin 0 1536
+13 fighters/p4_admission.bin 139776 8192
+13 animation/ftanim_p4_stream.bin 2048 512
+
+[content 8 peach]
+5 fighters/peach_low.bin
+7 p4/peach.tab
+7 fighters/battle/72.fpc
+7 animation/ftanim_p4_stream.bin 0 512
+7 fighters/preview/72.ext
+7 reloc/p4/1770
+7 reloc/p4/1417
+7 reloc/p4/1418
+7 reloc/reloc_fighters_main/FoxSpecial3
+7 reloc/reloc_fighters_main/FoxSpecial1
+7 reloc/reloc_fighters_main/FoxSpecial4
+7 fighters/shield_pose/72.bin
+7 reloc/p4/1772
+7 animation/ftanim_p4_stream.bin 22528 512
+7 animation/ftanim_p4_stream.bin 5342208 2048
+9 p4/entry_corners.bin 10240 1536
+9 p4/entry_texels.bin 512 7680
+11 p4/entry_texels.bin 32768 5120
+13 fighters/p4_admission.bin 0 512
+13 fighters/p4_admission.bin 155648 8704
+13 animation/ftanim_p4_stream.bin 23552 512
+13 animation/ftanim_p4_stream.bin 5878784 6656
+
+[content 9 crash]
+5 fighters/crash_low.bin
+7 p4/crash.tab
+7 fighters/battle/73.fpc
+7 fighters/preview/73.ext
+7 reloc/p4/1780
+7 reloc/p4/141a
+7 reloc/p4/1424
+7 reloc/p4/1517
+7 reloc/p4/1422
+7 fighters/shield_pose/73.bin
+7 animation/ftanim_p4_stream.bin 20992 512
+7 animation/ftanim_p4_stream.bin 4669440 5632
+9 p4/entry_corners.bin 10240 6144
+11 p4/entry_texels.bin 36864 10240
+13 fighters/p4_admission.bin 215040 52224
+13 animation/ftanim_p4_stream.bin 22528 512
+
+[content 10 lanky]
+5 fighters/lanky_low.bin
+7 p4/lanky.tab
+7 fighters/battle/74.fpc
+7 fighters/preview/74.ext
+7 reloc/p4/1790
+7 reloc/p4/1510
+7 reloc/p4/1506
+7 reloc/p4/1507
+7 fighters/shield_pose/74.bin
+7 animation/ftanim_p4_stream.bin 24576 512
+7 animation/ftanim_p4_stream.bin 6100992 5632
+9 p4/entry_corners.bin 15872 4096
+9 p4/entry_texels.bin 16384 1024
+11 p4/entry_texels.bin 46080 15360
+13 fighters/p4_admission.bin 287744 19968
+13 animation/ftanim_p4_stream.bin 25600 512
+
+[content 11 sheik]
+5 fighters/sheik_low.bin
+7 p4/sheik.tab
+7 fighters/battle/75.fpc
+7 fighters/preview/75.ext
+7 reloc/p4/17a0
+7 reloc/p4/0e6f
+7 reloc/p4/0e70
+7 reloc/reloc_fighters_main/CaptainSpecial2
+7 fighters/shield_pose/75.bin
+7 animation/ftanim_p4_stream.bin 12800 512
+7 animation/ftanim_p4_stream.bin 3521536 3584
+9 p4/entry_corners.bin 19456 1024
+9 p4/entry_texels.bin 8704 8704
+11 p4/entry_texels.bin 60416 1024
+13 fighters/p4_admission.bin 313344 6144
+
+[content 13 sonic]
+5 fighters/sonic_low.bin
+7 animation/ftanim_p4_stream.bin 0 512
+7 p4/sonic.tab
+7 fighters/battle/77.fpc
+7 fighters/preview/77.ext
+7 reloc/p4/17c0
+7 reloc/p4/0dcf
+7 reloc/p4/0dd0
+7 reloc/reloc_extern_data/MiscData315
+7 fighters/shield_pose/77.bin
+7 animation/ftanim_p4_stream.bin 10752 512
+7 animation/ftanim_p4_stream.bin 2978304 9216
+9 p4/entry_corners.bin 19456 10752
+11 p4/entry_texels.bin 61440 4096
+11 p4/entry_texels.bin 60416 1024
+13 fighters/p4_admission.bin 0 512
+13 fighters/p4_admission.bin 330752 11776
+13 reloc/p4/0e45
+13 animation/ftanim_p4_stream.bin 11776 512
+13 animation/ftanim_p4_stream.bin 3310080 8192
+
+[content 14 dedede]
+5 fighters/dedede_low.bin
+7 p4/dedede.tab
+7 fighters/battle/78.fpc
+7 fighters/preview/78.ext
+7 reloc/p4/17d0
+7 reloc/p4/1000
+7 reloc/p4/1001
+7 reloc/p4/0fff
+7 fighters/shield_pose/78.bin
+7 reloc/reloc_fighters_main/KirbySpecial2
+7 animation/ftanim_p4_stream.bin 0 512
+7 animation/ftanim_p4_stream.bin 15360 512
+7 animation/ftanim_p4_stream.bin 3981312 2560
+9 p4/entry_corners.bin 29696 1024
+11 p4/entry_texels.bin 64512 11264
+13 fighters/p4_admission.bin 0 512
+13 fighters/p4_admission.bin 357888 13824
+13 animation/ftanim_p4_stream.bin 16896 512
+13 animation/ftanim_p4_stream.bin 4622848 3584
+
+[content 15 piano]
+5 fighters/piano_low.bin
+7 p4/piano.tab
+7 fighters/battle/79.fpc
+7 fighters/preview/79.ext
+7 reloc/p4/17e0
+7 reloc/reloc_fighters_main/MarioSpecial2
+7 reloc/p4/0a9b
+7 reloc/p4/0a9c
+7 fighters/shield_pose/79.bin
+7 animation/ftanim_p4_stream.bin 4608 512
+7 animation/ftanim_p4_stream.bin 1430528 512
+9 p4/entry_corners.bin 29696 1024
+9 p4/entry_texels.bin 0 512
+11 p4/entry_texels.bin 74752 1024
+13 fighters/p4_admission.bin 374272 3072
+13 animation/ftanim_p4_stream.bin 5632 512
+13 animation/ftanim_p4_stream.bin 1541120 512
+
+[content 16 metaknight]
+5 fighters/metaknight_low.bin
+7 p4/metaknight.tab
+7 fighters/battle/80.fpc
+7 fighters/preview/80.ext
+7 reloc/p4/17f0
+7 reloc/reloc_fighters_main/PurinSpecial2
+7 fighters/shield_pose/10.bin
+7 animation/ftanim_p4_stream.bin 28160 512
+7 animation/ftanim_p4_stream.bin 7253504 4096
+9 p4/entry_corners.bin 29696 2560
+11 p4/entry_texels.bin 74752 5120
+13 fighters/p4_admission.bin 387072 10240
+
+[content 17 mrgaw]
+5 fighters/mrgaw_low.bin
+7 p4/mrgaw.tab
+7 fighters/battle/81.fpc
+7 fighters/preview/81.ext
+7 reloc/p4/1800
+7 reloc/p4/1551
+7 reloc/p4/1552
+7 fighters/shield_pose/81.bin
+7 reloc/p4/1802
+7 animation/ftanim_p4_stream.bin 27136 512
+7 animation/ftanim_p4_stream.bin 7012864 1536
+9 p4/entry_corners.bin 31744 1024
+11 p4/entry_texels.bin 78848 2048
+13 fighters/p4_admission.bin 445952 27648
+
+[content 18 snake]
+5 fighters/snake_low.bin
+7 p4/snake.tab
+7 fighters/battle/82.fpc
+7 fighters/preview/82.ext
+7 reloc/p4/1810
+7 reloc/p4/1650
+7 reloc/p4/1652
+7 reloc/p4/1653
+7 reloc/p4/1654
+7 reloc/p4/1655
+7 reloc/p4/1651
+7 reloc/p4/1656
+7 fighters/shield_pose/82.bin
+7 animation/ftanim_p4_stream.bin 29184 512
+7 animation/ftanim_p4_stream.bin 7925248 3072
+9 p4/entry_corners.bin 31744 2048
+11 p4/entry_texels.bin 79872 5120
+13 fighters/p4_admission.bin 508416 13312
+
+[content 19 ike]
+5 fighters/ike_low.bin
+7 p4/ike.tab
+7 fighters/battle/83.fpc
+7 fighters/preview/83.ext
+7 reloc/p4/1820
+7 reloc/p4/0da7
+7 reloc/reloc_fighters_main/CaptainSpecial2
+7 fighters/shield_pose/83.bin
+7 animation/ftanim_p4_stream.bin 36352 512
+7 animation/ftanim_p4_stream.bin 8317440 3584
+9 p4/entry_corners.bin 32768 2560
+9 p4/entry_texels.bin 8704 8704
+11 p4/entry_texels.bin 83968 2048
+13 fighters/p4_admission.bin 534528 11264
+13 animation/ftanim_p4_stream.bin 8568320 5632
+
+[content 20 palutena]
+5 fighters/palutena_low.bin
+7 p4/palutena.tab
+7 fighters/battle/84.fpc
+7 fighters/preview/84.ext
+7 reloc/p4/1830
+7 reloc/p4/1b10
+7 reloc/reloc_fighters_main/FoxSpecial3
+7 reloc/reloc_fighters_main/FoxSpecial1
+7 reloc/reloc_fighters_main/FoxSpecial4
+7 fighters/shield_pose/84.bin
+7 animation/ftanim_p4_stream.bin 38400 512
+7 animation/ftanim_p4_stream.bin 8650240 2560
+9 p4/entry_corners.bin 34816 7168
+9 p4/entry_texels.bin 1536 7168
+11 p4/entry_texels.bin 84992 20480
+13 fighters/p4_admission.bin 552448 7120
+13 animation/ftanim_p4_stream.bin 38912 512

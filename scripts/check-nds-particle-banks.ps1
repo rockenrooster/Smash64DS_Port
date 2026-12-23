@@ -23,7 +23,8 @@ if ($null -eq (Get-Command $Python -ErrorAction SilentlyContinue)) {
 # The images in the efcommon .txb are stored linearly. The RDP applies its
 # odd-line TMEM word swap on both the load and the fetch, so it cancels, and a
 # converter that "un-swizzles" them comb-stripes every odd row -- which is what
-# scripts/generate_fx_hit_sparks.py does. Pin the two guards that keep this
+# the hit-spark sheet's generator did (gone since 2026-12-23: the source's own
+# particles draw the sparks). Pin the two guards that keep this
 # generator honest: the recorded reason, and the decode-back self-check that
 # would catch any texel-order regression.
 $source = Get-Content -LiteralPath $generator -Raw
@@ -35,7 +36,7 @@ foreach ($guard in @(
         throw "Particle bank generator lost its texel-order guard: $guard"
     }
 }
-# An odd-row swizzle needs a row-parity test; the hit-sparks generator spells
+# An odd-row swizzle needs a row-parity test; the hit-sparks generator spelled
 # it `8 if y & 1 else 0`. This generator must never grow one.
 if ($source -match 'y\s*&\s*1') {
     throw 'Particle bank generator grew an odd-row parity test.'

@@ -85,52 +85,127 @@ volatile u32 gNdsTaskmanHeapGeneration;
  * owner drops whatever lived there and returns its new lowest byte). A cache
  * owns no live object, so giving back is always possible, down to nothing.
  *
- * One owner at a time (the fighter motion cache). A heap rewind makes the
- * borrowed bytes the heap's again with nothing to hand back: the owner's own
- * generation test drops its entries. */
+ * Two owners at a time, one above the other: the fighter motion cache, and
+ * at the very top, while a scene loads, what is read ahead of it
+ * (nds_load_ahead.c). An allocation takes the lower one's bytes first. A heap
+ * rewind makes the borrowed bytes the heap's again with nothing to hand back:
+ * the owner's own generation test drops its entries. */
+typedef struct NDSTaskmanElastic
+{
+    u8 *base;                           /* NULL: nothing lent */
+    u32 generation;
+    u8 *(*yield)(u8 *need_top);
+} NDSTaskmanElastic;
+#define NDS_TASKMAN_ELASTIC_CACHE 0u
+#define NDS_TASKMAN_ELASTIC_TOP 1u
+#define NDS_TASKMAN_ELASTIC_OWNERS 2u
+static NDSTaskmanElastic sNdsTaskmanElastic[NDS_TASKMAN_ELASTIC_OWNERS];
+/* The lowest byte that is lent, NULL if none is. */
 static u8 *sNdsTaskmanElasticBase;
-static u32 sNdsTaskmanElasticGeneration;
-static u8 *(*sNdsTaskmanElasticYield)(u8 *need_top);
 __attribute__((used)) volatile u32 gNdsTaskmanElasticYields;
 __attribute__((used)) volatile u32 gNdsTaskmanElasticYieldBytes;
 
+static void ndsTaskmanElasticLowest(void)
+{
+    u32 i;
+
+    sNdsTaskmanElasticBase = NULL;
+    for (i = 0u; i < NDS_TASKMAN_ELASTIC_OWNERS; i++)
+    {
+        NDSTaskmanElastic *owner = &sNdsTaskmanElastic[i];
+
+        if (owner->generation != gNdsTaskmanHeapGeneration)
+        {
+            owner->base = NULL;
+        }
+        if ((owner->base != NULL) && (sNdsTaskmanElasticBase == NULL))
+        {
+            sNdsTaskmanElasticBase = owner->base;
+        }
+    }
+}
+
+static void ndsTaskmanElasticSet(u32 index, u8 *base,
+                                 u8 *(*yield)(u8 *need_top))
+{
+    sNdsTaskmanElastic[index].base = base;
+    sNdsTaskmanElastic[index].generation = gNdsTaskmanHeapGeneration;
+    sNdsTaskmanElastic[index].yield = yield;
+    ndsTaskmanElasticLowest();
+}
+
 void ndsTaskmanElasticRegister(void *base, u8 *(*yield)(u8 *need_top))
 {
-    sNdsTaskmanElasticBase = (u8 *)base;
-    sNdsTaskmanElasticGeneration = gNdsTaskmanHeapGeneration;
-    sNdsTaskmanElasticYield = yield;
+    ndsTaskmanElasticSet(NDS_TASKMAN_ELASTIC_CACHE, (u8 *)base, yield);
+}
+
+/* Where the free bytes end for the cache: below what is read ahead. */
+void *ndsTaskmanElasticTop(void)
+{
+    const NDSTaskmanElastic *top = &sNdsTaskmanElastic[NDS_TASKMAN_ELASTIC_TOP];
+
+    return ((top->base != NULL) &&
+            (top->generation == gNdsTaskmanHeapGeneration)) ?
+        (void *)top->base : gSYTaskmanGeneralHeap.end;
+}
+
+/* The heap's last `bytes`, if `keep` more are free and nobody has them. */
+void *ndsTaskmanElasticTopLend(uint32_t bytes, uint32_t keep,
+                               u8 *(*yield)(u8 *need_top))
+{
+    const uintptr_t end = (uintptr_t)gSYTaskmanGeneralHeap.end &
+        ~(uintptr_t)31u;
+    u8 *base = (u8 *)(end - bytes);
+
+    ndsTaskmanElasticLowest();
+    if ((gSYTaskmanGeneralHeap.ptr == NULL) ||
+        (sNdsTaskmanElasticBase != NULL) ||
+        (end < (uintptr_t)gSYTaskmanGeneralHeap.ptr + bytes + keep))
+    {
+        return NULL;
+    }
+    ndsTaskmanElasticSet(NDS_TASKMAN_ELASTIC_TOP, base, yield);
+    return base;
+}
+
+/* The cache's block grows into them (reloc_backend_motion_cache.c). */
+__attribute__((weak)) void ndsAnimCacheArenaTopFree(void)
+{
+}
+
+void ndsTaskmanElasticTopReturn(void)
+{
+    sNdsTaskmanElastic[NDS_TASKMAN_ELASTIC_TOP].base = NULL;
+    ndsTaskmanElasticLowest();
+    ndsAnimCacheArenaTopFree();
 }
 
 static void ndsTaskmanElasticMakeRoom(uintptr_t top)
 {
-    u8 *base = sNdsTaskmanElasticBase;
+    u32 i;
 
-    if ((base == NULL) ||
-        (sNdsTaskmanElasticGeneration != gNdsTaskmanHeapGeneration))
+    ndsTaskmanElasticLowest();
+    for (i = 0u; i < NDS_TASKMAN_ELASTIC_OWNERS; i++)
     {
-        sNdsTaskmanElasticBase = NULL;
-        return;
-    }
-    if (top <= (uintptr_t)base)
-    {
-        return;
-    }
-    sNdsTaskmanElasticBase = sNdsTaskmanElasticYield((u8 *)top);
-    NDS_DIAG(gNdsTaskmanElasticYields++);
-    gNdsTaskmanElasticYieldBytes +=
-        (u32)((uintptr_t)sNdsTaskmanElasticBase - (uintptr_t)base);
-    if ((uintptr_t)sNdsTaskmanElasticBase >=
-        (uintptr_t)gSYTaskmanGeneralHeap.end)
-    {
-        sNdsTaskmanElasticBase = NULL;
-    }
-}
+        NDSTaskmanElastic *owner = &sNdsTaskmanElastic[i];
+        u8 *base = owner->base;
 
-/* For code that uses the free bytes above the cursor as scratch without
- * allocating them: the owner gives everything back first. */
-void ndsTaskmanElasticReleaseAll(void)
-{
-    ndsTaskmanElasticMakeRoom((uintptr_t)gSYTaskmanGeneralHeap.end);
+        if ((base == NULL) || (top <= (uintptr_t)base))
+        {
+            continue;
+        }
+        owner->base = owner->yield((u8 *)top);
+        if ((owner->base == NULL) || ((uintptr_t)owner->base >=
+                                      (uintptr_t)gSYTaskmanGeneralHeap.end))
+        {
+            owner->base = NULL;
+        }
+        NDS_DIAG(gNdsTaskmanElasticYields++);
+        gNdsTaskmanElasticYieldBytes += (u32)(((owner->base != NULL) ?
+            (uintptr_t)owner->base : (uintptr_t)gSYTaskmanGeneralHeap.end) -
+            (uintptr_t)base);
+    }
+    ndsTaskmanElasticLowest();
 }
 
 /* An ARM7 read may still be landing in the general heap's free bytes (the
@@ -140,11 +215,17 @@ __attribute__((weak)) void ndsAnimPrefetchDrain(void)
 {
 }
 
+/* So may one of a load's, read ahead (nds_load_ahead.c). */
+__attribute__((weak)) void ndsLoadAheadEnd(void)
+{
+}
+
 void syMallocInit(SYMallocRegion *bp, u32 id, void *start, size_t size)
 {
     if (bp == &gSYTaskmanGeneralHeap)
     {
         ndsAnimPrefetchDrain();
+        ndsLoadAheadEnd();
     }
     battleship_syMallocInit(bp, id, start, size);
     if (bp == &gSYTaskmanGeneralHeap)
@@ -159,6 +240,7 @@ void syMallocReset(SYMallocRegion *bp)
     if (bp == &gSYTaskmanGeneralHeap)
     {
         ndsAnimPrefetchDrain();
+        ndsLoadAheadEnd();
     }
     battleship_syMallocReset(bp);
     if (bp == &gSYTaskmanGeneralHeap)
@@ -254,3 +336,29 @@ void *syMallocSet(SYMallocRegion *bp, size_t size, u32 alignment)
     }
     return battleship_syMallocSet(bp, size, alignment);
 }
+
+#if defined(NDS_LAB_FOURCPU_WORDS) && NDS_LAB_FOURCPU_WORDS
+/* LAB (nds_load_ahead.c, ndsLabLoadAheadSqueezeNow): an allocation that reaches
+ * to `to`; NULL while the motion cache lies below. And as if it had not been. */
+void *ndsLabTaskmanReach(u8 *to)
+{
+    void *was = gSYTaskmanGeneralHeap.ptr;
+
+    if (sNdsTaskmanElastic[NDS_TASKMAN_ELASTIC_CACHE].base != NULL)
+    {
+        return NULL;
+    }
+    (void)syMallocSet(&gSYTaskmanGeneralHeap, (size_t)(to - (u8 *)was), 0u);
+    return was;
+}
+
+void ndsLabTaskmanUnreach(void *was, u8 *lent)
+{
+    gSYTaskmanGeneralHeap.ptr = was;
+    if (lent != NULL)
+    {
+        ndsTaskmanElasticSet(NDS_TASKMAN_ELASTIC_TOP, lent,
+                             sNdsTaskmanElastic[NDS_TASKMAN_ELASTIC_TOP].yield);
+    }
+}
+#endif

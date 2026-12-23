@@ -1216,6 +1216,8 @@ if ($ImportBattleShipFoxSpecialHi) {
 }
 if ($ImportBattleShipAudioAssets) {
     $makeArgs += 'NDS_IMPORT_BATTLESHIP_AUDIO_ASSETS=1'
+    # AUDIO_ASSET below: only this harness has the sound tables counted.
+    $makeArgs += 'CPPFLAGS=-DNDS_AUDIO_TABLE_CHECK=1'
 }
 if ($ImportBattleShipAudioBGM) {
     $makeArgs += 'NDS_IMPORT_BATTLESHIP_AUDIO_BGM=1'

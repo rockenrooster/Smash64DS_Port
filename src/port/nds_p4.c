@@ -1613,6 +1613,10 @@ static sb32 ndsP4TablesRead(FILE *file, u32 at, void *dst, u32 bytes, u32 sum)
 
     for (again = 0u; again < 2u; again++)
     {
+        if (again != 0u)
+        {
+            ndsAudioStorageForget();
+        }
         if ((fseek(file, (long)at, SEEK_SET) == 0) &&
             (fread(dst, 1u, bytes, file) == bytes) &&
             (ndsWordSumValue(ndsWordSumAdd(0u, dst, bytes / sizeof(u32))) == sum))

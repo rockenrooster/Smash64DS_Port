@@ -2,7 +2,8 @@
  * the music service (nds_audio_bgm_service.c), and the storage thread that
  * serves the ARM9's card reads through the FAT extent map: synchronous
  * reads, clips landing, the FGM cache fills and the motion prefetch, up to 26
- * in flight, each answered in the request line it came on. */
+ * in flight, and what a loading scene will want (nds_load_ahead.c), each
+ * answered in the request line it came on. */
 
 #include <calico.h>
 #include <nds/nds_audio_storage.h>
@@ -17,10 +18,10 @@ static Thread sStorageThread;
 static Mailbox sStorageMailbox;
 /* The most the ARM9 has in flight: a synchronous read and its three resends
  * (nds_audio_storage.c), four landings, the asynchronous FGM fills (two parts
- * for each of eight cache slots) and the motion prefetch's two reads -- 26.
- * Calico's PXI mailbox handler drops a message that finds the mailbox full, so
- * there is room to spare. */
-#define NDS_ARM7_STORAGE_MESSAGES 32u
+ * for each of eight cache slots) and the motion prefetch's two reads -- 26 --
+ * and a load's sixteen. Calico's PXI mailbox handler drops a message that finds
+ * the mailbox full, so there is room to spare. */
+#define NDS_ARM7_STORAGE_MESSAGES 48u
 static uint32_t sStorageMessages[NDS_ARM7_STORAGE_MESSAGES];
 /* The game's own: a synchronous read, its three resends and four landings. */
 #define NDS_ARM7_STORAGE_GAME_MESSAGES 8u
@@ -36,6 +37,11 @@ static uint32_t sMediaGeneration;
 static Mutex sMediaMutex;
 static NdsAudioStorageMap sFileMap;
 static volatile NdsAudioStorageHealth *sHealth;
+/* What a loading scene will want (NDS_AUDIO_STORAGE_READ_CARD_AHEAD), in the
+ * order it was asked for, and how much of the first has been read. */
+static uint32_t sAhead[NDS_AUDIO_STORAGE_AHEAD_MAX];
+static uint32_t sAheadCount;
+static uint32_t sAheadDone;
 /* A sector read for a part of it, or a small part on its way. */
 static uint8_t sSectorBuffer[NDS_AUDIO_STORAGE_PART] __attribute__((aligned(4)));
 extern bool ndsAudioDldiInstall(void);
@@ -234,6 +240,61 @@ int ndsAudioStorageReadRom(uint32_t offset, void *destination, uint32_t bytes)
                                        parts ? ndsAudioStorageLetOthers : NULL);
 }
 
+/* The reply of an asynchronous request goes into its own line: the ARM9 is not
+ * waiting for a word. */
+static void ndsAudioStorageAnswer(uint32_t message, uint32_t status)
+{
+    volatile NdsAudioStorageRequest *request =
+        (volatile NdsAudioStorageRequest *)(uintptr_t)(message << 5);
+
+    request->reserved[1] = NDS_AUDIO_STORAGE_ASYNC_DONE |
+                           ndsAudioStorageReply(request->sequence, status);
+}
+
+/* The first one has its answer, and with `stop` the others theirs: they are not
+ * read. */
+static void ndsAudioStorageAheadOver(uint32_t status, int stop)
+{
+    uint32_t i = 0u;
+
+    do
+    {
+        ndsAudioStorageAnswer(sAhead[i++], status);
+        if (sHealth != NULL) sHealth->completed++;
+        status = NDS_AUDIO_STORAGE_STOPPED;
+    } while (stop && i < sAheadCount);
+    sAheadCount -= i;
+    sAheadDone = 0u;
+    for (uint32_t k = 0u; k < sAheadCount; k++) sAhead[k] = sAhead[k + i];
+}
+
+/* One part of the first one. Nothing else was asked for when it began, and the
+ * thread looks again when it is over. */
+static void ndsAudioStorageServeAhead(void)
+{
+    const NdsAudioStorageRequest *request =
+        (const NdsAudioStorageRequest *)(uintptr_t)(sAhead[0] << 5);
+    uint32_t bytes = request->bytes - sAheadDone;
+
+    if (sHealth != NULL) sHealth->current = sAhead[0];
+    /* Small ones on a card that starts quickly: they come by way of this CPU's
+     * own memory (ndsAudioStorageReadMap), and the ARM9 is at work meanwhile. */
+    if (bytes > ndsAudioStoragePart()) bytes = ndsAudioStoragePart();
+    if (!ndsAudioStorageReadRomParts(request->offset + sAheadDone,
+            (void *)(uintptr_t)(request->destination + sAheadDone), bytes,
+            8192u, NULL, NULL))
+    {
+        gNdsArm7StorageFailures++;
+        ndsAudioStorageAheadOver(NDS_AUDIO_STORAGE_IO_ERROR, 1);
+    }
+    else if ((sAheadDone += bytes) == request->bytes)
+    {
+        gNdsArm7StorageReads++;
+        gNdsArm7StorageBytes += request->bytes;
+        ndsAudioStorageAheadOver(NDS_AUDIO_STORAGE_OK, 0);
+    }
+}
+
 static void ndsAudioStorageServe(uint32_t message, int is_game)
 {
     {
@@ -241,7 +302,7 @@ static void ndsAudioStorageServe(uint32_t message, int is_game)
         uint32_t status = NDS_AUDIO_STORAGE_BAD_REQUEST;
         uint32_t sequence = 0u;
         volatile NdsAudioStorageHealth *health = sHealth;
-        /* What a read of the game's came in the middle of, 0 if nothing. */
+        /* What a read of the game's came in the middle of. */
         uint32_t held = (health != NULL) ? health->current : 0u;
 
         gNdsArm7StorageRequests++;
@@ -318,6 +379,15 @@ static void ndsAudioStorageServe(uint32_t message, int is_game)
                         gNdsArm7StorageBytes += request->bytes;
                     }
                     break;
+                case NDS_AUDIO_STORAGE_READ_CARD_AHEAD:
+                    if (sAheadCount == NDS_AUDIO_STORAGE_AHEAD_MAX ||
+                        (!sCardOpen && !sFileMap.extent_count)) break;
+                    sAhead[sAheadCount++] = message;
+                    return;         /* answered when it is read, or left */
+                case NDS_AUDIO_STORAGE_STOP_AHEAD:
+                    if (sAheadCount) ndsAudioStorageAheadOver(NDS_AUDIO_STORAGE_STOPPED, 1);
+                    status = NDS_AUDIO_STORAGE_OK;
+                    break;
                 case NDS_AUDIO_STORAGE_OPEN_MAP:
                     mutexLock(&sMediaMutex);
                     status = ndsAudioStorageOpenMap((const NdsAudioStorageMap *)(uintptr_t)
@@ -329,18 +399,15 @@ static void ndsAudioStorageServe(uint32_t message, int is_game)
             }
         }
         if (status != NDS_AUDIO_STORAGE_OK) gNdsArm7StorageFailures++;
+        /* A malformed async request still completes (with its status), so the
+         * poller never spins on a line nobody will write. */
         if ((message <= (UINT32_MAX >> 5)) &&
             ndsAudioStorageMainRange(address, sizeof(NdsAudioStorageRequest)) &&
-            ((((const volatile NdsAudioStorageRequest *)(uintptr_t)address)->operation ==
-              NDS_AUDIO_STORAGE_READ_CARD_ASYNC) ||
-             (((const volatile NdsAudioStorageRequest *)(uintptr_t)address)->operation ==
-              NDS_AUDIO_STORAGE_READ_CARD_LANDING)))
+            (((const volatile NdsAudioStorageRequest *)(uintptr_t)address)->operation -
+             NDS_AUDIO_STORAGE_READ_CARD_ASYNC <=
+             NDS_AUDIO_STORAGE_STOP_AHEAD - NDS_AUDIO_STORAGE_READ_CARD_ASYNC))
         {
-            /* The ARM9 is not waiting: the reply goes into its request line.
-             * A malformed async request still completes (with its status), so
-             * the poller never spins on a line nobody will write. */
-            ((volatile NdsAudioStorageRequest *)(uintptr_t)address)->reserved[1] =
-                NDS_AUDIO_STORAGE_ASYNC_DONE | ndsAudioStorageReply(sequence, status);
+            ndsAudioStorageAnswer(message, status);
         }
         else
         {
@@ -388,7 +455,19 @@ static int ndsAudioStorageThread(void *unused)
         if (!sStorageMailbox.pending_slots && !sGameMailbox.pending_slots)
             sGameFirst = ndsAudioStorageInParts();
         irqUnlock(lock);
-        message = mailboxRecv(&sStorageMailbox);
+        /* What is read ahead of a load waits for everybody else. */
+        if (!sAheadCount)
+        {
+            /* At nothing: said here and nowhere else (ndsAudioStorageIdles). */
+            if (sHealth != NULL) sHealth->current = 0u;
+            message = mailboxRecv(&sStorageMailbox);
+        }
+        else if (!mailboxTryRecv(&sStorageMailbox, &message))
+        {
+            ndsAudioStorageServeGame();
+            if (sAheadCount) ndsAudioStorageServeAhead();
+            continue;
+        }
         ndsAudioStorageServeGame();
         if (message != 0u) ndsAudioStorageServe(message, 0);
         /* One that came during the last part. */

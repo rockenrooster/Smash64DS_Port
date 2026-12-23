@@ -826,7 +826,6 @@ NDS_MODES_RELOC_FILES := \
 
 NDS_VSBATTLE_RELOC_FILES := \
 	reloc_interface/IFCommonPlayer \
-	reloc_interface/IFCommonGameStatus \
 	reloc_interface/IFCommonPlayerDamage \
 	reloc_interface/IFCommonTimer \
 	reloc_interface/IFCommonDigits \
@@ -1182,10 +1181,5 @@ NDS_NITROFS_PARTICLE_FILES += \
 	$(NITROFS_DIR)/particles/grhyrule_native.ds.bin
 endif
 
-# The Task 39 hit-spark sheet. Unlike the payload above this one has a live
-# reader (ndsFxPrepareHitSparks), so the ROM does not boot correctly
-# without it whenever the sprite lane is on.
 export NDS_NITROFS_EFFECT_FILES :=
-NDS_NITROFS_EFFECT_FILES := \
-	$(NITROFS_DIR)/effects/efcommon_hitspark.rgb5a1.bin
 

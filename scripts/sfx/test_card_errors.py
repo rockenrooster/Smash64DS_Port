@@ -50,7 +50,8 @@ static void threadSleep(u32 us)
 static NdsAudioStorageRequest sStorageSyncLines[NDS_STORAGE_SYNC_LINES];
 static uint32_t sStorageSyncLine, sequence_now;
 static uint32_t gNdsAudioStorageRequests, gNdsAudioStorageResends, gNdsAudioStorageFailures;
-static uint32_t gNdsAudioStorageStaleReplies, gNdsAudioStorageWaitTicks64, gNdsAudioStorageWaitMaxTicks64;
+static uint32_t gNdsAudioStorageStaleReplies, gNdsAudioStorageWaitMaxTicks64;
+volatile uint32_t gNdsAudioStorageWaitTicks64;
 static uint32_t gNdsAudioStorageWaitMaxFrame, gNdsAudioStorageWaitMaxOffset, gNdsAudioStorageWaitMaxBytes;
 static uint32_t gNdsFrameCounter;
 typedef unsigned PxiChannel;
@@ -65,7 +66,7 @@ static void DC_InvalidateRange(void *at, size_t bytes) { (void)at; (void)bytes; 
 /* A refusal takes a tenth of a second, and `slow` more. */
 static uint32_t asked, refused, slow;
 static uint8_t rom_data[1 << 17];
-static int ndsAudioStorageIdles(void) { return 0; }
+int ndsAudioStorageIdles(void) { return 0; }
 static void pxiSend(PxiChannel channel, uint32_t word)
 {
     for (unsigned i = 0; i < NDS_STORAGE_SYNC_LINES; i++) {
@@ -84,7 +85,7 @@ static void pxiSend(PxiChannel channel, uint32_t word)
     }
     assert(0);
 }
-''' + function(STORAGE, "ndsAudioStorageReadSync") + "\n" + \
+''' + function(STORAGE, "ndsAudioStorageAsk") + "\n" + function(STORAGE, "ndsAudioStorageReadSync") + "\n" + \
     function(STORAGE, "ndsAudioStorageReadWanted") + r'''
 static uint8_t to[4096] __attribute__((aligned(32)));
 static __attribute__((unused)) int get(uint32_t offset, uint32_t bytes)
@@ -215,6 +216,9 @@ static void mutexLock(unsigned *m) { assert((*m)++ == 0); }
 static void mutexUnlock(unsigned *m) { assert(--(*m) == 0); }
 static int ndsAudioStorageCall(uint32_t operation, uint32_t offset, void *at, uint32_t bytes)
 { assert(operation == NDS_AUDIO_STORAGE_READ_CARD); return ndsAudioStorageReadWanted(offset, at, bytes); }
+/* Nothing is read ahead of a load here (scripts/loads/test_load_ahead.py). */
+static uint32_t ndsLoadAheadTake(uint32_t offset, void *at, uint32_t bytes) { (void)offset; (void)at; (void)bytes; return 0u; }
+static uint32_t ndsLoadAheadMissing(uint32_t offset, uint32_t bytes) { (void)offset; return bytes; }
 /* Large reads go straight to their place wherever this test has it. */
 #define ndsAudioStorageMainRange(address, bytes) ((void)(address), (void)(bytes), true)
 #undef UINT32_MAX

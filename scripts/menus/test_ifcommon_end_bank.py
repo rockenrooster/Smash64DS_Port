@@ -1,9 +1,15 @@
-"""Execute the actual end-message preparation and VRAM writes on the host."""
+"""Execute the actual end-message preparation and VRAM writes on the host. The
+banks' pictures are the build's (test_game_status.py): here a pattern stands for
+each, packed as the build packs one."""
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from source_test_helpers import function, braced, source as read_split
+
+sys.path[:0] = [str(Path(__file__).resolve().parents[1])]
+from generate_game_status import encode  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -20,6 +26,10 @@ def test_actual_end_bank_preserves_go_sparks_and_tags_and_retries(tmp_path):
         r'static const NDSIFCommonAssetSpec sNdsIFCommonAssetSpecs\[',
         r'static const NDSIFCommonEndSlot sNdsIFCommonTimeUpSlots\[',
         r'static const NDSIFCommonEndSlot sNdsIFCommonGameSetSlots\['))
+    # Zeros, runs and lone zeros, and no two banks alike.
+    streams = [encode(b''.join((0 if i // 50 % 3 == message else 0x8000 | (i * 7 + message) & 0x7fff).to_bytes(2, 'little')
+                               for i in range(20736 // 2))) for message in range(2)]
+    packed = ''.join(f'static const u16 packed{i}[] = {{{",".join(map(str, s))}}};\n' for i, s in enumerate(streams))
     code = r'''
 #include <assert.h>
 #include <stdint.h>
@@ -45,38 +55,36 @@ static u32 sNdsIFCommonPrepared,sNdsIFCommonAnnounceActive,sNdsIFCommonAnnounceG
 static u32 gNdsIFCommonNativeOamPrepareTiles,gNdsIFCommonNativeOamPrepareAssets;
 static u32 gNdsIFCommonNativeOamPrepareFailCount,gNdsIFCommonNativeOamLastFallbackReason;
 static u32 gNdsIFCommonNativeOamPrepareTicks,gNdsIFCommonNativeOamPrepareSuccessCount;
-static unsigned writes;
 static Sprite sprite;
 static u32 cpuGetTiming(void) { return 1; }
 static SpriteSize ndsIFCommonSpriteSize(u32 w,u32 h) { assert(w&&h); return 1; }
-static void dmaFillHalfWords(u16 value,void *dst,u32 bytes)
-{ assert(value==0);assert((u16*)dst>=vram&&((u8*)dst+bytes)<=(u8*)(vram+32768)); memset(dst,0,bytes); ++writes; }
-/* (The pixels themselves: test_ifcommon_bake.py.) */
-typedef struct { int unused; } NDSIFCommonSource;
-static s32 ndsIFCommonOpenSource(NDSIFCommonSource *o,const Sprite *s,const void *f,size_t n,u32 bits)
-{ (void)o;(void)f;(void)n; return s!=NULL&&bits==32u; }
-static void ndsIFCommonBakeGoRow(const NDSIFCommonSource *o,u32 x,u32 y,u32 count,u16 *out)
-{ (void)o; for (; count!=0u; --count, ++x) *out++ = (u16)(0x8000u|((x+y)&0x7fff)); }
-/* The classic path: the letters' pixels are resident (not the compact,
- * pre-baked bank images), and the common letters reset is a no-op here. */
-static u32 sNdsIFCommonCompact;
-static const u16 *sNdsIFCommonEndBaked[2];
+static u16 *sNdsIFCommonEndBaked[2];
 static u32 sNdsIFCommonEndBakedWords[2];
 static void ndsIFCommonResetCommonLetters(void) {}
 /* The banks lent to the frame queue (nds_platform.c): what it was told, and
- * how many tiles had been written by then. */
+ * what lay in the end bank then. */
 static u32 sNdsIFCommonGoShownAt,sNdsIFCommonGoLent,sNdsIFCommonEndLent;
 static u32 sNdsIFCommonPauseOwnsBank,sNdsIFCommonCommonLetterCount,vblank=1000;
-static u32 shrinks,shrunk_to,written_before;
+static u32 shrinks,shrunk_to; static u16 bank_then[NDS_IFCOMMON_END_BANK_BYTES/2];
 static u32 ndsPlatformVBlankCount(void) { return vblank; }
-static void ndsPlatformQueueShrink(u32 words) { ++shrinks;shrunk_to=words;written_before=writes; }
+static void ndsPlatformQueueShrink(u32 words) { ++shrinks;shrunk_to=words;memcpy(bank_then,(u8*)vram+NDS_IFCOMMON_END_BANK_BASE,sizeof(bank_then)); }
 #define NDS_DIAG(...) do { __VA_ARGS__; } while (0)
 static u32 gNdsIFCommonEndBakedFailCount, gNdsIFCommonEndBakedDecodeCount;
-''' + function(source,'ndsIFCommonBakeDirectAssetTo') + '\n' + function(source,'ndsIFCommonBakeDirectAsset') + '\n' + function(source,'ndsIFCommonEndAssetActive') + '\n' + '\n'.join(function(source, n) for n in (
+''' + packed + r'''
+/* The bank as a pattern gives it. */
+static u32 shows(const u16 *bank, u32 message)
+{
+    u32 i;
+    for (i=0;i<NDS_IFCOMMON_END_BANK_BYTES/2;i++)
+        if (bank[i] != ((i/50%3==message) ? 0u : (0x8000u|((i*7+message)&0x7fffu)))) return 0;
+    return 1;
+}
+#define END_BANK ((u16 *)((u8 *)vram + NDS_IFCOMMON_END_BANK_BASE))
+''' + '\n'.join(function(source, n) for n in ('ndsIFCommonLayTiles', 'ndsIFCommonUnpack', 'ndsIFCommonEndAssetActive')) + '\n' + '\n'.join(function(source, n) for n in (
         'ndsIFCommonEndBankIdle', 'ndsIFCommonNativeOamLendBanks', 'ndsIFCommonTakeEndBank',
         'ndsIFCommonNativeOamPrepareAnnouncement')) + r'''
 int main(void) {
- unsigned i,before;
+ unsigned i;
  u32 bytes=0;
  assert(!ndsIFCommonNativeOamPrepareAnnouncement(0));
  assert(!ndsIFCommonNativeOamPrepareAnnouncement(2));
@@ -86,22 +94,33 @@ int main(void) {
    sNdsIFCommonAssets[i].tile_count=sNdsIFCommonAssetSpecs[i].tile_count;
  }
  sNdsIFCommonPrepared=1;sNdsIFCommonPreparedFile=&sprite;
- sNdsIFCommonPreparedFileSize=NDS_IFCOMMON_GAME_STATUS_SIZE;
+ sNdsIFCommonPreparedFileSize=21056;
  memset(vram,0x55,sizeof(vram));memcpy(preserved,vram,sizeof(vram));
- assert(ndsIFCommonNativeOamPrepareAnnouncement(0));
+ /* Not loaded: said, and the letters stay unavailable. */
+ assert(!ndsIFCommonNativeOamPrepareAnnouncement(0) && !sNdsIFCommonAnnounceActive);
+ assert(sNdsIFCommonAssets[nNDSIFCommonAssetEndT].tiles[0].gfx==NULL && !memcmp(vram,preserved,sizeof(vram)));
+ sNdsIFCommonEndBaked[0]=(u16*)packed0;sNdsIFCommonEndBakedWords[0]=sizeof(packed0)/2;
+ sNdsIFCommonEndBaked[1]=(u16*)packed1;sNdsIFCommonEndBakedWords[1]=sizeof(packed1)/2;
+ assert(ndsIFCommonNativeOamPrepareAnnouncement(0) && shows(END_BANK,0));
  assert(ndsIFCommonEndAssetActive(nNDSIFCommonAssetEndT));
  assert(!ndsIFCommonEndAssetActive(nNDSIFCommonAssetEndG));
- before=writes;assert(ndsIFCommonNativeOamPrepareAnnouncement(0));assert(writes==before);
- /* Failure after partial writes must leave the phase unavailable. */
- sNdsIFCommonAssets[nNDSIFCommonAssetEndM].sprite=NULL;
- assert(!ndsIFCommonNativeOamPrepareAnnouncement(1));
- assert(!sNdsIFCommonAnnounceActive && writes>before);
- assert(!ndsIFCommonEndAssetActive(nNDSIFCommonAssetEndT));
- sNdsIFCommonAssets[nNDSIFCommonAssetEndM].sprite=&sprite;
- assert(ndsIFCommonNativeOamPrepareAnnouncement(1));
+ assert(sNdsIFCommonAssets[nNDSIFCommonAssetEndI].tiles[0].gfx==(u16*)((u8*)END_BANK+3072));
+ assert(sNdsIFCommonAssets[nNDSIFCommonAssetEndI].tiles[1].gfx==(u16*)((u8*)END_BANK+3072+16*32*2));
+ /* Asked for again it is not written again. */
+ END_BANK[7]^=1;assert(ndsIFCommonNativeOamPrepareAnnouncement(0) && !shows(END_BANK,0));
+ /* A stream that is cut off, goes on too long or has an empty run leaves the phase
+  * unavailable; a right one makes it good. */
+ sNdsIFCommonEndBakedWords[1]--;
+ assert(!ndsIFCommonNativeOamPrepareAnnouncement(1) && !sNdsIFCommonAnnounceActive);
+ assert(!ndsIFCommonEndAssetActive(nNDSIFCommonAssetEndT) && sNdsIFCommonAssets[nNDSIFCommonAssetEndG].tiles[0].gfx==NULL);
+ { static u16 bad[sizeof(packed1)/2+2]; memcpy(bad,packed1,sizeof(packed1)); bad[sizeof(packed1)/2]=3;
+   sNdsIFCommonEndBaked[1]=bad;sNdsIFCommonEndBakedWords[1]=sizeof(packed1)/2+1; assert(!ndsIFCommonNativeOamPrepareAnnouncement(1));
+   bad[0]=0;sNdsIFCommonEndBakedWords[1]=sizeof(packed1)/2; assert(!ndsIFCommonNativeOamPrepareAnnouncement(1));
+   bad[0]=0xffff; assert(!ndsIFCommonNativeOamPrepareAnnouncement(1)); }
+ sNdsIFCommonEndBaked[1]=(u16*)packed1;sNdsIFCommonEndBakedWords[1]=sizeof(packed1)/2;
+ assert(ndsIFCommonNativeOamPrepareAnnouncement(1) && shows(END_BANK,1));
  assert(ndsIFCommonEndAssetActive(nNDSIFCommonAssetEndG));
  assert(!ndsIFCommonEndAssetActive(nNDSIFCommonAssetEndP));
- before=writes;assert(ndsIFCommonNativeOamPrepareAnnouncement(1));assert(writes==before);
  assert(!memcmp(vram,preserved,NDS_IFCOMMON_GO_BANK_BYTES));
  assert(!memcmp((u8*)vram+NDS_IFCOMMON_SPARK_BANK_BASE,(u8*)preserved+NDS_IFCOMMON_SPARK_BANK_BASE,
                 sizeof(vram)-NDS_IFCOMMON_SPARK_BANK_BASE));
@@ -115,8 +134,9 @@ int main(void) {
  assert(bytes==NDS_IFCOMMON_GO_BANK_BYTES+NDS_IFCOMMON_END_BANK_BYTES && bytes==NDS_IFCOMMON_SPARK_BANK_BASE);
  assert(ndsIFCommonNativeOamLendBanks(&bytes)==NULL);       /* once a scene */
  /* TIME UP takes the end bank back before its first tile, and only once. */
- before=writes;assert(ndsIFCommonNativeOamPrepareAnnouncement(0));
- assert(shrinks==1 && written_before==before && writes>before);
+ memset(END_BANK,0x33,NDS_IFCOMMON_END_BANK_BYTES);assert(ndsIFCommonNativeOamPrepareAnnouncement(0));
+ assert(shrinks==1 && shows(END_BANK,0));
+ for(i=0;i<NDS_IFCOMMON_END_BANK_BYTES/2;i++) assert(bank_then[i]==0x3333u);
  assert(shrunk_to*sizeof(u32)==NDS_IFCOMMON_GO_BANK_BYTES);
  assert(ndsIFCommonNativeOamPrepareAnnouncement(1) && shrinks==1);
  /* A pause display that lies there already keeps it. */

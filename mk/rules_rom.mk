@@ -162,7 +162,17 @@ $(NITROFS_DIR)/menus/battle_hud.bin: $(NDS_BATTLE_HUD_ASSET)
 	@mkdir -p $(dir $@)
 	cp $< $@
 
-$(OUTPUT).nds: $(NITROFS_DIR)/menus/battle_hud.bin
+# IFCommonGameStatus as a battle keeps it: GO and the end messages as finished
+# OBJ banks, the lamps and the records as an image.
+$(NITROFS_DIR)/menus/game_status.bin: \
+		$(PROJECT_ROOT)/scripts/menus/generate_game_status.py \
+		$(PROJECT_ROOT)/scripts/nds_word_sum.py \
+		$(PROJECT_ROOT)/src/nds/nds_ifcommon_oam.c \
+		$(BATTLESHIP_O2R)/reloc_interface/IFCommonGameStatus
+	python "$(PROJECT_ROOT)/scripts/menus/generate_game_status.py" \
+		"$(BATTLESHIP_O2R)/reloc_interface/IFCommonGameStatus" "$@"
+
+$(OUTPUT).nds: $(NITROFS_DIR)/menus/battle_hud.bin $(NITROFS_DIR)/menus/game_status.bin
 
 # P7 U6: the unlock messages' texels (scripts/p7/generate_p7_messages.py, our
 # own rendering, committed); the message screen reads its row from NitroFS.
