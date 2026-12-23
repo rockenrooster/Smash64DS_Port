@@ -109,6 +109,30 @@ static void ndsHeapAsOnADs(void)
     }
 }
 
+/* A DSi's CPU, a 3DS's too, runs at twice a DS's clock for a program that was
+ * started in DSi mode and asks for it. Memory, video and every timer stay as they
+ * are, and nothing here counts CPU cycles; a DS, and a flash card on any console,
+ * know no other clock. */
+u32 gNdsCpuFast;
+
+static void ndsCpuClockOfADsi(void)
+{
+    if (systemIsTwlMode() != false)
+    {
+#if NDS_PLAYTEST_LINES
+        /* B held at the start: a DS's clock, to compare. */
+        if ((REG_KEYINPUT & KEY_B) == 0u)
+        {
+            (void)setCpuClock(false);
+            return;
+        }
+#endif
+        (void)setCpuClock(true);
+        /* It returns what the clock was: whether the console took it. */
+        gNdsCpuFast = (setCpuClock(true) != false) ? 1u : 0u;
+    }
+}
+
 void syMainLoop(void);
 
 int main(void)
@@ -117,6 +141,7 @@ int main(void)
     int os_test;
 
     ndsHeapAsOnADs();
+    ndsCpuClockOfADsi();
     ndsArm9WramInit();
     ndsLabDisableDataCacheIfRequested();
     ndsLabUncacheSinTableIfRequested();

@@ -2132,13 +2132,16 @@ const NdsAudioStorageHealth *ndsAudioStorageHealth(void);
  *                              SELECT switches it while the game is paused, and
  *                              LOW and AVG start again. NONE: it is on but has
  *                              no buffer (until GO has gone, in a match whose
- *                              fighters fill the memory) */
+ *                              fighters fill the memory). 134 MHZ: a DSi or a
+ *                              3DS in DSi mode runs its CPU at full speed */
 static void ndsBattlePlaytestQueueLine(u32 live)
 {
     extern volatile u32 gNdsQueueOff;
+    extern u32 gNdsCpuFast;
 
-    ndsNetUiLine(7u, (gNdsQueueOff != 0u) ? "QUEUE OFF" :
-                     (live != 0u) ? "QUEUE ON" : "QUEUE NONE");
+    ndsNetUiLine(7u, "QUEUE %s%s",
+                 (gNdsQueueOff != 0u) ? "OFF" : (live != 0u) ? "ON" : "NONE",
+                 (gNdsCpuFast != 0u) ? "  134 MHZ" : "");
 }
 
 static u32 ndsBattlePlaytestQueueSwitch(u32 paused)
