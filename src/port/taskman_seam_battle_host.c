@@ -1324,9 +1324,16 @@ static void ndsBattlePlayableFinalizePresentedIteration(void)
 /* The queue's buffer: the words a frame writes itself, beside the lists it only
  * names. A frame that needs more sends what it has ahead (ndsGxsSpill). A battle
  * whose heap has no room for it draws its entrance into the engine, as before the
- * queue, and then takes GO's sprite tiles (ndsBattleQueueTakeTiles). */
+ * queue, and then takes GO's sprite tiles (ndsBattleQueueTakeTiles).
+ *
+ * No room: when what the battle still takes would not get all it asks for. In the
+ * owner's match (Ike, Palutena, Fox, Mario on Sector Z) that is 51 KB up to the
+ * first list with every variant, and that one wants 16 KB over 49 free
+ * (ndsFtrLeanWideScratch). 232 bytes short of it, Palutena's list was made again
+ * at every blink, 600K ticks each, eight late frames of the fight; the tiles in
+ * the heap's place cost five of the entrance. */
 #define NDS_BATTLE_QUEUE_BYTES (32u * 1024u)
-#define NDS_BATTLE_QUEUE_KEEP_FREE (112u * 1024u)
+#define NDS_BATTLE_QUEUE_KEEP_FREE (128u * 1024u)
 /* Lab: every match as one without that room (the menus' ROMs:
  * CPPFLAGS=-DNDS_LAB_QUEUE_TIGHT=1). */
 #if defined(NDS_LAB_FOURCPU_WORDS) && NDS_LAB_FOURCPU_WORDS
