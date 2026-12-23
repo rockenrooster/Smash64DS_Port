@@ -95,7 +95,7 @@ nds_p5_stages.o: $(NDS_P5_RUNTIME_OUT)
 
 # NitroFS: the stages' donor files beside the contents' (reloc/p4), their
 # blobs and templates, their wallpapers, and their songs.
-NDS_P5_REMIX_LANDED := $(shell python "$(PROJECT_ROOT)/scripts/p5/p5_stages.py" --remix-landed)
+NDS_P5_REMIX_LANDED := $(shell env -u NDS_NITROFS_RELOC_FILES python "$(PROJECT_ROOT)/scripts/p5/p5_stages.py" --remix-landed)
 NDS_P5_LANDED_NAMES := $(foreach r,$(NDS_P5_REMIX_LANDED),$(word 1,$(subst :, ,$(r))))
 NDS_P5_LANDED_CNAMES := $(foreach r,$(NDS_P5_REMIX_LANDED),$(word 2,$(subst :, ,$(r))))
 NDS_P5_NITROFS_STAMP := $(NDS_P5_GEN)/.nitrofs-staged

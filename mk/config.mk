@@ -555,7 +555,7 @@ NDS_NFOX ?= 0
 # row each (TOKEN the Remix name, or NAME for a P6 authored content, whose
 # BASE is the Remix content it starts from; - for the others);
 # NDS_P4_<NAME>=1 compiles one (NDS_P4_FALCO=1, ...).
-NDS_P4_REGISTRY := $(shell python "$(PROJECT_ROOT)/scripts/p4/p4_contents.py" --list)
+NDS_P4_REGISTRY := $(shell env -u NDS_NITROFS_RELOC_FILES python "$(PROJECT_ROOT)/scripts/p4/p4_contents.py" --list)
 nds_p4_field = $(word $(2),$(subst :, ,$(1)))
 $(foreach row,$(NDS_P4_REGISTRY),$(eval NDS_P4_$(call nds_p4_field,$(row),2) ?= 0))
 NDS_P4_ENABLED_ROWS := $(foreach row,$(NDS_P4_REGISTRY),$(if $(filter 1,$(NDS_P4_$(call nds_p4_field,$(row),2))),$(row)))
