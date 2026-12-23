@@ -231,9 +231,8 @@ your save keeps them.
 - **30 frames per second** instead of the N64's 60. The DS is much less powerful than the N64, and the busiest moments
   can still slow down a little.
 - **Loading** between screens takes a little longer than on the N64, and longer still from a slow SD card.
-- **Known bugs:** the 3D fighter preview on the character select appears a moment late; menu sounds on the character
-  and stage selects lag a little; hit sounds can crackle in busy matches; Saffron City's garage door never closes.
-  The full list is in [docs/BUGS.md](docs/BUGS.md).
+- **Known bugs:** menu sounds on the character and stage selects lag a little; hit sounds can crackle in busy
+  matches; Saffron City's garage door never closes. The full list is in [docs/BUGS.md](docs/BUGS.md).
 
 It is stable: before release, every mode was played with every fighter, including 30-minute four-player matches with
 every item and wireless sessions of two, three and four consoles, with no crash or freeze.

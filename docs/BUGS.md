@@ -12,7 +12,7 @@ Owner notes: This isn't meant to be comprehensive, just my quick observations:
 Main Menus:
 -VS options
 -CSS Bugs still present and need to be fixed:
-    -delay between cursor hover and 3d fighter preview rendering. **NOT FIXED in R36 ** **r37: preview loader spent 1 of its 4 byte units per tic; now spends all four.** **DEFERRED by owner 9/22; per-step profile and plan in BUG_NOTES "C1".**
+    -**FIXED** delay between cursor hover and 3d fighter preview rendering. **2026-12-22: finished on the PC, read ahead: there 1 VBlank after the cursor stops.**
 -Yoshi:
 -Link:
 -Pikachu

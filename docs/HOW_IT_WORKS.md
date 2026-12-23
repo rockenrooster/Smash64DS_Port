@@ -97,6 +97,10 @@ works very differently, so **no N64 graphics commands are interpreted on the DS*
 - **2D** (menus, HUD, text, sprites) uses the DS's 2D engines. The menu screens are native DS screens. Their behavior
   (cursor order, which button does what, which sound plays, which screen comes next) is transcribed from the original
   menu code, and their look is a close approximation of the N64 menus.
+- **The 3D previews of the two selects** are finished on the PC: a stage as one command list with its textures
+  (`nds_stage_preview.c`), a fighter as every list, texture and costume he can show there, in one piece of an archive
+  (`nds_fighter_preview.c`). The ARM7 reads those nearest to the cursor ahead while the screen runs on, so a preview
+  stands there a frame after the cursor stops. The fighter himself is the game's own object, run by its own scripts.
 - **Two screens:** the game is on the top screen; the battle HUD is on the bottom screen.
 
 ## Memory
