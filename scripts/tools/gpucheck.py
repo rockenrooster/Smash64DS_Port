@@ -1,6 +1,6 @@
 """What the 3D engine is given, checked by a patched melonDS (scripts/tools/gpucheck/README.md).
 
-  python scripts/tools/gpucheck.py run BUILD TAG ROSTER:STAGE [--frames N] [--set NAME=VALUE]...
+  python scripts/tools/gpucheck.py run BUILD TAG ROSTER:STAGE [--frames N] [--set NAME=VALUE]... [--exe MELONDS]
       a match of a gate ROM with the checkers on, files in builds/gpucheck/TAG.*, and what they found
   python scripts/tools/gpucheck.py env ELF FOLDER
       the variables for any other runner (a walk ROM under probe_session.ps1), as PowerShell lines
@@ -252,7 +252,7 @@ def frame(path):
 def run(args):
     sys.path.insert(0, f'{ROOT}/scripts/tools')
     import bench
-    exe = f'{bench.MAIN}/emulators/melonds-gpucheck/melonDS.exe'
+    exe = args.exe or f'{bench.MAIN}/emulators/melonds-gpucheck/melonDS.exe'
     if not os.path.exists(exe):
         sys.exit(f'{exe} is missing: scripts/tools/gpucheck/README.md')
     folder = bench.build_dir(args.build)
@@ -342,6 +342,7 @@ def main():
     r.add_argument('--frames', type=int, default=1500)
     r.add_argument('--set', action='append', default=[])
     r.add_argument('--timeout', type=int, default=900)
+    r.add_argument('--exe', help='the patched melonDS, if it is not in emulators/melonds-gpucheck')
     v = sub.add_parser('env')
     v.add_argument('elf')
     v.add_argument('folder')

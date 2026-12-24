@@ -108,7 +108,7 @@ cmake --build build -j 8
 ```
 
 Copy `build\melonDS.exe` to `emulators\melonds-gpucheck\` of the main checkout when the
-build has ended.
+build has ended, or name it to `gpucheck.py run` with `--exe`.
 
 `test_gpucheck.py` takes `GXCheck.h` out of the patch, compiles it with stand-ins for the
 emulator (`player.cpp`) and gives it made-up commands, polygons and pictures: a case for
