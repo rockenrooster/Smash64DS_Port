@@ -416,13 +416,36 @@ static void *NDS_SHIELD_POSE_CODE ndsShieldPoseLoad(u32 package)
     return data;
 }
 
+/* A package lies still for the battle: its header is checked once. */
+static struct
+{
+    u32 package;            /* + 1 */
+    u32 heap_generation;
+    NDSShieldPoseView view;
+} sNdsShieldPoseViews[4];
+
 static s32 NDS_SHIELD_POSE_CODE ndsShieldPoseGetView(
     u32 package, NDSShieldPoseView *view)
 {
-    void *data = ndsShieldPoseLoad(package);
+    const u32 slot = package & 3u;
+    void *data;
 
-    return (data != NULL) ? ndsShieldPoseValidateBlob(package, data, view)
-                          : FALSE;
+    if ((sNdsShieldPoseViews[slot].package != (package + 1u)) ||
+        (sNdsShieldPoseViews[slot].heap_generation != gNdsTaskmanHeapGeneration))
+    {
+        sNdsShieldPoseViews[slot].package = 0u;
+        data = ndsShieldPoseLoad(package);
+        if ((data == NULL) ||
+            (ndsShieldPoseValidateBlob(package, data,
+                                       &sNdsShieldPoseViews[slot].view) == FALSE))
+        {
+            return FALSE;
+        }
+        sNdsShieldPoseViews[slot].package = package + 1u;
+        sNdsShieldPoseViews[slot].heap_generation = gNdsTaskmanHeapGeneration;
+    }
+    *view = sNdsShieldPoseViews[slot].view;
+    return TRUE;
 }
 
 /* The Polygon Team's fighters guard with their base fighter's ShieldPose file

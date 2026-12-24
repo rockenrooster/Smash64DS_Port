@@ -1,5 +1,25 @@
 # Stability and reliability audit
 
+## Words of the geometry FIFO (2026-12-24)
+
+GBATEK asks that the last command of a packed word has a parameter; END, PUSH_MTX and
+LOAD_IDENTITY have none. No emulator reacts to such a word and no console test has shown
+that it does harm: a rule to keep, not a proven fault. An emulator that decodes every word
+the FIFO receives, by processor and by DMA, against GBATEK's table counted them:
+
+| State | Scenes | Packed words | Without a last parameter |
+| --- | --- | --- | --- |
+| dev `25e64e6c15f` (+ effects' polygon numbers) | two four-player matches, 1,500 pictures each, entrances, magnifying glass, items at the highest rate | 6,428,821 | 0 |
+| dev `3837c92da25` | menus, stage select, VS, Results, twice; Break the Targets with Luigi, Kirby, Crash; Board the Platforms with Luigi, Crash; VS on Dream Land with pauses | 26,430,577 | 31,481, all END of the fighters' shadows (new on 12-24, mended in `25e64e6c15f`) |
+| released `344a07131f0` | Break the Targets with Kirby, 60 pictures | | 1,360 (1,118 PUSH_MTX, 242 END) |
+
+The released version has 1,187 of them in its stage lists (775 PUSH_MTX, 412 END, in 67
+stage programs: `scripts/stages/compile_nds_stage_gx.py`, lines 246 to 256 there), which
+makes them one suspect for the crashes a player reported from Break the Targets, beside
+failing card reads. In all these runs there was no undefined command, no list that ends
+inside a command, no processor write into a running transfer and no matrix stack over- or
+underflow.
+
 ## P8 final matrix (2026-10-26, code `5e2b10ef04c`)
 
 The P8 goal's stability matrix on the final tree, ship layout. ROMs: walk
