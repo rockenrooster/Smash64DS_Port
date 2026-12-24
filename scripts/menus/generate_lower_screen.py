@@ -52,7 +52,8 @@ PALETTES, COLOURS = 10, 15
 FIRST_PALETTE = 6               # the text has the ones before
 MAGIC = b"LOW1"
 
-# How a stage's picture looks, one of the three that were drawn for the choice:
+# How a stage's picture looks: "C", the owner's choice (2026-12-23) of the three that were
+# drawn:
 # "A"  6/16 of its light, everywhere the same;
 # "B"  12/16, and 3/16 in two bands behind the text and the damage meters, a fine line
 #      at the edge of each;
