@@ -206,5 +206,18 @@ class FighterShadowTests(unittest.TestCase):
         self.assertIn('#define NDS_SHADOW_WORDS(points) (6u + (7u * (points)))', QUADS)
 
 
+    def test_the_image_is_not_uploaded_from_the_stack(self):
+        """libnds copies texels by DMA, which does not see the ARM9's own memory."""
+        make = QUADS[QUADS.index('ndsRendererHardwarePrepareShadowTexture(const'):]
+        make = make[:make.index('glColorTableEXT(')]
+        self.assertIn('texels = (u8 *)(void *)sNdsRendererHardwareTextureScratch;', make)
+        self.assertNotRegex(make, r'u8 texels\[')
+        wraps = (ROOT / 'src/nds/nds_platform_gl_wraps.c').read_text(encoding='utf-8')
+        upload = wraps[wraps.index('int __wrap_glTexImage2D('):]
+        upload = upload[:upload.index('int __wrap_glDeleteTextures(')]
+        self.assertIn('ndsPlatformGlBesidesDma(texture)', upload)
+        self.assertIn('((later | by_hand) != FALSE) ? NULL : texture', upload)
+
+
 if __name__ == '__main__':
     unittest.main()
