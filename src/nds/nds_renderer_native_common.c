@@ -811,7 +811,8 @@ ndsRendererImpactWaveDraw(u32 colors, u32 prim_color)
                      TEXGEN_TEXCOORD | GL_TEXTURE_WRAP_S | GL_TEXTURE_WRAP_T;
     GFX_PAL_FORMAT = ((const gl_palette_data *)
         glGlobalData.palettePtrs.data[image->palIndex])->addr;
-    GFX_POLY_FORMAT = (alpha << 13) | POLY_CULL_NONE | POLY_ID(1);
+    GFX_POLY_FORMAT = (alpha << 13) | POLY_CULL_NONE |
+                      POLY_ID(ndsRendererNextPolyId());
     GFX_COLOR = 0x7fffu;
     GFX_BEGIN = GL_TRIANGLES;
     for (i = 0u; i < (NDS_IMPACT_WAVE_TRIANGLES * 3u); i++)

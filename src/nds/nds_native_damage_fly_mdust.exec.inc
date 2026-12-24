@@ -122,8 +122,10 @@ ndsRendererDamageFlyMDustDraw(u32 frame)
     u32 bands = sNdsDamageFlyMDustBandMasks[frame];
     const u32 *name = sNdsDamageFlyMDustTextureNames[frame];
 
-    /* TEXEL0 x SHADE over white, translucent by the texture alone. */
-    GFX_POLY_FORMAT = POLY_ALPHA(31) | POLY_CULL_BACK | POLY_ID(1);
+    /* TEXEL0 x SHADE over white, translucent by the texture alone. (The layers
+     * of one image do not overlap.) */
+    GFX_POLY_FORMAT = POLY_ALPHA(31) | POLY_CULL_BACK |
+                      POLY_ID(ndsRendererNextPolyId());
     GFX_COLOR = 0x7fffu;
     for (; bands != 0u; bands >>= 1, name++)
     {
