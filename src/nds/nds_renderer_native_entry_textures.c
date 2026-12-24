@@ -380,6 +380,7 @@ ndsRendererPrepareEntryEffectTextureSet(u32 skip_startup, u32 first, u32 limit,
             return ok;
         }
         limit--;
+        sNdsEntryStillsMoved++;
         if ((texture->texels == NULL) ||
             (texture->width == 0u) || (texture->height == 0u))
         {

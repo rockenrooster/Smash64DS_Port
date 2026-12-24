@@ -116,6 +116,34 @@ static inline s32 ndsMvpMulQ30(s32 a_q30, s32 b_q12)
     return (s32)((((s64)a_q30 * b_q12) + (1 << 29)) >> 30);
 }
 
+/* Q12 x Q12 -> Q12, rounded away from zero and held in range, as
+ * ndsRendererMtxMul20p12 does. */
+static inline s32 ndsMvpScaleQ12(s32 a_q12, s32 s_q12)
+{
+    s64 v = (s64)a_q12 * s_q12;
+
+    v = (v < 0) ? -((-v + (1 << 11)) >> 12) : ((v + (1 << 11)) >> 12);
+    return (v > INT32_MAX) ? INT32_MAX : (v < INT32_MIN) ? INT32_MIN : (s32)v;
+}
+
+/* diag(x, y, x) times a projection, as ndsRendererMtxMul20p12 has it. */
+static void ndsMvpScaleRows(const NDSRendererMatrix20p12 *projection, s32 x, s32 y,
+                            NDSRendererMatrix20p12 *out)
+{
+    u32 row;
+    u32 col;
+
+    *out = *projection;
+    for (row = 0u; row < 3u; row++)
+    {
+        for (col = 0u; col < 4u; col++)
+        {
+            out->m[row][col] = ndsMvpScaleQ12(projection->m[row][col],
+                                              (row == 1u) ? y : x);
+        }
+    }
+}
+
 /* Q12 x Q16 -> Q12, rounded. */
 static inline s32 ndsMvpScaleQ16(s32 a_q12, s32 s_q16)
 {
@@ -366,8 +394,6 @@ static void ndsRendererAdapterApplyMvpRecalc(
     }
     if (kind == NDS_RENDERER_ADAPTER_MVP_RECALC_PERSP_SCA_KIND)
     {
-        NDSRendererMatrix20p12 scale;
-
         /* objdisplay.c:876. Only four elements of the perspective block
          * survive, each scaled: [0][0] and [2][2]/[2][3] by gGCScaleX, [1][1]
          * by gGCScaleX * scale.y. gGCScaleX is 1.0 at
@@ -379,8 +405,7 @@ static void ndsRendererAdapterApplyMvpRecalc(
          *
          * diag(sx, sy, sx) * Persp reproduces those four writes and nothing
          * else, because syMatrixPerspFast leaves every off-diagonal of rows 0-2
-         * at zero -- so this reuses the shared fixed-point multiply instead of
-         * hand-rolling four 20.12 products.
+         * at zero.
          *
          * Both factors are formed in FLOAT first, exactly as source does, so
          * the guard-size term (see sNdsRendererAdapterMvpRecalcScaleX) is not
@@ -395,11 +420,7 @@ static void ndsRendererAdapterApplyMvpRecalc(
             gNdsRendererAdapterCustom47RejectCount++;
             return;
         }
-        ndsRendererAdapterMtxIdentity20p12(&scale);
-        scale.m[0][0] = scale_x;
-        scale.m[1][1] = scale_y;
-        scale.m[2][2] = scale_x;
-        ndsRendererMtxMul20p12(&scale, perspective, &source_orientation);
+        ndsMvpScaleRows(perspective, scale_x, scale_y, &source_orientation);
     }
     else if (kind == nGCMatrixKind48)
     {

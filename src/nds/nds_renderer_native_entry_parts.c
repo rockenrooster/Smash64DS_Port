@@ -120,6 +120,7 @@ NDS_RENDERER_COLD static void ndsRendererEntryPartsFlush(void)
     sNdsEntryPartGroupsUsed = 0u;
     sNdsEntryPartsHeap = gNdsTaskmanHeapGeneration + 1u;
     sNdsEntryPartsFlushSerial = sNdsRendererHardwareFrameSerial;
+    sNdsEntryStillsMoved++;
 #if NDS_ENTRY_P4_RETIRE
     sNdsEntryPartsRetires = sNdsEntryP4RetireCount;
 #endif
@@ -171,6 +172,15 @@ s32 ndsRendererEntryPartsRoom(void)
             ((sNdsEntryPartsUsed + 6u <= NDS_ENTRY_PART_COUNT) &&
              (sNdsEntryPartGroupsUsed + 24u <= NDS_ENTRY_PART_GROUPS) &&
              (sNdsEntryPartWaysUsed < NDS_ENTRY_PART_WAYS / 2u))) ? TRUE : FALSE;
+}
+
+u32 ndsRendererEntryPartsState(void)
+{
+    return gNdsTaskmanHeapGeneration + sNdsEntryStillsMoved
+#if NDS_ENTRY_P4_RETIRE
+        + sNdsEntryP4RetireCount
+#endif
+        ;
 }
 
 /* The words a group resolves to for these colours, through the executor's own
@@ -791,6 +801,8 @@ static s32 ndsRendererEntryPartFixedReady(u32 fixed, u32 variant)
     }
 }
 
+static s32 ndsRendererEntryStillStands(u32 root_index);
+
 /* Everything the draw needs stands: the images, a KO star's palette. Nothing
  * is written before every part of an effect has answered. */
 s32 ndsRendererEntryPartReady(const NDSEntryPart *part,
@@ -802,6 +814,10 @@ s32 ndsRendererEntryPartReady(const NDSEntryPart *part,
     if (part->fixed != 0u)
     {
         return ndsRendererEntryPartFixedReady(part->fixed, draw->variant);
+    }
+    if (ndsRendererEntryStillStands(part->root_index) != FALSE)
+    {
+        return TRUE;
     }
     for (; group != end; group++)
     {
@@ -844,19 +860,46 @@ static inline u32 ndsRendererEntryPartPalette(const gl_texture_data *image)
 }
 
 /* The battle light in the part's own space at length 127, as
- * ndsRendererHardwarePrepareLitDirection has it. */
+ * ndsRendererHardwarePrepareLitDirection has it. Parts that are only set off from
+ * each other (the Arwing's hull and cockpit) have one between them. */
 static u32 __attribute__((noinline, target("arm")))
 ndsRendererEntryPartLight(const s8 *light, const NDSRendererMatrix20p12 *modelview,
                           NDSRendererHardwareLightDirection *out)
 {
+    static struct
+    {
+        s32 rows[3][3];
+        s8 light[4];
+        NDSRendererHardwareLightDirection direction;
+    } last;
     NDSRendererHardwareLightDirection direction = {
         light[0], light[1], light[2]
     };
     s64 cell[3];
     u64 square = 0u;
     s64 length;
+    u32 other = 0u;
     u32 row;
 
+    for (row = 0u; row < 3u; row++)
+    {
+        other |= (u32)(last.rows[row][0] ^ modelview->m[row][0]) |
+            (u32)(last.rows[row][1] ^ modelview->m[row][1]) |
+            (u32)(last.rows[row][2] ^ modelview->m[row][2]) |
+            (u32)(last.light[row] ^ light[row]);
+    }
+    if (other == 0u)
+    {
+        *out = last.direction;
+        return ndsRendererEntryEffectLightWord(out);
+    }
+    for (row = 0u; row < 3u; row++)
+    {
+        last.rows[row][0] = modelview->m[row][0];
+        last.rows[row][1] = modelview->m[row][1];
+        last.rows[row][2] = modelview->m[row][2];
+        last.light[row] = light[row];
+    }
     for (row = 0u; row < 3u; row++)
     {
         s64 v = ((s64)light[0] * modelview->m[row][0]) +
@@ -875,6 +918,7 @@ ndsRendererEntryPartLight(const s8 *light, const NDSRendererMatrix20p12 *modelvi
         direction.y = (s32)ndsHwMathDivideFast(cell[1] * 127, length);
         direction.z = (s32)ndsHwMathDivideFast(cell[2] * 127, length);
     }
+    last.direction = direction;
     *out = direction;
     return ndsRendererEntryEffectLightWord(&direction);
 }
@@ -1287,6 +1331,8 @@ typedef struct NDSEntryStill
     u32 heap;                   /* gNdsTaskmanHeapGeneration + 1, 0: none lent */
     u32 count;
     u32 stamp;                  /* what they were drawn from, 0: not drawn */
+    u32 moved;                  /* sNdsEntryStillsMoved when that was asked last:
+                                 * 20 groups' images take 2K to ask */
     u32 root_index;             /* the first */
     u32 root_count;
 } NDSEntryStill;
@@ -1365,6 +1411,30 @@ NDS_RENDERER_COLD void ndsRendererEntryStillTreeLend(const void *dl)
 }
 #endif
 
+static inline s32 ndsRendererEntryStillStood(const NDSEntryStill *still)
+{
+    return ((still->stamp != 0u) && (still->moved == sNdsEntryStillsMoved) &&
+            (still->heap == gNdsTaskmanHeapGeneration + 1u)) ? TRUE : FALSE;
+}
+
+/* TRUE: the root goes out as words that stay, whose images are all there. */
+static s32 ndsRendererEntryStillStands(u32 root_index)
+{
+    u32 i;
+
+    for (i = 0u; i < NDS_ENTRY_STILL_COUNT; i++)
+    {
+        const NDSEntryStill *const still = &sNdsEntryStills[i];
+
+        if ((root_index - still->root_index < still->root_count) &&
+            (ndsRendererEntryStillStood(still) != FALSE))
+        {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
 /* What the words come from: 0 when something in them is the draw's. */
 static u32 ndsRendererEntryStillStamp(const NDSEntryPart *part)
 {
@@ -1400,6 +1470,7 @@ static void ndsRendererEntryStillWrite(NDSEntryStill *still,
     NDSGxStream stream;
     u32 i;
 
+    still->moved = sNdsEntryStillsMoved;
     if (stamp == still->stamp)
     {
         return;
@@ -1435,15 +1506,42 @@ static s32 __attribute__((noinline))
 ndsRendererEntryStillDraw(const NDSEntryPart *part, const NDSEntryPartDraw *draw)
 {
     NDSEntryStill *const still = &sNdsEntryStills[NDS_ENTRY_STILL_ARWING];
-    const u32 stamp = (still->heap == gNdsTaskmanHeapGeneration + 1u) ?
-        ndsRendererEntryStillStamp(part) : 0u;
 
+    if (ndsRendererEntryStillStood(still) == FALSE)
+    {
+        const u32 stamp = (still->heap == gNdsTaskmanHeapGeneration + 1u) ?
+            ndsRendererEntryStillStamp(part) : 0u;
+
+        if (stamp == 0u)
+        {
+            return FALSE;
+        }
+        ndsRendererEntryStillWrite(still, &part, draw, stamp);
+    }
+    ndsRendererEntryStillName(still);
+    return TRUE;
+}
+
+/* (Nothing in the words is the draw's: ndsRendererEntryStillStamp.) */
+s32 ndsRendererEntryStillAhead(const NDSEntryPart *part)
+{
+    NDSEntryStill *const still = &sNdsEntryStills[NDS_ENTRY_STILL_ARWING];
+    NDSEntryPartDraw draw;
+    u32 stamp;
+
+    if ((still->heap != gNdsTaskmanHeapGeneration + 1u) || (still->stamp != 0u) ||
+        (part->root_index != still->root_index) || (part->fixed != 0u))
+    {
+        return FALSE;
+    }
+    memset(&draw, 0, sizeof(draw));
+    stamp = (ndsRendererEntryPartReady(part, &draw) != FALSE) ?
+        ndsRendererEntryStillStamp(part) : 0u;
     if (stamp == 0u)
     {
         return FALSE;
     }
-    ndsRendererEntryStillWrite(still, &part, draw, stamp);
-    ndsRendererEntryStillName(still);
+    ndsRendererEntryStillWrite(still, &part, &draw, stamp);
     return TRUE;
 }
 
@@ -1453,6 +1551,7 @@ void ndsRendererEntryStillTree(const NDSEntryPart *const *parts,
                                const NDSEntryPartDraw *draw)
 {
     NDSEntryStill *const still = &sNdsEntryStills[NDS_ENTRY_STILL_TREE];
+    const s32 stood = ndsRendererEntryStillStood(still);
     u32 stamp = 0u;
     u32 i;
 
@@ -1465,7 +1564,7 @@ void ndsRendererEntryStillTree(const NDSEntryPart *const *parts,
         const NDSEntryPart *const part = parts[i];
         const u32 own = ((part != NULL) && (part->root_index == still->root_index + i) &&
                          (part->joint != 0u) && (part->flags == 0u)) ?
-            ndsRendererEntryStillStamp(part) : 0u;
+            ((stood != FALSE) ? 1u : ndsRendererEntryStillStamp(part)) : 0u;
 
         if (own == 0u)
         {
@@ -1473,7 +1572,10 @@ void ndsRendererEntryStillTree(const NDSEntryPart *const *parts,
         }
         stamp = (stamp ^ own) * 0x01000193u;
     }
-    ndsRendererEntryStillWrite(still, parts, draw, stamp | 1u);
+    if (stood == FALSE)
+    {
+        ndsRendererEntryStillWrite(still, parts, draw, stamp | 1u);
+    }
     sNdsEntryStillTree = still;
 }
 

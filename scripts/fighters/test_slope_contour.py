@@ -197,10 +197,10 @@ def changed(file, change=None):
     return text
 
 
-def linked(folder, entry, texts, units):
-    """`units` (a file, those of `texts` too, and its state) linked around the function `entry`; -> the image and its symbols."""
+def linked(folder, entries, texts, units):
+    """`units` (a file, those of `texts` too, and its state) linked around the functions `entries`; -> the image and its symbols."""
     folder.mkdir(parents=True, exist_ok=True)
-    for name, text in {**texts, 'nds_build_config.h': CONFIG, 'layout.ld': LAYOUT.replace('play', entry)}.items():
+    for name, text in {**texts, 'nds_build_config.h': CONFIG, 'layout.ld': LAYOUT.replace('play', entries.split()[0])}.items():
         (folder / name).write_text(text, encoding='utf-8')
     flags = ['-std=gnu11', '-O2', '-ffunction-sections', '-fdata-sections', '-march=armv5te', '-mtune=arm946e-s', '-w',
              '-Wno-error=int-conversion', f'-I{folder}', '-D_LANGUAGE_C', '-DSSB64_TARGET_NDS', '-DREGION_US', '-DAVOID_UB', '-DARM9', f'-I{ROOT}/include',
@@ -213,7 +213,7 @@ def linked(folder, entry, texts, units):
         run(GCC + 'gcc', *(['-march=armv5te'] if path.suffix == '.s' else flags), state, '-c', path, '-o', objects[-1])
     elf = folder / 't.elf'
     run(GCC + 'gcc', '-march=armv5te', '-mthumb', '-nostartfiles', '-T', folder / 'layout.ld', '-Wl,--gc-sections',
-        f'-Wl,-u,{entry}', '-Wl,--no-warn-rwx-segments', *objects, '-o', elf, '-lgcc', '-lc', '-lm', '-lgcc')
+        *(f'-Wl,-u,{name}' for name in entries.split()), '-Wl,--no-warn-rwx-segments', *objects, '-o', elf, '-lgcc', '-lc', '-lm', '-lgcc')
     names = {l.split()[2]: int(l.split()[0], 16) for l in run(GCC + 'nm', elf).splitlines() if len(l.split()) == 3}
     return elf.read_bytes(), names
 

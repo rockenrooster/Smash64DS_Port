@@ -2393,8 +2393,27 @@ __attribute__((used)) volatile u32 gNdsTraIBadDescKind;
 __attribute__((used)) volatile u32 gNdsTraIBadDescScript;
 __attribute__((used)) volatile u32 gNdsTraIBadDescSite;
 
+/* A DObj that only holds a path for another to follow. Sector Z's Arwing has one for
+ * its roll (map_dobjs[11]): the source follows the track itself when it draws
+ * (func_ovl2_80106730) and never reads the DObj's own place, which has no matrix
+ * either. Working it out was 5.6K ticks a tick, half of the ship's flight
+ * (24 December 2026). */
+static const DObj *sNdsTraIGuide;
+static u32 sNdsTraIGuideHeap;
+
+void ndsTraIGuideSet(const DObj *dobj)
+{
+    sNdsTraIGuide = dobj;
+    sNdsTraIGuideHeap = gNdsTaskmanHeapGeneration;
+}
+
 sb32 ndsTraIDescUsable(DObj *dobj, const AObj *aobj, u32 site)
 {
+    if ((site == 1u) && (dobj == sNdsTraIGuide) &&
+        (sNdsTraIGuideHeap == gNdsTaskmanHeapGeneration))
+    {
+        return FALSE;
+    }
     if ((aobj->interpolate != NULL) &&
         (ndsRelocPointerRangeInLoadedFiles(aobj->interpolate, 16u) != FALSE))
     {

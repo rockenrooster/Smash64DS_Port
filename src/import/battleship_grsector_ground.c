@@ -125,6 +125,7 @@ void guMtxF2L(f32 mf[4][4], Mtx *m);
 #define llFoxSpecial3_2EB4_AnimJoint NDS_RELOC_LVALUE(0x2eb4u)
 
 void ndsBaseGRCommonSetupInitAll(void);
+void ndsTraIGuideSet(const DObj *dobj);     /* battleship_sys_objanim.c */
 
 #include "../../decomp/BattleShip-main/decomp/src/gr/grcommon/grsector.c"
 
@@ -158,6 +159,7 @@ void ndsGRSectorSetupInitAll(void)
     const u32 bytes = ndsRendererEntryStillWords(161u, 0x1fa0u, 1u) * sizeof(u32);
 
     ndsBaseGRCommonSetupInitAll();
+    ndsTraIGuideSet(gGRCommonStruct.sector.map_dobjs[11]);
     if ((bytes != 0u) &&
         ((u32)((uintptr_t)gSYTaskmanGeneralHeap.end -
                (uintptr_t)gSYTaskmanGeneralHeap.ptr) >=

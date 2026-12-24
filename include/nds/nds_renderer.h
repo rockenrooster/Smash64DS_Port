@@ -1047,6 +1047,8 @@ typedef struct NDSEntryPartDraw {
 const NDSEntryPart *ndsRendererEntryPartFind(const void *dl, u32 *known);
 /* Whether parts can be made ahead of their draw and leave some for the rest. */
 s32 ndsRendererEntryPartsRoom(void);
+/* Another number whenever a part, or an image it shows, may be gone. */
+u32 ndsRendererEntryPartsState(void);
 u32 ndsRendererEntryPartVariants(u32 owner_asset_id, u32 root_offset);
 u32 ndsRendererEntryPartFixed(u32 owner_asset_id, u32 root_offset, u32 geometry_mode);
 const NDSEntryPart *ndsRendererEntryPartMake(
@@ -1068,6 +1070,9 @@ void ndsRendererEntryStillLend(u32 still, u32 owner_asset_id, u32 root_offset,
                                u32 root_count, u32 *words);
 /* A content's tree by its first list, at the match's load. */
 void ndsRendererEntryStillTreeLend(const void *dl);
+/* The words of a lent root before its first draw, which finds them then. TRUE: there were
+ * none, and they are written now. */
+s32 ndsRendererEntryStillAhead(const NDSEntryPart *part);
 /* Behind ndsRendererEntryPartsBegin: the NDS_ENTRY_STILL_ROOTS parts to come. */
 void ndsRendererEntryStillTree(const NDSEntryPart *const *parts,
                                const NDSEntryPartDraw *draw);

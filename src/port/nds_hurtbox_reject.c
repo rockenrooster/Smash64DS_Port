@@ -3008,6 +3008,149 @@ int NDS_SMALL ndsJointWorldPosition(DObj *joint, Vec3f *vec)
     return 1;
 }
 
+/* THE SAME FOR A PICTURE (24 December 2026): a joint's world to hang something drawn
+ * on. The glow at the end of Samus's grapple beam has a joint fourteen deep, and the
+ * walks above compose that at Q26, the lock walk at 1,070 ticks a joint: 15K a picture
+ * for as long as she holds it out, and 34K where that walk gave up on the way and the
+ * floats' went over all of it again. The hit boxes' kernel takes a fifth of it and is
+ * off by a fraction of a unit. No tick may ask here: what the game remembers comes
+ * from one walk.
+ *
+ * On the lock walk the source multiplies a joint's rows by the scales from the root
+ * down to it and divides its columns by those down to its parent
+ * (gmCollisionSetMatrixNcs), which are just what the parent's rows were multiplied by.
+ * What is left are the turns alone, each bone as long as the scales down to its parent
+ * make it (`size`), and in the end the joint's rows times its own. Taken step by step,
+ * a flat joint has the next one divided by next to nothing: one of the beam's is 0.008
+ * along one axis, and the cells of the walk above end at 4. */
+static int NDS_SMALL
+ndsJointNodeLock(NDSHbNode *node, const NDSHbNode *parent, const DObj *dobj,
+                 NDSHbRoot *root, f32 size[3])
+{
+    static const u32 no_local = 0u;     /* FTParts.transform_update_mode */
+    const f32 *const translate = &dobj->translate.vec.f.x;
+    const f32 *const scale = &dobj->scale.vec.f.x;
+    DObj turned;                        /* what the kernel reads of it */
+    u32 c;
+
+    if (parent != NULL)
+    {
+        turned.rotate.vec.f = dobj->rotate.vec.f;
+        for (c = 0u; c < 3u; c++)
+        {
+            (&turned.translate.vec.f.x)[c] = translate[c] * size[c];
+            (&turned.scale.vec.f.x)[c] = 1.0F;
+            size[c] *= scale[c];
+        }
+        dobj = &turned;
+    }
+    else
+    {
+        /* The root's own is in *root, without the sign of a mirrored axis. */
+        for (c = 0u; c < 3u; c++)
+        {
+            size[c] = (scale[c] < 0.0F) ? -1.0F : 1.0F;
+        }
+    }
+    return ndsHbNodeMake(node, parent, dobj, (const FTParts *)(const void *)&no_local,
+                         TRUE, root);
+}
+
+static const NDSCfxMtx *NDS_SMALL
+ndsJointWorldDrawn(DObj *joint, NDSCfxMtx *scratch)
+{
+    const DObj *chain[NDS_HB_CHAIN_MAX];
+    const DObj *cursor = joint;
+    const NDSHbWorld *slot;
+    const NDSHbNode *node;
+    const FTStruct *fp;
+    NDSHbNode path[2];
+    NDSHbRoot root;
+    f32 size[3] = { 1.0F, 1.0F, 1.0F };
+    u32 depth = 0u;
+    u32 n;
+    u32 c;
+
+    if ((joint == NULL) || (joint == DOBJ_PARENT_NULL) ||
+        (joint->parent_gobj == NULL) ||
+        ((fp = ftGetStruct(joint->parent_gobj)) == NULL) ||
+        (ftGetParts(joint) == NULL))
+    {
+        return NULL;
+    }
+    if (ftGetParts(joint)->unk_dobjtrans_0x5 != 0)
+    {
+        /* The source's own walk has been here (a shield's test): only loaded. */
+        return ndsJointWorldOf(joint, scratch);
+    }
+    slot = ndsHbSlot(joint);
+    if ((slot->dobj == joint) && (slot->epoch == gNdsHurtboxLatchEpoch) &&
+        (slot->lock == ((fp->is_use_animlocks != FALSE) ? 1u : 0u)))
+    {
+        return &slot->world;
+    }
+    if ((gNdsFtrLeanSinHalf == NULL) || (gNdsFtrLeanSinHalf[0x3ff] == 0u))
+    {
+        return ndsJointWorldOf(joint, scratch);
+    }
+    for (;;)
+    {
+        const FTParts *parts = ftGetParts(cursor);
+
+        /* A world the source holds without a local is no node's. */
+        if ((parts == NULL) || (depth >= NDS_HB_CHAIN_MAX) ||
+            ((parts->transform_update_mode == 0) &&
+             (parts->unk_dobjtrans_0x5 != 0)))
+        {
+            return ndsJointWorldOf(joint, scratch);
+        }
+        chain[depth++] = cursor;
+        if (cursor->parent == DOBJ_PARENT_NULL)
+        {
+            break;
+        }
+        cursor = cursor->parent;
+    }
+    for (n = 0u; n < depth; n++)
+    {
+        const DObj *const dobj = chain[depth - 1u - n];
+        const FTParts *const parts = ftGetParts(dobj);
+        const NDSHbNode *const parent = (n != 0u) ? &path[~n & 1u] : NULL;
+
+        if (((fp->is_use_animlocks != FALSE) ?
+                 ndsJointNodeLock(&path[n & 1u], parent, dobj, &root, size) :
+                 ndsHbNodeMake(&path[n & 1u], parent, dobj, parts, FALSE, &root)) == 0)
+        {
+            return ndsJointWorldOf(joint, scratch);
+        }
+        if ((n == 0u) && (fp->is_use_animlocks == FALSE) &&
+            (parts->transform_update_mode == 0))
+        {
+            ndsHbNodeMirror(&path[0], dobj);
+        }
+    }
+    node = &path[~n & 1u];
+    for (n = 0u; n < 3u; n++)
+    {
+        const int32_t row = ndsHbToFixed(size[n], 16u);
+
+        if ((row == NDS_COLLISION_F32_OVERFLOW) ||
+            (ndsCfxAbs32(row) >= (INT32_C(8) << 16)))
+        {
+            return ndsJointWorldOf(joint, scratch);
+        }
+        for (c = 0u; c < 3u; c++)
+        {
+            /* Q14 x Q14 x Q16 to Q26 */
+            scratch->r[n][c] = (int32_t)
+                (((int64_t)(node->r[n][c] * root.scale) * row) >> 18);
+        }
+        scratch->t[n] = root.at[n] + (int32_t)
+            (((int64_t)node->at[n] * root.scale) >> 14);
+    }
+    return scratch;
+}
+
 /* lbcommon.c func_ovl0_800C9A38's branch for a held item on a non-root joint
  * without animation locks: the attach joint's local with its rows normalized,
  * each column c then divided by the length of the parent world's row c, the
@@ -3050,7 +3193,7 @@ ndsJointItemAttach(DObj *attach, const Vec2f *shuffle, s32 m[4][4])
             return 0;
         }
     }
-    w = ndsJointWorldOf(attach->parent, &scratch);
+    w = ndsJointWorldDrawn(attach->parent, &scratch);
     if ((w == NULL) || (ndsHbLocalFromDObj(&local, attach) == 0) ||
         (ndsCfxRowScales(&local, NULL, NULL, NULL, inv_l) == 0) ||
         (ndsCfxRowScales(w, NULL, NULL, NULL, inv_w) == 0))
@@ -3189,7 +3332,7 @@ int NDS_SMALL ndsJointWorldMatrix(DObj *joint, s32 m[4][4], f32 *row0)
     {
         return 0;
     }
-    w = ndsJointWorldOf(joint, &scratch);
+    w = ndsJointWorldDrawn(joint, &scratch);
     if (w == NULL)
     {
         return 0;

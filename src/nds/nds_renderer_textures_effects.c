@@ -2174,6 +2174,7 @@ NDS_RENDERER_COLD void ndsRendererHardwareDiscardTextureCache(void)
         sNdsRendererRebirthHaloTextureName[i] = 0u;
     }
     ndsNativeThunderGroundReleaseCoverageTextures();
+    sNdsEntryStillsMoved++;
     for (i = 0u; i < NDS_ENTRY_EFFECT_TEXTURE_COUNT; i++)
     {
         ndsRendererHardwareReleaseIFCommonCloudAtlas(
