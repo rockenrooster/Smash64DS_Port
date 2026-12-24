@@ -295,10 +295,14 @@ u16 dITManagerAppearanceRatesMax[] =
 
 /* decomp mp/mptypes.h:164-167: one u8 weight per common kind
  * (nITKindCommonStart..nITKindCommonEnd). MPItemWeights is incomplete in the
- * port, so index its bytes. */
+ * port, so index its bytes. They lie in the stage's file, which the loader
+ * turns word by word (ndsRelocTurnFile): the four of a word stand in reverse.
+ * Read in order until 2026-12-23, every four kinds had each other's weights:
+ * Dream Land's 70 crates, 40 barrels, 120 capsules and no egg were no crate,
+ * 120 barrels, 40 capsules and 70 eggs (scripts/items/test_item_weights.py). */
 static u8 ndsItItemWeight(const MPItemWeights *weights, s32 kind)
 {
-    return ((const u8 *)weights)[kind];
+    return ((const u8 *)weights)[kind ^ 3];
 }
 
 /* src/import/battleship_ifcommon_item_arrow.c, declared in if/interface.h.
