@@ -168,3 +168,74 @@ def test_each_picture_has_its_uploads(tmp_path):
     program = compiled(tmp_path, 'later', text.replace('/* RING */', str(ring)))
     ran = subprocess.run([str(program)], capture_output=True, text=True)
     assert ran.returncode == 0, ran.stdout[-2000:]
+
+
+FULL = r'''
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+typedef uint32_t u32;
+#define NDS_COLD
+/* libnds's lists (videoGL.h): node 0 and 1 are the neighbours in memory, 2 and 3 those in the list of the free or the taken. */
+typedef struct s_SingleBlock { u32 indexOut; struct s_SingleBlock *node[4]; } s_SingleBlock;
+typedef struct { s_SingleBlock *firstBlock, *firstEmpty; } s_vramBlock;
+static struct { s_vramBlock *vramBlocks[2]; } glGlobalData;
+#define CHECK(x) do { if (!(x)) { printf("line %d: %s (step %u)\n", __LINE__, #x, step); exit(1); } } while (0)
+/* FUNCTIONS */
+#define COUNT 12u
+static s_SingleBlock blocks[2][COUNT];
+static s_vramBlock memory[2];
+static u32 step;
+
+static void take(s_vramBlock *m, s_SingleBlock *b)
+{
+    if (b->node[2]) b->node[2]->node[3] = b->node[3];
+    if (b->node[3]) b->node[3]->node[2] = b->node[2];
+    if (m->firstEmpty == b) m->firstEmpty = b->node[3];
+    b->indexOut = 1u;
+}
+/* vramBlock__deallocateBlock, but for joining neighbours: the head moves only if it was the free block behind this one. */
+static void give(s_vramBlock *m, s_SingleBlock *b)
+{
+    s_SingleBlock *before = b->node[0], *behind = b->node[1];
+
+    while (before && before->indexOut) before = before->node[0];
+    while (behind && behind->indexOut) behind = behind->node[1];
+    b->node[2] = before; b->node[3] = behind; b->indexOut = 0u;
+    if (before) before->node[3] = b;
+    if (behind) { behind->node[2] = b; if (m->firstEmpty == behind) m->firstEmpty = b; }
+}
+int main(void)
+{
+    u32 i, k, seed = 3u, lost = 0u;
+
+    ndsPlatformGlFindFree();        /* before libnds has any */
+    for (k = 0u; k < 2u; k++)
+    {
+        for (i = 0u; i < COUNT; i++) { blocks[k][i].node[0] = blocks[k][i].node[2] = i ? &blocks[k][i - 1u] : NULL; blocks[k][i].node[1] = blocks[k][i].node[3] = (i + 1u < COUNT) ? &blocks[k][i + 1u] : NULL; }
+        memory[k].firstBlock = memory[k].firstEmpty = blocks[k]; glGlobalData.vramBlocks[k] = &memory[k];
+    }
+    for (step = 0u; step < 200000u; step++)
+    {
+        s_vramBlock *m; s_SingleBlock *b; u32 found = 0u, there = 0u;
+
+        seed = seed * 1664525u + 1013904223u; k = (seed >> 9) & 1u; m = &memory[k];
+        b = &blocks[k][(seed >> 12) % COUNT];
+        /* (Mostly full: three want a block for each that gives one back.) */
+        if (b->indexOut && ((seed >> 20) & 3u)) continue;
+        if (b->indexOut) { give(m, b); lost += (m->firstEmpty == NULL); ndsPlatformGlFindFree(); } else take(m, b);
+        for (b = m->firstEmpty; b != NULL; b = b->node[3]) { CHECK(b->indexOut == 0u); found++; CHECK(found <= COUNT); }
+        for (i = 0u; i < COUNT; i++) there += (blocks[k][i].indexOut == 0u);
+        CHECK(found == there);
+    }
+    printf("%u times the head was lost", lost);
+    return (lost > 1000u) ? 0 : 2;
+}
+'''
+
+
+def test_a_full_memory_gets_its_free_blocks_back(tmp_path):
+    text = FULL.replace('/* FUNCTIONS */', '\n'.join(function(SOURCE, f'ndsPlatformGl{n}') for n in ('FindFreeIn', 'FindFree')))
+    ran = subprocess.run([str(compiled(tmp_path, 'full', text))], capture_output=True, text=True)
+    assert ran.returncode == 0, ran.stdout[-2000:]
+    print(ran.stdout)

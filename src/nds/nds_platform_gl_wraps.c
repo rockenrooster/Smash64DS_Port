@@ -5,8 +5,9 @@
  * mk/toolchain.mk), waits out a DMA0 copy, puts what libnds binds into a
  * recorded frame (glAssignColorTable too), refuses an upload whose VRAM
  * block split libnds's unchecked malloc would fail under the libc floor,
- * and keeps P8 V9's texel aliases (ndsPlatformGlTextureAlias: a name that
- * shows a holder's block; a deleted holder hands its block to an alias).
+ * keeps P8 V9's texel aliases (ndsPlatformGlTextureAlias: a name that
+ * shows a holder's block; a deleted holder hands its block to an alias), and
+ * finds the free blocks libnds loses in a full memory (ndsPlatformGlFindFree).
  * Uses the hold state and helpers defined above its include. */
 
 /* Texture writes the next scene makes while a frame with 3D is held would
@@ -505,6 +506,39 @@ static void ndsPlatformGlRecordTexture(void)
                 palette->addr : 0u);
 }
 
+/* A FULL MEMORY STAYED FULL FOR LIBNDS (2026-12-24). It keeps the free blocks of texture
+ * and of palette memory in a list each. A block given back is linked to the free ones on
+ * its two sides (vramBlock__deallocateBlock), and the list's head moves only when it was
+ * one of these. With no other free block the head stays NULL: whatever is given back from
+ * then on is never found, and every upload fails until the textures are reset, which is
+ * the next scene. The links are right even then, so the head is all that is missing: the
+ * first free block of all. */
+static NDS_COLD void ndsPlatformGlFindFreeIn(s_vramBlock *memory)
+{
+    s_SingleBlock *block = memory->firstBlock;
+
+    while ((block != NULL) && (block->indexOut != 0u))
+    {
+        block = block->node[1];
+    }
+    memory->firstEmpty = block;
+}
+
+static inline void ndsPlatformGlFindFree(void)
+{
+    u32 i;
+
+    for (i = 0u; i < 2u; i++)
+    {
+        s_vramBlock *const memory = glGlobalData.vramBlocks[i];
+
+        if ((memory != NULL) && (memory->firstEmpty == NULL))
+        {
+            ndsPlatformGlFindFreeIn(memory);
+        }
+    }
+}
+
 int __wrap_glTexImage2D(int target, int empty1, GL_TEXTURE_TYPE_ENUM type,
                         int sizeX, int sizeY, int empty2, int param,
                         const void *texture)
@@ -526,6 +560,7 @@ int __wrap_glTexImage2D(int target, int empty1, GL_TEXTURE_TYPE_ENUM type,
     result = __real_glTexImage2D(target, empty1, type, sizeX, sizeY, empty2,
                                  param, (later != FALSE) ? NULL : texture);
     ndsGxsRelease();
+    ndsPlatformGlFindFree();
     if ((later != FALSE) && (result != 0))
     {
         const gl_texture_data *const place =
@@ -563,6 +598,7 @@ int __wrap_glDeleteTextures(int n, int *names)
     ndsGxsHold();
     result = __real_glDeleteTextures(n, names);
     ndsGxsRelease();
+    ndsPlatformGlFindFree();
     if (glGlobalData.activeTexture != active)
     {
         ndsPlatformGlRecordTexture();
@@ -588,6 +624,7 @@ void __wrap_glColorTableEXT(int target, int empty1, u16 width, int empty2,
     __real_glColorTableEXT(target, empty1, width, empty2, empty3,
                            (later != FALSE) ? NULL : table);
     ndsGxsRelease();
+    ndsPlatformGlFindFree();
     if ((later != FALSE) && (glGlobalData.activeTexture != 0) &&
         (glGlobalData.activePalette != 0))
     {
