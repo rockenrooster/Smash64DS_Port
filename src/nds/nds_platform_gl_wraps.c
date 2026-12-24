@@ -505,6 +505,20 @@ static void ndsPlatformGlRecordTexture(void)
                 palette->addr : 0u);
 }
 
+/* The ARM9's own data memory, where the stack is too. libnds copies texels by DMA, and
+ * that does not see it: it takes what main memory has at the address. The shadows' image
+ * was made on the stack, and in each match that was reached through the menus -- its
+ * cover still on, so that no upload waited in the ring -- the fighters stood on black
+ * specks (owner's DS, 2026-12-24; the gate ROMs, which boot into the match, had it
+ * right). */
+#define NDS_GL_DTCM_BASE 0x02ff0000u
+#define NDS_GL_DTCM_BYTES 0x4000u
+
+static inline u32 ndsPlatformGlBesidesDma(const void *texels)
+{
+    return (((uintptr_t)texels - NDS_GL_DTCM_BASE) < NDS_GL_DTCM_BYTES) ? TRUE : FALSE;
+}
+
 int __wrap_glTexImage2D(int target, int empty1, GL_TEXTURE_TYPE_ENUM type,
                         int sizeX, int sizeY, int empty2, int param,
                         const void *texture)
@@ -512,6 +526,11 @@ int __wrap_glTexImage2D(int target, int empty1, GL_TEXTURE_TYPE_ENUM type,
     const u32 later = ((texture != NULL) && (type != GL_NOTEXTURE) &&
                        (type != GL_COMPRESSED)) ?
         ndsPlatformGlUnderPicture() : FALSE;
+    /* (GL_RGB's are copied by the processor.) */
+    const u32 by_hand = ((later == FALSE) && (texture != NULL) &&
+                         (type != GL_NOTEXTURE) && (type != GL_COMPRESSED) &&
+                         (type != GL_RGB)) ?
+        ndsPlatformGlBesidesDma(texture) : FALSE;
     int result;
 
     ndsPlatformTransitionThawIf3DShown();
@@ -523,8 +542,8 @@ int __wrap_glTexImage2D(int target, int empty1, GL_TEXTURE_TYPE_ENUM type,
     /* New texels into a block aliases show: they keep the old ones (V9). */
     ndsPlatformGlTextureAliasHandOver(glGlobalData.activeTexture);
     ndsGxsHold();
-    result = __real_glTexImage2D(target, empty1, type, sizeX, sizeY, empty2,
-                                 param, (later != FALSE) ? NULL : texture);
+    result = __real_glTexImage2D(target, empty1, type, sizeX, sizeY, empty2, param,
+                                 ((later | by_hand) != FALSE) ? NULL : texture);
     ndsGxsRelease();
     if ((later != FALSE) && (result != 0))
     {
@@ -535,6 +554,19 @@ int __wrap_glTexImage2D(int target, int empty1, GL_TEXTURE_TYPE_ENUM type,
         {
             ndsPlatformGlLater(place->vramAddr, texture, place->texSize,
                                (type == GL_RGB) ? TRUE : FALSE);
+        }
+    }
+    else if ((by_hand != FALSE) && (result != 0))
+    {
+        const gl_texture_data *const place =
+            ndsPlatformGlTextureRecord(glGlobalData.activeTexture);
+
+        if (place != NULL)
+        {
+            const NDSGlLaterCopy whole = {
+                place->vramAddr, texture, (place->texSize + 3u) & ~3u, 0u };
+
+            ndsPlatformGlLaterPlace(&whole);
         }
     }
 #if NDS_TICK_HUD

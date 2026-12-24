@@ -1183,7 +1183,8 @@ NDS_RENDERER_COLD s32 ndsRendererHardwarePrepareShadowTexture(const u32 *image)
 {
     static const u16 kWhite[8] = { 0x7FFFu, 0x7FFFu, 0x7FFFu, 0x7FFFu,
                                    0x7FFFu, 0x7FFFu, 0x7FFFu, 0x7FFFu };
-    u8 texels[16u * 16u] __attribute__((aligned(4)));
+    /* (Not on the stack: libnds copies by DMA, which does not see it.) */
+    u8 *const texels = (u8 *)(void *)sNdsRendererHardwareTextureScratch;
     int name = 0;
     int palette = -1;
     u32 i;
@@ -1196,7 +1197,7 @@ NDS_RENDERER_COLD s32 ndsRendererHardwarePrepareShadowTexture(const u32 *image)
     {
         return FALSE;
     }
-    for (i = 0u; i < sizeof(texels); i++)
+    for (i = 0u; i < (16u * 16u); i++)
     {
         /* A team's alpha, 180 of 255 (ftcommondata.c:353); without teams it is 160,
          * which the polygon's own alpha makes of it. */
