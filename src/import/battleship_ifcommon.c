@@ -2,6 +2,7 @@
 #include <ft/fighter.h>
 #include <gm/generic.h>
 #include <gm/gmsound.h>
+#include <nds/nds_battle.h>
 #include <nds/nds_battle_hud.h>
 #include <nds/nds_ifcommon_oam.h>
 #include <nds/nds_renderer.h>
@@ -1135,6 +1136,61 @@ u32 ndsIFCommonGetBattleHudEmblem(u32 player, NDSBattleHudEmblemState *out)
     return (out->pixels != NULL) ? TRUE : FALSE;
 }
 
+static u32 ndsIFCommonHudKeyWord(u32 key, u32 value)
+{
+    return (key ^ value) * 16777619u;
+}
+
+static u32 ndsIFCommonHudKeyFloat(u32 key, f32 value)
+{
+    union { f32 f; u32 u; } bits;
+
+    bits.f = value;
+    return ndsIFCommonHudKeyWord(key, bits.u);
+}
+
+/* Everything the two above read that a battle changes; 0 for nothing to draw. */
+void ndsIFCommonBattleHudMeterKeys(u32 player, u32 *digits, u32 *emblem)
+{
+    const IFPlayerDamage *meter = &sIFCommonPlayerDamageInterface[player];
+    const SObj *sobj = (meter->interface_gobj != NULL) ?
+        SObjGetStruct(meter->interface_gobj) : NULL;
+    u32 count = meter->char_display_count;
+    u32 key = 0u;
+    u32 i;
+
+    if ((meter->is_show_interface != FALSE) &&
+        ((gSCManagerBattleState->players[player].stock_count >= 0) ||
+         (meter->dead_stopupdate_wait != 0)))
+    {
+        if (count > NDS_BATTLE_HUD_DAMAGE_CHARS)
+        {
+            count = NDS_BATTLE_HUD_DAMAGE_CHARS;
+        }
+        key = ndsIFCommonHudKeyFloat(2166136261u, meter->scale);
+        key = ndsIFCommonHudKeyWord(key, (u32)meter->damage);
+        key = ndsIFCommonHudKeyWord(key, (u32)meter->color_id | (count << 8));
+        for (i = 0u; i < count; i++)
+        {
+            key = ndsIFCommonHudKeyFloat(key, meter->chars[i].pos.x);
+            key = ndsIFCommonHudKeyFloat(key, meter->chars[i].pos.y);
+            key = ndsIFCommonHudKeyWord(key, meter->chars[i].image_id);
+        }
+    }
+    *digits = key;
+    key = 0u;
+    if ((sobj != NULL) && ((sobj->sprite.attr & SP_HIDDEN) == 0u))
+    {
+        key = ndsIFCommonHudKeyWord(2166136261u, (u32)(uintptr_t)sobj->sprite.bitmap);
+        key = ndsIFCommonHudKeyFloat(key, sobj->pos.x);
+        key = ndsIFCommonHudKeyFloat(key, sobj->pos.y);
+        key = ndsIFCommonHudKeyWord(key, (u32)sobj->sprite.red |
+                                         ((u32)sobj->sprite.green << 8) |
+                                         ((u32)sobj->sprite.blue << 16));
+    }
+    *emblem = key;
+}
+
 s32 ndsIFCommonBattleHudInterfaceVisible(void)
 {
     u32 player;
@@ -1194,6 +1250,12 @@ void ndsIFCommonRecordHUDState(void)
     }
 
     gNdsIFCommonHUDRecordCount++;
+    /* The lower screen leaves out these pictures (ndsPlatformRenderDebugHud). */
+    if ((gNdsBattleFrameTicks == 1u) &&
+        ((gNdsBattlePlayablePacingPresentedFrames & 1u) != 0u))
+    {
+        return;
+    }
 
     for (player = 0u; player < (u32)GMCOMMON_PLAYERS_MAX; player++)
     {

@@ -69,6 +69,9 @@ u32 ndsIFCommonGetBattleHudDamageState(u32 player,
 /* Same TU: FALSE when that player's meter has no emblem to draw (no meter,
  * the source's hidden placeholder, or a sprite that is not one I4 bitmap). */
 u32 ndsIFCommonGetBattleHudEmblem(u32 player, NDSBattleHudEmblemState *out);
+/* Same TU: a key each for what those two would tell. The lower screen looks at four
+ * meters every other picture, and asks for the state itself when its key has moved. */
+void ndsIFCommonBattleHudMeterKeys(u32 player, u32 *digits, u32 *emblem);
 /* Same TU: the source x the scene laid that player's meter out at
  * (gIFCommonPlayerInterface.player_pos_x: VS's table or the 1P game's). */
 s32 ndsIFCommonGetBattleHudPlayerX(u32 player);

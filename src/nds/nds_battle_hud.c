@@ -99,7 +99,22 @@ static const s16 sNdsBattleHudBonusTimerX[8] = {
     NDS_BATTLE_HUD_SOURCE_SCALE(231), NDS_BATTLE_HUD_SOURCE_SCALE(264)
 };
 #endif
-static u32 sNdsBattleHudStateHash = 0xffffffffu;
+/* The screen is drawn in parts: the timer, then of each player the stock row, the
+ * digits and the emblem, in the order their sprites take, the source's. Each has the
+ * key of what it shows. A part whose key has moved is drawn again over its own sprites,
+ * as long as it needs as many of them; anything else (a player, the 1P team's row, a
+ * score) draws all of them again, which every digit that moved used to: 24K ticks, in
+ * the pictures that had a hit to show as well (2026-12-23). */
+#define NDS_BATTLE_HUD_PLAYER_PARTS 3u
+#define NDS_BATTLE_HUD_PARTS (1u + NDS_BATTLE_HUD_PLAYERS * NDS_BATTLE_HUD_PLAYER_PARTS)
+typedef struct NDSBattleHudPart {
+    u32 key;
+    u8 first;                           /* its sprites */
+    u8 count;
+} NDSBattleHudPart;
+static NDSBattleHudPart sNdsBattleHudParts[NDS_BATTLE_HUD_PARTS];
+static u32 sNdsBattleHudRestKey;
+static u32 sNdsBattleHudDrawn;          /* FALSE: nothing of the above counts */
 
 volatile u32 gNdsBattleHudPrepareCount;
 volatile u32 gNdsBattleHudRenderCount;
@@ -111,28 +126,6 @@ static u32 ndsBattleHudMix(u32 hash, u32 value)
 {
     hash ^= value;
     return hash * 16777619u;
-}
-
-static u32 ndsBattleHudFloatBits(f32 value)
-{
-    union {
-        f32 f;
-        u32 u;
-    } bits;
-
-    bits.f = value;
-    return bits.u;
-}
-
-static u32 ndsBattleHudDamage(u32 player)
-{
-    switch (player)
-    {
-    case 0u: return gNdsIFCommonHUDP0DamageCurrent;
-    case 1u: return gNdsIFCommonHUDP1DamageCurrent;
-    case 2u: return gNdsIFCommonHUDP2DamageCurrent;
-    default: return gNdsIFCommonHUDP3DamageCurrent;
-    }
 }
 
 static u32 ndsBattleHudStock(u32 player)
@@ -183,56 +176,6 @@ static u32 ndsBattleHudDisplaySeconds(void)
         remain += 59u;
     }
     return remain / 60u;
-}
-
-static u32 ndsBattleHudFingerprint(
-    const NDSBattleHudDamageState damage_state[NDS_BATTLE_HUD_PLAYERS])
-{
-    u32 hash = 2166136261u;
-    u32 player;
-
-    hash = ndsBattleHudMix(hash, gNdsIFCommonHUDRecordCount != 0u);
-    hash = ndsBattleHudMix(hash, gNdsIFCommonHUDActivePlayerMask);
-    hash = ndsBattleHudMix(hash, gNdsIFCommonHUDShowDamageMask);
-    hash = ndsBattleHudMix(hash, gNdsIFCommonHUDDamageFlashMask);
-    hash = ndsBattleHudMix(hash, gNdsIFCommonHUDSingleStockMask);
-    hash = ndsBattleHudMix(hash, gNdsIFCommonHUDTimerVisible);
-    hash = ndsBattleHudMix(hash, ndsBattleHudDisplaySeconds());
-    for (player = 0u; player < NDS_BATTLE_HUD_PLAYERS; player++)
-    {
-        u32 character;
-
-        hash = ndsBattleHudMix(hash, ndsBattleHudDamage(player));
-        hash = ndsBattleHudMix(hash, ndsBattleHudStock(player));
-        hash = ndsBattleHudMix(hash, ndsBattleHudFkind(player));
-        hash = ndsBattleHudMix(hash, ndsBattleHudCostume(player));
-        hash = ndsBattleHudMix(hash, ndsP4PlayerContent(player));
-        hash = ndsBattleHudMix(hash,
-                               ndsBattleHudFloatBits(damage_state[player].scale));
-        hash = ndsBattleHudMix(hash, (u32)damage_state[player].damage);
-        hash = ndsBattleHudMix(hash, damage_state[player].color_r);
-        hash = ndsBattleHudMix(hash, damage_state[player].color_g);
-        hash = ndsBattleHudMix(hash, damage_state[player].color_b);
-        hash = ndsBattleHudMix(hash, damage_state[player].color_id);
-        hash = ndsBattleHudMix(hash, damage_state[player].is_update_anim);
-        hash = ndsBattleHudMix(hash, damage_state[player].char_count);
-        hash = ndsBattleHudMix(hash, damage_state[player].visible);
-        for (character = 0u; character < NDS_BATTLE_HUD_DAMAGE_CHARS;
-             character++)
-        {
-            hash = ndsBattleHudMix(
-                hash, ndsBattleHudFloatBits(
-                          damage_state[player].chars[character].pos_x));
-            hash = ndsBattleHudMix(
-                hash, ndsBattleHudFloatBits(
-                          damage_state[player].chars[character].pos_y));
-            hash = ndsBattleHudMix(
-                hash, damage_state[player].chars[character].image_id);
-            hash = ndsBattleHudMix(
-                hash, damage_state[player].chars[character].visible);
-        }
-    }
-    return hash;
 }
 
 static u16 *ndsBattleHudAlloc(FILE *file, SpriteSize size, u32 bytes)
@@ -362,7 +305,7 @@ static u32 ndsBattleHudPrepare(void)
     memset(sNdsBattleHudEmblemValid, 0, sizeof(sNdsBattleHudEmblemValid));
     oamClear(&oamSub, 0, 128);
     oamUpdate(&oamSub);
-    sNdsBattleHudStateHash = 0xffffffffu;
+    sNdsBattleHudDrawn = FALSE;
     sNdsBattleHudPrepared = TRUE;
     gNdsBattleHudPrepareCount++;
     return TRUE;
@@ -568,53 +511,6 @@ static void ndsBattleHudDrawScores(u32 *next_id)
     }
 }
 
-static void ndsBattleHudSetDamageOam(
-    u32 *next_id, u32 player, s32 center_x, s32 center_y, u16 *gfx,
-    u32 palette, f32 scale)
-{
-    u32 scale_q8;
-    u32 inverse_q8;
-    s32 half_bounds = NDS_BATTLE_HUD_DAMAGE_CELL_SIZE / 2;
-    sb32 size_double = FALSE;
-
-    if ((*next_id >= NDS_BATTLE_HUD_MAX_OAM) || (gfx == NULL))
-    {
-        return;
-    }
-    if (scale <= 0.0F)
-    {
-        scale = 1.0F;
-    }
-    scale_q8 = (u32)(scale * 256.0F + 0.5F);
-    if (scale_q8 == 0u)
-    {
-        scale_q8 = 1u;
-    }
-    inverse_q8 = (65536u + (scale_q8 / 2u)) / scale_q8;
-    if (inverse_q8 > 0x7fffu)
-    {
-        inverse_q8 = 0x7fffu;
-    }
-
-    /* The AOT damage glyph is centred in a transparent 32x32 cell, so the
-     * source IFDCharacter position is also the DS affine pivot.  Normal
-     * Mario/Fox hit deltas keep the source bounce <=2x and therefore fit the
-     * 32x32 nominal bounds.  Preserve the source's unbounded scale for larger
-     * deltas by enabling the hardware double-size bounds only when needed. */
-    if (scale_q8 > 512u)
-    {
-        size_double = TRUE;
-        half_bounds = NDS_BATTLE_HUD_DAMAGE_CELL_SIZE;
-    }
-    oamRotateScale(&oamSub, (int)player, 0,
-                   (int)inverse_q8, (int)inverse_q8);
-    oamSet(&oamSub, (int)*next_id,
-           (int)(center_x - half_bounds), (int)(center_y - half_bounds),
-           0, (int)palette, SpriteSize_32x32, SpriteColorFormat_16Color,
-           gfx, (int)player, size_double, false, false, false, false);
-    (*next_id)++;
-}
-
 static u32 ndsBattleHudMakeDecimal(u32 value, u8 *digits, u32 max_digits)
 {
     u32 divisor = 1u;
@@ -637,9 +533,12 @@ static u32 ndsBattleHudMakeDecimal(u32 value, u8 *digits, u32 max_digits)
 static void ndsBattleHudDrawDamage(
     u32 player, const NDSBattleHudDamageState *state, u32 *next_id)
 {
+    s32 half_bounds = NDS_BATTLE_HUD_DAMAGE_CELL_SIZE / 2;
+    sb32 size_double = FALSE;
+    u32 scale_q8 = 0u;
     u32 i;
 
-    if ((state == NULL) || (state->visible == 0u))
+    if (state->visible == 0u)
     {
         return;
     }
@@ -649,16 +548,48 @@ static void ndsBattleHudDrawDamage(
         u32 glyph = character->image_id;
 
         if ((character->visible == 0u) ||
-            (glyph >= NDS_BATTLE_HUD_DAMAGE_GLYPHS))
+            (glyph >= NDS_BATTLE_HUD_DAMAGE_GLYPHS) ||
+            (*next_id >= NDS_BATTLE_HUD_MAX_OAM) ||
+            (sNdsBattleHudDamageGfx[glyph] == NULL))
         {
             continue;
         }
-        ndsBattleHudSetDamageOam(
-            next_id, player,
-            ndsBattleHudSourceCoord(character->pos_x),
-            ndsBattleHudSourceCoord(character->pos_y),
-            sNdsBattleHudDamageGfx[glyph],
-            NDS_BATTLE_HUD_DAMAGE_PALETTE_BASE + player, state->scale);
+        if (scale_q8 == 0u)
+        {
+            const f32 scale = (state->scale <= 0.0F) ? 1.0F : state->scale;
+            u32 inverse_q8;
+
+            scale_q8 = (u32)(scale * 256.0F + 0.5F);
+            if (scale_q8 == 0u)
+            {
+                scale_q8 = 1u;
+            }
+            inverse_q8 = (65536u + (scale_q8 / 2u)) / scale_q8;
+            if (inverse_q8 > 0x7fffu)
+            {
+                inverse_q8 = 0x7fffu;
+            }
+            /* The AOT damage glyph is centred in a transparent 32x32 cell, so the
+             * source IFDCharacter position is also the DS affine pivot.  Normal
+             * Mario/Fox hit deltas keep the source bounce <=2x and therefore fit the
+             * 32x32 nominal bounds.  Preserve the source's unbounded scale for larger
+             * deltas by enabling the hardware double-size bounds only when needed. */
+            if (scale_q8 > 512u)
+            {
+                size_double = TRUE;
+                half_bounds = NDS_BATTLE_HUD_DAMAGE_CELL_SIZE;
+            }
+            oamRotateScale(&oamSub, (int)player, 0,
+                           (int)inverse_q8, (int)inverse_q8);
+        }
+        oamSet(&oamSub, (int)*next_id,
+               (int)(ndsBattleHudSourceCoord(character->pos_x) - half_bounds),
+               (int)(ndsBattleHudSourceCoord(character->pos_y) - half_bounds),
+               0, (int)(NDS_BATTLE_HUD_DAMAGE_PALETTE_BASE + player),
+               SpriteSize_32x32, SpriteColorFormat_16Color,
+               sNdsBattleHudDamageGfx[glyph], (int)player, size_double,
+               false, false, false, false);
+        (*next_id)++;
     }
 }
 
@@ -1097,14 +1028,179 @@ static void ndsBattleHudDrawTeamStock(u32 count, u32 *next_id)
 }
 #endif
 
+/* What each part shows, and in one number what belongs to none of them. Consumes the
+ * team row and the bonus timer of this pass. */
+static u32 ndsBattleHudKeys(u32 keys[NDS_BATTLE_HUD_PARTS])
+{
+    u32 rest = ndsBattleHudMix(2166136261u, gNdsIFCommonHUDActivePlayerMask);
+    u32 *key = keys;
+    u32 player;
+
+    *key = ndsBattleHudMix(ndsBattleHudMix(2166136261u,
+                                           gNdsIFCommonHUDTimerVisible),
+                           ndsBattleHudDisplaySeconds());
+#if NDS_1P_GAME
+    {
+        u32 team_count = gNdsIFCommonHUDTeamStockCount;
+        u32 i;
+
+        gNdsIFCommonHUDTeamStockCount = 0u;
+        rest = ndsBattleHudMix(rest, team_count);
+        for (i = 0u; (i < team_count) && (i < NDS_BATTLE_HUD_TEAM_STOCK_MAX);
+             i++)
+        {
+            rest = ndsBattleHudMix(rest, gNdsIFCommonHUDTeamStockLook[i]);
+        }
+        sNdsBattleHudTeamStockCount = team_count;
+
+        /* The bonus timer is consumed the same way: present only on a pass
+         * whose route drew it. */
+        sNdsBattleHudBonusTimerMask =
+            (gNdsIFCommonHUDBonusTimerVisible != 0u) ?
+                (gNdsIFCommonHUDBonusTimerMask & 0xffu) : 0u;
+        gNdsIFCommonHUDBonusTimerVisible = 0u;
+        *key = ndsBattleHudMix(*key, sNdsBattleHudBonusTimerMask);
+        for (i = 0u; i < 6u; i++)
+        {
+            sNdsBattleHudBonusTimerDigits[i] =
+                gNdsIFCommonHUDBonusTimerDigits[i];
+            *key = ndsBattleHudMix(*key, sNdsBattleHudBonusTimerDigits[i]);
+        }
+    }
+#endif
+    key++;
+    for (player = 0u; player < NDS_BATTLE_HUD_PLAYERS;
+         player++, key += NDS_BATTLE_HUD_PLAYER_PARTS)
+    {
+        key[0] = key[1] = key[2] = 0u;
+        if ((gNdsIFCommonHUDActivePlayerMask & (1u << player)) != 0u)
+        {
+            key[0] = ndsBattleHudMix(2166136261u, ndsBattleHudStock(player));
+            key[0] = ndsBattleHudMix(key[0], ndsBattleHudFkind(player));
+            key[0] = ndsBattleHudMix(key[0], ndsBattleHudCostume(player));
+            key[0] = ndsBattleHudMix(key[0], ndsP4PlayerContent(player));
+            key[0] = ndsBattleHudMix(
+                key[0], (u32)ndsIFCommonGetBattleHudPlayerX(player));
+            ndsIFCommonBattleHudMeterKeys(player, &key[1], &key[2]);
+        }
+    }
+    if (sNdsBattleHudScoreFrame != gNdsFrameCounter)
+    {
+        sNdsBattleHudScoreCount = 0u;
+    }
+    rest = ndsBattleHudMix(rest, sNdsBattleHudScoreCount);
+    for (player = 0u; player < sNdsBattleHudScoreCount; player++)
+    {
+        const NDSBattleHudScore *score = &sNdsBattleHudScores[player];
+
+        rest = ndsBattleHudMix(rest, (u16)score->x | ((u32)(u16)score->y << 16));
+        rest = ndsBattleHudMix(rest,
+                               (u16)score->scale | ((u32)score->frame << 16));
+    }
+    return rest;
+}
+
+static void ndsBattleHudDrawPart(u32 part, u32 *next_id)
+{
+    const u32 player = (part - 1u) / NDS_BATTLE_HUD_PLAYER_PARTS;
+
+    if (part == 0u)
+    {
+        ndsBattleHudDrawTimer(next_id);
+        return;
+    }
+    if ((gNdsIFCommonHUDActivePlayerMask & (1u << player)) == 0u)
+    {
+        return;
+    }
+    switch (part - 1u - player * NDS_BATTLE_HUD_PLAYER_PARTS)
+    {
+    case 0u:
+    {
+        const u32 fkind = ndsBattleHudFkind(player);
+        const u32 costume = ndsBattleHudCostume(player);
+        const u32 content = ndsP4PlayerContent(player);
+
+        if (ndsBattleHudP4StockPalette(
+                NDS_BATTLE_HUD_STOCK_PALETTE_BASE + player, content,
+                costume) == FALSE)
+        {
+            ndsBattleHudStockPalette(
+                NDS_BATTLE_HUD_STOCK_PALETTE_BASE + player, fkind, costume);
+        }
+        ndsBattleHudDrawStock(player, fkind, content, next_id);
+        break;
+    }
+    case 1u:
+    {
+        NDSBattleHudDamageState state;
+
+        if (ndsIFCommonGetBattleHudDamageState(player, &state) != FALSE)
+        {
+            ndsBattleHudDamagePalette(player, &state);
+            ndsBattleHudDrawDamage(player, &state, next_id);
+        }
+        break;
+    }
+    default:
+    {
+        NDSBattleHudEmblemState emblem;
+
+        if (ndsIFCommonGetBattleHudEmblem(player, &emblem) != FALSE)
+        {
+            ndsBattleHudDrawEmblem(player, &emblem, next_id);
+        }
+        break;
+    }
+    }
+}
+
+/* The parts that moved. FALSE when one of them needs other sprites than its own. */
+static u32 ndsBattleHudDrawMoved(const u32 keys[NDS_BATTLE_HUD_PARTS])
+{
+    const u32 *from = (const u32 *)oamSub.oamMemory;
+    vu32 *to = (vu32 *)OAM_SUB;
+    u32 moved = 0u;
+    u32 words;
+    u32 part;
+
+    for (part = 0u; part < NDS_BATTLE_HUD_PARTS; part++)
+    {
+        NDSBattleHudPart *const at = &sNdsBattleHudParts[part];
+        u32 next_id = at->first;
+
+        if (keys[part] == at->key)
+        {
+            continue;
+        }
+        at->key = keys[part];
+        moved = 1u;
+        ndsBattleHudDrawPart(part, &next_id);
+        if (next_id != (u32)at->first + at->count)
+        {
+            return FALSE;
+        }
+    }
+    if (moved == 0u)
+    {
+        return TRUE;
+    }
+    gNdsBattleHudChangeCount++;
+    /* The sprites in use, and the first sixteen, which hold the four players' scales. */
+    words = 2u * ((gNdsBattleHudOamCount > 16u) ? gNdsBattleHudOamCount : 16u);
+    for (; words != 0u; words--)
+    {
+        *to++ = *from++;
+    }
+    return TRUE;
+}
+
 void ndsBattleHudRender(void)
 {
-    NDSBattleHudDamageState damage_state[NDS_BATTLE_HUD_PLAYERS];
-    NDSBattleHudEmblemState emblem_state[NDS_BATTLE_HUD_PLAYERS];
-    u32 emblem_mask = 0u;
-    u32 hash;
+    u32 keys[NDS_BATTLE_HUD_PARTS];
     u32 next_id = 0u;
-    u32 player;
+    u32 rest;
+    u32 part;
 
     NDS_DIAG(gNdsBattleHudRenderCount++);
     if ((gNdsIFCommonHUDRecordCount == 0u) ||
@@ -1117,113 +1213,25 @@ void ndsBattleHudRender(void)
     {
         return;
     }
-    for (player = 0u; player < NDS_BATTLE_HUD_PLAYERS; player++)
-    {
-        if (ndsIFCommonGetBattleHudDamageState(player,
-                                               &damage_state[player]) == FALSE)
-        {
-            memset(&damage_state[player], 0, sizeof(damage_state[player]));
-        }
-        if (ndsIFCommonGetBattleHudEmblem(player, &emblem_state[player]) !=
-            FALSE)
-        {
-            emblem_mask |= 1u << player;
-        }
-    }
-    hash = ndsBattleHudFingerprint(damage_state);
-    hash = ndsBattleHudMix(hash, emblem_mask);
-    for (player = 0u; player < NDS_BATTLE_HUD_PLAYERS; player++)
-    {
-        const NDSBattleHudEmblemState *emblem = &emblem_state[player];
-
-        if ((emblem_mask & (1u << player)) == 0u)
-        {
-            continue;
-        }
-        hash = ndsBattleHudMix(hash, (u32)(uintptr_t)emblem->pixels);
-        hash = ndsBattleHudMix(hash, (u32)emblem->width |
-                                     ((u32)emblem->height << 16));
-        hash = ndsBattleHudMix(hash, (u32)(u16)emblem->x |
-                                     ((u32)(u16)emblem->y << 16));
-        hash = ndsBattleHudMix(hash, (u32)emblem->color_r |
-                                     ((u32)emblem->color_g << 8) |
-                                     ((u32)emblem->color_b << 16) |
-                                     ((u32)emblem->stride << 24));
-    }
-#if NDS_1P_GAME
-    {
-        u32 team_count = gNdsIFCommonHUDTeamStockCount;
-        u32 i;
-
-        gNdsIFCommonHUDTeamStockCount = 0u;
-        hash = ndsBattleHudMix(hash, 0x7ea70000u | team_count);
-        for (i = 0u; (i < team_count) && (i < NDS_BATTLE_HUD_TEAM_STOCK_MAX);
-             i++)
-        {
-            hash = ndsBattleHudMix(hash, gNdsIFCommonHUDTeamStockLook[i]);
-        }
-        sNdsBattleHudTeamStockCount = team_count;
-
-        /* The bonus timer is consumed the same way: present only on a pass
-         * whose route drew it. */
-        sNdsBattleHudBonusTimerMask =
-            (gNdsIFCommonHUDBonusTimerVisible != 0u) ?
-                (gNdsIFCommonHUDBonusTimerMask & 0xffu) : 0u;
-        gNdsIFCommonHUDBonusTimerVisible = 0u;
-        hash = ndsBattleHudMix(hash, 0xb0700000u | sNdsBattleHudBonusTimerMask);
-        for (i = 0u; i < 6u; i++)
-        {
-            sNdsBattleHudBonusTimerDigits[i] =
-                gNdsIFCommonHUDBonusTimerDigits[i];
-            hash = ndsBattleHudMix(hash, sNdsBattleHudBonusTimerDigits[i]);
-        }
-    }
-#endif
-    if (sNdsBattleHudScoreFrame != gNdsFrameCounter) sNdsBattleHudScoreCount = 0u;
-    hash = ndsBattleHudMix(hash, sNdsBattleHudScoreCount);
-    for (player = 0u; player < sNdsBattleHudScoreCount; player++)
-    {
-        const NDSBattleHudScore *score = &sNdsBattleHudScores[player];
-        hash = ndsBattleHudMix(hash, (u16)score->x | ((u32)(u16)score->y << 16));
-        hash = ndsBattleHudMix(hash, (u16)score->scale | ((u32)score->frame << 16));
-    }
-    if (hash == sNdsBattleHudStateHash)
+    rest = ndsBattleHudKeys(keys);
+    if ((sNdsBattleHudDrawn != FALSE) && (rest == sNdsBattleHudRestKey) &&
+        (ndsBattleHudDrawMoved(keys) != FALSE))
     {
         return;
     }
-    sNdsBattleHudStateHash = hash;
+    sNdsBattleHudDrawn = TRUE;
+    sNdsBattleHudRestKey = rest;
     gNdsBattleHudChangeCount++;
 
     oamClear(&oamSub, 0, 128);
-    ndsBattleHudDrawTimer(&next_id);
-    for (player = 0u; player < NDS_BATTLE_HUD_PLAYERS; player++)
+    for (part = 0u; part < NDS_BATTLE_HUD_PARTS; part++)
     {
-        u32 bit = 1u << player;
-        u32 fkind;
-        u32 costume;
-        u32 content;
+        NDSBattleHudPart *const at = &sNdsBattleHudParts[part];
 
-        if ((gNdsIFCommonHUDActivePlayerMask & bit) == 0u)
-        {
-            continue;
-        }
-        fkind = ndsBattleHudFkind(player);
-        costume = ndsBattleHudCostume(player);
-        content = ndsP4PlayerContent(player);
-        ndsBattleHudDamagePalette(player, &damage_state[player]);
-        if (ndsBattleHudP4StockPalette(
-                NDS_BATTLE_HUD_STOCK_PALETTE_BASE + player, content,
-                costume) == FALSE)
-        {
-            ndsBattleHudStockPalette(
-                NDS_BATTLE_HUD_STOCK_PALETTE_BASE + player, fkind, costume);
-        }
-        ndsBattleHudDrawStock(player, fkind, content, &next_id);
-        ndsBattleHudDrawDamage(player, &damage_state[player], &next_id);
-        if ((emblem_mask & bit) != 0u)
-        {
-            ndsBattleHudDrawEmblem(player, &emblem_state[player], &next_id);
-        }
+        at->key = keys[part];
+        at->first = (u8)next_id;
+        ndsBattleHudDrawPart(part, &next_id);
+        at->count = (u8)(next_id - at->first);
     }
     ndsBattleHudDrawScores(&next_id);
 #if NDS_1P_GAME
@@ -1246,7 +1254,7 @@ void ndsBattleHudClear(void)
     sNdsBattleHudPrepared = FALSE;
     sNdsBattleHudScoreCount = 0u;
     sNdsBattleHudScoreFrame = 0xffffffffu;
-    sNdsBattleHudStateHash = 0xffffffffu;
+    sNdsBattleHudDrawn = FALSE;
     memset(sNdsBattleHudEmblemValid, 0, sizeof(sNdsBattleHudEmblemValid));
     gNdsBattleHudOamCount = 0u;
     gNdsBattleHudActiveMask = 0u;
