@@ -668,6 +668,7 @@ QUAD_LONG_ANIMATION_CELL_MAX = 64
 # cells cannot fit: two 32x32 frames need 2,048 texels. Keep the existing 8x8
 # footprint, but preserve thin-line coverage when reducing it (see the atlas
 # bake below) instead of averaging a 1-texel sparkle stroke into transparency.
+# (The table names two cells at the source's size: QUAD_SOURCE_SIZE_TEXTURES.)
 QUAD_HEAL_SPARKLE_CELL_MAX = 8
 # ThunderAmp's texture 46 is the only 64x64 in the live set and it has three
 # frames: 12,288 texels at source against the 1,536 the five sheets have free,
@@ -849,6 +850,17 @@ QUAD_SOFT_SHEETS = (
 # their halves meet.
 QUAD_SOFT_MIRRORED = frozenset(((29, 9),))
 QUAD_SOFT_PALETTE_ENTRIES = 8
+# THE SOURCE'S SIZE WHERE A BASE SHEET HAS ROOM (2026-12-24). The healing
+# sparkles (the Star's for all its time, the Heart's, the Maxim Tomato's) are
+# a cluster of small stars, 32x32 in the source, that the base set keeps at
+# 8x8 (QUAD_HEAL_SPARKLE_CELL_MAX): a texel stood on 3 pixels of the screen in
+# a match of four and on 6 in Training, a heap of blocks. Each frame has a
+# second cell on the first base sheet with room for them all and their
+# colours in its palette, and the table names those. No other cell and no
+# palette changes; the first cells lie unused.
+QUAD_SOURCE_SIZE_TEXTURES = (7,)
+# How far, of 255, a channel may lie from its colour in that palette.
+QUAD_SOURCE_SIZE_ERROR = 10
 
 
 def script_frames(script: dict) -> set[int]:
@@ -2893,6 +2905,75 @@ def add_soft_sheets(quads: dict,
     return merged
 
 
+def source_size_places(quads: dict, sheet: int, images: list[list],
+                       width: int, height: int):
+    """(the sheet's palette, a free place for each image) where the palette
+    has the images' colours, or None (add_source_size_cells)."""
+    palette = [tuple(expand_5bit(value >> shift & 31) for shift in (0, 5, 10))
+               for value in struct.unpack_from(
+                   f"<{quads['palette_sheet_entries'][sheet]}H",
+                   quads["payload"], quads["palette_offset"] +
+                   sheet * quads["palette_stride_bytes"])]
+    colours = {texel[:3] for image in images for texel in image if texel[3]}
+    if any(min(max(abs(a - b) for a, b in zip(entry, colour))
+               for entry in palette) > QUAD_SOURCE_SIZE_ERROR
+           for colour in colours):
+        return None
+    used = [0] * QUAD_ATLAS_HEIGHT
+    for cell in quads["frames"]:
+        if cell["sheet"] == sheet:
+            for y in range(cell["y"], cell["y"] + cell["h"]):
+                used[y] |= ((1 << cell["w"]) - 1) << cell["x"]
+    places = []
+    for _ in images:
+        place = first_fit_cell(used, width, height)
+        if place is None:
+            return None
+        for y in range(place[1], place[1] + height):
+            used[y] |= ((1 << width) - 1) << place[0]
+        places.append(place)
+    return palette, places
+
+
+def add_source_size_cells(quads: dict,
+                          frames_by_texture: dict[int, list[list]]) -> dict:
+    """QUAD_SOURCE_SIZE_TEXTURES: cells in room the base sheets have left, and
+    their rows in the table in place of the smaller cells'."""
+    sizes = {row["texture"]: (row["source_width"], row["source_height"])
+             for row in quads["admitted"] if "source_width" in row}
+    merged = dict(quads)
+    merged["source_size_cells"] = []
+    for texture in QUAD_SOURCE_SIZE_TEXTURES:
+        width, height = sizes[texture]
+        mine = [row for row in merged["frames"] if row["texture"] == texture]
+        images = [frames_by_texture[texture][row["frame"]] for row in mine]
+        for sheet in range(quads["base_sheets"]):
+            found = source_size_places(merged, sheet, images, width, height)
+            if found is not None:
+                break
+        else:
+            raise SystemExit(f"no base sheet has room and the colours for "
+                             f"texture {texture} at its source's size")
+        palette, places = found
+        payload = bytearray(merged["payload"])
+        rows = {}
+        for row, image, (left, top) in zip(mine, images, places):
+            encoded = encode_frame(image, DS_A3I5, palette, width)
+            for line in range(height):
+                start = (sheet * quads["sheet_bytes"] +
+                         (top + line) * QUAD_ATLAS_WIDTH + left)
+                payload[start:start + width] = \
+                    encoded[line * width:(line + 1) * width]
+            rows[row["frame"]] = {"texture": texture, "frame": row["frame"],
+                                  "sheet": sheet, "x": left, "y": top,
+                                  "w": width, "h": height}
+        merged["payload"] = bytes(payload)
+        merged["frames"] = [rows[row["frame"]] if row["texture"] == texture
+                            else row for row in merged["frames"]]
+        merged["source_size_cells"] += rows.values()
+    return merged
+
+
 def merge_animation_sheets(quads: dict, animation: dict) -> dict:
     """The base sheets, then the animation sheets, as one atlas: texels of
     every sheet in order, then every sheet's palette in the same order."""
@@ -4002,6 +4083,7 @@ def build_pack(repo_root: Path) -> dict:
             holds.update(scripted_frame_holds(bank["scripts"], stride))
     quads = merge_animation_sheets(
         quads, build_animation_sheets(quads, shown, holds, frames_by_texture))
+    quads = add_source_size_cells(quads, frames_by_texture)
     quads = add_soft_sheets(quads, frames_by_texture)
     shield_texels, shield_w, shield_h = build_shield_a5i3(repo_root)
     fireball_texels, fireball_w, fireball_h = build_fireball_pal16(repo_root)
@@ -4883,6 +4965,8 @@ def render_report(pack: dict) -> dict:
             "base_sheets": pack["quads"]["base_sheets"],
             "animation_sheets": pack["quads"]["animation_sheets"],
             "soft_sheets": pack["quads"]["soft_sheets"],
+            # The rows add_source_size_cells put in place of smaller cells'.
+            "source_size_cells": pack["quads"]["source_size_cells"],
             "animation_frames": pack["quads"]["animation_frames"],
             "animation_texels": pack["quads"]["animation_texels"],
             "sheet_bytes": pack["quads"]["sheet_bytes"],

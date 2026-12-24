@@ -725,6 +725,15 @@ if (($heal7.Count -ne 1) -or ($heal8.Count -ne 1) -or
     ([int64]$heal8[0].frames -ne 1)) {
     throw 'Heal-sparkle quad closure changed; expected texture 7 8x8x2 and texture 8 12x12x1.'
 }
+# 2026-12-24: the table names two more cells for texture 7, at the source's size, in
+# room a base sheet has left (QUAD_SOURCE_SIZE_TEXTURES); the two above lie unused.
+$healLarge = @($report.quads.source_size_cells)
+if (($healLarge.Count -ne 2) -or
+    (@($healLarge | Where-Object {
+            ([int64]$_.texture -ne 7) -or ([int64]$_.w -ne 32) -or ([int64]$_.h -ne 32) -or
+            ([int64]$_.sheet -ge [int64]$report.quads.base_sheets) }).Count -ne 0)) {
+    throw 'Heal-sparkle cells changed; expected both frames of texture 7 at 32x32 on a base sheet.'
+}
 # Every common texture a both-CPU match was measured drawing and the pack can
 # supply (1 has no image), plus Dream Land's leaf/dust sheet. If admission order
 # ever drops one the effects stop appearing and nothing else would say so --

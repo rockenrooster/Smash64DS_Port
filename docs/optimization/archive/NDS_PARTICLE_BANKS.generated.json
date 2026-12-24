@@ -814,7 +814,27 @@
     "palette_stride_bytes": 64,
     "sheet_bytes": 8192,
     "sheets": 20,
-    "soft_sheets": 3
+    "soft_sheets": 3,
+    "source_size_cells": [
+      {
+        "frame": 0,
+        "h": 32,
+        "sheet": 3,
+        "texture": 7,
+        "w": 32,
+        "x": 48,
+        "y": 24
+      },
+      {
+        "frame": 1,
+        "h": 32,
+        "sheet": 3,
+        "texture": 7,
+        "w": 32,
+        "x": 80,
+        "y": 24
+      }
+    ]
   },
   "reach": {
     "p1_seams": [
