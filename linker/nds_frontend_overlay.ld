@@ -25,7 +25,8 @@ SECTIONS {
         :nds_results_oam.o (.text.ndsResultsOamEnterPending
             .text.ndsResultsOamEnterPending.* .text.ndsResultsOamExit
             .text.ndsResultsOamExit.* .text.ndsResultsOamBeginFrame
-            .text.ndsResultsOamBeginFrame.* .text.ndsResultsOamCommit
+            .text.ndsResultsOamBeginFrame.* .text.ndsResultsOamEndFrame
+            .text.ndsResultsOamEndFrame.* .text.ndsResultsOamCommit
             .text.ndsResultsOamCommit.*)
         /* The same of the 2D presenter; the rest of it is beside its scenes. */
         :nds_source2d.o (.text.ndsSource2DEnterForScene .text.ndsSource2DEnterForScene.*
