@@ -60,18 +60,6 @@ void ftFoxSpecialAirNSetStatus(GObj *fighter_gobj);
  * flag and this comment together -- the maker itself is unchanged. */
 sb32 gNdsFoxBlasterSuppressMuzzleGlow;
 
-/* Keep the source impact event while using the bounded untextured DS shape. */
-__attribute__((weak)) LBParticle *efManagerFoxBlasterGlowMakeEffect(Vec3f *pos)
-{
-    if (gNdsFoxBlasterSuppressMuzzleGlow != FALSE)
-    {
-        return NULL;
-    }
-    (void)ndsEFManagerMakeVisualEffect(nNDSVisualEffectHitElectric, pos,
-                                       0.55F, 1, NULL);
-    return NULL;
-}
-
 #define wpFoxBlasterMakeWeapon battleship_wpFoxBlasterMakeWeapon
 #include "../../decomp/BattleShip-main/decomp/src/wp/wpfox/wpfoxblaster.c"
 #undef wpFoxBlasterMakeWeapon

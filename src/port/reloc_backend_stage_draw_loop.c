@@ -72,27 +72,6 @@ static sb32 ndsStageGCDrawAllLoopIsItemDisplay(GObj *gobj, s32 link_id)
              (link_id == NDS_ITEM_EFFECT_DISPLAY_LINK))) ? TRUE : FALSE;
 }
 
-/* THIS PREDICATE IS WHAT "THE BATTLE HARDWARE PATH DOES NOT CONSUME SOURCE
- * EFFECT DL LINKS" ACTUALLY MEANS. The port wrote that sentence down twice --
- * Makefile:1401 and battleship_efmanager.c:1240 -- and neither said where it
- * lived, so three cycles looked for it in the particle atlas, in the camera's
- * capture passes and in the DObj tree walk. It is here, and it is one call:
- *
- *   ndsEFManagerIsVisualEffectGObj (efmanager.c:969) returns TRUE only when
- *   dobj->dl equals one of sNdsVisualTemplates[i].display_list.
- *
- * That is a pointer comparison against the PROCEDURAL stand-in templates. A
- * source-made effect -- efManagerMakeEffectForce loading a real DObjDesc, which
- * is what NDS_SOURCE_EFFECTS_FULL switches the shield, rebirth halo, Fox
- * reflector and impact wave over to -- carries the ROM asset's display list and
- * can never match. So turning the flag on removed each stand-in and put nothing
- * on screen in its place: not because the geometry was wrong, not because the
- * camera dropped the link, but because this gate admits only the things the
- * flag replaces.
- *
- * A source model is admitted on its own terms now: the same link-18 effect
- * identity, plus a DObj carrying a display list, which is exactly what the
- * submit below already requires before it will draw anything. */
 /* THE LINK IS THE WHOLE ANSWER, and the codebase was carrying its own control
  * the entire time. Every EFDesc names the display link it draws on
  * (efmanager.c, field 2 of the desc):
@@ -109,11 +88,10 @@ static sb32 ndsStageGCDrawAllLoopIsItemDisplay(GObj *gobj, s32 link_id)
  * field, and this predicate used to require 18.
  *
  * So "the battle hardware path does not consume source effect DL links" was a
- * LINK COVERAGE GAP: the effect submit accepted one link, the procedural
- * stand-ins were hard-wired onto it (ndsEFManagerMakeVisualEffect passes 18 to
- * gcAddGObjDisplay), and the source models that live on 10 and 15 were never
- * offered to the hardware at all. Not the atlas, not the camera -- the camera
- * captures 10 in pass 3 and 15 in pass 4 -- and not the tree walk.
+ * LINK COVERAGE GAP: the effect submit accepted one link, and the source models
+ * that live on 10 and 15 were never offered to the hardware at all. Not the
+ * atlas, not the camera -- the camera captures 10 in pass 3 and 15 in pass 4 --
+ * and not the tree walk.
  *
  * Fox's entry Arwing adds the second half of the source contract: its EFDesc
  * starts on link 10, then efManagerSortZNeg moves the SAME effect GObj to link
@@ -123,14 +101,7 @@ static sb32 ndsStageGCDrawAllLoopIsItemDisplay(GObj *gobj, s32 link_id)
  * the Arwing disappear as soon as the source performs its normal depth sort.
  * Admit those two source-owned sorted-effect links as well; the GObj-kind and
  * DObj-geometry checks below still prevent stage/ground traffic sharing link 2
- * from entering the effect submitter.
- *
- * Behind the second gate sits ndsEFManagerIsVisualEffectGObj (efmanager.c:969),
- * which returns TRUE only when dobj->dl matches a procedural template pointer.
- * A source model carries the ROM asset's list and can never match it, so both
- * gates had to open for any of these to draw. */
-#define NDS_EFFECT_DISPLAY_LINK_TEMPLATE 18
-
+ * from entering the effect submitter. */
 /* (Inlined: out of line it would take 84 bytes of ITCM.) */
 static inline __attribute__((always_inline)) sb32
 ndsStageGCDrawAllLoopIsEffectDisplay(GObj *gobj, s32 link_id)
@@ -140,15 +111,10 @@ ndsStageGCDrawAllLoopIsEffectDisplay(GObj *gobj, s32 link_id)
     {
         return FALSE;
     }
-    if ((link_id == NDS_EFFECT_DISPLAY_LINK_TEMPLATE) &&
-        (ndsEFManagerIsVisualEffectGObj(gobj) != FALSE))
-    {
-        return TRUE;
-    }
     /* 10 and 15 carry ordinary source effect models; 2 and 20 are the source's
      * dynamic Z-sort destinations (Fox entry Arwing is the measured owner); 18
-     * also carries the KO burst when it is not a procedural template. A display
-     * list is required because the submit below refuses to draw without one. */
+     * carries the KO burst. A display list is required because the submit below
+     * refuses to draw without one. */
     /* 4 carries the stage background actors (ef/efground.c, imported whole
      * 2026-09-05 as battleship_efground.c): all 24 EFGroundDescs install
      * gcDrawDObjTreeForGObj on link 4 (efground.c:1406), and each is a
@@ -156,8 +122,7 @@ ndsStageGCDrawAllLoopIsEffectDisplay(GObj *gobj, s32 link_id)
      * bird, Ridley, the Yoster clouds, Bronto Burt and Dedede -- so the same
      * child-or-list discriminator below admits it. */
     if ((link_id == 2) || (link_id == 4) || (link_id == 10) ||
-        (link_id == 15) || (link_id == 20) ||
-        (link_id == NDS_EFFECT_DISPLAY_LINK_TEMPLATE))
+        (link_id == 15) || (link_id == 18) || (link_id == 20))
     {
         DObj *dobj = DObjGetStruct(gobj);
 

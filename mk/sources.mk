@@ -418,7 +418,7 @@ CFILES += battleship_wpmanager_core.c
 CFILES += battleship_special_common.c
 CFILES += battleship_mario_fireball.c
 CFILES += battleship_fox_blaster.c
-CFILES += battleship_efmanager.c
+CFILES += battleship_efmanager.c nds_effect_quads.c
 # efground.c owns every VS stage's background actors (Lakitu, Sector rocket /
 # ship, Jungle bird, Zebes Ridley / ship, Yoster clouds and birds, Bronto Burt
 # / Dedede, Saffron birds); grcommonsetup.c:34 summons them at every stage

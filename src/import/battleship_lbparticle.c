@@ -5086,6 +5086,7 @@ static void ndsLbParticleDrawTexturesBody(GObj *gobj)
     u32 link;
     u32 fox_blaster_glow_name = 0u;
     u32 pools = 0u;
+    u32 quads = 0u;
 #if NDS_TICK_HUD
     /* R2-07 MISC split: the whole lbParticle quad pass, ticks not quads. The
      * emit COUNT already exists (gNdsParticleQuadEmitCount) and is exactly the
@@ -5120,11 +5121,13 @@ static void ndsLbParticleDrawTexturesBody(GObj *gobj)
      * frame (links {0, 2}, {1}, {3}, {4}), and each paid the atlas, camera
      * and Whispy setup below (~5K cycles) before finding its links empty.
      * A pass whose links hold no particle draws nothing; the link-0 pass also
-     * owns the Fox glow and FireGrind pools, so it asks those too. */
+     * owns the Fox glow and FireGrind pools, so it asks those too, and draws
+     * the hits' orbs and sparks (nds_effect_quads.c). */
     if ((gobj->camera_mask & (1u << 0u)) != 0u)
     {
         (void)ndsFireGrindPool(&pools);
-        pools += sNdsFoxBlasterGlowAOTCount;
+        quads = ndsEffectQuadsPending();
+        pools += sNdsFoxBlasterGlowAOTCount + quads;
     }
     if (pools == 0u)
     {
@@ -5186,6 +5189,10 @@ static void ndsLbParticleDrawTexturesBody(GObj *gobj)
     ndsRendererSetParticleNoDepth(
         ((gobj->proc_display == efDisplayZPerspCLDProcDisplay) ||
          (gobj->proc_display == efDisplayZPerspXLUProcDisplay)) ? 1u : 0u);
+    if ((quads != 0u) && (pass.atlas_name != 0u))
+    {
+        ndsEffectQuadsSubmit();
+    }
 
     ndsParticleBankStridesRefresh();
     dLBParticleCurrentTransformID++;

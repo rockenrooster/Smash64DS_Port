@@ -248,14 +248,7 @@ volatile u32 gNdsItemRendererLastEnvColor;
 volatile u32 gNdsItemRendererLastOtherModeL;
 volatile u32 gNdsItemRendererLastOtherModeH;
 volatile u32 gNdsItemRendererAttach52BuildCount;
-volatile u32 gNdsVisualEffectCreateCount;
-volatile u32 gNdsVisualEffectDestroyCount;
 volatile u32 gNdsEFManagerSourceEffectStopCount;
-volatile u32 gNdsVisualEffectDropCount;
-volatile u32 gNdsVisualEffectActiveCount;
-volatile u32 gNdsVisualEffectMaxActiveCount;
-volatile u32 gNdsVisualEffectKindMask;
-volatile u32 gNdsVisualEffectTemplateBytes;
 /* Engagement pair: Draw climbing with Decline at 0 is the owner working.
  * Decline climbing means the four NO_PROGRAM rows became REJECTED_PROGRAM rows
  * -- still loud, still nothing on screen, and a different bug. */

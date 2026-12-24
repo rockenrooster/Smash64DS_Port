@@ -138,11 +138,23 @@ ndsRendererPrepareWhispyQuadState(u32 texture_name, u32 poly_alpha,
         ndsRendererHardwareEndBatch();
         if (sNdsRendererParticleCameraValid != FALSE)
         {
+            const NDSRendererMatrix20p12 *projection =
+                &sNdsRendererParticleProjection;
+            NDSRendererMatrix20p12 painter;
             NDSRendererMatrix20p12 scaled_modelview;
             m4x4 projection_hw;
             m4x4 modelview_hw;
             u32 col;
 
+            if (sNdsRendererParticleNoDepth != FALSE)
+            {
+                /* These passes draw after the fighters and the stage; a frame
+                 * with no source-Z triangle yet still belongs in front. */
+                ndsRendererHardwareEnterProjectedForeground();
+                ndsRendererParticlePainterProjection(&painter);
+                projection = &painter;
+                gNdsParticleNoDepthLoads++;
+            }
             if (sNdsRendererParticleViewSpace != FALSE)
             {
                 ndsRendererMatrixIdentity20p12(&scaled_modelview, 1 << 12);
@@ -159,8 +171,7 @@ ndsRendererPrepareWhispyQuadState(u32 texture_name, u32 poly_alpha,
                         scaled_modelview.m[3][col],
                         NDS_RENDERER_HW_WORLD_UNIT_SHIFT);
             }
-            ndsRendererCopyMtx20p12ToM4x4(
-                &sNdsRendererParticleProjection, &projection_hw);
+            ndsRendererCopyMtx20p12ToM4x4(projection, &projection_hw);
             ndsRendererHardwareSetMatrixMode(GL_PROJECTION);
             glLoadMatrix4x4(&projection_hw);
             ndsRendererCopyMtx20p12ToM4x4(

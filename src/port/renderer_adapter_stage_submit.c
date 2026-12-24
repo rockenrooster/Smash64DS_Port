@@ -652,18 +652,8 @@ static sb32 ndsRendererAdapterSubmitEffectShort(DObj *root, u32 kind,
                                                 GObj *camera_gobj,
                                                 u32 initial_geometry_mode)
 {
-    u32 template_index = 0u;
     sb32 drawn;
 
-    /* The port's own flat shapes: proc plus vars, by GObj. The DObj cannot
-     * answer this -- sNdsVisualTemplates is static to battleship_efmanager.c
-     * and the list has no asset id -- so the effect owner is asked. */
-    if ((root->parent_gobj != NULL) &&
-        (ndsEFManagerVisualTemplateIndex(root->parent_gobj, &template_index) != FALSE))
-    {
-        ndsRendererAdapterFxShape(root, kind, camera_gobj, template_index);
-        return TRUE;
-    }
     sNdsRendererAdapterEffectSubmitActive = TRUE;
     drawn = ndsRendererAdapterFxTree(root, kind, camera_gobj,
                                      initial_geometry_mode);
