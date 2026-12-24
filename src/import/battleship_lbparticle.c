@@ -3263,6 +3263,44 @@ static sb32 ndsParticleCameraKeyEqual(const NDSParticleCameraKey *a,
  * conversion. Reading the shared camera global here was subtly different
  * because the Results callback does not prepare it, leaving the preceding
  * battle matrix paired with the Results CObj-derived billboard axes. */
+/* The matrices of a camera without any, the HUD's: the viewport alone maps its particles
+ * (lbparticle.c:1486-1649), whose Y runs down the screen; `view` turns it up, the way the
+ * images stand.
+ *
+ * Until 2026-12-24 the map went to the engine in 20.12 beside a w of a 256th. There 1/600
+ * is 6 instead of 6.8, and one step of the result eight pixels: the pieces of a lost stock
+ * stood on a grid of 8 by 6 pixels, many of them no pixel wide, their flash 10 pixels to the
+ * left of its place and more for each further player, and every image upside down. All of it
+ * times 1,024 has every corner within a twentieth of a pixel. */
+static sb32 ndsParticleFlatCamera(const CObj *cobj,
+                                  NDSRendererMatrix20p12 *projection,
+                                  NDSRendererMatrix20p12 *view)
+{
+    u32 axis;
+
+    memset(projection, 0, sizeof(*projection));
+    memset(view, 0, sizeof(*view));
+    projection->m[3][3] = 4096 << 10;
+    view->m[3][3] = 4096;
+    for (axis = 0u; axis < 3u; axis++)
+    {
+        const s32 scale = cobj->viewport.vp.vscale[axis];
+        const s32 middle = cobj->viewport.vp.vtrans[axis];
+
+        if (scale == 0)
+        {
+            return FALSE;
+        }
+        /* X from -1 to 1; Y, turned, from 1 to -1; Z from 1 to 0. */
+        view->m[axis][axis] = (axis == 1u) ? -4096 : 4096;
+        projection->m[axis][axis] = (s32)ndsHwMathDivide6432Fast(
+            (axis == 2u) ? -(4096 << 10) : (4096 << 10), scale, NULL);
+        projection->m[3][axis] = (s32)ndsHwMathDivide6432Fast(
+            (s64)((axis == 0u) ? -middle : middle) * (4096 << 10), scale, NULL);
+    }
+    return TRUE;
+}
+
 static sb32 ndsParticleSetCurrentCamera(Vec3f *right, Vec3f *up)
 {
     CObj *cobj = (gGCCurrentCamera != NULL) ?
@@ -3403,31 +3441,18 @@ static sb32 ndsParticleSetCurrentCamera(Vec3f *right, Vec3f *up)
     }
     if (cobj->xobjs_num == 0)
     {
-        f32 vscale_x = (f32)cobj->viewport.vp.vscale[0];
-        f32 vscale_y = -(f32)cobj->viewport.vp.vscale[1];
-        f32 vscale_z = (f32)cobj->viewport.vp.vscale[2];
-
-        if ((vscale_x == 0.0F) || (vscale_y == 0.0F) ||
-            (vscale_z == 0.0F))
+        if (ndsParticleFlatCamera(cobj, &projection, &modelview) == FALSE)
         {
             return FALSE;
         }
-        guMtxIdentF(projection_f);
-        projection_f[0][0] = 1.0F / vscale_x;
-        projection_f[1][1] = 1.0F / vscale_y;
-        projection_f[2][2] = -1.0F / vscale_z;
-        projection_f[3][0] =
-            -(f32)cobj->viewport.vp.vtrans[0] / vscale_x;
-        projection_f[3][1] =
-            -(f32)cobj->viewport.vp.vtrans[1] / vscale_y;
-        projection_f[3][2] =
-            (f32)cobj->viewport.vp.vtrans[2] / vscale_z;
+        ndsRendererSetParticleCamera(&projection, &modelview);
         right->x = 1.0F;
         right->y = 0.0F;
         right->z = 0.0F;
         up->x = 0.0F;
-        up->y = 1.0F;
+        up->y = -1.0F;
         up->z = 0.0F;
+        return TRUE;
     }
     else
     {

@@ -392,3 +392,59 @@ int main(void)
     exe = tmp_path / 'bake.exe'
     subprocess.run(['gcc', '-O1', '-std=gnu11', '-Wall', '-Werror', str(c), '-o', str(exe)], check=True)
     assert subprocess.run([str(exe)], check=True, capture_output=True, text=True).stdout == '0'
+
+
+FLAT = r'''
+int main(void)
+{
+    s16 vp[6]; f32 p[4]; static CObj cobj; static NDSRendererMatrix20p12 P, V; double worst = 0.0; u32 n = 0, wrong = 0;
+#ifdef _WIN32
+    _setmode(_fileno(stdin), _O_BINARY);
+#endif
+    wrong += ndsParticleFlatCamera(&cobj, &P, &V) != FALSE;     /* a viewport of no size maps nothing */
+    while (fread(vp, 2, 6, stdin) == 6 && fread(p, 4, 4, stdin) == 4) {
+        s64 clip[4][4] = { { 0 } };
+        for (int k = 0; k < 3; k++) { cobj.viewport.vp.vscale[k] = vp[k]; cobj.viewport.vp.vtrans[k] = vp[3 + k]; }
+        wrong += ndsParticleFlatCamera(&cobj, &P, &V) == FALSE;
+        /* The engine's own arithmetic: a view pass loads one, a 256th beside its w, as the modelview (ndsRendererPrepareWhispyQuadState). */
+        for (int i = 0; i < 4; i++) for (int k = 0; k < 4; k++) clip[i][k] = ((s64)(i < 3 ? 4096 : 16) * P.m[i][k]) >> 12;
+        for (int corner = 0; corner < 2; corner++) {
+            s32 c[3] = { (s32)(p[0] * 256.0f), (s32)(p[1] * 256.0f), (s32)(p[2] * 256.0f) }; s64 out[4]; double x, y, wx, wy;
+            const s32 half = (s32)(p[3] * 256.0f);
+            wrong += !ndsParticleViewCenter(V.m, c, 8);
+            /* A quad's right edge, and the edge its image begins at: the upper one in view space. */
+            c[0] += corner ? half : -half; c[1] += corner ? half : -half;
+            for (int k = 0; k < 4; k++) out[k] = ((s64)(c[0] / 16) * clip[0][k] + (s64)(c[1] / 16) * clip[1][k] + (s64)(c[2] / 16) * clip[2][k] + 4096 * clip[3][k]) >> 12;
+            x = ((double)out[0] + out[3]) * 256.0 / (2.0 * out[3]); y = (out[3] - (double)out[1]) * 192.0 / (2.0 * out[3]);
+            /* lbparticle.c:1486-1810: xh = tx + size / vscale, yl the smaller Y, where T is 0; the viewport is the DS's screen. */
+            wx = ((p[0] + (corner ? p[3] : -p[3]) - vp[3]) / vp[0] + 1.0) * 128.0; wy = ((p[1] - (corner ? p[3] : -p[3]) - vp[4]) / vp[1] + 1.0) * 96.0;
+            worst = fmax(worst, fmax(fabs(x - wx), fabs(y - wy)));
+        }
+        n++;
+    }
+    printf("%u %u %.4f", n, wrong, worst);
+    return 0;
+}
+'''
+
+
+def test_the_huds_particles_stand_where_the_viewport_says(tmp_path):
+    """ndsParticleFlatCamera through the engine's 20.12 against the source's own map: every corner within a twentieth of a pixel."""
+    c = tmp_path / 'flat.c'
+    c.write_text('\n'.join([STUB, '''
+typedef struct { struct { s16 vscale[4], vtrans[4]; } vp; } Vp;
+typedef struct CObj { s32 xobjs_num; Vp viewport; } CObj;
+static s64 ndsHwMathDivide6432Fast(s64 n, s32 d, s32 *r) { (void)r; return n / d; }
+''', (ROOT / 'include/nds/nds_particle_view.h').read_text(encoding='utf-8'),
+        function(GAME.read_text(encoding='utf-8'), 'ndsParticleFlatCamera'), FLAT]), encoding='utf-8')
+    exe = tmp_path / 'flat.exe'
+    subprocess.run(['gcc', '-O1', '-fwrapv', '-w', '-std=gnu11', str(c), '-lm', '-o', str(exe)], check=True)
+    rng, blob, cases = random.Random(20261224), b'', 20000
+    for _ in range(cases):
+        # The battle's viewport, 300 by 220 of 320 by 240 in quarters of a pixel, or a whole screen; a particle on it.
+        blob += struct.pack('<6h4f', *rng.choice([(600, 440, 511, 640, 480, 511), (640, 480, 511, 640, 480, 511)]),
+                            rng.uniform(0, 1280), rng.uniform(0, 960), rng.uniform(-300, 300), rng.uniform(1, 150))
+    n, wrong, worst = subprocess.run([str(exe)], input=blob, capture_output=True, check=True).stdout.decode().split()
+    print(f'{n} particles, the furthest corner {worst} of a pixel from its place')
+    assert (int(n), int(wrong)) == (cases, 0)
+    assert float(worst) < 0.05
