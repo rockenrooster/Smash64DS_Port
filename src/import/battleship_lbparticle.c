@@ -5069,16 +5069,27 @@ ndsParticleDrawLink(NDSParticlePass *pass, LBParticle *pc)
         }
         if ((plain == 0u) || (stride == NDS_PARTICLE_BANK_GENERAL) ||
             ((u32)pc->texture_id >= NDS_PARTICLE_TEXTURE_USE_IDS) ||
-            /* The score's digits (the HUD's), and a transform's first draw,
-             * which sets the affine it keeps. */
+            /* The score's digits (the HUD's). */
             ((pass->link == 3u) && (pc->texture_id == 32u)) ||
-            ((xf != NULL) &&
-             (xf->transform_status == nLBTransformStatusReady)) ||
             ((ndsArmBelow(size, 13u) & ndsArmBelow(px, 22u) &
               ndsArmBelow(py, 22u) & ndsArmBelow(pz, 22u)) == 0u))
         {
             ndsParticleDrawOne(pass, pc);
             continue;
+        }
+        row = ndsParticleQuadFrameFor((u32)pc->texture_id + stride,
+                                      pc->frame_id);
+        if (row == NULL)
+        {
+            ndsParticleDrawOne(pass, pc);       /* counts the miss */
+            continue;
+        }
+        if ((xf != NULL) &&
+            (xf->transform_status == nLBTransformStatusReady))
+        {
+            /* A transform's first draw sets the affine it keeps, whether its
+             * particle shows or not. */
+            ndsParticleTransformBuild(xf);
         }
         /* The heavy-frame LOD, and a particle faded out: neither draws, and a
          * transform past its first draw has nothing to keep from this one. */
@@ -5096,13 +5107,6 @@ ndsParticleDrawLink(NDSParticlePass *pass, LBParticle *pc)
             {
                 pass->whispy_lean_submit_fail++;
             }
-            continue;
-        }
-        row = ndsParticleQuadFrameFor((u32)pc->texture_id + stride,
-                                      pc->frame_id);
-        if (row == NULL)
-        {
-            ndsParticleDrawOne(pass, pc);       /* counts the miss */
             continue;
         }
 
