@@ -1921,8 +1921,8 @@ static u32 NDS_SHIELD_POSE_HOT_CODE ndsShieldHeldSettle(NDSShieldHeldJoint *join
     return moved;
 }
 
-/* The shield goes up: what the guard leaves of the joints' players, in the tree that the
- * pose was kept of. (The source's way does this to them too.) */
+/* The shield goes up: the joints' players are stopped, in the tree that the pose was kept
+ * of. (The source's way does this to them too.) */
 static s32 NDS_SHIELD_POSE_LONG_CODE ndsShieldHeldStop(NDSShieldHeld *held, DObj *root)
 {
     NDSShieldHeldJoint *joint = held->joint;
@@ -1952,10 +1952,6 @@ static s32 NDS_SHIELD_POSE_LONG_CODE ndsShieldHeldStop(NDSShieldHeld *held, DObj
             gcRemoveAObjFromDObj(current);
         }
         current->anim_frame = ndsShieldPoseBitsF32(held->angle);
-        if ((joint->tracks & NDS_SHIELD_HELD_BLENDED) == 0u)
-        {
-            current->anim_wait = AOBJ_ANIM_END;
-        }
         joint++;
     }
     return (node == held->nodes) ? TRUE : FALSE;
@@ -1993,6 +1989,12 @@ s32 NDS_SHIELD_POSE_HOT_CODE ndsShieldHeldTick(GObj *fighter_gobj, FTStruct *fp)
         if (ndsShieldHeldDiffers(joint) != 0u)
         {
             moved |= ndsShieldHeldSettle(joint, held->range);
+        }
+        if ((joint->tracks & NDS_SHIELD_HELD_BLENDED) == 0u)
+        {
+            /* XRotN's: the fighter's own motion step plays it out in every tick. */
+            joint->dobj->anim_frame = ndsShieldPoseBitsF32(held->angle);
+            joint->dobj->anim_wait = AOBJ_ANIM_END;
         }
     }
     fp->anim_desc.flags.is_anim_joint = TRUE;
@@ -2422,6 +2424,10 @@ static void NDS_SHIELD_POSE_CODE ndsLabShieldCopy(GObj *fighter_gobj, FTStruct *
                     to->joint[i][k] = *field[k];
                 }
             }
+        }
+        else if (back == FALSE)
+        {
+            memset(to->joint[i], 0, sizeof(to->joint[i]));
         }
     }
     for (k = 0u; k < 8u; k++)
