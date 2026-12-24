@@ -443,8 +443,8 @@ fail:
  * (lbparticle.c:2053-2065). The quad sheet carries shape only -- every cell is
  * near-white and takes its colour from the one vertex colour -- so no single
  * vertex tint can be both ends of that ramp, and dropping ENV collapses the
- * pillar to thin streaks. Bake the lerp into the palette instead, reusing
- * ndsRendererHardwareBlendPrimEnvTexel0 (forward-declared; defined below),
+ * pillar to thin streaks. Bake the lerp into the palette instead, as
+ * ndsRendererHardwareBlendPrimEnvTexel0 has it (ndsRendererParticleEnvBake),
  * and leave the vertex white with the alpha path untouched.
  *
  * A variant is keyed on (sheet, prim, env): prim ramps through a handful of
@@ -621,6 +621,39 @@ static u32 ndsRendererParticleEnvVariantVictim(void)
     return best;
 }
 
+/* `palette` under two colours, `prim` as BGR555 and `env` with its RGB in the high
+ * bytes: ndsRendererHardwareBlendPrimEnvTexel0 for every entry. Flames fade from
+ * picture to picture, five new pairs in each, and its divisions were 2K ticks a pair
+ * (2026-12-24). A channel is (31 env + (prim - env) texel + 15) / 31, never past 976:
+ * there 529 / 2^14 divides exactly. */
+static void __attribute__((noinline, target("arm")))
+ndsRendererParticleEnvBake(u16 *bake, const u16 *palette, u32 prim, u32 env)
+{
+    const s32 red = (s32)((env >> 27) & 31u);
+    const s32 green = (s32)((env >> 19) & 31u);
+    const s32 blue = (s32)((env >> 11) & 31u);
+    const s32 red_step = (s32)(prim & 31u) - red;
+    const s32 green_step = (s32)((prim >> 5) & 31u) - green;
+    const s32 blue_step = (s32)((prim >> 10) & 31u) - blue;
+    const s32 red_base = (31 * red) + 15;
+    const s32 green_base = (31 * green) + 15;
+    const s32 blue_base = (31 * blue) + 15;
+    const u16 *const end = palette + NDS_PARTICLE_QUAD_PALETTE_ENTRIES;
+
+    do
+    {
+        const u32 texel = *palette++;
+        const u32 r = (u32)(red_base + (red_step * (s32)(texel & 31u))) * 529u;
+        const u32 g = (u32)(green_base +
+                            (green_step * (s32)((texel >> 5) & 31u))) * 529u;
+        const u32 b = (u32)(blue_base +
+                            (blue_step * (s32)((texel >> 10) & 31u))) * 529u;
+
+        *bake++ = (u16)((texel & 0x8000u) | (r >> 14) | ((g >> 14) << 5) |
+                        ((b >> 14) << 10));
+    } while (palette != end);
+}
+
 /* Palette-only GL name for (sheet, prim, env), or 0 to stay on the legacy
  * vertex-tint path. 0 also covers non-sheet images (Hyrule native names),
  * which keep today's behaviour rather than failing closed. */
@@ -631,11 +664,6 @@ static u32 ndsRendererParticleEnvVariant(u32 atlas_name, u32 prim_bgr555,
     u32 prim_key;
     u32 env_key;
     u32 slot;
-    u32 entry;
-    u32 prim_word;
-    u32 r5;
-    u32 g5;
-    u32 b5;
     u16 *bake;
     NDSParticleEnvVariant *variant;
     int name = 0;
@@ -669,23 +697,12 @@ static u32 ndsRendererParticleEnvVariant(u32 atlas_name, u32 prim_bgr555,
     /* A miss rewrites the tables below (bake, base palette, failures). */
     sNdsParticleMaterialGen++;
     sNdsParticleEnvKeys[slot].prim = 0u;    /* until it is baked */
-    /* 5-to-8 expansion keeps the top five bits identical to the source
-     * channels, which is all ndsRendererHardwareBlendPrimEnvTexel0 reads, so
-     * rebuilding the word from BGR555 is exact rather than lossy. */
-    r5 = prim_key & 31u;
-    g5 = (prim_key >> 5) & 31u;
-    b5 = (prim_key >> 10) & 31u;
-    prim_word = (((r5 << 3) | (r5 >> 2)) << 24) |
-                (((g5 << 3) | (g5 >> 2)) << 16) |
-                (((b5 << 3) | (b5 >> 2)) << 8) | 0xFFu;
     bake = (u16 *)sNdsParticleEnvVariantStage[slot];
-    for (entry = 0u; entry < NDS_PARTICLE_QUAD_PALETTE_ENTRIES; entry++)
-    {
-        bake[entry] = ndsRendererHardwareBlendPrimEnvTexel0(
-            sNdsRendererParticleAtlasPalette[
-                (sheet * NDS_PARTICLE_QUAD_PALETTE_ENTRIES) + entry],
-            prim_word, env_key);
-    }
+    ndsRendererParticleEnvBake(
+        bake,
+        &sNdsRendererParticleAtlasPalette[sheet *
+                                          NDS_PARTICLE_QUAD_PALETTE_ENTRIES],
+        prim_key, env_key);
     if (variant->valid != 0u)
     {
         /* Queued: the palette changes at the VBlank that swaps this frame

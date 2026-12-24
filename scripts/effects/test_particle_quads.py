@@ -4,8 +4,8 @@ ndsParticleDrawLink places and writes an ordinary particle; ndsParticleDrawOne
 is the general code it took over from. Both are compiled here from the source
 itself, with everything they call down to the geometry FIFO's words, and given
 the same particles: every mirror, negative and zero scales, set and unset
-transforms, sizes past the batch's coordinate scale. The words must be the
-same, and the corners within what the source's sine table owes: its sines and
+transforms and those whose first draw it is, sizes past the batch's coordinate
+scale. The words must be the same, and so must the affine a first draw leaves, and the corners within what the source's sine table owes: its sines and
 cosines do not square to 1, so the size the general path takes back out of a
 turned matrix is up to 0.2% off the scale that went in, which the compact one
 reads. Quads large enough to move the coordinate scale are not turned here, so
@@ -166,11 +166,11 @@ static u32 draw(LBParticle *pc, int compact, u32 *out)
 }
 int main(void)
 {
-    static LBParticle p[4]; static LBTransform x[4], keep[4]; static u32 a[1024], b[1024]; u32 view[12];
+    static LBParticle p[4]; static LBTransform x[4], keep[4]; static u32 a[1024], b[1024]; u32 view[12], n;
 #ifdef _WIN32
     _setmode(_fileno(stdin), _O_BINARY); _setmode(_fileno(stdout), _O_BINARY);
 #endif
-    while (fread(view, 4, 12, stdin) == 12) {
+    for (n = 0; fread(view, 4, 12, stdin) == 12; n++) {
         for (int i = 0; i < 12; i++) sNdsRendererParticleModelview.m[i / 3][i % 3] = (s32)view[i];
         fread(&sRow, 7, 1, stdin); fgetc(stdin);
         for (int i = 0; i < 4; i++) {
@@ -188,10 +188,17 @@ int main(void)
         if (dLBParticleCurrentTransformID > 250) dLBParticleCurrentTransformID = 0;
         first = NDS_PARTICLE_POLY_ID_FIRST + (view[0] % (NDS_PARTICLE_POLY_ID_LAST - NDS_PARTICLE_POLY_ID_FIRST + 1u));
         for (int i = 0; i < 4; i++) x[i].transform_id = (u8)(dLBParticleCurrentTransformID - 5);
-        /* A set transform draws from the affine its first draw left. */
-        draw(p, 0, a); memcpy(keep, x, sizeof(x));
-        u32 na = draw(p, 0, a); memcpy(x, keep, sizeof(x)); u32 nb = draw(p, 1, b);
-        fwrite(&na, 4, 1, stdout); fwrite(&nb, 4, 1, stdout);
+        /* A set transform draws from the affine its first draw left; every other pass is that first draw. */
+        if (n & 1u) { for (int i = 0; i < 4; i++) if (x[i].transform_status == nLBTransformStatusFinished) x[i].transform_status = nLBTransformStatusReady; }
+        else draw(p, 0, a);
+        memcpy(keep, x, sizeof(x));
+        u32 na = draw(p, 0, a), wrong = 0; static LBTransform left[4]; memcpy(left, x, sizeof(x));
+        memcpy(x, keep, sizeof(x)); u32 nb = draw(p, 1, b);
+        for (int i = 0; i < 4; i++) {
+            wrong += x[i].transform_status != left[i].transform_status;
+            if (left[i].transform_status == nLBTransformStatusFinished) wrong += memcmp(x[i].affine, left[i].affine, sizeof(left[i].affine)) != 0;
+        }
+        fwrite(&na, 4, 1, stdout); fwrite(&nb, 4, 1, stdout); fwrite(&wrong, 4, 1, stdout);
         fwrite(a, 4, na & 0xffffu, stdout); fwrite(b, 4, nb & 0xffffu, stdout);
     }
     return 0;
@@ -299,12 +306,13 @@ def test_compact_path_writes_the_general_paths_words(tmp_path):
     at, quads, worst, exact, corners, grown, heads = 0, 0, 0.0, 0, 0, 0, 0
     n0 = lambda words: next(words[i + 1] >> 24 for i, w in enumerate(words) if w == 0x204029)
     for n in range(cases):
-        na, nb = struct.unpack_from('<2I', out, at)
+        na, nb, wrong = struct.unpack_from('<3I', out, at)
         assert na == nb, f'case {n}: {na:#x} words/drawn/seen against {nb:#x}'
+        assert wrong == 0, f'case {n}: a transform keeps something else'
         count = na & 0xffff
-        a = struct.unpack_from(f'<{count}I', out, at + 8)
-        b = struct.unpack_from(f'<{count}I', out, at + 8 + count * 4)
-        at += 8 + count * 8
+        a = struct.unpack_from(f'<{count}I', out, at + 12)
+        b = struct.unpack_from(f'<{count}I', out, at + 12 + count * 4)
+        at += 12 + count * 8
         quads += (na >> 16) & 0xff
         exact += a == b
         i, last = 0, None
@@ -341,3 +349,35 @@ def test_compact_path_writes_the_general_paths_words(tmp_path):
     assert heads == quads       # one for each particle, its mirrored halves behind it
     assert worst <= 2
     assert grown > 1000
+
+
+def test_a_sheet_bakes_to_the_blended_colours(tmp_path):
+    """ndsRendererParticleEnvBake against the function whose rule it is, for every weight under every two colours."""
+    convert = (ROOT / 'src/nds/nds_renderer_texture_convert.c').read_text(encoding='utf-8')
+    draw = DRAW.read_text(encoding='utf-8')
+    c = tmp_path / 'bake.c'
+    c.write_text('\n'.join((
+        '#include <stdint.h>\n#include <stdio.h>\ntypedef uint16_t u16; typedef uint32_t u32; typedef int32_t s32;',
+        '#define NDS_PARTICLE_QUAD_PALETTE_ENTRIES 32u',
+        function(convert, 'ndsRendererHardwareBlendPrimEnvTexel0'), function(draw, 'ndsRendererParticleEnvBake'), r'''
+int main(void)
+{
+    u32 bad = 0u, e, p, i;
+    for (e = 0u; e < 32u; e++) for (p = 0u; p < 32u; p++) {
+        /* Another pair of ends and other weights in each channel; the coverage bit goes along. */
+        const u32 prim[3] = { p, (p * 7u + 3u) & 31u, 31u - p }, env[3] = { e, 31u - e, (e * 11u + 5u) & 31u };
+        const u32 env_word = (env[0] << 27) | (env[1] << 19) | (env[2] << 11), prim_word = (prim[0] << 27) | (prim[1] << 19) | (prim[2] << 11);
+        u16 palette[32], bake[33];
+        for (i = 0u; i < 32u; i++) palette[i] = (u16)(i | (((i * 5u + p) & 31u) << 5) | ((31u - i) << 10) | ((i & 1u) << 15));
+        bake[32] = 0x1234u;
+        ndsRendererParticleEnvBake(bake, palette, prim[0] | (prim[1] << 5) | (prim[2] << 10), env_word);
+        for (i = 0u; i < 32u; i++) bad += bake[i] != ndsRendererHardwareBlendPrimEnvTexel0(palette[i], prim_word, env_word);
+        bad += bake[32] != 0x1234u;
+    }
+    printf("%u", bad);
+    return 0;
+}
+''')), encoding='utf-8')
+    exe = tmp_path / 'bake.exe'
+    subprocess.run(['gcc', '-O1', '-std=gnu11', '-Wall', '-Werror', str(c), '-o', str(exe)], check=True)
+    assert subprocess.run([str(exe)], check=True, capture_output=True, text=True).stdout == '0'
