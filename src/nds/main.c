@@ -147,6 +147,13 @@ int main(void)
     ndsLabDisableDataCacheIfRequested();
     ndsLabUncacheSinTableIfRequested();
     ndsPlatformInit();
+#if NDS_PLAYTEST_LINES
+    {
+        extern void ndsPlaytestMemoryMeasure(void);
+
+        ndsPlaytestMemoryMeasure();
+    }
+#endif
     ndsRelocAssetsInit();
     ndsLowerScreenInit();
     NDS_FREEZE_DIAGNOSTICS_LOAD_BUILD_ID();

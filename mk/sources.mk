@@ -502,6 +502,9 @@ endif
 ifeq ($(NDS_BENCHMARK),1)
 CFILES += nds_benchmark.c
 endif
+ifeq ($(NDS_PLAYTEST_LINES),1)
+CFILES += nds_playtest_memory.c
+endif
 CFILES += nds_p4.c
 # Every content's generated data in one TU, plus the native code the contents
 # run (src/port/nds_p4_<name>.c, NDS_P4_CODE_NAMES).
