@@ -1161,9 +1161,10 @@ void ndsRendererParticleAnimationStart(void)
     }
 }
 
-/* Where no countdown ends (Training, the bonus boards, Master Hand, Sudden
- * Death): only if the animation sheets leave what the first soft one asks
- * for. The countdown's own start has no such test, its lamps make the room. */
+/* Where no countdown ends (Training, the bonus boards, Race to the Finish,
+ * Master Hand, Sudden Death): only if the animation sheets leave what the
+ * first soft one asks for. The countdown's own start has no such test, its
+ * lamps make the room. */
 NDS_RENDERER_COLD void ndsRendererParticleAnimationStartWithRoom(void)
 {
     if (ndsRendererTextureVramFree() >=

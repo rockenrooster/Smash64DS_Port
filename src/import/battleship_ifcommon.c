@@ -161,7 +161,8 @@ void ifCommonPlayerTagProcDisplay(GObj *interface_gobj);
 #endif
 
 /* The start is over in a battle without the lamps' countdown: GO's letters are
- * gone (the bonus boards, Master Hand, Sudden Death) or Training has begun.
+ * gone (the bonus boards, Race to the Finish, Sudden Death), Training has begun
+ * or Master Hand has made his entrance.
  * Its scene prepared the lamps' atlases like any other where it has their file
  * (ndsBattlePrepareSceneTextures): their 57,344 bytes go back to the battle,
  * and the particles' later sheets come where there is room for them. */
