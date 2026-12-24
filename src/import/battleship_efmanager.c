@@ -8,6 +8,7 @@
 #include <reloc_data.h>
 #include <reloc_data_ftdata_symbols.h>
 #include <nds/generated/nds_particle_banks.generated.h>
+#include <nds/nds_collision_mtx.h>
 #include <nds/nds_effects.h>
 #include <nds/nds_firegrind.h>
 #include <nds/nds_ifcommon_oam.h>
@@ -2065,7 +2066,7 @@ static void ndsEFManagerBoundEffectPool(void)
  * world origin. Damage shrink now comes along for free: the source scales this
  * joint by ((0.65 * shield_health/55) + 0.35), which a constant could not
  * express at all. */
-#define NDS_SHIELD_QUAD_SIZE 30.0F
+#define NDS_SHIELD_QUAD_SIZE 30
 /* THE SOURCE'S PRIM ALPHA, because the combiner's alpha term is exactly
  * `TEXEL0_alpha * PRIMITIVE_alpha` and nothing else (SETCOMBINE FC309661
  * 552EFF7F, decoded 2026-08-06). The texel's alpha nibble is a hard 15 across
@@ -2080,8 +2081,9 @@ static void ndsEFManagerBoundEffectPool(void)
 /* WORLD UNITS TOWARD THE CAMERA. The bubble sits ON the fighter's YRotN joint,
  * so its depth and the fighter's body interleave and the opaque body wins
  * wherever it is nearer -- the shield reads as being inside Mario rather than
- * around him. There is no draw-on-top flag to reach for (see the depth_bias
- * note on ndsParticleDrawSourceAssetQuad), so it is pulled forward instead.
+ * around him. The DS has no draw-on-top flag to reach for: a polygon's one
+ * depth-test bit selects EQUAL instead of LESS, stricter, not looser. So it is
+ * pulled forward instead.
  *
  * 150 is the FLOOR, chosen against the thing it has to clear, not tuned: the
  * fighter's body is a few tens of units deep either side of that joint, and
@@ -2094,16 +2096,7 @@ static void ndsEFManagerBoundEffectPool(void)
  * table -- and the quad shrinks by the distance it moved, so its size on
  * screen is the source's. The owner judges it; this is presentation, not
  * mechanics. */
-#define NDS_SHIELD_QUAD_DEPTH_BIAS 150.0F
-/* BGR555, NOT 0xRRGGBB. ndsRendererSubmitParticleQuad takes the DS's own vertex
- * colour packing -- red bits 0-4, green 5-9, blue 10-14. This function first
- * used 0xRRGGBB constants, and 0xff0000 read through that packing is r=0 g=0
- * b=0: the owner reported the shield as "Looks Black in color", which is
- * exactly what it was. A wrong-unit colour does not look wrong, it looks like a
- * different bug. */
-#define NDS_BGR555(r, g, b) \
-    ((((u32)(r) >> 3) & 31u) | ((((u32)(g) >> 3) & 31u) << 5) | \
-     ((((u32)(b) >> 3) & 31u) << 10))
+#define NDS_SHIELD_QUAD_DEPTH_BIAS 150
 
 /* Engagement pair. Draw counting up with Fallback at 0 is the quad route
  * working; Fallback climbing means the quad is being refused every frame and
@@ -2123,7 +2116,7 @@ volatile u32 gNdsShieldQuadFallbackCount;
  * Released in efManagerInitEffects rather than leaked: START at the results
  * screen restarts the match, so a name allocated per match and never given back
  * would accumulate across restarts. */
-static u32 sNdsShieldTextureName[5];
+static NDSRendererImage sNdsShieldImage[5];
 
 static s32 ndsEFManagerShieldTexelFill(u8 *pixels, u32 bytes, void *user_data)
 {
@@ -2149,40 +2142,40 @@ static s32 ndsEFManagerShieldPrepare(u32 slot, const u16 *palette)
 
     /* P8 V9: every player's shield is one image through its own palette: the
      * first slot prepared uploads it, the others show it. */
-    for (other = 0u; other < ARRAY_COUNT(sNdsShieldTextureName); other++)
+    for (other = 0u; other < ARRAY_COUNT(sNdsShieldImage); other++)
     {
-        if ((other != slot) && (sNdsShieldTextureName[other] != 0u) &&
+        if ((other != slot) && (sNdsShieldImage[other].name != 0u) &&
 #if NDS_SHIELD_TEX_A3I5
             (ndsRendererHardwarePrepareIFCommonA3I5Alias(
 #else
             (ndsRendererHardwarePrepareIFCommonCloudAlias(
 #endif
-                 sNdsShieldTextureName[other], NDS_SHIELD_TEX_WIDTH,
+                 sNdsShieldImage[other].name, NDS_SHIELD_TEX_WIDTH,
                  NDS_SHIELD_TEX_HEIGHT, palette,
-                 &sNdsShieldTextureName[slot]) != FALSE))
+                 &sNdsShieldImage[slot].name) != FALSE))
         {
-            return TRUE;
+            return ndsRendererHardwareImageWords(&sNdsShieldImage[slot]);
         }
     }
 #if NDS_SHIELD_TEX_A3I5
     if (ndsRendererHardwarePrepareIFCommonA3I5Atlas(
             NDS_SHIELD_TEX_WIDTH, NDS_SHIELD_TEX_HEIGHT, palette,
             ndsEFManagerShieldTexelFill, NULL,
-            &sNdsShieldTextureName[slot]) == FALSE)
+            &sNdsShieldImage[slot].name) == FALSE)
 #else
     if (ndsRendererHardwarePrepareIFCommonCloudAtlas(
             NDS_SHIELD_TEX_WIDTH, NDS_SHIELD_TEX_HEIGHT, palette,
             ndsEFManagerShieldTexelFill, NULL,
-            &sNdsShieldTextureName[slot]) == FALSE)
+            &sNdsShieldImage[slot].name) == FALSE)
 #endif
     {
-        sNdsShieldTextureName[slot] = 0u;
+        sNdsShieldImage[slot].name = 0u;
         return FALSE;
     }
-    return TRUE;
+    return ndsRendererHardwareImageWords(&sNdsShieldImage[slot]);
 }
 
-static u32 ndsEFManagerShieldTexture(s32 player)
+static const NDSRendererImage *ndsEFManagerShieldImage(s32 player)
 {
     /* NOTHING IS COMPUTED HERE. gNdsShieldPalettes is the combiner's own ramp
      * per dEFManagerShieldColors entry, evaluated by the generator out of that
@@ -2193,9 +2186,9 @@ static u32 ndsEFManagerShieldTexture(s32 player)
     u32 slot = ((u32)player < NDS_SHIELD_PALETTE_COUNT)
         ? (u32)player : (NDS_SHIELD_PALETTE_COUNT - 1u);
 
-    if (sNdsShieldTextureName[slot] != 0u)
+    if (sNdsShieldImage[slot].name != 0u)
     {
-        return sNdsShieldTextureName[slot];
+        return &sNdsShieldImage[slot];
     }
     palette = gNdsShieldPalettes[slot];
     if (ndsEFManagerShieldPrepare(slot, palette) == FALSE)
@@ -2211,7 +2204,7 @@ static u32 ndsEFManagerShieldTexture(s32 player)
             ndsFtrLeanAdmitCloseHoles();
         }
     }
-    return sNdsShieldTextureName[slot];
+    return (sNdsShieldImage[slot].name != 0u) ? &sNdsShieldImage[slot] : NULL;
 }
 
 /* THE ROOT DObj CARRIES NEITHER THE POSITION NOR THE SIZE, and reading them
@@ -2243,14 +2236,49 @@ static u32 ndsEFManagerShieldTexture(s32 player)
  * Guard set is that builder's, for that builder's reason: func_ovl2_800EDBA4
  * dereferences ftGetStruct and ftGetParts without checking either. */
 #if NDS_JOINT_RESIDENT
-int ndsJointWorldMatrix(DObj *joint, s32 m[4][4], f32 *row0);
+int ndsJointWorldBall(DObj *joint, s32 at[3], s32 *row0);
 #endif
+
+/* The bubble's middle and half its width, from the joint that carries it. */
+static s32 ndsEFManagerShieldPlace(DObj *attach, NDSRendererFacingQuad *quad)
+{
+    s32 at[3];
+    s32 guard_scale;
+    u32 i;
+
+#if NDS_JOINT_RESIDENT
+    if (ndsJointWorldBall(attach, at, &guard_scale) == 0)
+#endif
+    {
+        const FTParts *const parts = ftGetParts(attach);
+
+        if (parts == NULL)
+        {
+            return FALSE;
+        }
+        func_ovl2_800EDBA4(attach);
+        for (i = 0u; i < 3u; i++)
+        {
+            at[i] = ndsCollisionF32ToFixed(parts->mtx_translate[3][i], 12u);
+        }
+        guard_scale = ndsCollisionF32ToFixed(sqrtf(
+            (parts->mtx_translate[0][0] * parts->mtx_translate[0][0]) +
+            (parts->mtx_translate[0][1] * parts->mtx_translate[0][1]) +
+            (parts->mtx_translate[0][2] * parts->mtx_translate[0][2])), 12u);
+    }
+    for (i = 0u; i < 3u; i++)
+    {
+        quad->center[i] = (at[i] + (1 << 3)) >> 4;
+    }
+    quad->half = (guard_scale * NDS_SHIELD_QUAD_SIZE) >> 4;
+    return TRUE;
+}
+
 static void ndsEFManagerShieldQuadProcDisplay(GObj *effect_gobj)
 {
     EFStruct *ep = efGetStruct(effect_gobj);
     DObj *dobj = DObjGetStruct(effect_gobj);
     DObj *attach;
-    FTParts *parts;
 
     if ((ep == NULL) || (dobj == NULL))
     {
@@ -2258,85 +2286,35 @@ static void ndsEFManagerShieldQuadProcDisplay(GObj *effect_gobj)
     }
     attach = (DObj *)dobj->user_data.p;
     if ((attach != NULL) && (attach != DOBJ_PARENT_NULL) &&
-        (attach->parent_gobj != NULL) &&
-        ((parts = ftGetParts(attach)) != NULL))
+        (attach->parent_gobj != NULL))
     {
-        Vec3f world_pos;
-        f32 guard_scale;
-        f32 half_bubble;
-        f32 depth_bias;
-#if NDS_JOINT_RESIDENT
-        s32 world[4][4];
+        NDSRendererFacingQuad quad = {
+            /* (White: the palette carries the player's colour.) */
+            .image = ndsEFManagerShieldImage(ep->effect_vars.shield.player),
+            .cosine = 1 << 15,
+            .alpha = NDS_SHIELD_QUAD_ALPHA >> 3,
+            .texels = NDS_SHIELD_TEX_WIDTH,
+        };
 
-        if (ndsJointWorldMatrix(attach, world, &guard_scale) != 0)
+        if ((quad.image != NULL) &&
+            (ndsEFManagerShieldPlace(attach, &quad) != FALSE))
         {
-            world_pos.x = (f32)world[3][0] / 4096.0F;
-            world_pos.y = (f32)world[3][1] / 4096.0F;
-            world_pos.z = (f32)world[3][2] / 4096.0F;
-        }
-        else
-#endif
-        {
-            func_ovl2_800EDBA4(attach);
-            world_pos.x = parts->mtx_translate[3][0];
-            world_pos.y = parts->mtx_translate[3][1];
-            world_pos.z = parts->mtx_translate[3][2];
-            guard_scale = sqrtf(
-                (parts->mtx_translate[0][0] * parts->mtx_translate[0][0]) +
-                (parts->mtx_translate[0][1] * parts->mtx_translate[0][1]) +
-                (parts->mtx_translate[0][2] * parts->mtx_translate[0][2]));
-        }
-        /* DK moves farther than Fox by construction, not by a table: the same
-         * guard_scale that sizes the bubble also sizes this bias. Half the
-         * radius left a big body's front showing through the disc (owner
-         * BUGS.md 2026-10-12: Bowser; "audit the rest"): the disc now sits a
-         * quarter past the bubble's front, and never nearer than
-         * NDS_SHIELD_QUAD_DEPTH_BIAS, so every body the bubble encloses
-         * is behind it, and the size below keeps its picture. */
-        half_bubble = 0.5F * guard_scale * NDS_SHIELD_QUAD_SIZE;
-        depth_bias = 2.5F * half_bubble;
-        if (depth_bias < NDS_SHIELD_QUAD_DEPTH_BIAS)
-        {
-            depth_bias = NDS_SHIELD_QUAD_DEPTH_BIAS;
-        }
-        f32 quad_size = guard_scale * NDS_SHIELD_QUAD_SIZE;
-        {
-            /* Moved toward the eye, the same world size looks larger: shrink
-             * it by the distance it moved, so the bubble keeps the size the
-             * source draws on screen. */
-            CObj *cobj = (gGCCurrentCamera != NULL) ?
-                CObjGetStruct(gGCCurrentCamera) : NULL;
+            /* DK moves farther than Fox by construction, not by a table: the
+             * same guard_scale that sizes the bubble also sizes this bias. Half
+             * the radius left a big body's front showing through the disc (owner
+             * BUGS.md 2026-10-12: Bowser; "audit the rest"): the disc now sits a
+             * quarter past the bubble's front, and never nearer than
+             * NDS_SHIELD_QUAD_DEPTH_BIAS, so every body the bubble encloses
+             * is behind it, and its picture stays as large as it was. */
+            const s32 nearer = quad.half + (quad.half >> 2);
 
-            if (cobj != NULL)
+            if (ndsRendererAdapterDrawFacingQuad(
+                    &quad, (nearer < (NDS_SHIELD_QUAD_DEPTH_BIAS << 8)) ?
+                        (NDS_SHIELD_QUAD_DEPTH_BIAS << 8) : nearer) != FALSE)
             {
-                f32 dx = cobj->vec.eye.x - world_pos.x;
-                f32 dy = cobj->vec.eye.y - world_pos.y;
-                f32 dz = cobj->vec.eye.z - world_pos.z;
-                f32 len = sqrtf((dx * dx) + (dy * dy) + (dz * dz));
-
-                if (len > (depth_bias + 1.0F))
-                {
-                    quad_size *= (len - depth_bias) / len;
-                }
+                gNdsShieldQuadDrawCount++;
+                return;
             }
-        }
-        /* WHITE vertex colour on purpose: the palette carries the player's
-         * colour now, and the polygon stays in modulation mode, so anything
-         * other than white would tint the ramp a second time. */
-        u32 texture_name =
-            ndsEFManagerShieldTexture(ep->effect_vars.shield.player);
-
-        if ((texture_name != 0u) &&
-            (ndsParticleDrawOwnTextureQuad(
-                 texture_name, NDS_SHIELD_TEX_WIDTH, NDS_SHIELD_TEX_HEIGHT,
-                 &world_pos, quad_size,
-                 NDS_BGR555(0xff, 0xff, 0xff),
-                 NDS_SHIELD_QUAD_ALPHA,
-                 depth_bias,
-                 0.0F, FALSE) != FALSE))
-        {
-            gNdsShieldQuadDrawCount++;
-            return;
         }
     }
     /* The source proc, not a bare tree walk: its DObj names a DL-link list
@@ -2371,13 +2349,13 @@ void efManagerInitEffects(void)
          * texture cache by one name per player per restart. */
         u32 slot;
 
-        for (slot = 0u; slot < ARRAY_COUNT(sNdsShieldTextureName); slot++)
+        for (slot = 0u; slot < ARRAY_COUNT(sNdsShieldImage); slot++)
         {
-            if (sNdsShieldTextureName[slot] != 0u)
+            if (sNdsShieldImage[slot].name != 0u)
             {
                 ndsRendererHardwareReleaseIFCommonCloudAtlas(
-                    &sNdsShieldTextureName[slot]);
-                sNdsShieldTextureName[slot] = 0u;
+                    &sNdsShieldImage[slot].name);
+                sNdsShieldImage[slot].name = 0u;
             }
         }
     }

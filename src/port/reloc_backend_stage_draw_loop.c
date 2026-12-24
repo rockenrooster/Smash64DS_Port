@@ -212,7 +212,7 @@ static void ndsStageGCDrawAllLoopRecordItemCapture(GObj *gobj, s32 link_id)
  *              orientation rows ... the translation row stays live")
  *
  * A billboard whose orientation is discarded and whose translation survives is
- * precisely what ndsParticleDrawOwnTextureQuad draws, so the quad reproduces
+ * precisely what ndsRendererSubmitFacingQuad draws, so the quad reproduces
  * the transform rather than approximating it.
  *
  * MEASURED FIRST, on the whole-match instrument (ROM E61D608B, 2026-08-06):
@@ -227,14 +227,6 @@ static void ndsStageGCDrawAllLoopRecordItemCapture(GObj *gobj, s32 link_id)
  * FireballTriangleCount, FireballCustom47*) counts the GENERIC route and
  * therefore reads zero with this flag on. That is correct, not a regression:
  * the counters here are its replacement. */
-/* BGR555, NOT 0xRRGGBB -- red bits 0-4, green 5-9, blue 10-14. Duplicated from
- * battleship_efmanager.c deliberately rather than shared: a two-line packing
- * macro promoted to a header would be a speculative abstraction, and the
- * comment there records that getting this wrong shipped a black shield. */
-#define NDS_FIREBALL_BGR555(r, g, b) \
-    ((((u32)(r) >> 3) & 31u) | ((((u32)(g) >> 3) & 31u) << 5) | \
-     ((((u32)(b) >> 3) & 31u) << 10))
-
 /* Engagement pair, same contract as the shield's. Draw climbing with Fallback
  * at 0 is the quad route working; Fallback climbing means the quad is refused
  * every frame and the display list is still carrying the picture -- which looks
@@ -243,7 +235,7 @@ static void ndsStageGCDrawAllLoopRecordItemCapture(GObj *gobj, s32 link_id)
 volatile u32 gNdsFireballQuadDrawCount;
 volatile u32 gNdsFireballQuadFallbackCount;
 
-static u32 sNdsFireballTextureName[NDS_FIREBALL_PALETTE_COUNT];
+static NDSRendererImage sNdsFireballImage[NDS_FIREBALL_PALETTE_COUNT];
 
 static s32 ndsFireballTexelFill(u8 *pixels, u32 bytes, void *user_data)
 {
@@ -260,23 +252,25 @@ static s32 ndsFireballTexelFill(u8 *pixels, u32 bytes, void *user_data)
  * generator either: CI4 with an RGBA5551 TLUT whose entry 0 has alpha 0 IS
  * GL_RGB16 + COLOR0_TRANSPARENT, so preparing the fireball is an upload of the
  * source's own texels and a pointer to the source's own palette. */
-static u32 ndsFireballTexture(s32 palette_index)
+static const NDSRendererImage *ndsFireballImage(s32 palette_index)
 {
     u32 slot = ((u32)palette_index < NDS_FIREBALL_PALETTE_COUNT)
         ? (u32)palette_index : 0u;
 
-    if (sNdsFireballTextureName[slot] != 0u)
+    if (sNdsFireballImage[slot].name != 0u)
     {
-        return sNdsFireballTextureName[slot];
+        return &sNdsFireballImage[slot];
     }
     if (ndsRendererHardwarePrepareIFCommonPal16Atlas(
             NDS_FIREBALL_TEX_WIDTH, NDS_FIREBALL_TEX_HEIGHT,
             gNdsFireballPalettes[slot], ndsFireballTexelFill, NULL,
-            &sNdsFireballTextureName[slot]) == FALSE)
+            &sNdsFireballImage[slot].name) == FALSE)
     {
-        sNdsFireballTextureName[slot] = 0u;
+        sNdsFireballImage[slot].name = 0u;
+        return NULL;
     }
-    return sNdsFireballTextureName[slot];
+    return (ndsRendererHardwareImageWords(&sNdsFireballImage[slot]) != FALSE) ?
+        &sNdsFireballImage[slot] : NULL;
 }
 
 /* Give last match's names back before this one allocates -- START at the
@@ -287,13 +281,13 @@ NDS_COLD void ndsWeaponReleaseBakedTextures(void)
 {
     u32 slot;
 
-    for (slot = 0u; slot < ARRAY_COUNT(sNdsFireballTextureName); slot++)
+    for (slot = 0u; slot < ARRAY_COUNT(sNdsFireballImage); slot++)
     {
-        if (sNdsFireballTextureName[slot] != 0u)
+        if (sNdsFireballImage[slot].name != 0u)
         {
             ndsRendererHardwareReleaseIFCommonCloudAtlas(
-                &sNdsFireballTextureName[slot]);
-            sNdsFireballTextureName[slot] = 0u;
+                &sNdsFireballImage[slot].name);
+            sNdsFireballImage[slot].name = 0u;
         }
     }
     gNdsFireballQuadDrawCount = 0u;
@@ -302,7 +296,14 @@ NDS_COLD void ndsWeaponReleaseBakedTextures(void)
 
 static sb32 ndsStageGCDrawAllLoopDrawFireballQuad(DObj *root, WPStruct *wp)
 {
-    u32 texture_name;
+    NDSRendererFacingQuad quad = {
+        .half = NDS_FIREBALL_QUAD_HALF_EXTENT * 256,
+        .alpha = 31u,
+        .texels = NDS_FIREBALL_TEX_WIDTH,
+    };
+    s32 turn[2];
+    s32 angle;
+    u32 i;
 
     if ((root == NULL) || (wp == NULL))
     {
@@ -311,34 +312,45 @@ static sb32 ndsStageGCDrawAllLoopDrawFireballQuad(DObj *root, WPStruct *wp)
     /* weapon_vars.fireball.index is the OWNER, not a frame: 0 Mario, 1 Luigi,
      * and wpmariofireball.c:189 writes the MObj palette_id from the same index.
      * So it selects the palette here for exactly the reason it does there. */
-    texture_name = ndsFireballTexture(wp->weapon_vars.fireball.index);
-    if (texture_name == 0u)
+    quad.image = ndsFireballImage(wp->weapon_vars.fireball.index);
+    if (quad.image == NULL)
     {
         return FALSE;
     }
-    return ndsParticleDrawOwnTextureQuad(
-        texture_name, NDS_FIREBALL_TEX_WIDTH, NDS_FIREBALL_TEX_HEIGHT,
-        &root->translate.vec.f, NDS_FIREBALL_QUAD_HALF_EXTENT,
-        NDS_FIREBALL_BGR555(0xff, 0xff, 0xff), 0xffu, 0.0F,
-        /* THE SOURCE SPIN, not an approximation: the fireball's own update
-         * adds 20 deg/frame to rotate.vec.f.x (wpmariofireball.c:98), and the
-         * 0x47 orientation is RotRpyR(rotate.x, rotate.y, 0) -- the
-         * interpreter path visibly rolls the quad as it flies. The quad
-         * submit rolls the camera-facing basis by the SAME angle, so the spin
-         * matches it frame for frame instead of being a static billboard.
-         *
-         * THE FACING DEPENDENCE IS A TEXTURE MIRROR, carried by rotate.vec.f.y:
-         * wpMainVelSetModelPitch (wpmain.c:52-57) sets rotate.y = +90 deg
-         * when vel.x >= 0 (facing right) and -90 deg facing left, at spawn
-         * and again on every rebound (wpmariofireball.c:191/:118). In the
-         * 0x47 matrix the +90 deg pitch maps the quad's local Z axis to
-         * -screen-X and the -90 deg pitch to +screen-X -- a horizontal
-         * mirror of the texture -- and the apparent roll direction reverses
-         * with it. The mirror is VISIBLE on the flame streaks, so it is
-         * applied to the basis here and the roll stays +rotate.x exactly as
-         * the source writes it. */
-        root->rotate.vec.f.x,
-        (root->rotate.vec.f.y >= 0.0F) ? TRUE : FALSE);
+    /* THE SOURCE SPIN, not an approximation: the fireball's own update
+     * adds 20 deg/frame to rotate.vec.f.x (wpmariofireball.c:98), and the
+     * 0x47 orientation is RotRpyR(rotate.x, rotate.y, 0) -- the
+     * interpreter path visibly rolls the quad as it flies. The quad turns by
+     * the SAME angle, with the source's own sine table and its index and sign
+     * convention (lbdef.h syGetSinCosUShort), so the spin
+     * matches it frame for frame instead of being a static billboard. */
+    angle = SINTABLE_RAD_TO_ID(root->rotate.vec.f.x) & 0xFFF;
+    for (i = 0u; i < 2u; i++)
+    {
+        turn[i] = gSYSinTable[angle & 0x7FF];
+        if ((angle & 0x800) != 0)
+        {
+            turn[i] = -turn[i];
+        }
+        angle = (angle + 0x400) & 0xFFF;
+    }
+    quad.sine = turn[0];
+    quad.cosine = turn[1];
+    /* THE FACING DEPENDENCE IS A TEXTURE MIRROR, carried by rotate.vec.f.y:
+     * wpMainVelSetModelPitch (wpmain.c:52-57) sets rotate.y = +90 deg
+     * when vel.x >= 0 (facing right) and -90 deg facing left, at spawn
+     * and again on every rebound (wpmariofireball.c:191/:118). In the
+     * 0x47 matrix the +90 deg pitch maps the quad's local Z axis to
+     * -screen-X and the -90 deg pitch to +screen-X -- a horizontal
+     * mirror of the texture -- and the apparent roll direction reverses
+     * with it. The mirror is VISIBLE on the flame streaks, so it comes
+     * before the turn, as RotRpyR composes the two. */
+    quad.is_mirrored = (root->rotate.vec.f.y >= 0.0F) ? TRUE : FALSE;
+    for (i = 0u; i < 3u; i++)
+    {
+        quad.center[i] = ndsCollisionF32ToFixed((&root->translate.vec.f.x)[i], 8u);
+    }
+    return ndsRendererAdapterDrawFacingQuad(&quad, 0);
 }
 
 /* Engagement/fallback pair for the lab arm. A rising draw count with zero

@@ -1722,6 +1722,37 @@ extern volatile u32 gNdsRendererShadowDrawCount;
  * renderer_adapter_fighter.c). */
 void ndsRendererAdapterPrepareShadows(void);
 void ndsRendererAdapterDrawShadows(const NDSRendererShadow *shadows, u32 count);
+/* A texture somebody keeps for himself, with the words that bind it. */
+typedef struct NDSRendererImage
+{
+    u32 name;                   /* 0: none */
+    u32 format;                 /* TEXIMAGE_PARAM */
+    u32 palette;                /* PLTT_BASE */
+    s32 palette_name;
+} NDSRendererImage;
+/* The words of the texture just made under `image->name`; without a palette it is given
+ * back, and FALSE. */
+s32 ndsRendererHardwareImageWords(NDSRendererImage *image);
+/* One quad with such a texture that faces the camera: a fighter's shield, Mario's
+ * fireball. */
+typedef struct NDSRendererFacingQuad
+{
+    const NDSRendererImage *image;
+    s32 center[3];              /* in the world, Q8 */
+    s32 half;                   /* half its width, Q8 */
+    s32 cosine;                 /* its turn on the screen, Q15 */
+    s32 sine;
+    u32 is_mirrored;            /* left and right, before the turn */
+    u32 alpha;                  /* of 31 */
+    u32 texels;                 /* its width and height in the texture */
+} NDSRendererFacingQuad;
+/* `camera`: from the world to the screen; `right` and `up`: its axes in the world, Q12. */
+s32 ndsRendererSubmitFacingQuad(const NDSRendererMatrix20p12 *camera,
+                                const s32 right[3], const s32 up[3],
+                                const NDSRendererFacingQuad *quad);
+/* The same under the frame's camera, `nearer` world units (Q8) towards it and smaller by
+ * as much, so that it looks as large as it did (src/port/renderer_adapter_fighter.c). */
+s32 ndsRendererAdapterDrawFacingQuad(NDSRendererFacingQuad *quad, s32 nearer);
 void ndsRendererEndParticleQuads(void);
 /* The hit effects that are one quad each (nds/nds_effect_quads.h), in the open
  * pass of quads. A sheet that is not resident is prepared outside of it. */

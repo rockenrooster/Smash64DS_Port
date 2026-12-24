@@ -9,35 +9,6 @@
 #include <ssb_types.h>
 #include <sys/objdef.h>
 
-/* One camera-facing textured quad from the particle sheet, for a GObj effect
- * that is not a particle. Defined in src/import/battleship_lbparticle.c beside
- * the pass whose atlas and camera it borrows; texture_id is one of the
- * NDS_PARTICLE_QUAD_*_TEXTURE keys the bank generator emits. Fails closed. */
-/* depth_bias pulls the quad this many world units STRAIGHT TOWARD THE CAMERA
- * EYE before it is submitted, which is the only way to put a quad in front of
- * a fighter on this hardware. The DS has no depth-test-disable: POLYGON_ATTR
- * exposes lights, shading mode, cull, fog, alpha and polygon id, and its one
- * depth-test bit selects EQUAL instead of LESS -- stricter, not looser. So
- * "always on top" is a position change, not a flag. 0 keeps the caller's own
- * position. */
-sb32 ndsParticleDrawSourceAssetQuad(u32 texture_id, const Vec3f *pos, f32 size,
-                                    u32 color, u8 alpha, f32 depth_bias);
-/* The same submit over a texture the particle pass does not own, with the whole
- * image as the cell. For art the shared sheet cannot hold -- see the shield.
- * roll rotates the camera-facing quad about the axis pointing at the camera,
- * in radians, using the source's own sin table (macros.h SINTABLE_RAD_TO_ID):
- * the fireball's 0x47 orientation is RotRpyR(rotate.x, 0, 0) and its update
- * advances rotate.x by 20 deg/frame (wpmariofireball.c:98), which is exactly
- * the screen-plane spin this reproduces. mirror_x is the horizontal texture
- * mirror that same 0x47 matrix carries in its pitch term (rotate.y = +-90 deg
- * from wpMainVelSetModelPitch): the fireball's flame streaks point the other
- * way for one facing, and the apparent roll reverses with the mirror, so the
- * roll is applied AFTER the mirror exactly as the source composes it. 0 leaves
- * the caller's orientation. */
-sb32 ndsParticleDrawOwnTextureQuad(u32 texture_name, u32 texture_w,
-                                   u32 texture_h, const Vec3f *pos, f32 size,
-                                   u32 color, u8 alpha, f32 depth_bias,
-                                   f32 roll, sb32 mirror_x);
 /* The hit effects that are one quad each (src/port/nds_effect_quads.c): the
  * orbs and sparks of a hard hit, the Star Rod's trail (sparks), the small shock
  * and the fire spark. Their display procs note them for the particle pass of
@@ -88,9 +59,6 @@ void ndsEffectTowardEyeRegister(struct GObj *effect_gobj);
 void ndsEffectTowardEyeReset(void);
 int ndsEffectTowardEye(const struct DObj *root);
 const void *ndsEffectTreeFirstDL(const struct DObj *root);
-extern volatile u32 gNdsSourceAssetQuadAttempts;
-extern volatile u32 gNdsSourceAssetQuadDrawn;
-extern volatile u32 gNdsSourceAssetQuadMissMask;
 /* NDS_FIREBALL_QUAD runtime, owned by the weapon submit in
  * reloc_backend_movement.c. Called from efManagerInitEffects beside the shield
  * release so the baked texture has the same match lifetime: START at the
