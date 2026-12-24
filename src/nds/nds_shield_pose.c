@@ -1681,8 +1681,8 @@ typedef struct NDSShieldHeld
 {
     const GObj *gobj;
     u32 heap_generation;
-    u32 attach_count;       /* gNdsFtAttachCount behind the last tick: nothing else has
-                             * been given to the joints to play */
+    u32 chain;              /* the shield's ticks this has been put down in
+                             * (NDSShieldChain) */
     u32 speed;              /* floats' words, these four */
     u32 angle;
     u32 range;
@@ -1735,6 +1735,52 @@ static inline f32 ndsShieldPoseBitsF32(u32 bits)
 static inline u32 *ndsShieldPoseTrackField(DObj *dobj, u32 bit)
 {
     return (u32 *)(void *)((u8 *)dobj + sNdsShieldPoseTrackOffset[bit]);
+}
+
+/* A player's guard ticks that follow each other without anything between them: the same
+ * status, whose clock goes on by one, and no script attached to the fighter. Only then
+ * are the joints' players as the last tick left them, stopped. The attaches alone do not
+ * tell: a motion that the pose engine binds is none (lbCommonAddFighterPartsFigatree), and
+ * a shield that went up over one was taken for the last one going on. Its joints kept the
+ * motion's 16-bit scripts, which the fighter's next step read as 32-bit ones: the game hung
+ * (2026-12-24, found in a match before it left the house). */
+typedef struct NDSShieldChain
+{
+    const FTStruct *fp;
+    u32 heap_generation;
+    u32 attach_count;
+    u32 tics;
+    s32 status_id;
+    u32 number;
+} NDSShieldChain;
+static NDSShieldChain sNdsShieldChains[4];
+
+/* At a guard tick: the number of its chain. */
+static u32 NDS_SHIELD_POSE_CODE ndsShieldChainNumber(const FTStruct *fp)
+{
+    NDSShieldChain *chain = &sNdsShieldChains[(u32)fp->player & 3u];
+
+    if ((chain->fp != fp) || (chain->status_id != fp->status_id) ||
+        (fp->status_total_tics != (chain->tics + 1u)) ||
+        (chain->attach_count != gNdsFtAttachCount[(u32)fp->player & 3u]) ||
+        (chain->heap_generation != gNdsTaskmanHeapGeneration))
+    {
+        chain->number++;
+    }
+    return chain->number;
+}
+
+/* Behind it, whichever way it went. */
+static u32 NDS_SHIELD_POSE_CODE ndsShieldChainNote(const FTStruct *fp)
+{
+    NDSShieldChain *chain = &sNdsShieldChains[(u32)fp->player & 3u];
+
+    chain->fp = fp;
+    chain->heap_generation = gNdsTaskmanHeapGeneration;
+    chain->attach_count = gNdsFtAttachCount[(u32)fp->player & 3u];
+    chain->tics = fp->status_total_tics;
+    chain->status_id = fp->status_id;
+    return chain->number;
 }
 
 static NDSShieldHeld *ndsShieldHeldFor(const FTStruct *fp, u32 is_out)
@@ -1806,7 +1852,7 @@ ndsShieldHeldFind(const GObj *fighter_gobj, FTStruct *fp)
 
 /* No motion script runs, no material animates and no joint but the guard's plays
  * anything: then the pose is all that a tick of the guard makes. The whole fighter is
- * walked for it, once a shield: a script is started by an attach, and those are counted.
+ * walked for it, once a chain: a script is started by an attach, and those are counted.
  * (XRotN's wait is the guard's, END where it is posed and not blended.) */
 static s32 NDS_SHIELD_POSE_CODE ndsShieldHeldAlone(const FTStruct *fp)
 {
@@ -1960,6 +2006,7 @@ static s32 NDS_SHIELD_POSE_LONG_CODE ndsShieldHeldStop(NDSShieldHeld *held, DObj
 /* ftCommonGuardInitJoints where the pose is kept. FALSE: it is not, the source's way. */
 s32 NDS_SHIELD_POSE_HOT_CODE ndsShieldHeldTick(GObj *fighter_gobj, FTStruct *fp)
 {
+    const u32 chain = ndsShieldChainNumber(fp);
     NDSShieldHeld *held = ndsShieldHeldFind(fighter_gobj, fp);
     DObj *root = fp->joints[nFTPartsJointXRotN];
     DObj *yrotn = fp->joints[nFTPartsJointYRotN];
@@ -1972,14 +2019,14 @@ s32 NDS_SHIELD_POSE_HOT_CODE ndsShieldHeldTick(GObj *fighter_gobj, FTStruct *fp)
         return FALSE;
     }
     ndsFtPoseLook(fighter_gobj);
-    if (held->attach_count != gNdsFtAttachCount[fp->player])
+    if (held->chain != chain)
     {
         if ((held->ended != 0u) || (ndsShieldHeldStop(held, root) == FALSE) ||
             (ndsShieldHeldAlone(fp) == FALSE))
         {
             return FALSE;
         }
-        held->attach_count = gNdsFtAttachCount[fp->player];
+        held->chain = chain;
         gNdsShieldHeldRaised++;
         moved = 1u;
     }
@@ -2020,6 +2067,7 @@ s32 NDS_SHIELD_POSE_HOT_CODE ndsShieldHeldTick(GObj *fighter_gobj, FTStruct *fp)
         /* The joints' own matrices hold. */
         ftParamsUpdateFighterPartsTransformAll(fp->joints[nFTPartsJointTopN]);
     }
+    (void)ndsShieldChainNote(fp);
     gNdsShieldHeldTicks++;
     return TRUE;
 }
@@ -2074,6 +2122,7 @@ void NDS_SHIELD_POSE_LONG_CODE ndsShieldHeldKeep(GObj *fighter_gobj, FTStruct *f
     DObj *root = fp->joints[nFTPartsJointXRotN];
     const DObj *yrotn = fp->joints[nFTPartsJointYRotN];
     const u32 nodes = sNdsShieldPoseNodes;
+    const u32 chain = ndsShieldChainNote(fp);
     u8 row_of[ARRAY_COUNT(fp->joints)];
     NDSShieldHeldJoint *joint;
     DObj *current;
@@ -2196,7 +2245,7 @@ void NDS_SHIELD_POSE_LONG_CODE ndsShieldHeldKeep(GObj *fighter_gobj, FTStruct *f
     }
     held->gobj = fighter_gobj;
     held->heap_generation = gNdsTaskmanHeapGeneration;
-    held->attach_count = gNdsFtAttachCount[fp->player];
+    held->chain = chain;
     held->speed = ndsShieldPoseF32Bits(root->anim_speed);
     held->angle = ndsShieldPoseF32Bits(guard->angle_f);
     held->range = ndsShieldPoseF32Bits(guard->shield_rotate_range);
@@ -2446,7 +2495,7 @@ static void NDS_SHIELD_POSE_CODE ndsLabShieldCopy(GObj *fighter_gobj, FTStruct *
 s32 ndsLabShieldHeldBoth(GObj *fighter_gobj, FTStruct *fp,
                          s32 (*shortened)(GObj *, FTStruct *), void (*whole)(GObj *))
 {
-    NDSShieldHeld *held;
+    u32 attach_count;
     const u32 *made = &sNdsLabShieldWas.joint[0][0];
     const u32 *shortly = &sNdsLabShieldShort.joint[0][0];
     u32 wrong = 0u;
@@ -2468,7 +2517,10 @@ s32 ndsLabShieldHeldBoth(GObj *fighter_gobj, FTStruct *fp,
     }
     ndsLabShieldCopy(fighter_gobj, fp, &sNdsLabShieldShort, FALSE);
     ndsLabShieldCopy(fighter_gobj, fp, &sNdsLabShieldWas, TRUE);
+    /* The whole tick's attaches are not to be seen by the next short one. */
+    attach_count = gNdsFtAttachCount[(u32)fp->player & 3u];
     whole(fighter_gobj);
+    gNdsFtAttachCount[(u32)fp->player & 3u] = attach_count;
     sNdsShieldPoseNodes = 0u;
     ndsLabShieldCopy(fighter_gobj, fp, &sNdsLabShieldWas, FALSE);
     gNdsLabShieldHeldChecked++;
@@ -2494,13 +2546,6 @@ s32 ndsLabShieldHeldBoth(GObj *fighter_gobj, FTStruct *fp,
         }
     }
     gNdsLabShieldHeldWrong += wrong;
-    if (shortened == ndsShieldHeldTick)
-    {
-        /* The whole tick's attaches are not another motion's. */
-        held = ndsShieldHeldFor(fp,
-            ndsShieldPoseF32Bits(fp->status_vars.common.guard.shield_rotate_range));
-        held->attach_count = gNdsFtAttachCount[fp->player];
-    }
     return TRUE;
 }
 #endif
