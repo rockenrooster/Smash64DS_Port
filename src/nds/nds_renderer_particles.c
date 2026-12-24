@@ -941,25 +941,38 @@ NDS_RENDERER_COLD static void ndsRendererParticleEnvVariantDiscard(void)
 }
 
 
+/* A sheet that goes in under a picture comes in halves, two frames' work. */
+#define NDS_PARTICLE_SHEET_HALF (NDS_PARTICLE_QUAD_SHEET_BYTES / 2u)
+
+static NDS_RENDERER_COLD s32 ndsRendererParticleSheetRead(
+    FILE *file, u32 at, void *texels, u32 bytes)
+{
+    return ((ndsRendererHardwareFencedTextureFseek(
+                 file, (long)at, SEEK_SET) == 0) &&
+            (ndsRendererHardwareFencedTextureFread(texels, 1, bytes, file) ==
+             bytes)) ? TRUE : FALSE;
+}
+
 /* One sheet from the open asset into its own GL name, with its palette
  * and the binding words the packet path switches sheets with. FALSE
- * leaves the name in sNdsRendererParticleAtlasName for the release. */
+ * leaves the name in sNdsRendererParticleAtlasName for the release.
+ * With `half`, the room of its first half until the retrace, the second is
+ * ndsRendererParticleSheetSecondHalf's. */
 static NDS_RENDERER_COLD s32 ndsRendererParticleAtlasUploadSheet(
-    FILE *file, u32 sheet, int size_x, int size_y)
+    FILE *file, u32 sheet, int size_x, int size_y, void *half)
 {
     int name = 0;
     int palette_format = -1;
     /* Where it waits for its retrace, if it has to. */
-    void *const room = ndsPlatformGlLaterRoom(NDS_PARTICLE_QUAD_SHEET_BYTES);
+    void *const room = (half != NULL) ? half :
+        ndsPlatformGlLaterRoom(NDS_PARTICLE_QUAD_SHEET_BYTES);
     void *const texels = (room != NULL) ? room :
         (void *)sNdsRendererHardwareTextureScratch;
 
-    if ((ndsRendererHardwareFencedTextureFseek(
-             file, (long)(sheet * NDS_PARTICLE_QUAD_SHEET_BYTES),
-             SEEK_SET) != 0) ||
-        (ndsRendererHardwareFencedTextureFread(
-             texels, 1, NDS_PARTICLE_QUAD_SHEET_BYTES, file) !=
-         NDS_PARTICLE_QUAD_SHEET_BYTES))
+    if (ndsRendererParticleSheetRead(
+            file, sheet * NDS_PARTICLE_QUAD_SHEET_BYTES, texels,
+            (half != NULL) ? NDS_PARTICLE_SHEET_HALF :
+                             NDS_PARTICLE_QUAD_SHEET_BYTES) == FALSE)
     {
         return FALSE;
     }
@@ -992,7 +1005,14 @@ static NDS_RENDERER_COLD s32 ndsRendererParticleAtlasUploadSheet(
     if (ndsRendererHardwareFencedGlTexImage2D(
             GL_TEXTURE_2D, 0,
             (sheet >= NDS_PARTICLE_QUAD_SOFT_FIRST) ? GL_RGB8_A5 : GL_RGB32_A3,
-            size_x, size_y, 0, TEXGEN_TEXCOORD, texels) == 0)
+            size_x, size_y, 0, TEXGEN_TEXCOORD,
+            (half != NULL) ? NULL : texels) == 0)
+    {
+        return FALSE;
+    }
+    if ((half != NULL) &&
+        (ndsPlatformGlLaterCopy(glGetTexturePointer(name), half,
+                                NDS_PARTICLE_SHEET_HALF) == FALSE))
     {
         return FALSE;
     }
@@ -1093,8 +1113,8 @@ NDS_RENDERER_COLD s32 ndsRendererHardwarePrepareParticleAtlas(void)
 
     for (sheet = 0u; sheet < NDS_PARTICLE_QUAD_BASE_SHEETS; sheet++)
     {
-        if (ndsRendererParticleAtlasUploadSheet(file, sheet, size_x,
-                                                size_y) == FALSE)
+        if (ndsRendererParticleAtlasUploadSheet(file, sheet, size_x, size_y,
+                                                NULL) == FALSE)
         {
             goto fail;
         }
@@ -1191,6 +1211,8 @@ fail:
 volatile u32 gNdsParticleQuadResidentSheets;
 volatile u32 gNdsParticleAnimSheetFailCount;
 static u32 sNdsParticleAnimNextSheet;
+/* That sheet has its place, and its first half. */
+static u32 sNdsParticleAnimHalf;
 static FILE *sNdsParticleAnimFile;
 
 /* THE SOFT SHEETS come last and only where texture memory keeps this much
@@ -1229,6 +1251,7 @@ NDS_RENDERER_COLD static void ndsRendererParticleAnimationStop(void)
         sNdsParticleAnimFile = NULL;
     }
     sNdsParticleAnimNextSheet = 0u;
+    sNdsParticleAnimHalf = FALSE;
 }
 
 /* A sheet's name and binding given back; the lookup has let go of it. */
@@ -1303,11 +1326,29 @@ void ndsRendererParticleAnimationStart(void)
     }
 }
 
+static NDS_RENDERER_COLD s32 ndsRendererParticleSheetSecondHalf(u32 sheet)
+{
+    void *const room = ndsPlatformGlLaterRoom(NDS_PARTICLE_SHEET_HALF);
+
+    return ((room != NULL) &&
+            (ndsRendererParticleSheetRead(
+                 sNdsParticleAnimFile,
+                 (sheet * NDS_PARTICLE_QUAD_SHEET_BYTES) +
+                     NDS_PARTICLE_SHEET_HALF,
+                 room, NDS_PARTICLE_SHEET_HALF) != FALSE) &&
+            (ndsPlatformGlLaterCopy(
+                 (u8 *)glGetTexturePointer(
+                     sNdsRendererParticleAtlasName[sheet]) +
+                     NDS_PARTICLE_SHEET_HALF,
+                 room, NDS_PARTICLE_SHEET_HALF) != FALSE)) ? TRUE : FALSE;
+}
+
 static NDS_RENDERER_COLD void ndsRendererParticleAnimationPumpSheet(void)
 {
     int size_x;
     int size_y;
     const u32 sheet = sNdsParticleAnimNextSheet;
+    void *half = NULL;
     s32 uploaded = FALSE;
 
     if ((sNdsRendererParticleAtlasPrepared == 0u) ||
@@ -1321,6 +1362,7 @@ static NDS_RENDERER_COLD void ndsRendererParticleAnimationPumpSheet(void)
         return;
     }
     if ((sheet >= NDS_PARTICLE_QUAD_SOFT_FIRST) &&
+        (sNdsParticleAnimHalf == FALSE) &&
         (ndsRendererTextureVramFree() <
          NDS_PARTICLE_QUAD_SHEET_BYTES + NDS_PARTICLE_SOFT_RESERVE(sheet)))
     {
@@ -1332,7 +1374,11 @@ static NDS_RENDERER_COLD void ndsRendererParticleAnimationPumpSheet(void)
         sNdsParticleAnimFile = ndsRendererHardwareFencedTextureFopen(
             NDS_PARTICLE_QUAD_ASSET_PATH, "rb");
     }
-    if (sNdsParticleAnimFile != NULL)
+    if (sNdsParticleAnimHalf != FALSE)
+    {
+        uploaded = ndsRendererParticleSheetSecondHalf(sheet);
+    }
+    else if (sNdsParticleAnimFile != NULL)
     {
         /* A+B are locked for the rest of the battle once its setup uploads
          * are done (ndsFtrLeanAdmitLockRegions), and the countdown's atlases
@@ -1341,8 +1387,9 @@ static NDS_RENDERER_COLD void ndsRendererParticleAnimationPumpSheet(void)
          * cache keeps for its own churn. */
         const s32 holes = ndsFtrLeanAdmitOpenHoles();
 
+        half = ndsPlatformGlLaterRoom(NDS_PARTICLE_SHEET_HALF);
         uploaded = ndsRendererParticleAtlasUploadSheet(
-            sNdsParticleAnimFile, sheet, size_x, size_y);
+            sNdsParticleAnimFile, sheet, size_x, size_y, half);
         if (holes != FALSE)
         {
             ndsFtrLeanAdmitCloseHoles();
@@ -1357,6 +1404,12 @@ static NDS_RENDERER_COLD void ndsRendererParticleAnimationPumpSheet(void)
         ndsRendererParticleAnimationStop();
         return;
     }
+    if (half != NULL)
+    {
+        sNdsParticleAnimHalf = TRUE;
+        return;
+    }
+    sNdsParticleAnimHalf = FALSE;
     gNdsParticleQuadResidentSheets |= 1u << sheet;
     sNdsParticleMaterialGen++;
     sNdsRendererParticlePacketStateDirty = TRUE;
@@ -1373,14 +1426,15 @@ static NDS_RENDERER_COLD void ndsRendererParticleAnimationPumpSheet(void)
 /* A SHEET WAITS FOR A FRAME WITH ROOM FOR IT (P8 criterion B, owner
  * 2026-10-25). A sheet's synchronous read is ~50K ticks, and in the frames
  * right after the countdown it landed on the frames the fighters' first
- * motion misses landed in: together they pushed frames past two VBlanks. A
- * frame with less than this room left before its retrace keeps its sheet for
+ * motion misses landed in: together they pushed frames past two VBlanks.
+ * (Since 2026-12-24 it comes in halves, a frame's work each.) A
+ * frame with less than this room left before its retrace keeps its half for
  * a later frame end, at
  * most NDS_PARTICLE_ANIM_DEFER_MAX frames running (a heavy match still gets
  * its sheets within a second or so of the countdown). Only when a sheet
  * joins the lookup changes; until it does, its rows draw the nearest earlier
  * resident frame, as before the sheets existed. */
-#define NDS_PARTICLE_ANIM_PUMP_ROOM 150000u
+#define NDS_PARTICLE_ANIM_PUMP_ROOM 100000u
 #define NDS_PARTICLE_ANIM_DEFER_MAX 30u
 extern volatile u32 gNdsBattleIterationStartTick;
 extern u32 ndsPlatformTicksToScheduledPresent(void);
@@ -1397,8 +1451,8 @@ static inline void ndsRendererParticleAnimationPump(void)
             (sNdsParticleAnimDeferRun < NDS_PARTICLE_ANIM_DEFER_MAX) &&
             ((ndsPlatformTicksToScheduledPresent() <
               NDS_PARTICLE_ANIM_PUMP_ROOM) ||
-             (ndsPlatformGlLaterHasRoom(NDS_PARTICLE_QUAD_SHEET_BYTES +
-                                        512u) == FALSE)))
+             (ndsPlatformGlLaterHasRoom(NDS_PARTICLE_SHEET_HALF + 512u) ==
+              FALSE)))
         {
             sNdsParticleAnimDeferRun++;
             gNdsParticleAnimDeferredFrames++;
