@@ -64,6 +64,8 @@ helps, not another place for it.
   ([STABILITY_AUDIT.md](../STABILITY_AUDIT.md)).
 - **Translucent over translucent** needs different polygon numbers, or the upper one is not
   drawn.
+- **An image is as large as its mask, not as its tile's window**: a mirrored quarter read as
+  a whole one showed PK Thunder and Thunder Jolt as stripes for three months.
 - **A shortcut has to be seen taken**, not only seen to change nothing: count its calls.
 - **A check has to find the fault when it is put back in.** One check moved the very count
   it relied on and passed 1,567 times beside a hang.

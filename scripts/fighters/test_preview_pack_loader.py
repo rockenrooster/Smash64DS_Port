@@ -761,7 +761,7 @@ class CompactConsumerAdmissionTests(unittest.TestCase):
              r"#if ([^\n]+)\n\s*\(u32\)\(uintptr_t\)ndsRelocNativeAssetAddress"),
             ("src/port/reloc_backend_assets.c",
              r"#if ([^\n]+)\n\s*if \(\(loaded->reserved\[0\] != 0u\) &&\n"
-             r"\s*\(ndsPreviewFileOffset\(loaded, desc->offset, sizeof\(Sprite\)"),
+             r"\s*\(ndsPreviewFileOffset\(loaded, desc->offset, offsetof\(Sprite, frac_s\)"),
         )
         configurations = (
             (set(), False),

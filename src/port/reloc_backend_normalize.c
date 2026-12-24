@@ -2534,17 +2534,19 @@ static s32 ndsRelocNormalizeSpriteDesc(
     {
         return TRUE;
     }
+    /* Through Sprite.rsp_dl_next: nothing here reads or swaps frac_s/frac_t,
+     * and Smash Remix packs some emblem Sprites at the very end of a file
+     * without that last word (Ganondorf's model 0x8B0: 64 of 68 bytes). A pack
+     * keeps those 64: asked for 68 it seemed to have left the Sprite out, and
+     * eight added fighters had no emblem behind their damage (2026-12-24). */
 #if (NDS_1P_GAME || NDS_MENU_SHELL) || NDS_COMPACT_BATTLE_FIGHTERS
     if ((loaded->reserved[0] != 0u) &&
-        (ndsPreviewFileOffset(loaded, desc->offset, sizeof(Sprite),
+        (ndsPreviewFileOffset(loaded, desc->offset, offsetof(Sprite, frac_s),
                               &sprite_offset) == FALSE))
     {
         return TRUE; /* This descriptor belongs to an omitted source span. */
     }
 #endif
-    /* Through Sprite.rsp_dl_next: nothing here reads or swaps frac_s/frac_t,
-     * and Smash Remix packs some emblem Sprites at the very end of a file
-     * without that last word (Ganondorf's model 0x8B0: 64 of 68 bytes). */
     if (ndsRelocRangeInLoadedFile(loaded, sprite_offset,
                                   offsetof(Sprite, frac_s)) == FALSE)
     {
