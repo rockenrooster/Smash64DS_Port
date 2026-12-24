@@ -16,11 +16,78 @@ typedef struct NDSRelocSymbolMemo
 } NDSRelocSymbolMemo;
 static NDSRelocSymbolMemo sNdsRelocSymbolMemo[NDS_RELOC_SYMBOL_MEMO_SLOTS];
 
+/* THE TABLE'S RUNS (24 December 2026). The rows of a file stand together, 75 runs in
+ * all, and no others can answer for it. A symbol that the memo does not have went over
+ * all 930, 6.5K ticks: two and more of them for a weapon or an item that has not been
+ * seen for a while, in pictures that are long already (4 to 36K in one of sixteen of
+ * the long ones recorded). */
+#define NDS_RELOC_SYMBOL_RUNS 96u
+#define NDS_RELOC_SYMBOL_RUN_MIXED 0xffffu
+static u16 sNdsRelocSymbolRunFirst[NDS_RELOC_SYMBOL_RUNS + 1u];
+static u16 sNdsRelocSymbolRunAsset[NDS_RELOC_SYMBOL_RUNS];
+static u32 sNdsRelocSymbolRunCount;
+
+NDS_COLD static void ndsRelocSymbolRunsMake(void)
+{
+    u32 runs = 0u;
+    u32 i;
+
+    for (i = 0u; i < ARRAY_COUNT(sNdsKnownAssetSymbols); i++)
+    {
+        const u32 asset_id = sNdsKnownAssetSymbols[i].asset_id;
+
+        if ((i != 0u) && (asset_id == sNdsKnownAssetSymbols[i - 1u].asset_id))
+        {
+            continue;
+        }
+        if (runs == NDS_RELOC_SYMBOL_RUNS)
+        {
+            /* No room for more: the last one has all that is left. */
+            sNdsRelocSymbolRunAsset[runs - 1u] = NDS_RELOC_SYMBOL_RUN_MIXED;
+            break;
+        }
+        sNdsRelocSymbolRunFirst[runs] = (u16)i;
+        sNdsRelocSymbolRunAsset[runs] = (u16)asset_id;
+        runs++;
+    }
+    sNdsRelocSymbolRunFirst[runs] = (u16)ARRAY_COUNT(sNdsKnownAssetSymbols);
+    sNdsRelocSymbolRunCount = runs;
+}
+
+static const NDSRelocKnownAssetSymbol *ndsRelocKnownSymbol(u32 asset_id,
+                                                           const void *symbol)
+{
+    u32 run;
+    u32 i;
+
+    if (sNdsRelocSymbolRunCount == 0u)
+    {
+        ndsRelocSymbolRunsMake();
+    }
+    for (run = 0u; run < sNdsRelocSymbolRunCount; run++)
+    {
+        if ((sNdsRelocSymbolRunAsset[run] != (u16)asset_id) &&
+            (sNdsRelocSymbolRunAsset[run] != NDS_RELOC_SYMBOL_RUN_MIXED))
+        {
+            continue;
+        }
+        for (i = sNdsRelocSymbolRunFirst[run]; i < sNdsRelocSymbolRunFirst[run + 1u]; i++)
+        {
+            if ((sNdsKnownAssetSymbols[i].asset_id != NDS_RELOC_ASSET_INVALID) &&
+                (asset_id == sNdsKnownAssetSymbols[i].asset_id) &&
+                (symbol == sNdsKnownAssetSymbols[i].symbol))
+            {
+                return &sNdsKnownAssetSymbols[i];
+            }
+        }
+    }
+    return NULL;
+}
+
 static s32 ndsRelocResolveSymbolOffset(NDSRelocLoadedFile *loaded,
                                         const void *symbol, u32 *out_offset)
 {
     uintptr_t raw_symbol = (uintptr_t)symbol;
-    NDSRelocSymbolMemo *memo;
     u32 i;
 
     if ((loaded == NULL) || (out_offset == NULL))
@@ -37,30 +104,29 @@ static s32 ndsRelocResolveSymbolOffset(NDSRelocLoadedFile *loaded,
         *out_offset = NDS_RELOC_SYMBOL_N64_LOGO_SPRITE;
         return TRUE;
     }
-    memo = &sNdsRelocSymbolMemo[((raw_symbol >> 2) ^ loaded->asset_id) &
-                                (NDS_RELOC_SYMBOL_MEMO_SLOTS - 1u)];
-    if ((memo->state == 0u) || (memo->symbol != symbol) ||
-        (memo->asset_id != loaded->asset_id))
+    /* The table's symbols are variables; an offset by itself is not in it. */
+    if (raw_symbol >= 0x02000000u)
     {
-        memo->symbol = symbol;
-        memo->asset_id = loaded->asset_id;
-        memo->state = 2u;
-        for (i = 0; i < ARRAY_COUNT(sNdsKnownAssetSymbols); i++)
+        NDSRelocSymbolMemo *const memo =
+            &sNdsRelocSymbolMemo[((raw_symbol >> 2) ^ loaded->asset_id) &
+                                 (NDS_RELOC_SYMBOL_MEMO_SLOTS - 1u)];
+
+        if ((memo->state == 0u) || (memo->symbol != symbol) ||
+            (memo->asset_id != loaded->asset_id))
         {
-            if ((sNdsKnownAssetSymbols[i].asset_id != NDS_RELOC_ASSET_INVALID) &&
-                (loaded->asset_id == sNdsKnownAssetSymbols[i].asset_id) &&
-                (symbol == sNdsKnownAssetSymbols[i].symbol))
-            {
-                memo->offset = sNdsKnownAssetSymbols[i].offset;
-                memo->state = 1u;
-                break;
-            }
+            const NDSRelocKnownAssetSymbol *const known =
+                ndsRelocKnownSymbol(loaded->asset_id, symbol);
+
+            memo->symbol = symbol;
+            memo->asset_id = loaded->asset_id;
+            memo->offset = (known != NULL) ? known->offset : 0u;
+            memo->state = (known != NULL) ? 1u : 2u;
         }
-    }
-    if (memo->state == 1u)
-    {
-        *out_offset = memo->offset;
-        return TRUE;
+        if (memo->state == 1u)
+        {
+            *out_offset = memo->offset;
+            return TRUE;
+        }
     }
     if (loaded->asset_id == NDS_RELOC_ASSET_IF_COMMON_ANNOUNCE)
     {
