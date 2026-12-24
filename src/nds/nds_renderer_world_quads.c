@@ -1263,17 +1263,15 @@ ndsRendererShadowNearer(const NDSRendererMatrix20p12 *camera,
         ((units > NDS_SHADOW_NEARER_MAX) ? NDS_SHADOW_NEARER_MAX : units);
 }
 
-/* All of it is one packet of whole command words, for the pieces' own way through the
- * renderer took as long as the shadows did (2026-12-24: 5K ticks a picture). */
+/* All of it is whole command words, straight into the stream: piece by piece through the
+ * renderer this took 5K ticks a picture (2026-12-24). */
 s32 __attribute__((noinline, target("arm"), optimize("Os")))
 ndsRendererSubmitShadows(const NDSRendererMatrix20p12 *camera,
                          const NDSRendererShadow *shadows, u32 count)
 {
-    u32 words[NDS_SHADOW_WORDS_HEAD +
-              (NDS_RENDERER_SHADOWS_MAX *
-               NDS_SHADOW_WORDS(NDS_RENDERER_SHADOW_POINTS))];
     const NDSRendererShadow *const end = shadows + count;
-    u32 *out = words;
+    volatile uint32_t *out;
+    u32 move;
     s32 step;
     s32 share;
     u32 way = 0u;
@@ -1313,57 +1311,68 @@ ndsRendererSubmitShadows(const NDSRendererMatrix20p12 *camera,
     }
     ndsRendererHardwareEndBatch();
     glEnable(GL_TEXTURE_2D);
-    *out++ = FIFO_COMMAND_PACK(NDS_GX_CMD_MTX_MODE, NDS_GX_CMD_MTX_IDENTITY,
-                               NDS_GX_CMD_MTX_MODE, NDS_GX_CMD_MTX_LOAD4X4);
-    *out++ = GL_PROJECTION;
-    *out++ = GL_MODELVIEW;
+    move = gNdsGxs.step;
+    if ((move != 0u) &&
+        ((gNdsGxs.at + NDS_SHADOW_WORDS_HEAD +
+          (count * NDS_SHADOW_WORDS(NDS_RENDERER_SHADOW_POINTS))) > gNdsGxs.limit))
+    {
+        ndsGxsSpill();
+    }
+    out = gNdsGxs.at;
+#define NDS_SHADOW_PUT(word_) (*out = (word_), out = ndsGxsNext(out, move))
+    NDS_SHADOW_PUT(FIFO_COMMAND_PACK(NDS_GX_CMD_MTX_MODE, NDS_GX_CMD_MTX_IDENTITY,
+                                     NDS_GX_CMD_MTX_MODE, NDS_GX_CMD_MTX_LOAD4X4));
+    NDS_SHADOW_PUT(GL_PROJECTION);
+    NDS_SHADOW_PUT(GL_MODELVIEW);
     for (row = 0u; row < 3u; row++)
     {
         for (col = 0u; col < 4u; col++)
         {
-            *out++ = (u32)camera->m[row][col] << NDS_SHADOW_SCALE_BITS;
+            NDS_SHADOW_PUT((u32)camera->m[row][col] << NDS_SHADOW_SCALE_BITS);
         }
     }
     for (col = 0u; col < 4u; col++)
     {
-        *out++ = (u32)((camera->m[3][col] -
-                        ((col == 2u) ? share : (col == 3u) ? (step << 12) : 0) +
-                        (1 << (NDS_RENDERER_HW_WORLD_UNIT_SHIFT - 1u))) >>
-                       NDS_RENDERER_HW_WORLD_UNIT_SHIFT);
+        const s32 nearer = (col == 2u) ? share : (col == 3u) ? (step << 12) : 0;
+
+        NDS_SHADOW_PUT((u32)((camera->m[3][col] - nearer +
+                              (1 << (NDS_RENDERER_HW_WORLD_UNIT_SHIFT - 1u))) >>
+                             NDS_RENDERER_HW_WORLD_UNIT_SHIFT));
     }
-    *out++ = FIFO_COMMAND_PACK(NDS_GX_CMD_TEXIMAGE, NDS_GX_CMD_PLTT, 0u, 0u);
-    *out++ = sNdsRendererShadowFormat;
-    *out++ = sNdsRendererShadowPalette;
+    NDS_SHADOW_PUT(FIFO_COMMAND_PACK(NDS_GX_CMD_TEXIMAGE, NDS_GX_CMD_PLTT, 0u, 0u));
+    NDS_SHADOW_PUT(sNdsRendererShadowFormat);
+    NDS_SHADOW_PUT(sNdsRendererShadowPalette);
     for (; shadows != end; shadows++)
     {
         const u32 points = shadows->points;
         u32 i;
 
-        *out++ = FIFO_COMMAND_PACK(NDS_GX_CMD_POLY_ATTR, NDS_GX_CMD_BEGIN,
-                                   NDS_GX_CMD_COLOR, NDS_GX_CMD_TEXCOORD);
-        *out++ = POLY_ALPHA((shadows->is_team != FALSE) ? 31u : 27u) |
-            POLY_CULL_NONE | POLY_ID(NDS_SHADOW_POLY_ID);
-        *out++ = GL_QUAD_STRIP;
-        *out++ = shadows->color;
+        NDS_SHADOW_PUT(FIFO_COMMAND_PACK(NDS_GX_CMD_POLY_ATTR, NDS_GX_CMD_BEGIN,
+                                         NDS_GX_CMD_COLOR, NDS_GX_CMD_TEXCOORD));
+        NDS_SHADOW_PUT(POLY_ALPHA((shadows->is_team != FALSE) ? 31u : 27u) |
+                       POLY_CULL_NONE | POLY_ID(NDS_SHADOW_POLY_ID));
+        NDS_SHADOW_PUT(GL_QUAD_STRIP);
+        NDS_SHADOW_PUT(shadows->color);
         for (i = 0u; i < points; i++)
         {
             const u32 across = (u32)(u16)shadows->t[i] << 16;
             const u32 xy = (u32)(u16)shadows->x[i] |
                 ((u32)(u16)shadows->y[i] << 16);
 
-            *out++ = across;
-            *out++ = FIFO_COMMAND_PACK(
+            NDS_SHADOW_PUT(across);
+            NDS_SHADOW_PUT(FIFO_COMMAND_PACK(
                 NDS_GX_CMD_VTX16, NDS_GX_CMD_TEXCOORD, NDS_GX_CMD_VTX16,
-                ((i + 1u) == points) ? NDS_GX_CMD_END : NDS_GX_CMD_TEXCOORD);
-            *out++ = xy;
-            *out++ = NDS_SHADOW_DEEP;
-            *out++ = across | NDS_SHADOW_TEXELS_ACROSS;
-            *out++ = xy;
-            *out++ = (u16)-NDS_SHADOW_DEEP;
+                ((i + 1u) == points) ? NDS_GX_CMD_END : NDS_GX_CMD_TEXCOORD));
+            NDS_SHADOW_PUT(xy);
+            NDS_SHADOW_PUT(NDS_SHADOW_DEEP);
+            NDS_SHADOW_PUT(across | NDS_SHADOW_TEXELS_ACROSS);
+            NDS_SHADOW_PUT(xy);
+            NDS_SHADOW_PUT((u16)-NDS_SHADOW_DEEP);
         }
         gNdsRendererShadowDrawCount++;
     }
-    ndsGxsCopy(words, (u32)(out - words));
+#undef NDS_SHADOW_PUT
+    gNdsGxs.at = out;
     /* What the others are told: this image is bound, and no matrix is theirs. */
     sNdsRendererHardwareBoundTextureName = (u32)sNdsRendererShadowName;
     sNdsRendererHardwareActiveTextureEntry = NULL;

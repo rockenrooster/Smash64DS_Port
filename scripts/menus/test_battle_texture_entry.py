@@ -78,6 +78,7 @@ static int ndsRendererHardwarePrepareEntryEffectTextures(void) { step('E'); retu
 static int ndsRendererHardwarePrepareDamageSlashTextures(void) { step('L'); return TRUE; }
 static int ndsRendererHardwarePrepareDamageFlyMDustTextures(u32 limit) { CHECK(limit == NDS_DAMAGE_FLY_MDUST_ALL_BANDS); step('M'); return TRUE; }
 static int ndsRendererHardwarePrepareFoxGunTexture(void) { step('G'); return TRUE; }
+static void ndsRendererAdapterPrepareShadows(void) { step('s'); }
 static int ndsRendererHardwarePrepareEffectSheet(u32 sheet) { step((char)('0' + sheet)); return TRUE; }
 static void ndsFtrLeanAdmitSceneTexturesReady(void) { step('A'); }
 static void ndsSCVSBattleBeginScenePlacement(void) {}
@@ -101,8 +102,8 @@ int main(void)
             if (cases[i].kind == nSCKindVSBattle) ndsSCVSBattlePrepareBeforeTimer();
             runner_entry();
             if (!gNdsSceneManagerCurrIsBattle) { CHECK(resets == 0); continue; }
-            /* A VS match brings the hits' sheets in its first ticks instead. */
-            const char *wanted = (cases[i].kind == nSCKindVSBattle) ? "CDRSWTPILHEMGA" : "CDRSWTPILHEMG01A";
+            /* A VS match brings the shadows' image and the hits' sheets in its first ticks instead. */
+            const char *wanted = (cases[i].kind == nSCKindVSBattle) ? "CDRSWTPILHEMGA" : "CDRSWTPILHEMGs01A";
             CHECK(resets == 1 && !strcmp(order, wanted));
             /* Actual source GO callback: Metal/Zako defer only their music. */
             at_go = 1;

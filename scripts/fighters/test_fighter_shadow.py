@@ -4,7 +4,7 @@ The source's own display function (ft/ftshadow.c) runs beside the port's strip
 (src/port/reloc_backend_fighter_shadow.c) over the same floors: flat and bent ones, drawn
 from left to right and from right to left, on platforms that have moved, with the fighter
 in the middle, at an end, past it, on the ground and in the air. He walks a few steps on
-each, for the port keeps the stretch of floor he was over last; now and then he is on
+each, for the port keeps the corners of the floor he was over last; now and then he is on
 another floor then, or what carries them sets out or comes to rest. The source's vertices
 are caught where it hands them to the N64's drawing."""
 import re
@@ -113,7 +113,7 @@ int main(void)
         line = 0;
         platform = (DObj){0}; if (upto(3) == 0) { platform.user_data.s = nMPYakumonoStatusOn; platform.translate.vec.f = (Vec3f){ (f32)(upto(4000) - 2000) / 2.0F, (f32)(upto(4000) - 2000) / 2.0F, 0.0F }; }
         attr.shadow_size = (f32)(120 + upto(300)); fp.ga = upto(2);
-        sNdsShadowKept[0].attr = NULL;              /* another stage: ftShadowMakeShadow */
+        sNdsShadowFloors[0].attr = NULL;            /* another stage: ftShadowMakeShadow */
       for (step = 0; step < 5; step++)
       {
         const f32 was = root.translate.vec.f.x; inner = 0; asked = 0;
@@ -125,6 +125,12 @@ int main(void)
         root.translate.vec.f.x = l + (r - l) * (f32)upto(1000) / 999.0F; if (step && upto(6)) { root.translate.vec.f.x = was + (f32)(upto(161) - 80) / 2.0F; if (root.translate.vec.f.x < l) root.translate.vec.f.x = l; if (root.translate.vec.f.x > r) root.translate.vec.f.x = r; }
         if (fp.ga != nMPKineticsGround && upto(5) == 0) root.translate.vec.f.x = l - 50.0F;
         fp.coll_data.floor_line_id = (fp.ga == nMPKineticsGround) ? line : (root.translate.vec.f.x < l || under < 0 ? -1 : line);
+        if (fp.ga != nMPKineticsGround && upto(4) == 0)
+        {
+            /* Carried here, and his collision data name a floor he is over no more. */
+            const s32 old = upto(2); Vec3f a, b; mpCollisionGetFloorEdgeL(old, &a); mpCollisionGetFloorEdgeR(old, &b);
+            if (root.translate.vec.f.x < a.x || root.translate.vec.f.x > b.x) fp.coll_data.floor_line_id = old;
+        }
         fp.is_shadow_hide = upto(20) == 0;
         for (i = 0; i < corners_[line]; i++) { Vec3f p; mpCollisionGetVertexPositionID(line, i, &p); if (p.x > root.translate.vec.f.x - attr.shadow_size && p.x < root.translate.vec.f.x + attr.shadow_size && p.x > l && p.x < r) inner++; }
         if (inner > 2) continue;                    /* the source loses its way there */
@@ -149,7 +155,17 @@ int main(void)
       }
     }
     printf("%d drawn, %d of them bent, %d cut off, %d with none; %d without the map, %d of those on a slope\n", drawn, bent, cut, none, kept, sloped);
-    return (drawn > 25000 && bent > 5000 && cut > 5000 && none > 2500 && kept > 4000 && sloped > 1000) ? 0 : 1;
+    if (!(drawn > 25000 && bent > 5000 && cut > 5000 && none > 2500 && kept > 30000 && sloped > 5000)) return 1;
+    {
+        /* Nothing below him, which his collision data say too; then he is carried over a floor, and they say it still. */
+        NDSRendererShadow strip; s32 i; Vec3f l, r;
+        platform = (DObj){0}; sNdsShadowFloors[0].attr = NULL; fp.is_shadow_hide = 0; fp.ga = nMPKineticsAir; fp.coll_data.floor_line_id = -1; under = -1;
+        mpCollisionGetFloorEdgeL(0, &l); mpCollisionGetFloorEdgeR(0, &r); root.translate.vec.f.x = (l.x + r.x) / 2.0F;
+        if (ndsFighterShadowStrip(&fp, &root, &strip)) { printf("a shadow on nothing\n"); return 1; }
+        under = 0; for (i = 0; i < 4 && !ndsFighterShadowStrip(&fp, &root, &strip); i++) { }
+        if (i > 3) { printf("carried over a floor, no shadow\n"); return 1; }
+    }
+    return 0;
 }
 '''
 
@@ -175,7 +191,7 @@ class FighterShadowTests(unittest.TestCase):
         self.assertIn('gcAddGObjDisplay(shadow_gobj, ftShadowProcDisplay, 7,', SOURCE)
         self.assertIn('shadow_gobj->proc_display != ndsFighterShadowProcDisplay', make)     # link 13 holds others
         self.assertLess(make.index('sNdsShadowPlayers = 0u;'), make.index('sNdsShadowPlayers |= 1u <<'))
-        self.assertIn('sNdsShadowKept[ftGetStruct(fighter_gobj)->player].attr = NULL;', make)
+        self.assertIn('sNdsShadowFloors[ftGetStruct(fighter_gobj)->player].attr = NULL;', make)
 
 
 if __name__ == '__main__':

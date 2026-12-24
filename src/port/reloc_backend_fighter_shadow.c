@@ -27,50 +27,69 @@
 #define NDS_SHADOW_REACH 32000
 /* The image's 31 texels from edge to edge (its 32nd is the seam), in sixteenths. */
 #define NDS_SHADOW_TEXELS 496
+/* No floor of the game has more (Sector Z's ship has 15). */
+#define NDS_SHADOW_CORNERS_MAX 16u
+/* Pictures until a fighter with nothing below him is asked for a floor again. */
+#define NDS_SHADOW_REST 3u
 
 /* Players whose fighter was given one (a fighter who takes over from another keeps
  * his: sc1pgame.c's desc.is_skip_shadow_setup). */
 static u32 sNdsShadowPlayers;
 
+/* The floor line a player was over last, as his shadow needs it: its corners from left
+ * to right, on their platform. Mostly he is over it still, and then nothing of the map
+ * is read (it was, for each of them in each picture, until 2026-12-24: 1.4K ticks). */
 typedef struct NDSShadowFloor
 {
+    const FTAttributes *attr;   /* his, NULL for no floor */
     const DObj *platform;
-    MPVertexArray *ids;
-    MPVertexPosContainer *verts;
-    s32 first;          /* the leftmost corner's place in ids */
-    s32 step;           /* to the next one to its right */
-    s32 last;           /* how many follow it */
-    s32 at_x;           /* where the platform has carried it, half units */
-    s32 at_y;
+    s16 line_id;
+    s16 size;                   /* his, in half units */
+    u8 last;                    /* the last corner */
+    u8 right;                   /* the one to the right of where his shadow began */
+    u8 rest;
+    struct
+    {
+        s16 x;
+        s16 y;
+    } at[NDS_SHADOW_CORNERS_MAX];
 } NDSShadowFloor;
+static NDSShadowFloor sNdsShadowFloors[GMCOMMON_PLAYERS_MAX] __attribute__((aligned(32)));
 
-/* The stretch of floor, from one corner to the next, that a player's shadow began on the
- * last time it was looked for. Mostly all of it lies there still, and then nothing of the
- * map is read. */
-typedef struct NDSShadowKept
+/* Where the platform has carried the line, in half units. */
+static inline s32 ndsShadowFloorMoved(const NDSShadowFloor *floor, s32 *y)
 {
-    const FTAttributes *attr;   /* his, NULL for none */
-    const DObj *platform;
-    s32 line_id;
-    s32 size;                   /* in half units, as what follows */
-    s32 x0;
-    s32 y0;
-    s32 x1;
-    s32 y1;
-} NDSShadowKept;
-static NDSShadowKept sNdsShadowKept[GMCOMMON_PLAYERS_MAX] __attribute__((aligned(32)));
+    const DObj *const platform = floor->platform;
 
-static inline sb32 ndsShadowPlatformRests(const DObj *platform)
-{
-    return ((platform->anim_joint.event32 == NULL) &&
-            (platform->user_data.s == nMPYakumonoStatusNone)) ? TRUE : FALSE;
+    if ((platform->anim_joint.event32 == NULL) &&
+        (platform->user_data.s == nMPYakumonoStatusNone))
+    {
+        *y = 0;
+        return 0;
+    }
+    *y = ndsF32ToFixed(platform->translate.vec.f.y, NDS_SHADOW_UNIT_BITS);
+    return ndsF32ToFixed(platform->translate.vec.f.x, NDS_SHADOW_UNIT_BITS);
 }
 
-static sb32 ndsShadowFloorOf(s32 line_id, NDSShadowFloor *floor)
+/* Is what stands at `center` over the line? */
+static inline sb32 ndsShadowFloorIsBelow(const NDSShadowFloor *floor, s32 center)
+{
+    s32 y;
+
+    center -= ndsShadowFloorMoved(floor, &y);
+    return ((center >= (floor->at[0].x * (1 << NDS_SHADOW_UNIT_BITS))) &&
+            (center <= (floor->at[floor->last].x * (1 << NDS_SHADOW_UNIT_BITS)))) ? TRUE : FALSE;
+}
+
+/* FALSE: there is no such line, and `floor` has the one it had. */
+static sb32 ndsShadowFloorRead(NDSShadowFloor *floor, s32 line_id)
 {
     MPGeometryData *const geometry = gMPCollisionGeometry;
     DObj *platform;
+    s32 step = 1;
     u32 count;
+    u32 corner;
+    u32 i;
 
     if ((line_id < 0) || (ndsStageCollisionLoopGeometryReady() == FALSE) ||
         (ndsMPGetLineYakumonoDObj(line_id, &platform) == FALSE))
@@ -78,47 +97,84 @@ static sb32 ndsShadowFloorOf(s32 line_id, NDSShadowFloor *floor)
         return FALSE;
     }
     count = ndsMPVertexLinkCount(geometry->vertex_links, (u32)line_id);
-    if ((count < 2u) || (count > 128u))
+    if ((count < 2u) || (count > NDS_SHADOW_CORNERS_MAX))
     {
         return FALSE;
     }
+    corner = ndsMPVertexLinkFirst(geometry->vertex_links, (u32)line_id);
+    if (ndsMPVertexX(geometry->vertex_data, ndsMPVertexID(geometry->vertex_id, corner)) >
+        ndsMPVertexX(geometry->vertex_data,
+                     ndsMPVertexID(geometry->vertex_id, corner + count - 1u)))
+    {
+        corner += count - 1u;
+        step = -1;
+    }
+    for (i = 0u; i < count; i++)
+    {
+        const u32 id = ndsMPVertexID(geometry->vertex_id, corner);
+
+        floor->at[i].x = (s16)ndsMPVertexX(geometry->vertex_data, id);
+        floor->at[i].y = (s16)ndsMPVertexY(geometry->vertex_data, id);
+        corner += (u32)step;
+    }
     floor->platform = platform;
-    floor->ids = geometry->vertex_id;
-    floor->verts = geometry->vertex_data;
-    floor->first = (s32)ndsMPVertexLinkFirst(geometry->vertex_links, (u32)line_id);
-    floor->last = (s32)count - 1;
-    floor->step = 1;
-    if (ndsMPVertexX(floor->verts, ndsMPVertexID(floor->ids, (u32)floor->first)) >
-        ndsMPVertexX(floor->verts, ndsMPVertexID(floor->ids, (u32)(floor->first + floor->last))))
-    {
-        floor->first += floor->last;
-        floor->step = -1;
-    }
-    floor->at_x = 0;
-    floor->at_y = 0;
-    if (ndsShadowPlatformRests(platform) == FALSE)
-    {
-        floor->at_x = ndsF32ToFixed(platform->translate.vec.f.x, NDS_SHADOW_UNIT_BITS);
-        floor->at_y = ndsF32ToFixed(platform->translate.vec.f.y, NDS_SHADOW_UNIT_BITS);
-    }
+    floor->line_id = (s16)line_id;
+    floor->last = (u8)(count - 1u);
+    floor->right = 1u;
     return TRUE;
 }
 
-static void ndsShadowFloorCorner(const NDSShadowFloor *floor, s32 i, s32 *x, s32 *y)
+/* The floor under a fighter who is not over the one he had: the line he stands on, or
+ * what the map says is below him. FALSE: there is none. */
+static __attribute__((noinline)) sb32
+ndsShadowFloorFind(NDSShadowFloor *floor, FTStruct *fp, DObj *root, s32 center)
 {
-    const u32 id = ndsMPVertexID(floor->ids, (u32)(floor->first + (i * floor->step)));
+    s32 line_id = fp->coll_data.floor_line_id;
 
-    *x = (ndsMPVertexX(floor->verts, id) * (1 << NDS_SHADOW_UNIT_BITS)) + floor->at_x;
-    *y = (ndsMPVertexY(floor->verts, id) * (1 << NDS_SHADOW_UNIT_BITS)) + floor->at_y;
+    if (ndsShadowFloorRead(floor, line_id) == FALSE)
+    {
+        if (fp->ga == nMPKineticsGround)
+        {
+            return FALSE;
+        }
+        if ((line_id == -1) && (floor->rest != 0u))
+        {
+            floor->rest--;
+            return FALSE;
+        }
+        line_id = -1;
+    }
+    else if ((fp->ga != nMPKineticsGround) &&
+             (ndsShadowFloorIsBelow(floor, center) == FALSE))
+    {
+        line_id = -1;
+    }
+    if (line_id == -1)
+    {
+        f32 distance;
+
+        if ((mpCollisionCheckProjectFloor(&root->translate.vec.f, &line_id,
+                                          &distance, NULL, NULL) == FALSE) ||
+            (ndsShadowFloorRead(floor, line_id) == FALSE))
+        {
+            floor->rest = NDS_SHADOW_REST;
+            return FALSE;
+        }
+    }
+    floor->attr = fp->attr;
+    floor->size = (s16)ndsF32ToFixed(fp->attr->shadow_size, NDS_SHADOW_UNIT_BITS);
+    floor->rest = 0u;
+    return TRUE;
 }
 
-/* ftshadow.c:81-379, by the map. FALSE: no shadow. */
-static __attribute__((noinline)) sb32
-ndsFighterShadowStripFind(FTStruct *fp, DObj *root, s32 center, NDSRendererShadow *out)
+/* ftshadow.c:81-379. FALSE: no shadow. */
+static sb32 ndsFighterShadowStrip(FTStruct *fp, DObj *root, NDSRendererShadow *out)
 {
-    NDSShadowKept *const kept = &sNdsShadowKept[fp->player];
-    NDSShadowFloor floor;
-    s32 line_id = fp->coll_data.floor_line_id;
+    NDSShadowFloor *const floor = &sNdsShadowFloors[fp->player];
+    const s32 line_id = fp->coll_data.floor_line_id;
+    s32 move_x;
+    s32 move_y;
+    s32 center;
     s32 size;
     s32 left;
     s32 right;
@@ -126,112 +182,8 @@ ndsFighterShadowStripFind(FTStruct *fp, DObj *root, s32 center, NDSRendererShado
     s32 y0;
     s32 x1;
     s32 y1;
-    s32 i;
+    u32 i;
     u32 n;
-
-    kept->attr = NULL;
-    if (ndsShadowFloorOf(line_id, &floor) == FALSE)
-    {
-        line_id = -1;
-    }
-    else if (fp->ga != nMPKineticsGround)
-    {
-        ndsShadowFloorCorner(&floor, 0, &x0, &y0);
-        ndsShadowFloorCorner(&floor, floor.last, &x1, &y1);
-        if ((center < x0) || (center > x1))
-        {
-            line_id = -1;
-        }
-    }
-    if (line_id == -1)
-    {
-        f32 distance;
-
-        if ((fp->ga == nMPKineticsGround) ||
-            (mpCollisionCheckProjectFloor(&root->translate.vec.f, &line_id,
-                                          &distance, NULL, NULL) == FALSE) ||
-            (ndsShadowFloorOf(line_id, &floor) == FALSE))
-        {
-            return FALSE;
-        }
-    }
-    size = ndsF32ToFixed(fp->attr->shadow_size, NDS_SHADOW_UNIT_BITS);
-    if (size <= 0)
-    {
-        return FALSE;
-    }
-    left = center - size;
-    right = center + size;
-    ndsShadowFloorCorner(&floor, floor.last, &x1, &y1);
-    if (right > x1)
-    {
-        right = x1;
-    }
-    ndsShadowFloorCorner(&floor, 0, &x0, &y0);
-    if (left < x0)
-    {
-        left = x0;
-    }
-    if ((left >= right) || (left < -NDS_SHADOW_REACH) || (right > NDS_SHADOW_REACH))
-    {
-        return FALSE;
-    }
-    for (i = 1;; i++)
-    {
-        ndsShadowFloorCorner(&floor, i, &x1, &y1);
-        if ((x1 > left) || (i == floor.last))
-        {
-            break;
-        }
-        x0 = x1;
-        y0 = y1;
-    }
-    if ((x0 >= -NDS_SHADOW_REACH) && (x1 <= NDS_SHADOW_REACH) &&
-        (ndsShadowPlatformRests(floor.platform) != FALSE))
-    {
-        kept->attr = fp->attr;
-        kept->platform = floor.platform;
-        kept->line_id = line_id;
-        kept->size = size;
-        kept->x0 = x0;
-        kept->y0 = y0;
-        kept->x1 = x1;
-        kept->y1 = y1;
-    }
-#define NDS_SHADOW_POINT(x_, y_) \
-    (out->x[n] = (s16)(x_), out->y[n] = (s16)(y_), \
-     out->t[n] = (s16)((((x_) - center + size) * NDS_SHADOW_TEXELS) / (2 * size)), n++)
-#define NDS_SHADOW_HEIGHT(x_) \
-    ((y1 == y0) ? y0 : (y0 + ((((x_) - x0) * (y1 - y0)) / (x1 - x0))))
-    n = 0u;
-    NDS_SHADOW_POINT(left, NDS_SHADOW_HEIGHT(left));
-    /* The source goes around two corners at most. */
-    while ((x1 < right) && (i < floor.last) && (n < (NDS_RENDERER_SHADOW_POINTS - 1u)))
-    {
-        NDS_SHADOW_POINT(x1, y1);
-        x0 = x1;
-        y0 = y1;
-        ndsShadowFloorCorner(&floor, ++i, &x1, &y1);
-    }
-    if (right > x1)
-    {
-        right = x1;
-    }
-    NDS_SHADOW_POINT(right, NDS_SHADOW_HEIGHT(right));
-#undef NDS_SHADOW_HEIGHT
-#undef NDS_SHADOW_POINT
-    out->points = (u8)n;
-    return TRUE;
-}
-
-/* FALSE: no shadow. */
-static sb32 ndsFighterShadowStrip(FTStruct *fp, DObj *root, NDSRendererShadow *out)
-{
-    const NDSShadowKept *const kept = &sNdsShadowKept[fp->player];
-    const s32 line_id = fp->coll_data.floor_line_id;
-    s32 center;
-    s32 left;
-    s32 right;
 
     if ((fp->is_invisible != FALSE) || (fp->is_shadow_hide != FALSE) ||
         (line_id == -2))
@@ -239,35 +191,67 @@ static sb32 ndsFighterShadowStrip(FTStruct *fp, DObj *root, NDSRendererShadow *o
         return FALSE;
     }
     center = ndsF32ToFixed(root->translate.vec.f.x, NDS_SHADOW_UNIT_BITS);
-    left = center - kept->size;
-    right = center + kept->size;
-    if ((kept->attr == fp->attr) && (kept->line_id == line_id) &&
-        (left >= kept->x0) && (right <= kept->x1) &&
-        (ndsShadowPlatformRests(kept->platform) != FALSE))
-    {
-        s32 y0 = kept->y0;
-        s32 y1 = y0;
-
-        if (kept->y1 != y0)
-        {
-            const s32 rise = kept->y1 - y0;
-            const s32 run = kept->x1 - kept->x0;
-
-            y1 = y0 + (((right - kept->x0) * rise) / run);
-            y0 += ((left - kept->x0) * rise) / run;
-        }
-        out->x[0] = (s16)left;
-        out->y[0] = (s16)y0;
-        out->t[0] = 0;
-        out->x[1] = (s16)right;
-        out->y[1] = (s16)y1;
-        out->t[1] = NDS_SHADOW_TEXELS;
-        out->points = 2u;
-    }
-    else if (ndsFighterShadowStripFind(fp, root, center, out) == FALSE)
+    if (((floor->attr != fp->attr) || (floor->line_id != line_id) ||
+         ((fp->ga != nMPKineticsGround) &&
+          (ndsShadowFloorIsBelow(floor, center) == FALSE))) &&
+        (ndsShadowFloorFind(floor, fp, root, center) == FALSE))
     {
         return FALSE;
     }
+    move_x = ndsShadowFloorMoved(floor, &move_y);
+#define NDS_SHADOW_X(i_) ((floor->at[i_].x * (1 << NDS_SHADOW_UNIT_BITS)) + move_x)
+#define NDS_SHADOW_Y(i_) ((floor->at[i_].y * (1 << NDS_SHADOW_UNIT_BITS)) + move_y)
+    size = floor->size;
+    left = center - size;
+    right = center + size;
+    x1 = NDS_SHADOW_X(floor->last);
+    right = (right > x1) ? x1 : right;
+    x0 = NDS_SHADOW_X(0u);
+    left = (left < x0) ? x0 : left;
+    if ((left >= right) || (left < -NDS_SHADOW_REACH) || (right > NDS_SHADOW_REACH))
+    {
+        return FALSE;
+    }
+    i = floor->right;
+    while ((i > 1u) && (NDS_SHADOW_X(i - 1u) > left))
+    {
+        i--;
+    }
+    while ((i < floor->last) && (NDS_SHADOW_X(i) <= left))
+    {
+        i++;
+    }
+    floor->right = (u8)i;
+    x0 = NDS_SHADOW_X(i - 1u);
+    y0 = NDS_SHADOW_Y(i - 1u);
+    x1 = NDS_SHADOW_X(i);
+    y1 = NDS_SHADOW_Y(i);
+#define NDS_SHADOW_POINT(x_, y_) \
+    (out->x[n] = (s16)(x_), out->y[n] = (s16)(y_), \
+     out->t[n] = ((x_) == (center - size)) ? 0 : \
+         ((x_) == (center + size)) ? NDS_SHADOW_TEXELS : \
+         (s16)((((x_) - center + size) * NDS_SHADOW_TEXELS) / (2 * size)), n++)
+#define NDS_SHADOW_HEIGHT(x_) \
+    ((y1 == y0) ? y0 : (y0 + ((((x_) - x0) * (y1 - y0)) / (x1 - x0))))
+    n = 0u;
+    NDS_SHADOW_POINT(left, NDS_SHADOW_HEIGHT(left));
+    /* The source goes around two corners at most. */
+    while ((x1 < right) && (i < floor->last) && (n < (NDS_RENDERER_SHADOW_POINTS - 1u)))
+    {
+        NDS_SHADOW_POINT(x1, y1);
+        x0 = x1;
+        y0 = y1;
+        i++;
+        x1 = NDS_SHADOW_X(i);
+        y1 = NDS_SHADOW_Y(i);
+    }
+    right = (right > x1) ? x1 : right;
+    NDS_SHADOW_POINT(right, NDS_SHADOW_HEIGHT(right));
+#undef NDS_SHADOW_HEIGHT
+#undef NDS_SHADOW_POINT
+#undef NDS_SHADOW_Y
+#undef NDS_SHADOW_X
+    out->points = (u8)n;
     /* ftcommondata.c:350-358. */
     out->color = 0u;
     out->is_team = FALSE;
@@ -331,6 +315,6 @@ NDS_COLD GObj *ftShadowMakeShadow(GObj *fighter_gobj)
                          GOBJ_PRIORITY_DEFAULT, ~0);
     }
     sNdsShadowPlayers |= 1u << (u32)ftGetStruct(fighter_gobj)->player;
-    sNdsShadowKept[ftGetStruct(fighter_gobj)->player].attr = NULL;
+    sNdsShadowFloors[ftGetStruct(fighter_gobj)->player].attr = NULL;
     return shadow_gobj;
 }

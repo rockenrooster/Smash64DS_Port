@@ -3725,11 +3725,14 @@ void ndsRendererAdapterDrawShadows(const NDSRendererShadow *shadows, u32 count)
         ndsRendererAdapterFrameCameraEntry(
             (gGCCurrentCamera != NULL) ? CObjGetStruct(gGCCurrentCamera) : NULL);
 
-    ndsRendererAdapterPrepareShadows();
     if ((entry != NULL) && (entry->projection_valid != FALSE) &&
         (entry->modelview_valid == FALSE))
     {
-        (void)ndsRendererSubmitShadows(&entry->projection, shadows, count);
+        if (ndsRendererSubmitShadows(&entry->projection, shadows, count) == FALSE)
+        {
+            /* The image found no room when the match began. */
+            ndsRendererAdapterPrepareShadows();
+        }
     }
     else
     {
