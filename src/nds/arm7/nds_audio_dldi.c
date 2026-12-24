@@ -84,8 +84,10 @@ static bool ndsDldiWrite(sec_t first, sec_t count, const void *buffer)
 }
 
 /* The ROM's own sectors, by the slot's own commands. The SD driver may sit in the
- * same slot (ndsAudioStorageOpenSlot): one of them at a time. */
-bool ndsAudioDldiRomRead(uint32_t offset, void *out, uint32_t bytes)
+ * same slot (ndsAudioStorageOpenSlot): one of them at a time. A few instructions a
+ * read, from main memory: this CPU's own is full (nds_arm7_contract.ld). */
+bool __attribute__((section(".main.nds_storage")))
+ndsAudioDldiRomRead(uint32_t offset, void *out, uint32_t bytes)
 {
     rmutexLock(&sDldiMutex);
     bool ok = ntrcardRomRead(-1, offset, out, bytes);

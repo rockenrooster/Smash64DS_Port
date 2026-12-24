@@ -1200,6 +1200,8 @@ def test_a_rom_whose_start_did_not_say_where_it_is():
     slot answers with bytes of its own, gets the message instead."""
     seven = (ROOT / "src/nds/arm7/nds_audio_main.c").read_text(encoding="utf-8")
     nine = (ROOT / "src/nds/nds_audio_storage.c").read_text(encoding="utf-8")
+    OUT_OF_THE_WAY = 'static bool __attribute__((noinline, section(".main.nds_storage")))\n'
+    assert OUT_OF_THE_WAY in seven          # the ARM7's own memory is full
     run_c(r'''
 #include <assert.h>
 #include <stdbool.h>
@@ -1213,7 +1215,7 @@ static bool ntrcardOpen(void) { opened++; if (marked) return true; if (!in_slot)
 static void ntrcardClose(void) { closed++; marked = false; }
 static uint8_t sSectorBuffer[512];
 static bool ndsAudioDldiRomRead(uint32_t offset, void *out, uint32_t bytes) { assert(offset == 0x8000u && out == sSectorBuffer && bytes == 512u); return marked && set_up; }
-''' + function(seven, "ndsAudioStorageOpenSlot") + r'''
+''' + function(seven.replace(OUT_OF_THE_WAY, "static bool "), "ndsAudioStorageOpenSlot") + r'''
 static struct { uint32_t fat_rom_offset, fat_size; } header = {0x25bc00, 3829u * 8u};
 #define g_envAppNdsHeader (&header)
 static uint32_t card[128], sRomBytes = 0x8000000u; static bool gives = true;

@@ -173,9 +173,11 @@ uint32_t ndsAudioStorageRomSize(void) { return sRomBytes; }
  * works through the slot (_blkShelterDldi). The library then had never set itself up
  * and refused every read: a ROM in melonDS with a DLDI image that had no room left for
  * it stood still for ever. So one read is tried, and if it is refused the slot is put
- * down and taken up again: this time ntrcardOpen does all of its work. */
+ * down and taken up again: this time ntrcardOpen does all of its work. Once a start, so
+ * it lies in main memory: this CPU's own is full (nds_arm7_contract.ld). */
 #define NDS_CARD_FIRST 0x8000u          /* what lies before can only be read at start */
-static bool ndsAudioStorageOpenSlot(void)
+static bool __attribute__((noinline, section(".main.nds_storage")))
+ndsAudioStorageOpenSlot(void)
 {
     if (!ntrcardOpen()) return false;
     if (ndsAudioDldiRomRead(NDS_CARD_FIRST, sSectorBuffer, 512u)) return true;
