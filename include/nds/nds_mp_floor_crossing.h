@@ -102,6 +102,23 @@ static inline int ndsMPFCSegmentCrossesKernel(
     min_y = NDS_FCMP_LT(v1_y, v2_y) ? v1_y : v2_y;
     max_y = NDS_FCMP_GT(v1_y, v2_y) ? v1_y : v2_y;
 
+    /* The path has to come over the segment, a level one too: its crossing is laid off
+     * from its own direction, and a path that begins within epsilon past the surface and
+     * beside the segment's end has it behind itself, on the segment. Until 2026-12-24
+     * only the sloped branch asked this, and such a path was put back on a floor it had
+     * left (mpCollisionCheckFCSurfaceFlat, mpcollision.c:1123). */
+    if (NDS_FCMP_GT(position_x, translate_x))
+    {
+        if (NDS_FCMP_LT(max_x, translate_x) || NDS_FCMP_LT(position_x, min_x))
+        {
+            return 0;
+        }
+    }
+    else if (NDS_FCMP_LT(max_x, position_x) || NDS_FCMP_LT(translate_x, min_x))
+    {
+        return 0;
+    }
+
     if (NDS_FCMP_EQ0(sy))
     {
         float delta_y;
@@ -139,7 +156,6 @@ static inline int ndsMPFCSegmentCrossesKernel(
     }
     else
     {
-        float motion_dx = position_x - translate_x;
         float motion_dy = position_y - translate_y;
         /* `orient` is the sign of `sx`, so `orient * sx` is `fabsf(sx)` and
          * `side * orient` is the XOR of two known signs -- a negation, not a
@@ -161,19 +177,6 @@ static inline int ndsMPFCSegmentCrossesKernel(
         }
         else if (NDS_FCMP_LT(max_y + epsilon, position_y) ||
                  NDS_FCMP_LT(translate_y, min_y - epsilon))
-        {
-            return 0;
-        }
-        if (NDS_FCMP_GT0(motion_dx))
-        {
-            if (NDS_FCMP_LT(max_x, translate_x) ||
-                NDS_FCMP_LT(position_x, min_x))
-            {
-                return 0;
-            }
-        }
-        else if (NDS_FCMP_LT(max_x, position_x) ||
-                 NDS_FCMP_LT(translate_x, min_x))
         {
             return 0;
         }

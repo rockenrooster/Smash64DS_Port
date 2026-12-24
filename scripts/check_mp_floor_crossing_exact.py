@@ -98,6 +98,9 @@ static int refKernel(
 
     if (NDS_FCMP_EQ0(sy)) {
         float delta_y, x;
+        if (position_x > translate_x) {
+            if ((max_x < translate_x) || (position_x < min_x)) { return 0; }
+        } else if ((max_x < position_x) || (translate_x < min_x)) { return 0; }
         if (NDS_FCMP_LE0(side * (position_y - translate_y)) ||
             ((side * (position_y - v1_y)) < -epsilon) ||
             NDS_FCMP_LE0(side * (v1_y - translate_y))) { return 0; }

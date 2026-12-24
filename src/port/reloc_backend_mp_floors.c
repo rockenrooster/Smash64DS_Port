@@ -502,8 +502,7 @@ static sb32 ndsStageMPSweepFloorLoopSweep(Vec3f *position,
         }
         if (box != NULL)
         {
-            (void)ndsMPNearGroup(&floor_groups[i], nMPLineKindFloor, box,
-                                 is_diff, &near);
+            (void)ndsMPNearGroup(&floor_groups[i], box, is_diff, &near);
         }
         end = first + count;
         /* The dynamic offsets are the group's, not the line's: computed once
@@ -562,7 +561,7 @@ static sb32 ndsStageMPSweepFloorLoopSweep(Vec3f *position,
             }
             if (ndsMPSweepSegmentRun(ids, verts, line_id, vertex_first,
                                      vertex_count, sweep_position,
-                                     sweep_translate, +1, &window_state,
+                                     sweep_translate, &window_state,
                                      &window_lo, &window_hi, &j_first,
                                      &j_last) == FALSE)
             {
@@ -600,9 +599,8 @@ static sb32 ndsStageMPSweepFloorLoopSweep(Vec3f *position,
                         saw_flat_ascending_sweep = TRUE;
                     }
                 }
-                if ((seg_flat == FALSE) &&
-                    (ndsMPSweepSegmentXMissesKeys(&v1, &v2, key_min_x,
-                                                  key_max_x) != FALSE))
+                if (ndsMPSweepSegmentXMissesKeys(&v1, &v2, key_min_x,
+                                                 key_max_x) != FALSE)
                 {
                     NDS_DIAG(gNdsMPSweepSegmentXRejects++);
                     continue;
@@ -832,8 +830,7 @@ static sb32 ndsStageMPCeilFloorLoopSweep(Vec3f *position,
         }
         if (box != NULL)
         {
-            (void)ndsMPNearGroup(&ceil_groups[i], nMPLineKindCeil, box,
-                                 is_diff, &near);
+            (void)ndsMPNearGroup(&ceil_groups[i], box, is_diff, &near);
         }
         end = first + count;
         /* The dynamic offsets are the group's, not the line's: computed once
@@ -888,7 +885,7 @@ static sb32 ndsStageMPCeilFloorLoopSweep(Vec3f *position,
             }
             if (ndsMPSweepSegmentRun(ids, verts, line_id, vertex_first,
                                      vertex_count, sweep_position,
-                                     sweep_translate, -1, &window_state,
+                                     sweep_translate, &window_state,
                                      &window_lo, &window_hi, &j_first,
                                      &j_last) == FALSE)
             {
@@ -906,9 +903,8 @@ static sb32 ndsStageMPCeilFloorLoopSweep(Vec3f *position,
 
                 ndsMPVertexF32Get(verts, v1_id, &v1.x, &v1.y);
                 ndsMPVertexF32Get(verts, v2_id, &v2.x, &v2.y);
-                if ((ndsFcmpBits(v1.y) != ndsFcmpBits(v2.y)) &&
-                    (ndsMPSweepSegmentXMissesKeys(&v1, &v2, key_min_x,
-                                                  key_max_x) != FALSE))
+                if (ndsMPSweepSegmentXMissesKeys(&v1, &v2, key_min_x,
+                                                 key_max_x) != FALSE)
                 {
                     NDS_DIAG(gNdsMPSweepSegmentXRejects++);
                     continue;
