@@ -2169,22 +2169,92 @@ __attribute__((used)) volatile u32 gNdsRelocAssetP4StreamRowReads;
  * Temple -- a storage round trip each, a third of the match's 917. A 512-byte
  * sector of the directory costs the round trip an 8-byte row does and holds
  * 64 rows, and a content's clip ids lie close together, so a match's rows are
- * a few sectors. A page is taken when first needed: from the loaned range's
- * idle tail, else from the general heap while it keeps the floor the
- * optional caches keep (25,600 B and the match's later growth, as
- * NDS_FTR_LEAN_SPARE_KEEP_FREE); it lives as long as the heap generation.
- * Without one -- or outside a VS battle, whose menus budget their heap
- * themselves -- the memo above serves. A full set replaces its pages in
- * turn. */
+ * a few sectors: 21 at most for four contents, 26 for three beside a Kirby
+ * with his powers.
+ *
+ * THE LOAD TAKES THE PAGES, THE MATCH NONE (2026-12-24). One was taken when a
+ * clip of its sector was first asked for, and the read-ahead asks in idle time,
+ * by what followed a clip in an earlier match as well: after Ike's match a
+ * console read ahead for a clip that Marth and Roy share with him, took a page
+ * for Ike's clips, and everything made after it lay 512 bytes further on than
+ * on the console it was linked with. So the load takes one for every sector
+ * that a motion of the match lies in (ndsRelocAssetFighterStreamKnow), whether
+ * the card gives it then or later: from the loaned range's idle tail, else from
+ * the general heap while it keeps the floor the optional caches keep (25,600 B
+ * and the match's later growth, as NDS_FTR_LEAN_SPARE_KEEP_FREE). A page lives
+ * as long as the heap generation. For a sector without one -- or outside a VS
+ * battle, whose menus budget their heap themselves -- the memo above serves. */
 #define NDS_FTANIM_P4_PAGE_BYTES 512u
-#define NDS_FTANIM_P4_PAGES 24u
+#define NDS_FTANIM_P4_PAGES 26u
 #define NDS_FTANIM_P4_PAGE_KEEP_FREE (25600u + 24576u)
-static u8 *sNdsFtAnimP4Page[NDS_FTANIM_P4_PAGES];
-static u32 sNdsFtAnimP4PageSector[NDS_FTANIM_P4_PAGES];  /* sector + 1; 0 empty */
+typedef struct NDSFtAnimP4Page
+{
+    u8 *bytes;
+    u16 sector;
+    u16 read;           /* its sector is in it */
+} NDSFtAnimP4Page;
+static NDSFtAnimP4Page sNdsFtAnimP4Page[NDS_FTANIM_P4_PAGES];
 static u32 sNdsFtAnimP4PageCount;
-static u32 sNdsFtAnimP4PageNext;
 static u32 sNdsFtAnimP4PageGen;   /* gNdsTaskmanHeapGeneration + 1 */
 __attribute__((used)) volatile u32 gNdsRelocAssetP4StreamPageReads;
+
+/* This match's page for `sector`, or NULL. */
+static NDSFtAnimP4Page *ndsRelocAssetP4StreamPage(u32 sector)
+{
+    u32 i;
+
+    if ((sNdsFtAnimP4PageGen != gNdsTaskmanHeapGeneration + 1u) ||
+        (ndsSceneIsVSBattle() == FALSE))
+    {
+        return NULL;
+    }
+    for (i = 0u; i < sNdsFtAnimP4PageCount; i++)
+    {
+        if (sNdsFtAnimP4Page[i].sector == sector)
+        {
+            return &sNdsFtAnimP4Page[i];
+        }
+    }
+    return NULL;
+}
+
+/* A page for `sector`, if it has none: only while the match loads, and by the
+ * match alone. */
+static void ndsRelocAssetP4StreamTakePage(u32 sector)
+{
+    NDSFtAnimP4Page *page;
+
+    if ((ndsSceneIsVSBattle() == FALSE) || (sector > 0xffffu) ||
+        (ndsRelocAssetP4StreamPage(sector) != NULL))
+    {
+        return;
+    }
+    if (sNdsFtAnimP4PageGen != gNdsTaskmanHeapGeneration + 1u)
+    {
+        sNdsFtAnimP4PageGen = gNdsTaskmanHeapGeneration + 1u;
+        sNdsFtAnimP4PageCount = 0u;
+    }
+    if (sNdsFtAnimP4PageCount == NDS_FTANIM_P4_PAGES)
+    {
+        return;
+    }
+    page = &sNdsFtAnimP4Page[sNdsFtAnimP4PageCount];
+    page->bytes = ndsVSBattleOverlayTryAlloc(NDS_FTANIM_P4_PAGE_BYTES, 32u);
+    if ((page->bytes == NULL) &&
+        (ndsSyMallocWouldFit(&gSYTaskmanGeneralHeap,
+                             NDS_FTANIM_P4_PAGE_BYTES +
+                                 NDS_FTANIM_P4_PAGE_KEEP_FREE,
+                             32u) != FALSE))
+    {
+        page->bytes = syTaskmanMalloc(NDS_FTANIM_P4_PAGE_BYTES, 32u);
+    }
+    if (page->bytes != NULL)
+    {
+        page->sector = (u16)sector;
+        page->read = FALSE;
+        sNdsFtAnimP4PageCount++;
+    }
+}
 
 /* The row at directory byte `at` of the P4 pack, from its sector's page, or
  * NULL when no page holds it (the caller reads the row alone). */
@@ -2192,79 +2262,38 @@ static const NDSFtAnimStreamEntry *ndsRelocAssetP4StreamPageRow(u32 at)
 {
     const u32 sector = at / NDS_FTANIM_P4_PAGE_BYTES;
     const u32 within = at % NDS_FTANIM_P4_PAGE_BYTES;
-    u32 bytes;
-    u32 slot;
-    u32 i;
+    NDSFtAnimP4Page *const page = ndsRelocAssetP4StreamPage(sector);
 
-    if (((within + (u32)sizeof(NDSFtAnimStreamEntry)) >
-         NDS_FTANIM_P4_PAGE_BYTES) ||
-        (ndsSceneIsVSBattle() == FALSE))
+    if ((page == NULL) ||
+        ((within + (u32)sizeof(NDSFtAnimStreamEntry)) >
+         NDS_FTANIM_P4_PAGE_BYTES))
     {
         return NULL;
     }
-    if (sNdsFtAnimP4PageGen != gNdsTaskmanHeapGeneration + 1u)
+    if (page->read == FALSE)
     {
-        sNdsFtAnimP4PageGen = gNdsTaskmanHeapGeneration + 1u;
-        sNdsFtAnimP4PageCount = 0u;
-        sNdsFtAnimP4PageNext = 0u;
-    }
-    for (i = 0u; i < sNdsFtAnimP4PageCount; i++)
-    {
-        if (sNdsFtAnimP4PageSector[i] == sector + 1u)
-        {
-            return (const NDSFtAnimStreamEntry *)(const void *)
-                (sNdsFtAnimP4Page[i] + within);
-        }
-    }
-    /* No page is given up for one that the card does not give. */
-    if (ndsCardRests(nitroromGetFileOffset(sNdsFtAnimP4StreamRom,
-                                           sNdsFtAnimP4StreamFileId) +
-                         (sector * NDS_FTANIM_P4_PAGE_BYTES),
-                     NDS_FTANIM_P4_PAGE_BYTES) != 0u)
-    {
-        return NULL;
-    }
-    if (sNdsFtAnimP4PageCount < NDS_FTANIM_P4_PAGES)
-    {
-        u8 *page = ndsVSBattleOverlayTryAlloc(NDS_FTANIM_P4_PAGE_BYTES, 32u);
+        u32 bytes = sNdsFtAnimP4StreamHeader.blob_bytes -
+            (sector * NDS_FTANIM_P4_PAGE_BYTES);
 
-        if ((page == NULL) &&
-            (ndsSyMallocWouldFit(&gSYTaskmanGeneralHeap,
-                                 NDS_FTANIM_P4_PAGE_BYTES +
-                                     NDS_FTANIM_P4_PAGE_KEEP_FREE,
-                                 32u) != FALSE))
+        if (bytes > NDS_FTANIM_P4_PAGE_BYTES)
         {
-            page = syTaskmanMalloc(NDS_FTANIM_P4_PAGE_BYTES, 32u);
+            bytes = NDS_FTANIM_P4_PAGE_BYTES;
         }
-        if (page == NULL)
+        /* The card did not give it just now: the row alone, then. */
+        if ((ndsCardRests(nitroromGetFileOffset(sNdsFtAnimP4StreamRom,
+                                                sNdsFtAnimP4StreamFileId) +
+                              (sector * NDS_FTANIM_P4_PAGE_BYTES),
+                          NDS_FTANIM_P4_PAGE_BYTES) != 0u) ||
+            (ndsRelocReadMotion(sNdsFtAnimP4StreamRom, sNdsFtAnimP4StreamFileId,
+                                sector * NDS_FTANIM_P4_PAGE_BYTES,
+                                page->bytes, bytes) == false))
         {
             return NULL;
         }
-        slot = sNdsFtAnimP4PageCount++;
-        sNdsFtAnimP4Page[slot] = page;
+        page->read = TRUE;
+        gNdsRelocAssetP4StreamPageReads++;
     }
-    else
-    {
-        slot = sNdsFtAnimP4PageNext;
-        sNdsFtAnimP4PageNext = (slot + 1u) % NDS_FTANIM_P4_PAGES;
-    }
-    sNdsFtAnimP4PageSector[slot] = 0u;
-    bytes = sNdsFtAnimP4StreamHeader.blob_bytes -
-        (sector * NDS_FTANIM_P4_PAGE_BYTES);
-    if (bytes > NDS_FTANIM_P4_PAGE_BYTES)
-    {
-        bytes = NDS_FTANIM_P4_PAGE_BYTES;
-    }
-    if (ndsRelocReadMotion(sNdsFtAnimP4StreamRom, sNdsFtAnimP4StreamFileId,
-                           sector * NDS_FTANIM_P4_PAGE_BYTES,
-                           sNdsFtAnimP4Page[slot], bytes) == false)
-    {
-        return NULL;
-    }
-    sNdsFtAnimP4PageSector[slot] = sector + 1u;
-    gNdsRelocAssetP4StreamPageReads++;
-    return (const NDSFtAnimStreamEntry *)(const void *)
-        (sNdsFtAnimP4Page[slot] + within);
+    return (const NDSFtAnimStreamEntry *)(const void *)(page->bytes + within);
 }
 
 static s32 ndsRelocAssetOpenP4Stream(void)
@@ -2327,9 +2356,10 @@ static s32 ndsRelocAssetOpenP4Stream(void)
     return TRUE;
 }
 
-/* While a VS battle loads: this motion's page of the directory is read now. In the match
- * it was a read of its own, waited for in the middle of a tick, at the first motion of
- * each sector (17K ticks with an ideal card, 2026-12-24). */
+/* While a VS battle loads: this motion's page of the directory is taken and read now. In
+ * the match it was a read of its own, waited for in the middle of a tick, at the first
+ * motion of each sector (17K ticks with an ideal card, 2026-12-24), and a place in the
+ * heap that went by the time. */
 void ndsRelocAssetFighterStreamKnow(u32 asset_id)
 {
     const NDSFtAnimStreamHeader *header = &sNdsFtAnimP4StreamHeader;
@@ -2337,8 +2367,11 @@ void ndsRelocAssetFighterStreamKnow(u32 asset_id)
     if ((ndsRelocAssetOpenP4Stream() != FALSE) &&
         (asset_id >= header->first_id) && (asset_id <= header->last_id))
     {
-        (void)ndsRelocAssetP4StreamPageRow(header->dir_off +
-            ((asset_id - header->first_id) * (u32)sizeof(NDSFtAnimStreamEntry)));
+        const u32 at = header->dir_off +
+            ((asset_id - header->first_id) * (u32)sizeof(NDSFtAnimStreamEntry));
+
+        ndsRelocAssetP4StreamTakePage(at / NDS_FTANIM_P4_PAGE_BYTES);
+        (void)ndsRelocAssetP4StreamPageRow(at);
     }
 }
 
