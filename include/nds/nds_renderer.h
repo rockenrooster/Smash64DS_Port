@@ -1406,9 +1406,12 @@ typedef struct NDSRendererMagnifyFrame
 /* The magnified fighter's viewport, screen pixels x0..x1, y0..y1 (y down),
  * after the previous fighter's packet has left the FIFO. */
 void ndsRendererMagnifySetViewport(s32 x0, s32 y0, s32 x1, s32 y1);
-/* The bubbles' discs, rims and arrows over the frame's fighters. */
-void ndsRendererDrawMagnifyFrames(const NDSRendererMagnifyFrame *frames,
-                                  u32 count);
+/* The bubbles' discs, rims and arrows over the frame's fighters, and under them the
+ * arrows at the picture's sides: `corners` of these, DS pixels at Q12 (y down), three a
+ * triangle, at most NDS_RENDERER_MAGNIFY_ARROW_CORNERS. */
+#define NDS_RENDERER_MAGNIFY_ARROW_CORNERS 18u
+void ndsRendererDrawMagnifyFrames(const NDSRendererMagnifyFrame *frames, u32 count,
+                                  const s32 (*arrows)[2], u32 corners);
 /* TRUE when the production execute for these inputs will replay a packet
  * rather than record one, so the adapter may skip the material preparation
  * the replay never reads. Exact: the replay evaluates the same predicate. */

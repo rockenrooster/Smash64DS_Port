@@ -14,6 +14,7 @@
 #include <ft/fighter.h>
 #include <gm/generic.h>
 #include <gr/ground.h>
+#include <if/interface.h>
 #include <wp/weapon.h>
 #include <sc/scene.h>
 #include <sys/obj.h>
@@ -768,4 +769,47 @@ void __attribute__((target("arm"))) grWallpaperCalcPersp(SObj *wallpaper_sobj)
 void gmCameraPlayerMagnifyProcDisplay(GObj *camera_gobj)
 {
     (void)camera_gobj;
+}
+
+/* The arrows at the picture's sides for a fighter who is out of it that way
+ * (renderer_fighter_magnify.c draws them). The source draws their link under this
+ * camera where the frame's draw has asked for them (arrows_flags); what this one hands
+ * on is what that would show, a bit for each joint: three to the left, then three to
+ * the right. The race to the finish has no such camera, and no arrows. */
+void gmCameraPlayerArrowsProcDisplay(GObj *camera_gobj)
+{
+    void ndsFighterMagnifyArrows(u32 seen);
+    const u32 flags = gIFCommonPlayerInterface.arrows_flags;
+    const GObj *gobj = (flags != 0u) ? gGCCommonDLLinks[8] : NULL;
+    u32 seen = 0u;
+
+    for (; gobj != NULL; gobj = gobj->dl_link_next)
+    {
+        const u32 right =
+            (gobj->proc_display == ifCommonPlayerArrowsRightProcDisplay) ? 1u : 0u;
+        const DObj *joint;
+        u32 bit = 1u << (right * 3u);
+        u32 i;
+
+        if (((right == 0u) &&
+             (gobj->proc_display != ifCommonPlayerArrowsLeftProcDisplay)) ||
+            ((flags & ((right != 0u) ? IFCOMMON_PLAYERARROWS_MASK_RIGHT :
+                                       IFCOMMON_PLAYERARROWS_MASK_LEFT)) == 0u) ||
+            ((gobj->flags & GOBJ_FLAG_HIDDEN) != 0u) ||
+            ((gobj->camera_tag & camera_gobj->camera_tag) == 0u) ||
+            (gobj->obj == NULL) ||
+            ((((const DObj *)gobj->obj)->flags & DOBJ_FLAG_HIDDEN) != 0u))
+        {
+            continue;
+        }
+        joint = ((const DObj *)gobj->obj)->child;
+        for (i = 0u; (i < 3u) && (joint != NULL); i++, bit <<= 1, joint = joint->sib_next)
+        {
+            seen |= ((joint->flags & DOBJ_FLAG_HIDDEN) == 0u) ? bit : 0u;
+        }
+    }
+    if (seen != 0u)
+    {
+        ndsFighterMagnifyArrows(seen);
+    }
 }
