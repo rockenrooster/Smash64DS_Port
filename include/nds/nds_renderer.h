@@ -1403,6 +1403,11 @@ typedef struct NDSRendererMagnifyFrame
     u16 rim_rgb15;
     u16 arrow_rgb15;
 } NDSRendererMagnifyFrame;
+/* What a frame's cameras show of it (battleship_gmcamera_fixed.c): the bubbles, and a
+ * bit for each arrow at the picture's sides, three to the left and three to the right. */
+#define NDS_MAGNIFY_SEEN_ARROWS 0x3fu
+#define NDS_MAGNIFY_SEEN_BUBBLES 0x40u
+void ndsFighterMagnifySeen(u32 what);
 /* The magnified fighter's viewport, screen pixels x0..x1, y0..y1 (y down),
  * after the previous fighter's packet has left the FIFO. */
 void ndsRendererMagnifySetViewport(s32 x0, s32 y0, s32 x1, s32 y1);

@@ -268,7 +268,7 @@ typedef struct GObj { struct GObj *dl_link_next; void (*proc_display)(struct GOb
 static struct { u8 arrows_flags; } gIFCommonPlayerInterface;
 static GObj *gGCCommonDLLinks[65];
 static u32 noted, calls;
-void ndsFighterMagnifyArrows(u32 seen) { noted = seen; calls++; }
+void ndsFighterMagnifySeen(u32 what) { noted |= what; calls++; }
 static u32 drawn;
 static void tree(GObj *g, u32 first) { const DObj *root = g->obj, *d; u32 i = 0u; if (root == NULL || (root->flags & DOBJ_FLAG_HIDDEN)) return;
     for (d = root->child; d != NULL; d = d->sib_next, i++) if (!(d->flags & DOBJ_FLAG_HIDDEN)) drawn |= 1u << (first + i); }

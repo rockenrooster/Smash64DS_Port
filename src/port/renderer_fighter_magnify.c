@@ -276,11 +276,11 @@ static void ndsFighterMagnifyProjection(const DObj *topn)
  * Which are to be seen is gmCameraPlayerArrowsProcDisplay's to say
  * (battleship_gmcamera_fixed.c). */
 #define NDS_FIGHTER_MAGNIFY_ARROWS_ROOT 134
-static u8 sNdsFighterMagnifyArrows;     /* a bit a joint: left 0-2, right 3-5 */
+static u8 sNdsFighterMagnifySeen;       /* NDS_MAGNIFY_SEEN_*, of this frame */
 
-void ndsFighterMagnifyArrows(u32 seen)
+void ndsFighterMagnifySeen(u32 what)
 {
-    sNdsFighterMagnifyArrows = (u8)seen;
+    sNdsFighterMagnifySeen |= (u8)what;
 }
 
 /* The corners of those to be seen, in DS pixels at Q12; returns how many. */
@@ -333,11 +333,12 @@ static void ndsFighterMagnifyDrawAll(void)
     NDSRendererMagnifyFrame frames[GMCOMMON_PLAYERS_MAX];
     NDSFighterMagnifyLens lens;
     s32 arrows[NDS_RENDERER_MAGNIFY_ARROW_CORNERS][2];
-    const u32 seen = sNdsFighterMagnifyArrows;
+    const u32 bubbles = sNdsFighterMagnifySeen & NDS_MAGNIFY_SEEN_BUBBLES;
+    const u32 seen = sNdsFighterMagnifySeen & NDS_MAGNIFY_SEEN_ARROWS;
     u32 count = 0u;
     u32 slot;
 
-    sNdsFighterMagnifyArrows = 0u;
+    sNdsFighterMagnifySeen = 0u;
     if ((gIFCommonPlayerInterface.is_magnify_display == FALSE) ||
         (gGMCameraGObj == NULL) || (gGMCameraStruct.viewport_width <= 0) ||
         (gGMCameraStruct.viewport_height <= 0))
@@ -345,7 +346,7 @@ static void ndsFighterMagnifyDrawAll(void)
         return;
     }
     lens.scale_q12 = 0;
-    for (slot = 0u; slot < GMCOMMON_PLAYERS_MAX; slot++)
+    for (slot = 0u; (bubbles != 0u) && (slot < GMCOMMON_PLAYERS_MAX); slot++)
     {
         GObj *fighter_gobj = ndsFighterManagerLiveGObj(slot);
         FTStruct *fp;

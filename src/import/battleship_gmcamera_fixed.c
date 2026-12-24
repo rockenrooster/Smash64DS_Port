@@ -23,6 +23,7 @@
 #include <nds/nds_collision_mtx.h>
 #include <nds/nds_hwmath_unit.h>
 #include <nds/nds_native_wallpaper.h>
+#include <nds/nds_renderer.h>
 #include <nds/nds_fixed_convert.h>
 #include <nds/nds_fcmp.h>
 
@@ -765,10 +766,12 @@ void __attribute__((target("arm"))) grWallpaperCalcPersp(SObj *wallpaper_sobj)
 
 /* The source draws a fighter out of the picture here, in the glass. This target does
  * it after the frame's fighters (renderer_fighter_magnify.c), and the pass only asked
- * the four of them again whether they had been drawn: 3K ticks (2026-12-23). */
+ * the four of them again whether they had been drawn: 3K ticks (2026-12-23). It says
+ * that there is a glass: the bonus boards have no such camera, and none. */
 void gmCameraPlayerMagnifyProcDisplay(GObj *camera_gobj)
 {
     (void)camera_gobj;
+    ndsFighterMagnifySeen(NDS_MAGNIFY_SEEN_BUBBLES);
 }
 
 /* The arrows at the picture's sides for a fighter who is out of it that way
@@ -778,7 +781,6 @@ void gmCameraPlayerMagnifyProcDisplay(GObj *camera_gobj)
  * the right. The race to the finish has no such camera, and no arrows. */
 void gmCameraPlayerArrowsProcDisplay(GObj *camera_gobj)
 {
-    void ndsFighterMagnifyArrows(u32 seen);
     const u32 flags = gIFCommonPlayerInterface.arrows_flags;
     const GObj *gobj = (flags != 0u) ? gGCCommonDLLinks[8] : NULL;
     u32 seen = 0u;
@@ -810,6 +812,6 @@ void gmCameraPlayerArrowsProcDisplay(GObj *camera_gobj)
     }
     if (seen != 0u)
     {
-        ndsFighterMagnifyArrows(seen);
+        ndsFighterMagnifySeen(seen);
     }
 }
