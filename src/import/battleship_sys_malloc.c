@@ -168,6 +168,22 @@ void *ndsTaskmanElasticTopLend(uint32_t bytes, uint32_t keep,
     return base;
 }
 
+#if NDS_LOWER_PICTURE
+/* So many of the heap's bytes that nobody has, on a line of the cache, for as long as
+ * the caller allocates nothing; NULL: there are not so many. */
+void *ndsTaskmanFreeBytes(uint32_t bytes)
+{
+    const uintptr_t at = ((uintptr_t)gSYTaskmanGeneralHeap.ptr + 31u) &
+        ~(uintptr_t)31u;
+
+    ndsTaskmanElasticLowest();
+    return ((gSYTaskmanGeneralHeap.ptr != NULL) &&
+            (at + bytes <= (uintptr_t)((sNdsTaskmanElasticBase != NULL) ?
+                sNdsTaskmanElasticBase : gSYTaskmanGeneralHeap.end))) ?
+        (void *)at : NULL;
+}
+#endif
+
 /* The cache's block grows into them (reloc_backend_motion_cache.c). */
 __attribute__((weak)) void ndsAnimCacheArenaTopFree(void)
 {

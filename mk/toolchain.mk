@@ -261,6 +261,10 @@ NDS_MN_UI_KIT_NET_ASSET := $(PROJECT_ROOT)/assets/menus/mn_ui_kit_net.bin
 NDS_NATIVE_WALLPAPER_INC := $(PROJECT_ROOT)/src/nds/generated/native_wallpapers.generated.inc
 NDS_NATIVE_WALLPAPER_NAMES := pupupu zebes jungle yoster yamabuki castle sector hyrule inishie last zako metal bonus training_black training_yellow training_blue results
 NDS_NATIVE_WALLPAPER_ASSETS := $(foreach name,$(NDS_NATIVE_WALLPAPER_NAMES),$(PROJECT_ROOT)/assets/wallpapers/native_wallpaper_$(name).bin)
+# The lower screen's letters and pictures (NDS_LOWER_PICTURE): the menus', one of the
+# Results' for each winner's colour, and one for every backdrop above.
+NDS_LOWER_NAMES := letters menu select $(foreach player,0 1 2 3,results$(player)) $(filter-out results,$(NDS_NATIVE_WALLPAPER_NAMES))
+NDS_LOWER_ASSETS := $(foreach name,$(NDS_LOWER_NAMES),$(PROJECT_ROOT)/assets/lower/$(name).bin)
 # P2-2/P2-3. The lower battle HUD is AOT-only: source IFCommon digits and each
 # admitted fighter's portrait/stock icon are baked straight into tiled 4bpp
 # sub-OBJ cells.

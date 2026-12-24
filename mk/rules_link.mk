@@ -245,6 +245,13 @@ nds_ui_kit.o: $(NDS_MN_UI_KIT_INC) $(NDS_MN_TITLE_ANIM_INC)
 nds_native_wallpaper.o: $(NDS_NATIVE_WALLPAPER_INC)
 $(OUTPUT).nds: $(foreach name,$(NDS_NATIVE_WALLPAPER_NAMES),$(NITROFS_DIR)/wallpapers/native_wallpaper_$(name).bin)
 
+ifeq ($(NDS_LOWER_PICTURE),1)
+$(OUTPUT).nds: $(foreach name,$(NDS_LOWER_NAMES),$(NITROFS_DIR)/lower/$(name).bin)
+$(NITROFS_DIR)/lower/%.bin: $(PROJECT_ROOT)/assets/lower/%.bin
+	@mkdir -p $(dir $@)
+	cp $< $@
+endif
+
 $(NITROFS_DIR)/wallpapers/%.bin: $(PROJECT_ROOT)/assets/wallpapers/%.bin
 	@mkdir -p $(dir $@)
 	cp $< $@
@@ -265,24 +272,36 @@ $(NITROFS_DIR)/intro/%.s1i: $(PROJECT_ROOT)/assets/intro/%.s1i
 endif
 endif
 
+# The containers with a battle's and the Results' backdrops.
+NDS_WALLPAPER_SOURCES := \
+	$(BATTLESHIP_O2R)/reloc_stages/StageDreamLand \
+	$(BATTLESHIP_O2R)/reloc_stages/StageZebes \
+	$(BATTLESHIP_O2R)/reloc_stages/StageJungle \
+	$(BATTLESHIP_O2R)/reloc_stages/StageYoshi \
+	$(BATTLESHIP_O2R)/reloc_stages/StagePokemon \
+	$(BATTLESHIP_O2R)/reloc_movies/MVOpeningRoomWallpaper \
+	$(BATTLESHIP_O2R)/reloc_stages/StageSector \
+	$(BATTLESHIP_O2R)/reloc_stages/StageCastle \
+	$(BATTLESHIP_O2R)/reloc_stages/StageHyruleWallpaper \
+	$(BATTLESHIP_O2R)/reloc_stages/StageYamabukiWallpaper \
+	$(BATTLESHIP_O2R)/reloc_stages/StageInishieWallpaper \
+	$(BATTLESHIP_O2R)/reloc_stages/StageLastWallpaper \
+	$(BATTLESHIP_O2R)/reloc_stages/StageMetalWallpaper \
+	$(BATTLESHIP_O2R)/reloc_menus/MNVSResults
 $(NDS_NATIVE_WALLPAPER_INC) $(NDS_NATIVE_WALLPAPER_ASSETS) &: \
 		$(PROJECT_ROOT)/scripts/stages/generate_native_wallpapers.py \
 		$(PROJECT_ROOT)/scripts/menus/generate_mn_ui_kit.py \
-		$(BATTLESHIP_O2R)/reloc_stages/StageDreamLand \
-		$(BATTLESHIP_O2R)/reloc_stages/StageZebes \
-		$(BATTLESHIP_O2R)/reloc_stages/StageJungle \
-		$(BATTLESHIP_O2R)/reloc_stages/StageYoshi \
-		$(BATTLESHIP_O2R)/reloc_stages/StagePokemon \
-		$(BATTLESHIP_O2R)/reloc_movies/MVOpeningRoomWallpaper \
-		$(BATTLESHIP_O2R)/reloc_stages/StageSector \
-		$(BATTLESHIP_O2R)/reloc_stages/StageCastle \
-		$(BATTLESHIP_O2R)/reloc_stages/StageHyruleWallpaper \
-		$(BATTLESHIP_O2R)/reloc_stages/StageYamabukiWallpaper \
-		$(BATTLESHIP_O2R)/reloc_stages/StageInishieWallpaper \
-		$(BATTLESHIP_O2R)/reloc_stages/StageLastWallpaper \
-		$(BATTLESHIP_O2R)/reloc_stages/StageMetalWallpaper \
-		$(BATTLESHIP_O2R)/reloc_menus/MNVSResults
+		$(NDS_WALLPAPER_SOURCES)
 	python "$(PROJECT_ROOT)/scripts/stages/generate_native_wallpapers.py" --repo-root "$(PROJECT_ROOT)" --output-dir "$(PROJECT_ROOT)/assets/wallpapers" --header "$(NDS_NATIVE_WALLPAPER_INC)"
+$(NDS_LOWER_ASSETS) &: \
+		$(PROJECT_ROOT)/scripts/menus/generate_lower_screen.py \
+		$(PROJECT_ROOT)/scripts/stages/generate_native_wallpapers.py \
+		$(PROJECT_ROOT)/scripts/menus/generate_mn_ui_kit.py \
+		$(BATTLESHIP_O2R)/reloc_menus/MNCommon \
+		$(BATTLESHIP_O2R)/reloc_menus/MNSelectCommon \
+		$(BATTLESHIP_O2R)/reloc_scene/SCStaffroll \
+		$(NDS_WALLPAPER_SOURCES)
+	python "$(PROJECT_ROOT)/scripts/menus/generate_lower_screen.py" --repo-root "$(PROJECT_ROOT)" --output-dir "$(PROJECT_ROOT)/assets/lower"
 nds_menu_shell.o: $(NDS_MN_UI_KIT_INC)
 nds_battle_hud.o: $(NDS_BATTLE_HUD_INC)
 battle_static_textures.o: $(NDS_BATTLE_STATIC_TEXTURE_INC)

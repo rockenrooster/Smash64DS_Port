@@ -582,6 +582,24 @@ s32 ndsIFCommonNativeOamPrepareClouds(void)
 
 extern void *syTaskmanMalloc(size_t size, u32 align);
 
+#if NDS_LOWER_PICTURE
+/* Where an end stream is kept: bank H is all the lower screen's picture's and its
+ * letters' (nds_lower_screen.c), and the hit sparks' bank, right behind the end
+ * bank, is nobody's since they are drawn as particles: 22,528 B for the two of
+ * them, 22,104 B. The caller copies halfwords and the decode reads them. */
+static u16 *ndsIFCommonEndBakeStore(u32 words)
+{
+    const u32 bytes = ((words * (u32)sizeof(u16)) + 3u) & ~3u;
+    const u32 at = gNdsIFCommonEndBakedSpareBytes;
+
+    if ((at + bytes) <= NDS_IFCOMMON_SPARK_BANK_BYTES)
+    {
+        gNdsIFCommonEndBakedSpareBytes = at + bytes;
+        return (u16 *)((u8 *)SPRITE_GFX + NDS_IFCOMMON_SPARK_BANK_BASE + at);
+    }
+    return (u16 *)syTaskmanMalloc(bytes, 4u);
+}
+#else
 /* Where an end stream is kept (2026-10-18). Bank H is the sub screen's BG0
  * console (nds_platform.c consoleInit: 4bpp font tiles from its char base,
  * one 2 KB map at its map base), and the bytes between the font's last tile
@@ -622,6 +640,7 @@ static u16 *ndsIFCommonEndBakeStore(u32 words)
     }
     return (u16 *)syTaskmanMalloc(bytes, 4u);
 }
+#endif
 
 #if NDS_1P_GAME
 static void ndsIFCommonTrainingFrameBegin(void);

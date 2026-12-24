@@ -32,6 +32,7 @@
 #include <nds/nds_card_errors.h>
 #include <nds/nds_cold.h>
 #include <nds/nds_freeze_diagnostics.h>
+#include <nds/nds_lower_screen.h>
 #include <nds/nds_video.h>
 
 
@@ -72,7 +73,9 @@ __attribute__((used)) volatile u32 gNdsCardStops;
 
 static const char kNdsCardLine[NDS_CARD_LINE_COLUMNS + 1u] =
     NDS_CARD_LINE " ";
+#if !NDS_LOWER_PICTURE
 static u16 sNdsCardUnder[NDS_CARD_LINE_COLUMNS];
+#endif
 static u32 sNdsCardLine;                /* 2: not in a picture yet, 1: shown */
 static u32 sNdsCardLineSince;
 
@@ -256,7 +259,18 @@ static NDS_COLD void ndsCardLineDraw(u32 show)
         const u16 tile = (u16)(palette |
             (console->fontCharOffset +
              (u16)((u8)kNdsCardLine[i] - console->font.asciiOffset)));
+#if NDS_LOWER_PICTURE
+        /* The program's own letters, on black. Nothing else has this row: it is blank
+         * again after it, but not where somebody has written since. */
+        const u16 plain = (u16)ndsLowerScreenCardLetter(i, tile);
 
+        if (show != 0u) row[i] = plain;
+        else if (row[i] == plain)
+        {
+            row[i] = (u16)(palette | (console->fontCharOffset +
+                           (u16)(' ' - console->font.asciiOffset)));
+        }
+#else
         if (show == 0u)
         {
             /* Not where somebody has written since. */
@@ -267,12 +281,14 @@ static NDS_COLD void ndsCardLineDraw(u32 show)
             sNdsCardUnder[i] = row[i];
             row[i] = tile;
         }
+#endif
     }
 }
 
 NDS_COLD void ndsCardNotice(void)
 {
     ndsCardLineDraw(1u);
+    ndsLowerScreenNotice(NDS_LOWER_NOTICE_CARD, 1u);
     sNdsCardLine = 2u;
     gNdsCardBusy = 1u;
 }
@@ -291,6 +307,7 @@ NDS_COLD void ndsCardPicture(void)
              (((u32)tickGetCount() - sNdsCardLineSince) >= NDS_CARD_LINE_TICKS))
     {
         ndsCardLineDraw(0u);
+        ndsLowerScreenNotice(NDS_LOWER_NOTICE_CARD, 0u);
         sNdsCardLine = 0u;
     }
     gNdsCardBusy = sNdsCardLine;

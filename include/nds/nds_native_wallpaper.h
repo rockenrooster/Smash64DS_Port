@@ -22,6 +22,13 @@ s32 ndsNativeBattleWallpaperPreload(u32 gkind);
 s32 ndsWallpaperPerspQ(u32 motion, const Vec3f *eye, const Vec3f *at,
                        s32 *pos_x_q16, s32 *pos_y_q16, s32 *scale_q16);
 void ndsNativeWallpaperInvalidate(void);
+#if NDS_LOWER_PICTURE
+/* The file of a converted picture, "native_wallpaper_NAME.bin", or NULL; and of the one
+ * that the running battle has for its backdrop (sprite_preview_backend.c): the lower
+ * screen has a picture of the same NAME. */
+const char *ndsNativeWallpaperFile(u32 asset_id, u32 bitmap_offset);
+const char *ndsSObjBattleBackdropFile(void);
+#endif
 
 /* P8 V5: in a VS battle the wallpaper is three direct-colour textures --
  * image rows 0-127, 128-159 and 160-175, each 256 texels wide -- in bank C,

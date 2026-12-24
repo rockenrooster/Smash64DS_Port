@@ -547,6 +547,36 @@ static u32 ndsSObjFastWallpaperGetTransform(
     const SObj *wallpaper, s32 *origin_x, s32 *origin_y,
     u32 *scale_x_q16, u32 *scale_y_q16);
 
+#if NDS_LOWER_PICTURE
+/* As the draw below names it. */
+const char *ndsSObjBattleBackdropFile(void)
+{
+    const Sprite *sprite = (gMPCollisionGroundData != NULL) ?
+        gMPCollisionGroundData->wallpaper : NULL;
+    u32 asset_id;
+    u32 bitmap_offset;
+
+    if ((sprite == NULL) ||
+        (ndsRelocGetLoadedPointerProvenance(sprite->bitmap, &asset_id,
+                                            &bitmap_offset) == FALSE))
+    {
+        return NULL;
+    }
+#if defined(NDS_COMPACT_GROUND_MAPS) && NDS_COMPACT_GROUND_MAPS
+    (void)ndsRelocCompactGroundMapWallpaperKey(&asset_id, &bitmap_offset);
+#endif
+#if NDS_1P_GAME
+    if ((gSCManagerSceneData.scene_curr == nSCKind1PTrainingMode) &&
+        (gNdsTrainingWallpaperAsset != 0u))
+    {
+        asset_id = gNdsTrainingWallpaperAsset;
+        bitmap_offset = NDS_TRAINING_WALLPAPER_BITMAP;
+    }
+#endif
+    return ndsNativeWallpaperFile(asset_id, bitmap_offset);
+}
+#endif
+
 static s32 ndsSObjDrawCachedWallpaperFinal(SObj *sobj, u32 combine_mode)
 {
     Sprite *sprite;
@@ -632,6 +662,11 @@ static s32 ndsSObjDrawCachedWallpaperFinal(SObj *sobj, u32 combine_mode)
         ndsSObjRecordSpriteFailure(NULL, sobj,
                                    NDS_NATIVE_FAILURE_NO_PROGRAM);
         return FALSE;
+    }
+    if (palette != NULL)
+    {
+        /* Results' own, in the winner's colours. */
+        ndsLowerScreenShowResults(palette[0]);
     }
     gNdsSObjWallpaperCacheFastDrawCount++;
     gNdsSObjWallpaperCacheDrawTicks = cpuGetTiming() - draw_start;

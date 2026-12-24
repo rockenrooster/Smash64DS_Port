@@ -11,6 +11,7 @@
 #include <nds/nds_card_errors.h>
 #include <nds/nds_cold.h>
 #include <nds/nds_freeze_diagnostics.h>
+#include <nds/nds_lower_screen.h>
 #include <nds/nds_os.h>
 #include <nds/nds_p4.h>
 #include <nds/nds_platform.h>
@@ -370,7 +371,9 @@ void ndsSceneManagerEnter(const void *arena_start, u32 arena_size)
         ((desc != NULL) && ((desc->flags & NDS_SCENE_FLAG_BATTLE) != 0u)) ?
         1u : 0u;
     gNdsSceneManagerEnterCount++;
-
+    /* The last match's notices went with its text. */
+    ndsLowerScreenNotice(NDS_LOWER_NOTICE_NET, 0u);
+    ndsLowerScreenEnterScene(kind);
 }
 
 s32 ndsSceneManagerPrepareDrawMemory(void)
