@@ -75,7 +75,6 @@ try {
         'gNdsEntryShieldTexturePrepareDeclineCount',
         'gNdsEntryEffectNativeNoZGroupDraws','gNdsEntryShieldWitnessPolyFmt',
         'gNdsRendererPrimEnvMaskedBakeCount',
-        'gNdsRendererHealSparkleCoverageSubmitCount',
         'gNdsRendererZebesAcidBindCount',
         'gNdsRendererZebesAcidWantsTexel1TrueCount',
         'gNdsRendererZebesAcidWantsTexel1FalseCount',
@@ -579,7 +578,6 @@ try {
         # these live, so the pillar has never been measured, only reasoned about.
         'printf "DIAG_PARTICLE_ENV=%u,%u\n", gNdsParticleEnvVariantBakeCount, gNdsParticleEnvVariantFallbackCount',
         'printf "DIAG_YOSTER_CLOUD_MASKED=%u\n", gNdsRendererPrimEnvMaskedBakeCount',
-        'printf "DIAG_HEAL_SPARKLE_SUBMIT=%u\n", gNdsRendererHealSparkleCoverageSubmitCount',
         # GROUND Thunder Jolt reconnaissance: the OR of every material effects
         # word seen on its six roots, a bitmask of which of the six were walked
         # at all, and failed snapshots. The mask matters because the tree skips

@@ -17,10 +17,6 @@
 volatile u32 gNdsRendererParticleAtlasPrepareCount;
 volatile u32 gNdsRendererParticleAtlasFailCount;
 volatile u32 gNdsRendererParticleAtlasBytes;
-__attribute__((used)) volatile u32 gNdsRendererHealSparkleCoverageSubmitCount;
-static u32 sNdsRendererHealSparkleCellKey[2];
-static u8 sNdsRendererHealSparkleSheet[2];
-static u32 sNdsRendererHealSparkleCellValidMask;
 volatile u32 gNdsRendererWhispyNativePrepareCount;
 volatile u32 gNdsRendererWhispyNativeFailCount;
 volatile u32 gNdsRendererWhispyNativeBytes;
@@ -895,7 +891,6 @@ NDS_RENDERER_COLD s32 ndsRendererHardwarePrepareParticleAtlas(void)
     int size_x;
     int size_y;
     u32 sheet;
-    u32 row_index;
 
     if (sNdsRendererParticleAtlasPrepared != 0u)
     {
@@ -980,32 +975,6 @@ NDS_RENDERER_COLD s32 ndsRendererHardwarePrepareParticleAtlas(void)
         goto fail;
     }
 #endif
-    {
-        u32 heal_frame_mask = 0u;
-
-        sNdsRendererHealSparkleCellValidMask = 0u;
-        for (row_index = 0u; row_index < NDS_PARTICLE_QUAD_FRAME_COUNT;
-             row_index++)
-        {
-            const NDSParticleQuadFrame *row = &gNdsParticleQuadFrames[row_index];
-
-            if ((row->texture_id == 7u) && (row->frame < 2u) &&
-                (row->width == 8u) && (row->height == 8u))
-            {
-                sNdsRendererHealSparkleCellKey[row->frame] =
-                    (u32)row->x | ((u32)row->y << 8) |
-                    ((u32)row->width << 16) | ((u32)row->height << 24);
-                sNdsRendererHealSparkleSheet[row->frame] = row->sheet;
-                heal_frame_mask |= 1u << row->frame;
-            }
-        }
-#if NDS_PARTICLE_HEAL_SPARKLE_COVERAGE_REDUCTION
-        if (heal_frame_mask == 0x3u)
-        {
-            sNdsRendererHealSparkleCellValidMask = heal_frame_mask;
-        }
-#endif
-    }
     sNdsRendererParticleAtlasPrepared = TRUE;
     gNdsParticleQuadResidentSheets = NDS_PARTICLE_BASE_SHEET_BITS;
     gNdsRendererParticleAtlasBytes = NDS_PARTICLE_QUAD_ASSET_BYTES;
@@ -1420,7 +1389,6 @@ NDS_RENDERER_COLD void ndsRendererHardwareDiscardParticleAtlas(void)
     ndsRendererParticleEnvVariantDiscard();
     sNdsRendererParticleAtlasPrepared = FALSE;
     gNdsRendererParticleAtlasBytes = 0u;
-    sNdsRendererHealSparkleCellValidMask = 0u;
     gNdsRendererWhispyNativeBytes = 0u;
     gNdsRendererFoxBlasterGlowBytes = 0u;
 }
@@ -2004,26 +1972,6 @@ s32 ndsRendererSubmitParticleQuadQ8(u32 atlas_name, const s32 center[3],
                 ndsRendererParticleScaleBasisQ8(up_q13[axis], size_q8);
         }
     }
-#if NDS_PARTICLE_HEAL_SPARKLE_COVERAGE_REDUCTION
-    if (sNdsRendererHealSparkleCellValidMask != 0u)
-    {
-        u32 cell_key = atlas_x | (atlas_y << 8) |
-            (atlas_w << 16) | (atlas_h << 24);
-        u32 frame;
-
-        for (frame = 0u; frame < 2u; frame++)
-        {
-            if (((sNdsRendererHealSparkleCellValidMask & (1u << frame)) != 0u) &&
-                (cell_key == sNdsRendererHealSparkleCellKey[frame]) &&
-                (atlas_name == ndsRendererHardwareParticleAtlasNameForSheet(
-                                   sNdsRendererHealSparkleSheet[frame])))
-            {
-                gNdsRendererHealSparkleCoverageSubmitCount++;
-                break;
-            }
-        }
-    }
-#endif
     /* BUGS.md "Whispy blow VFX ... emitted objects turn flat at end of
      * lifetime".
      *

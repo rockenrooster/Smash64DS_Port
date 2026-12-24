@@ -4270,7 +4270,6 @@ def render_header(pack: dict) -> str:
 #define NDS_PARTICLE_QUAD_SOFT_FIRST {pack["quads"]["sheets"] - pack["quads"]["soft_sheets"]}u
 #define NDS_PARTICLE_QUAD_SHEET_BYTES {pack["quads"]["sheet_bytes"]}u
 #define NDS_PARTICLE_QUAD_CELL_CAP {pack["quads"]["cell_cap"]}u
-#define NDS_PARTICLE_HEAL_SPARKLE_COVERAGE_REDUCTION 1u
 
 /* THE SHIELD IS NOT A QUAD-SHEET CELL. Its combiner is
  * `(PRIM - ENV) * TEXEL0 + ENV` with PRIM white and ENV the player's colour,
