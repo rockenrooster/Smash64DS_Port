@@ -1541,10 +1541,12 @@ u32 ndsRendererHardwareParticleAtlasName(void);
  * battle prepare, then each animation sheet as it lands, then the soft ones
  * until texture memory runs out; 0 without an atlas), and
  * the frame-end upload of the animation sheets the countdown's release
- * starts (battleship_ifcommon.c). */
+ * starts (battleship_ifcommon.c); without a countdown only where the texture
+ * memory has room for all of them. */
 extern volatile u32 gNdsParticleQuadResidentSheets;
 extern volatile u32 gNdsParticleAnimSheetFailCount;
 void ndsRendererParticleAnimationStart(void);
+void ndsRendererParticleAnimationStartWithRoom(void);
 /* Exact EFCommon texture 27: PAL16 16x8 with hardware T mirror, so UV T 0..16
  * reconstructs the source MASKT 16x16 flash without duplicated texels. */
 u32 ndsRendererHardwareFoxBlasterGlowName(void);

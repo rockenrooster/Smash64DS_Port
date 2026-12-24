@@ -130,6 +130,10 @@ static void ndsIFCommonCountdownProcUpdate(GObj *g) { (void)g; }
 typedef struct { int unused; } NDSIFCommonCountdown;
 static NDSIFCommonCountdown sNdsIFCommonCountdown;
 static int ndsIFCommonNativeOamPrepareClouds(void) { return 1; }
+/* What follows the letters is scripts/effects/test_late_sheets.py's. */
+#define FALSE 0
+static int ndsIFCommonCountdownRuns(void) { return 1; }
+static void ndsIFCommonStartWithoutLampsEnd(void) { assert(0); }
 static void other(GObj *g) { (void)g; }
 static GObjProcess *gcAddGObjProcess(GObj *g,void (*p)(GObj*),u8 kind,u32 priority)
  { (void)g; seen_proc=p; seen_kind=kind; seen_priority=priority; return &process; }

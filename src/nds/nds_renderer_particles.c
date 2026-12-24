@@ -1161,6 +1161,20 @@ void ndsRendererParticleAnimationStart(void)
     }
 }
 
+/* Where no countdown ends (Training, the bonus boards, Master Hand, Sudden
+ * Death): only if the animation sheets leave what the first soft one asks
+ * for. The countdown's own start has no such test, its lamps make the room. */
+NDS_RENDERER_COLD void ndsRendererParticleAnimationStartWithRoom(void)
+{
+    if (ndsRendererTextureVramFree() >=
+        (((NDS_PARTICLE_QUAD_SOFT_FIRST - NDS_PARTICLE_QUAD_BASE_SHEETS) *
+          NDS_PARTICLE_QUAD_SHEET_BYTES) +
+         NDS_PARTICLE_SOFT_RESERVE(NDS_PARTICLE_QUAD_SOFT_FIRST)))
+    {
+        ndsRendererParticleAnimationStart();
+    }
+}
+
 static NDS_RENDERER_COLD s32 ndsRendererParticleSheetSecondHalf(u32 sheet)
 {
     void *const room = ndsPlatformGlLaterRoom(NDS_PARTICLE_SHEET_HALF);

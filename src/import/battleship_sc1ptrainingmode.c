@@ -142,6 +142,10 @@ void sc1PTrainingModeUpdateCursorPosition(void);
 
 #define sc1PTrainingModeStartScene ndsBaseSC1PTrainingModeStartScene
 void ndsBaseSC1PTrainingModeStartScene(void);
+/* Only the definition is renamed (a function-like macro): the scene's setup
+ * names the port's, below. */
+#define sc1PTrainingModeFuncUpdate(arg) ndsBaseSC1PTrainingModeFuncUpdate(arg)
+void ndsBaseSC1PTrainingModeFuncUpdate(void);
 
 /* P7 C4 (2026-10-18). Training draws its backdrop natively and reads its
  * per-ground tables by the stage's Training parent.
@@ -202,6 +206,7 @@ void ndsSC1PLoadCommonFiles(sb32 keep_letters);
 #undef sc1PTrainingModeInitDisplayVars
 #undef sc1PTrainingModeLoadWallpaper
 #undef sc1PTrainingModeStartScene
+#undef sc1PTrainingModeFuncUpdate
 
 /* The ground whose Training rows this battle reads. */
 static s32 ndsSC1PTrainingModeTableGkind(void)
@@ -271,12 +276,27 @@ static void ndsSC1PTrainingModeLoadSprites(void)
     ndsSC1PTrainingModeSwapPositions(sSC1PTrainingModeMenu.unk_trainmenu_0x38, 28u);
 }
 
+/* Training has neither countdown nor GO. A second after its start, Reset's
+ * too, the uploads of its first pictures are over, as after GO's letters. */
+#define NDS_TRAINING_START_TICKS 60u
+static u32 sNdsTrainingStartTicks;
+
 static void ndsSC1PTrainingModeInitDisplayVars(void)
 {
+    sNdsTrainingStartTicks = NDS_TRAINING_START_TICKS;
     gMPCollisionGroundData->fog_color = dSC1PTrainingModeWallpaperDescs[
         dSC1PTrainingModeWallpaperIDs[ndsSC1PTrainingModeTableGkind()]].fog_color;
     ifCommonPlayerMagnifyMakeInterface();
     gIFCommonPlayerInterface.is_magnify_display = TRUE;
+}
+
+void sc1PTrainingModeFuncUpdate(void)
+{
+    ndsBaseSC1PTrainingModeFuncUpdate();
+    if ((sNdsTrainingStartTicks != 0u) && (--sNdsTrainingStartTicks == 0u))
+    {
+        ndsIFCommonStartWithoutLampsEnd();
+    }
 }
 
 void sc1PTrainingModeStartScene(void)

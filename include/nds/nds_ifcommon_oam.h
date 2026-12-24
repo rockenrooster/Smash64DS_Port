@@ -53,6 +53,9 @@ u32 ndsIFCommonNativeOamSeal(u32 *sprites);     /* 256 words */
 void ndsIFCommonTrainingFillRect(s32 ulx, s32 uly, s32 lrx, s32 lry,
                                  u32 rgb, u32 alpha);
 void ndsIFCommonTrainingEnd(void);
+/* The start of a battle without the lamps' countdown is over: their atlases'
+ * room goes to the particles' later sheets (battleship_ifcommon.c). */
+void ndsIFCommonStartWithoutLampsEnd(void);
 
 #define NDS_FX_ENGAGED_SPRITES (1u << 0)
 #define NDS_FX_ENGAGED_FLASH (1u << 1)

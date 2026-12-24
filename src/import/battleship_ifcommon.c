@@ -160,6 +160,33 @@ void ifCommonPlayerTagProcDisplay(GObj *interface_gobj);
 #undef ifCommonBattleSetGameStatusWait
 #endif
 
+/* The start is over in a battle without the lamps' countdown: GO's letters are
+ * gone (the bonus boards, Master Hand, Sudden Death) or Training has begun.
+ * Its scene prepared the lamps' atlases like any other where it has their file
+ * (ndsBattlePrepareSceneTextures): their 57,344 bytes go back to the battle,
+ * and the particles' later sheets come where there is room for them. */
+void ndsIFCommonStartWithoutLampsEnd(void)
+{
+    ndsIFCommonNativeOamReleaseCloudTextures();
+    ndsRendererParticleAnimationStartWithRoom();
+}
+
+static void ndsIFCommonCountdownProcUpdate(GObj *interface_gobj);
+
+/* The countdown's own end does the same, once its lamps have slid out. */
+static sb32 ndsIFCommonCountdownRuns(void)
+{
+    const GObj *gobj = gGCCommonLinks[nGCCommonLinkIDInterface];
+
+    while ((gobj != NULL) &&
+           ((gobj->gobjproc_head == NULL) ||
+            (gobj->gobjproc_head->exec.func != ndsIFCommonCountdownProcUpdate)))
+    {
+        gobj = gobj->link_next;
+    }
+    return (gobj != NULL) ? TRUE : FALSE;
+}
+
 static void ndsIFCommonAnnounceProcUpdate(GObj *interface_gobj)
 {
     if (interface_gobj->user_data.s != 0)
@@ -168,6 +195,10 @@ static void ndsIFCommonAnnounceProcUpdate(GObj *interface_gobj)
         return;
     }
     gcEjectGObj(interface_gobj);
+    if (ndsIFCommonCountdownRuns() == FALSE)
+    {
+        ndsIFCommonStartWithoutLampsEnd();
+    }
 }
 
 /* ifCommonSuddenDeathThread (ifcommon.c:2328-2337): 90 ticks of SUDDEN
