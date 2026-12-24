@@ -143,7 +143,8 @@ when a guest leaves. Only net matches fold the extra fields, so
 the replay digest every performance gate compares is unchanged. The first
 digest also carries the general heap's size and how much of it setup
 used (they decide the source's GObj latch), so consoles whose arenas differ
-stop at once. A difference ends the match within a few ticks, naming the
+stop at once. The size goes by the card, so since 2026-12-24 every console's
+battle takes the least one's (`ndsNetBattleArenaBytes`). A difference ends the match within a few ticks, naming the
 first tick ("Out of sync at tick N" or "The consoles' setups differ"). Thirty
 seconds without progress end it as "Connection lost"; whoever waits may leave
 sooner by holding START. When the battle ends, every console
@@ -540,13 +541,41 @@ shown for a refresh more than planned. 0 desyncs, 0 lost connections in all of t
 | `late-join` | with the debugger, a third player without a fighter comes in 15 tics before the host's start is over | withdrawn one tic later; then the match of the two others, to its end |
 | `late-back` | the same with a guest who puts the fighter back | the same |
 
+## Evidence (2026-12-24, consoles with different cards)
+
+A battle's heap is what libc has left as the game starts, and the map of where the
+ROM's pieces lie on the card is a malloc before that, 12 bytes a piece. These runs
+make such a malloc at its place (with the debugger, in `__wrap_nitroromGetSelf`), on
+`c04e8fc8c63`: two humans on scripted pads, two level-9 CPUs, items at the highest
+rate. Each is a match on Sector Z, then a second one in the same room, both with a
+sudden death: 4,672 ticks and 2,339 digest compares. The heap had the agreed size in
+every battle. 0 desyncs, 0 aborts, and the same random seed at each battle's end in
+all of the two-console runs.
+
+| Less memory on | Taken | Agreed size | Before (`180db009552`) |
+| --- | --- | --- | --- |
+| the guest | 512 B | 0xcdc00 | "The consoles' setups differ" at the first digest |
+| the guest | 50 KB | 0xc1600 | the same |
+| the guest | 70 KB | 0xbc600 | the same |
+| the host | 3 KB | 0xcd200 | not run |
+| the host | 70 KB | 0xbc600 | not run |
+| all four consoles | 512 B, 3 KB, 50 KB and 70 KB | 0xbc600 | not run; now 3,304 ticks, 4,965 compares a console |
+
+The guest with 3 KB less played two other matches, also with their sudden deaths:
+3,161 ticks, 1,584 compares, 0 desyncs (before: the setups differ). With the heap
+moved by 3 to 70 KB every word of the fighters, their joints, items and weapons was
+the same in the three ticks compared of each first match (up to 7,567 words a tick),
+pointers and handles aside.
+
 ## Open
 
 - Hardware validation: an original DS and a DS Lite play through (owner,
   play-1007c). Four physical consoles, host rotation and a long soak on
   hardware are the rest of the release set (plan section 12).
-- Pinning the arena to a fixed start and size for net matches (plan 7.2 item
-  4); the setup check compares size and use, not the address.
+- The arena still starts where each console's libc leaves off (plan 7.2 item 4);
+  only its size is agreed. No result of a tick goes by an address: the one table
+  that could have made it so, the hit code's joint worlds, takes its slots by the
+  place in the heap (`scripts/fighters/test_joint_cache.py`).
 - Reproducible builds, so players who build the same commit from their own
   N64 ROM get the same build identity. The binary holds no repository path,
   but libnds's inline asserts embedded the devkitPro install path
