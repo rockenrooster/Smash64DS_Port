@@ -95,7 +95,10 @@ void ftCommonTaruCannShootFighter(GObj *fighter_gobj)
         tarucann->knockback_base, fp->attr->weight, 9, 9);
 
     rotate = grJungleTaruCannGetRotate();
-    angle = (s32)((F_CLC_RTOD32(rotate) * -fp->lr) + 90.0F);
+    /* Whole degrees first, then the side (ftcommontarucann.c:108): the other
+     * way round a barrel turned to the right shot up to a degree lower than one
+     * turned as far to the left (until 2026-12-23). */
+    angle = ((s32)F_CLC_RTOD32(rotate) * -fp->lr) + 90;
     angle -= (angle / 360) * 360;
 
     ftCommonDamageInitDamageVars(fighter_gobj, nFTCommonStatusDamageFlyRoll,
