@@ -214,9 +214,13 @@ $(NITROFS_DIR)/reloc/%: $(BATTLESHIP_O2R)/%
 # The fighters' event32 clips go into the ROM with their commands in the DS's
 # bit order (scripts/fighters/native_clips.py); the contents' go through
 # stage_o2r.py.
-ifeq ($(strip $(NDS_NATIVE_CLIP_FILES)),)
-$(error NDS_NATIVE_CLIP_FILES is empty: the clips would go in as they are)
-endif
+# The list comes from the outer make. Whether it is there is asked before the first file is
+# staged, not as this file is read: build.ps1 starts this make by itself for Palutena's
+# export, which needs no list, and stopped here (2026-12-24).
+.PHONY: native-clips-listed
+native-clips-listed:
+	$(if $(strip $(NDS_NATIVE_CLIP_FILES)),@:,$(error NDS_NATIVE_CLIP_FILES is empty: the clips would go in as they are))
+$(NDS_NITROFS_RELOC_FILES): | native-clips-listed
 NDS_NATIVE_CLIP_TARGETS := $(foreach file,$(NDS_NATIVE_CLIP_FILES),\
 	$(NITROFS_DIR)/reloc/$(file))
 $(NDS_NATIVE_CLIP_TARGETS): $(NITROFS_DIR)/reloc/%: $(BATTLESHIP_O2R)/% \

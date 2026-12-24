@@ -213,6 +213,14 @@ class NativeClips(unittest.TestCase):
             with self.assertRaises(native_clips.ClipError):
                 native_clips.Clip(container(words, 0 if words[0] else 0xFFFF)).native()
 
+    def test_the_list_is_asked_for_when_a_file_is_staged(self):
+        """Not as the makefile is read: build.ps1 starts the inner make without the outer one's
+        lists for Palutena's export, and Version B stopped there."""
+        rules = (ROOT / "mk" / "rules_p4p5.mk").read_text()
+        asks = [line for line in rules.splitlines() if "$(error NDS_NATIVE_CLIP_FILES" in line]
+        self.assertEqual([line[:1] for line in asks], ["\t"])
+        self.assertIn("\n$(NDS_NITROFS_RELOC_FILES): | native-clips-listed\n", rules)
+
 
 if __name__ == "__main__":
     unittest.main()
