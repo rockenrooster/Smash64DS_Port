@@ -367,6 +367,84 @@ mpCollisionGetFCCommonFloor(s32 line_id, Vec3f *object_pos, f32 *floor_dist,
     return TRUE;
 }
 
+static NDS_COLD u32 ndsMPLineExtentStateFill(u32 line_id)
+{
+    MPGeometryData *const geometry = gMPCollisionGeometry;
+
+    ndsMPVertexF32Bind(geometry);
+    (void)ndsMPLineExtentReady(geometry->vertex_id, geometry->vertex_data, line_id,
+                               ndsMPVertexLinkFirst(geometry->vertex_links, line_id),
+                               ndsMPVertexLinkCount(geometry->vertex_links, line_id));
+    return sNdsMPLineExtentValid[line_id];
+}
+
+static void __attribute__((noinline, optimize("Os")))
+ndsMPFighterSlopeContour(GObj *fighter_gobj)
+{
+    FTStruct *const fp = (FTStruct *)fighter_gobj->user_data.p;
+    const u32 line_id = (u32)fp->coll_data.floor_line_id;
+    u32 contour = fp->slope_contour;
+    u32 state = NDS_MP_LINE_EXTENT_FILLED;
+
+    if ((fp->ga != nMPKineticsGround) || ((s32)line_id < 0) ||
+        (fp->hitlag_tics > 0))
+    {
+        return;
+    }
+    if (line_id < NDS_MP_LINE_EXTENT_MAX)
+    {
+        state = sNdsMPLineExtentValid[line_id];
+        if (state == 0u)
+        {
+            state = ndsMPLineExtentStateFill(line_id);
+        }
+    }
+    if (state == NDS_MP_LINE_EXTENT_LEVEL)
+    {
+        if ((contour & FTSLOPECONTOUR_FLAG_FULL) != 0u)
+        {
+            f32 *const tilt = &fp->joints[nFTPartsJointTopN]->rotate.vec.f.x;
+
+            if ((ndsFcmpBits(*tilt) << 1) != 0u)
+            {
+                *tilt = 0.0F;
+            }
+        }
+        return;
+    }
+    if ((!fp->anim_desc.flags.is_anim_joint) &&
+        (ndsFtPoseBodyChangedThisTick(fighter_gobj) == FALSE))
+    {
+        /* A tick that holds the body holds the legs as they were bent
+         * (include/nds/nds_ft_pose.h). */
+        contour &= FTSLOPECONTOUR_FLAG_FULL;
+    }
+    if (contour != 0u)
+    {
+        ndsFtSlopeContour(fighter_gobj, contour);
+    }
+}
+
+/* mp/mpcommon.c:362: the feet and the tilt of a fighter who stands. On a level line
+ * nothing of him is looked at, for the floor is nowhere higher or lower than he is;
+ * a tilt he comes with is taken back. The rest is src/port/nds_ft_slope.c. This is
+ * the ITCM part, for those who have nothing to do. */
+void mpCommonUpdateFighterSlopeContour(GObj *fighter_gobj)
+{
+    const FTStruct *const fp = (const FTStruct *)fighter_gobj->user_data.p;
+    const u32 line_id = (u32)fp->coll_data.floor_line_id;
+    const u32 contour = fp->slope_contour;
+
+    if ((contour == 0u) ||
+        ((contour < FTSLOPECONTOUR_FLAG_FULL) &&
+         (line_id < NDS_MP_LINE_EXTENT_MAX) &&
+         (sNdsMPLineExtentValid[line_id] == NDS_MP_LINE_EXTENT_LEVEL)))
+    {
+        return;
+    }
+    ndsMPFighterSlopeContour(fighter_gobj);
+}
+
 sb32 mpCollisionGetFCCommonCeil(s32 line_id, Vec3f *object_pos,
                                 f32 *ceil_dist, u32 *ceil_flags,
                                 Vec3f *angle)

@@ -127,6 +127,7 @@ CFILES += nds_hurtbox_reject.c
 CFILES += nds_fast_mem.c
 CFILES += nds_shield_pose.c
 CFILES += nds_ft_pose.c
+CFILES += nds_ft_slope.c
 CFILES += battleship_ftcommon_normal_moveset.c
 # ...and the real bodies for two of that file's weak stubs.
 # ftParamProcPauseEffect and ftParamProcResumeEffect were no-ops there, so

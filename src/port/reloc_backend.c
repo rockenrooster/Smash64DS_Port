@@ -15,6 +15,7 @@
 #include <nds/nds_fighter_display.h>
 #include <nds/nds_fighter_preview.h>
 #include <nds/nds_file_token.h>
+#include <nds/nds_ft_slope.h>
 #include <nds/nds_mp_topology.h>
 #include <nds/nds_renderer.h>
 #include <nds/nds_scene_harness.h>
