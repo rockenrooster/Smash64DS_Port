@@ -1144,7 +1144,9 @@ s32 ndsRendererSubmitAfterImage(const NDSRendererMatrix20p12 *composed,
  * with the texels under 15 of 255 left out, over whatever is there: it asks no depth.
  * The DS keeps the strength as a five-bit alpha of its own (A5I3, 256 bytes) and does
  * compare: a shadow under a wall or behind a hill is hidden like everything else. */
-#define NDS_SHADOW_POLY_ID 2u
+/* 4 to 7, one each: of two with the same number the DS draws the second only where the
+ * first is not, and where two shadows meet the source's are darker. */
+#define NDS_SHADOW_POLY_ID 4u
 /* It lies in the floor, so its camera stands a little nearer. The DS moves a corner to
  * a whole pixel and leaves its depth as it was: seen at a slant, a floor's depth is
  * that of up to a row beside, and so is the shadow's. Two rows (Hyrule Castle: at less
@@ -1270,6 +1272,7 @@ ndsRendererSubmitShadows(const NDSRendererMatrix20p12 *camera,
                          const NDSRendererShadow *shadows, u32 count)
 {
     const NDSRendererShadow *const end = shadows + count;
+    u32 number = POLY_CULL_NONE | POLY_ID(NDS_SHADOW_POLY_ID);
     volatile uint32_t *out;
     u32 move;
     s32 step;
@@ -1349,8 +1352,8 @@ ndsRendererSubmitShadows(const NDSRendererMatrix20p12 *camera,
 
         NDS_SHADOW_PUT(FIFO_COMMAND_PACK(NDS_GX_CMD_POLY_ATTR, NDS_GX_CMD_BEGIN,
                                          NDS_GX_CMD_COLOR, NDS_GX_CMD_TEXCOORD));
-        NDS_SHADOW_PUT(POLY_ALPHA((shadows->is_team != FALSE) ? 31u : 27u) |
-                       POLY_CULL_NONE | POLY_ID(NDS_SHADOW_POLY_ID));
+        NDS_SHADOW_PUT(POLY_ALPHA((shadows->is_team != FALSE) ? 31u : 27u) | number);
+        number += POLY_ID(1u);
         NDS_SHADOW_PUT(GL_QUAD_STRIP);
         NDS_SHADOW_PUT(shadows->color);
         for (i = 0u; i < points; i++)
