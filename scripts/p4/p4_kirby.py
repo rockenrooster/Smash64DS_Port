@@ -354,6 +354,17 @@ def clone_swaps(kirby_asm: str, new_names: list[str]) -> dict[str, list[tuple[in
     return out
 
 
+def power_statuses(resolved: dict, contents: list[str]) -> list[tuple[dict, str]]:
+    """The statuses Remix gives Kirby for the powers of `contents`, in Remix's
+    order, each with the content whose power it is (an authored content without
+    a power of its own holds its base's). `resolved` is his export."""
+    import p4_contents  # noqa: E402
+
+    powers = dict.fromkeys(c if c in CUSTOM_POWERS else p4_contents.table_key(c) for c in contents)
+    return [(s, k) for s in resolved["statuses"] if s.get("remix_new")
+            for k in powers if k in POWER_PREFIX and s["name"].startswith(POWER_PREFIX[k] + "_")]
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--staging", type=Path, required=True)
@@ -393,16 +404,9 @@ def main() -> int:
                                                                          errors="replace")
     new_names = [s["name"] for s in resolved["statuses"] if s.get("remix_new")]
 
-    # The statuses of each enabled power, in Remix's order.
-    selected = []
-    owner = {}
-    for s in resolved["statuses"]:
-        if not s.get("remix_new"):
-            continue
-        for k in dict.fromkeys(power_key[c] for c in contents):
-            if s["name"].startswith(POWER_PREFIX[k] + "_"):
-                selected.append(s)
-                owner[s["status_id"]] = k
+    statuses = power_statuses(resolved, args.contents.split())
+    selected = [s for s, _ in statuses]
+    owner = {s["status_id"]: k for s, k in statuses}
     status_map = {s["status_id"]: STATUS_FIRST + i for i, s in enumerate(selected)}
     motion_ids = sorted({s["motion_id"] for s in selected if s["motion_id"] >= 0})
     for m in motion_ids:

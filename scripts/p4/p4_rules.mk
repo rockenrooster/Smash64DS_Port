@@ -53,6 +53,12 @@ nds_p4_data.o: $(NDS_P4_KIRBY_GEN)/nds_p4_kirby.generated.c
 nds_p4.o $(foreach name,$(NDS_P4_CODE_NAMES),nds_p4_$(name).o): \
 	$(NDS_P4_KIRBY_GEN)/nds_p4_kirby.generated.h
 
+# The sound pack holds what the powers' scripts play too, and what the original
+# asks for (scripts/p4/p4_audio.py played_sound_ids).
+$(NDS_P4_AUDIO_DIR)/fgm_p4.bin $(NDS_P4_AUDIO_DIR)/nds_p4_bgm.generated.inc \
+		$(NDS_P4_AUDIO_DIR)/nds_p4_fgm.generated.h: $(NDS_P4_EXPORT)/kirby/resolved.json \
+		$(PROJECT_ROOT)/scripts/p4/p4_kirby.py $(PROJECT_ROOT)/scripts/sfx/data_sound_ids.py
+
 # P6: the authored contents' sound cue ids for their own code
 # (scripts/p6/p6_audio.py --cue-header: NDS_P6_<NAME>_CUE_<CUE>, the ids the
 # sound pack and the generator give each cue), rewritten only when they change.

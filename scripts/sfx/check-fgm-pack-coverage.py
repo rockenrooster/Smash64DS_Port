@@ -12,20 +12,30 @@ the build -- the Bat hit (`nSYAudioFGMBatHit`, 52) shipped that way on
 Bat/Strong, the port table maps it to 52, and 52 was never in the tuple.
 
 `check-audio-ordinals.py` answers a different question (does each declared
-NAME carry the right NUMBER). This one answers three:
+NAME carry the right NUMBER). This one answers four:
 
   1. Is every id the port sources reference registered for packing. Names are
      collected from the compiled port sources and resolved through the port
      enums; the numeric hit-collision table the fighter runtime indexes
      directly is parsed on its own, since a name sweep cannot see it.
   2. Does the runtime's included-id `switch` equal the generator's tuple.
-  3. Informational: registered ids no code references.
+  3. Informational: registered ids that neither the port nor the original asks for.
+  4. Does a pack hold every sound that is asked for by NUMBER, which question 1
+     cannot see: those of the original's move scripts and attributes, those of
+     its C, whose tables the port may have written down as numbers
+     (data_sound_ids.py), and the added fighters', with Kirby's scripts for
+     their powers. What the main pack lacks of them the P4 pack holds, or an
+     alias row sends to the cue it only forks (scripts/p4/p4_audio.py plan).
+     Until 2026-12-23 nobody asked: ten of the original's sounds, Kirby's
+     Falco and Marth voices and seven of the added fighters' were silent.
+     Needs the staged donor and the exports a build makes; without them it
+     says what is left unchecked.
 
 The generator is imported, not regexed: `FULL_COVERAGE_IDS` splices the
 per-fighter audio tables with `*(...)`, so its text is not its value.
 This does not inspect a rendered pack, its byte/hash pins, or playable audio.
 
-Exit status is non-zero on 1 or 2.
+Exit status is non-zero on 1, 2 or 4.
 """
 import importlib.util
 import io
@@ -47,6 +57,10 @@ DECOMP = os.path.join(ROOT, 'decomp', 'BattleShip-main', 'decomp')
 SOURCE_DIRS = [os.path.join(ROOT, d) for d in ('src', 'include')] + [
     os.path.join(DECOMP, 'src', 'sys')]
 OVERLAY_PATCHES = os.path.join(ROOT, 'scripts', 'import-overlays', 'battleship')
+# What the build stages and exports of the added fighters (mk/config.mk
+# NDS_P4_STAGING, NDS_P4_EXPORT).
+P4_STAGING = os.path.join(ROOT, 'builds', 'p4-staging', 'extra-96621af')
+P4_EXPORT = os.path.join(ROOT, 'builds', 'p4-staging', 'export-x')
 # Enum terminators are table sentinels, never played. nSYAudioVoiceAnnounce
 # (bare) is not a decomp symbol either: it is the `nSYAudioVoiceAnnounce{X,..}`
 # comment shorthand in src/import/battleship_sc1pintro.c:80. The decomp
@@ -146,6 +160,32 @@ def hit_table_ids():
     return ids
 
 
+def data_sound_ids():
+    """{id: [where]} of the sounds the original asks for."""
+    sys.path.insert(0, os.path.join(ROOT, 'scripts', 'sfx'))
+    import data_sound_ids as census
+    return census.original_sound_ids()
+
+
+def p4_plan():
+    """What p4_audio.py packs for a build with every added fighter whose export
+    is here (its `plan`), and the names of those left out; None for the plan in
+    a tree that has staged none. Raises ValueError for a sound without a cue."""
+    sys.path.insert(0, os.path.join(ROOT, 'scripts', 'p4'))
+    import p4_audio
+    exported = {token: os.path.isfile(os.path.join(P4_EXPORT, name, 'resolved.json'))
+                for token, name in p4_audio.EXPORT_DIRS.items()}
+    if (not os.path.isfile(os.path.join(P4_STAGING, 'bass.out')) or not any(exported.values()) or
+            not os.path.isfile(os.path.join(P4_EXPORT, 'kirby', 'resolved.json'))):
+        return None, sorted(exported)
+    path = p4_audio.Path
+    vanilla = p4_audio.vanilla_audio(
+        p4_audio.load_module(p4_audio.RENDERER, 'fgm_phase_pack_renderer'),
+        p4_audio.load_module(p4_audio.EXTRACT_FGM, 'extract_fgm'))
+    return p4_audio.plan(path(P4_STAGING), [t for t, here in exported.items() if here],
+                         path(P4_EXPORT), vanilla), sorted(t for t, here in exported.items() if not here)
+
+
 INCLUDE_C_RE = re.compile(r'^\s*#\s*include\s*[<"]([^>"]+\.c)[>"]', re.M)
 PATCH_TARGET_RE = re.compile(r'^\+\+\+ b/(\S+\.c)', re.M)
 
@@ -228,7 +268,8 @@ def main():
     missing = sorted(i for i in reachable if i not in packed)
     known_unpacked = sorted(i for i in missing if i in KNOWN_UNPACKED)
     missing = [i for i in missing if i not in KNOWN_UNPACKED]
-    unreferenced = sorted(i for i in packed if i not in reachable)
+    played, silent = data_sound_ids(), []
+    unreferenced = sorted(i for i in packed if i not in reachable and i not in played)
     only_runtime = sorted(included - packed)
     only_generator = sorted(packed - included)
 
@@ -261,11 +302,34 @@ def main():
     for name in unknown_cases:
         print(f'  UNKNOWN CASE {name} in {os.path.relpath(RUNTIME, ROOT)} (not resolved by a port enum or numeric define)')
 
+    lacking = sorted(set(played) - packed)
+    try:
+        plan, left_out = p4_plan()
+    except ValueError as error:
+        silent.append(str(error))
+        print(f'  SILENT {error}')
+    else:
+        if plan is None:
+            print(f"the original asks for {len(played)} sounds; not checked, for no added fighter is "
+                  'staged here: whether the P4 pack holds the ' + str(len(lacking)) +
+                  ' the main pack lacks: ' + ', '.join(str(i) for i in lacking))
+        else:
+            aliases = dict(plan['aliases'])
+            held = packed | set(plan['sounds']) | set(plan['vanilla']) | plan['authored_ids'] | set(aliases)
+            silent = sorted(set(plan['played']) - held)
+            for fgm_id in silent:
+                print(f"  SILENT {fgm_id:4d} {plan['played'][fgm_id][0]}")
+            print(f"the original and {len(plan['sources']) + len(plan['authored'])} added fighters ask for "
+                  f"{len(plan['played'])} sounds; the P4 pack holds {len(set(plan['played']) - packed - set(aliases))} "
+                  f'the main pack lacks, and {len(aliases)} only fork another cue')
+            if left_out:
+                print('  not checked, for they are not exported here: ' + ', '.join(left_out))
+
     if (missing or unknown or only_runtime or only_generator or unknown_cases or
-            dupes or runtime_dupes or missing_selectors):
+            dupes or runtime_dupes or missing_selectors or silent):
         print('FGM_PACK_COVERAGE_FAIL')
         return 1
-    print('FGM_PACK_COVERAGE_OK source references covered; generator IDs equal runtime inclusion IDs')
+    print('FGM_PACK_COVERAGE_OK source references and data covered; generator IDs equal runtime inclusion IDs')
     return 0
 
 
