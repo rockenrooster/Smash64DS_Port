@@ -3291,7 +3291,7 @@ static void ndsFtStepJointSource(FTStruct *fp, DObj *joint,
  * since brings nothing that moves without an attach. (The count was one for
  * every object of the game until 2026-12-22: each effect of a hit had all four
  * fighters walked again.) */
-static u32 sNdsFtAttachCount[4];
+u32 gNdsFtAttachCount[4];             /* (read by nds_shield_pose.c too) */
 
 void ndsFtNoteAttach(const GObj *gobj)
 {
@@ -3301,7 +3301,7 @@ void ndsFtNoteAttach(const GObj *gobj)
 
     if (fp != NULL)
     {
-        sNdsFtAttachCount[(u32)fp->player & 3u]++;
+        gNdsFtAttachCount[(u32)fp->player & 3u]++;
     }
 }
 
@@ -3337,7 +3337,7 @@ static void ndsFtStepMovingJoints(FTStruct *fp, Vec3f *translate_scales,
                                   const u32 pose_joints[2], u32 mobj_mul)
 {
     NDSFtMovingJoints *held = &sNdsFtMovingJoints[(u32)fp->player & 3u];
-    const u32 attach_count = sNdsFtAttachCount[(u32)fp->player & 3u];
+    const u32 attach_count = gNdsFtAttachCount[(u32)fp->player & 3u];
     u32 word;
 
     if ((held->fp != fp) || (held->attach_count != attach_count) ||

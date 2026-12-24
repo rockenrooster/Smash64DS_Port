@@ -848,26 +848,28 @@ static s32 NDS_SHIELD_POSE_CODE ndsShieldPoseUnpackScript(
     return FALSE;
 }
 
+/* What the last whole apply did with each node of the tree from XRotN down, in its order:
+ * the tracks of the script it plays, and POSED; 0 for a node the guard leaves alone. No
+ * nodes: there was none, or not all of it. */
+#define NDS_SHIELD_HELD_NODES 64u
+#define NDS_SHIELD_HELD_POSED 0x8000u
+#define NDS_SHIELD_HELD_UNREAD 0xffffu      /* a script not read whole */
+#define NDS_SHIELD_HELD_SCALES 0x380u
+#define NDS_SHIELD_HELD_BLENDED 0x400u      /* blended with the rest pose behind it */
+static u16 sNdsShieldPoseNodeTracks[NDS_SHIELD_HELD_NODES];
+static u32 sNdsShieldPoseNodes;
+
 /* A posed joint's AObjs go back to the pool. The guard never plays them again
  * (anim_wait is AOBJ_ANIM_NULL until the next apply parses its script from
  * the start), every script is checked independent of stale AObj state
  * (generate_nds_shield_pose_pack.py, p4_shield_pose.py), and the pose engine
  * keeps fighter motions in its own tracks. Left attached they stayed on every
  * joint after a fighter's first shield: four Sonics held 511 AObjs, 18 KB of
- * the heap's per-AObj fallback once the pool ran dry (2026-10-11). Kirby keeps
- * them: his copy of Donkey Kong's charge is an animjoint motion, which the
- * generic player parses over whatever his joints hold. */
-static sb32 ndsShieldPoseReturnsAObjs(const DObj *dobj)
-{
-    const FTStruct *fp = ftGetStruct(dobj->parent_gobj);
-
-    if (fp->nds_p4_content != 0u)
-    {
-        return TRUE;
-    }
-    return ((fp->fkind != nFTKindKirby) && (fp->fkind != nFTKindNKirby)) ?
-               TRUE : FALSE;
-}
+ * the heap's per-AObj fallback once the pool ran dry (2026-10-11). Kirby kept his until
+ * 2026-12-24, for his copy of Donkey Kong's charge, the one animjoint motion a fighter
+ * has within a match: the generic player parses it over whatever his joints hold. It reads
+ * none of that: each script sets a track before it uses it
+ * (scripts/fighters/test_shield_held.py). */
 
 /* The tracks a decoded script sets (its value commands' flags, bit b the
  * track nGCAnimTrackJointStart + b): what the play writes, and all it writes
@@ -1307,8 +1309,7 @@ static s32 NDS_SHIELD_POSE_CODE ndsShieldPoseApplyScript(
     gNdsAnimAttachCount++;
     ndsFtNoteAttach(dobj->parent_gobj);
     ndsFtPoseNoteKinds(dobj);
-    if ((ndsShieldPoseReturnsAObjs(dobj) != FALSE) &&
-        ((dobj->parent_gobj->flags & GOBJ_FLAG_NOANIM) == 0u) &&
+    if (((dobj->parent_gobj->flags & GOBJ_FLAG_NOANIM) == 0u) &&
         (ndsShieldPosePlayScript(view, dobj, handle, angle, out_tracks,
                                  scale) != FALSE))
     {
@@ -1344,10 +1345,7 @@ static s32 NDS_SHIELD_POSE_CODE ndsShieldPoseApplyScript(
         gcPlayDObjAnimJoint(dobj);
     }
     dobj->anim_joint.event32 = NULL;
-    if (ndsShieldPoseReturnsAObjs(dobj) != FALSE)
-    {
-        gcRemoveAObjFromDObj(dobj);
-    }
+    gcRemoveAObjFromDObj(dobj);
     dobj->anim_wait = AOBJ_ANIM_NULL;
     return TRUE;
 }
@@ -1511,7 +1509,7 @@ static void ndsShieldPoseApplyNone(DObj *dobj)
     }
     dobj->anim_joint.event32 = NULL;
     dobj->anim_wait = AOBJ_ANIM_NULL;
-    if ((dobj->aobj != NULL) && (ndsShieldPoseReturnsAObjs(dobj) != FALSE))
+    if (dobj->aobj != NULL)
     {
         gcRemoveAObjFromDObj(dobj);
     }
@@ -1589,64 +1587,80 @@ s32 ndsShieldPoseTryApplySingle(DObj *dobj, f32 angle)
     return 1;
 }
 
-/* THE LAST POSE OF EACH SHIELD, KEPT (P4, 2026-10-12).
+/* A HELD SHIELD STANDS STILL (2026-12-24; from 2026-10-12 only the scripts' values were
+ * kept).
  *
- * The source re-applies the guard pose to every joint every tick a fighter
- * shields (ftCommonGuardInitJoints): here a script decode, an AObj add, the
- * source parse and play and the AObjs' return, per joint -- the largest
- * simulation premium of a P4 four-CPU tail (four Banjos: decode, parse, play
- * and AObj adds ~125K cycles a frame over the gate, 2026-10-12 census). The
- * pose is a function of the fighter's package and sector, the stick angle
- * and the joints' speed alone (every script is checked independent of stale
- * AObj state, generate_nds_shield_pose_pack.py), and a held shield repeats
- * them tick after tick: each battle slot keeps the tracks its last apply
- * wrote, bit for bit, and a repeat writes those instead. The rows live in the
- * framebuffer's tail past the fighter packets (ndsFighterPacketArenaTail):
- * no memory of their own. Not for Kirby, whose AObjs stay on his joints. */
+ * The source makes the whole guard pose anew in every tick a fighter shields
+ * (ftCommonGuardInitJoints): each joint's script parsed and played, blended with the rest
+ * pose by how far the stick is out, and all his world places marked, 23 to 84K ticks. The
+ * pose is a function of the fighter's package, the stick and the joints' speed, and of
+ * the tracks that no script sets, which the blend takes from where they stand; with the
+ * stick at rest not even of those. And a held shield repeats it: in 376 shield ticks of
+ * four matches the stick was the last tick's in 338, and at rest in every one.
+ *
+ * So what a tick leaves of the joints is kept, a slot a player:
+ * - The next tick of the same stick looks whether they stand there still. What has moved
+ *   them since (a sloped floor bends the legs, nds_ft_slope.c) moved what the guard sets
+ *   again, and it is put back.
+ * - With the stick at rest the pose is put down whole when the shield goes up again.
+ * Anything else goes the source's way, and this keeps what that leaves. A stick that is
+ * out has the tracks without a script on their way to the rest pose for a while: its pose
+ * is still when a whole tick has changed nothing.
+ *
+ * Every tick begins with no world place of the fighter known, here too: a picture drawn
+ * since the last one has worked some out, and how many pictures there are must not show.
+ *
+ * The slots lie in the framebuffer's tail past the fighter packets
+ * (ndsFighterPacketArenaTail): no memory of their own. */
 extern u8 *ndsFighterPacketArenaTail(u32 *out_bytes);
-#define NDS_SHIELD_POSE_MEMO_SLOTS 4u
-#define NDS_SHIELD_POSE_MEMO_BYTES 1600u
-#define NDS_SHIELD_POSE_MEMO_ROWS 48u
-#define NDS_SHIELD_POSE_MEMO_POSED 0x8000u
-typedef struct NDSShieldPoseMemo
+extern u32 gNdsFtAttachCount[4];
+extern void ndsBaseFTCommonGuardUpdateShieldAngle(FTStruct *fp);
+extern void ndsBaseFTCommonGuardUpdateShieldCollision(FTStruct *fp);
+
+typedef struct NDSShieldHeldJoint
+{
+    DObj *dobj;
+    u32 tracks;             /* its script's, and BLENDED */
+    u32 at[9];              /* rotate, translate, scale: the floats' words */
+} NDSShieldHeldJoint;
+
+typedef struct NDSShieldHeld
 {
     const GObj *gobj;
     u32 heap_generation;
-    u32 angle_bits;
-    u32 speed_bits;
-    f32 parent_anim_frame;
-    u16 rows;           /* DObjs the apply visits, static parts included */
-    u8 package;
+    u32 attach_count;       /* gNdsFtAttachCount behind the last tick: nothing else has
+                             * been given to the joints to play */
+    u32 speed;              /* floats' words, these five */
+    u32 angle;
+    u32 range;
+    u32 scale;              /* YRotN's, the shield's size, and the health it is of */
+    f32 gobj_frame;
+    s32 health;
+    s32 lr;
+    s16 fkind;
+    s8 stick_x;
+    s8 stick_y;
+    u8 content;
     u8 sector;
-    u8 valid;
-    u8 reserved[3];
-} NDSShieldPoseMemo;
-/* After the head: u16 tracks[rows] (POSED | the track bits the play wrote),
- * f32 anim_frame[posed rows], f32 values[] (each posed row's tracks in track
- * order). */
-#define NDS_SHIELD_POSE_MEMO_HEAD_BYTES ((sizeof(NDSShieldPoseMemo) + 3u) & ~3u)
-__attribute__((used)) volatile u32 gNdsShieldPoseMemoHits;
-__attribute__((used)) volatile u32 gNdsShieldPoseMemoFills;
+    u8 state;
+    u8 nodes;               /* of the tree from XRotN down */
+    u32 joints;             /* those of them the guard poses, and which they are */
+    u32 posed[2];
+    NDSShieldHeldJoint joint[];
+} NDSShieldHeld;
 
-static NDSShieldPoseMemo *ndsShieldPoseMemoFor(const FTStruct *fp)
-{
-    u32 bytes = 0u;
-    u8 *tail;
+#define NDS_SHIELD_HELD_SLOTS 4u
+#define NDS_SHIELD_HELD_BYTES 1600u
+#define NDS_SHIELD_HELD_JOINTS \
+    ((NDS_SHIELD_HELD_BYTES - (u32)sizeof(NDSShieldHeld)) / (u32)sizeof(NDSShieldHeldJoint))
+#define NDS_SHIELD_HELD_NONE 0u
+#define NDS_SHIELD_HELD_SEEN 1u     /* one tick has left this */
+#define NDS_SHIELD_HELD_STILL 2u    /* and the next leaves it so */
+_Static_assert(NDS_SHIELD_HELD_JOINTS >= 34u, "a shield's slot is short of joints");
 
-    if (((u32)fp->player >= NDS_SHIELD_POSE_MEMO_SLOTS) ||
-        (fp->fkind == nFTKindKirby) || (fp->fkind == nFTKindNKirby))
-    {
-        return NULL;
-    }
-    tail = ndsFighterPacketArenaTail(&bytes);
-    if ((tail == NULL) ||
-        (bytes < (NDS_SHIELD_POSE_MEMO_SLOTS * NDS_SHIELD_POSE_MEMO_BYTES)))
-    {
-        return NULL;
-    }
-    return (NDSShieldPoseMemo *)(void *)(tail +
-        ((u32)fp->player * NDS_SHIELD_POSE_MEMO_BYTES));
-}
+__attribute__((used)) volatile u32 gNdsShieldHeldTicks;
+__attribute__((used)) volatile u32 gNdsShieldHeldRaised;
+__attribute__((used)) volatile u32 gNdsShieldHeldKept;
 
 static u32 ndsShieldPoseF32Bits(f32 value)
 {
@@ -1663,157 +1677,377 @@ static inline u32 *ndsShieldPoseTrackField(DObj *dobj, u32 bit)
     return (u32 *)(void *)((u8 *)dobj + sNdsShieldPoseTrackOffset[bit]);
 }
 
-static sb32 ndsShieldPoseMemoMatches(const NDSShieldPoseMemo *memo,
-                                     DObj *root_dobj, u32 package,
-                                     u32 sector, f32 angle)
+static NDSShieldHeld *ndsShieldHeldFor(const FTStruct *fp)
 {
-    const GObj *gobj = root_dobj->parent_gobj;
+    u32 bytes = 0u;
+    u8 *tail = ndsFighterPacketArenaTail(&bytes);
 
-    return ((memo->valid != 0u) && (memo->gobj == gobj) &&
-            (memo->heap_generation == gNdsTaskmanHeapGeneration) &&
-            (memo->package == (u8)package) && (memo->sector == (u8)sector) &&
-            (memo->angle_bits == ndsShieldPoseF32Bits(angle)) &&
-            (memo->speed_bits == ndsShieldPoseF32Bits(root_dobj->anim_speed)) &&
-            ((gobj->flags & GOBJ_FLAG_NOANIM) == 0u)) ? TRUE : FALSE;
+    if (((u32)fp->player >= NDS_SHIELD_HELD_SLOTS) || (tail == NULL) ||
+        (bytes < (NDS_SHIELD_HELD_SLOTS * NDS_SHIELD_HELD_BYTES)))
+    {
+        return NULL;
+    }
+    return (NDSShieldHeld *)(void *)(tail + ((u32)fp->player * NDS_SHIELD_HELD_BYTES));
 }
 
-/* The apply's effects from the memo: FALSE (nothing written) when the tree
- * no longer has the memo's shape. */
-static sb32 ndsShieldPoseMemoApply(const NDSShieldPoseMemo *memo,
-                                   DObj *root_dobj)
+/* No motion script runs, no material animates and no joint but the guard's plays
+ * anything: then the pose is all that a tick of the guard makes. The whole fighter is
+ * walked for it, once a shield: a script is started by an attach, and those are counted.
+ * (XRotN's wait is the guard's, END where it is posed and not blended.) */
+static s32 NDS_SHIELD_POSE_CODE ndsShieldHeldAlone(const FTStruct *fp)
 {
-    const u16 *tracks = (const u16 *)(const void *)
-        ((const u8 *)memo + NDS_SHIELD_POSE_MEMO_HEAD_BYTES);
-    const f32 *frames = (const f32 *)(const void *)
-        ((const u8 *)tracks + ((((u32)memo->rows * sizeof(u16)) + 3u) & ~3u));
-    const u32 *values;
-    DObj *dobjs[NDS_SHIELD_POSE_MEMO_ROWS];
-    DObj *current;
-    u32 rows = 0u;
-    u32 posed = 0u;
-    u32 row;
+    const MObj *mobj;
+    u32 i;
 
-    for (current = root_dobj; current != NULL;
-         current = lbCommonGetTreeDObjNextFromRoot(current, root_dobj))
-    {
-        if (rows >= memo->rows)
-        {
-            return FALSE;
-        }
-        if ((tracks[rows] & NDS_SHIELD_POSE_MEMO_POSED) != 0u)
-        {
-            posed++;
-        }
-        dobjs[rows++] = current;
-    }
-    if (rows != memo->rows)
+    if (fp->motion_id == -2)
     {
         return FALSE;
     }
-    values = (const u32 *)(const void *)(frames + posed);
-    for (row = 0u; row < rows; row++)
+    for (i = 0u; i < ARRAY_COUNT(fp->motion_scripts[0]); i++)
     {
-        u32 mask = tracks[row];
+        if ((fp->motion_scripts[0][i].p_script != NULL) ||
+            (fp->motion_scripts[1][i].p_script != NULL))
+        {
+            return FALSE;
+        }
+    }
+    for (i = 0u; i < ARRAY_COUNT(fp->joints); i++)
+    {
+        const DObj *joint = fp->joints[i];
 
-        current = dobjs[row];
-        if ((mask & NDS_SHIELD_POSE_MEMO_POSED) == 0u)
+        if (joint == NULL)
+        {
+            continue;
+        }
+        if ((i != (u32)nFTPartsJointXRotN) &&
+            NDS_FCMP_NE_C(joint->anim_wait, AOBJ_ANIM_NULL))
+        {
+            return FALSE;
+        }
+        for (mobj = joint->mobj; mobj != NULL; mobj = mobj->next)
+        {
+            if (NDS_FCMP_NE_C(mobj->anim_wait, AOBJ_ANIM_NULL))
+            {
+                return FALSE;
+            }
+        }
+    }
+    return TRUE;
+}
+
+/* The joint does not stand as kept. What the guard sets of it is put back: its script's
+ * tracks, and with the stick at rest all that is blended. FALSE for a track that the
+ * guard takes from where it stands. */
+static s32 NDS_SHIELD_POSE_LONG_CODE ndsShieldHeldPutBack(
+    NDSShieldHeldJoint *joint, u32 range, u32 *moved)
+{
+    u32 *at = joint->at;
+    u32 bit;
+
+    for (bit = 0u; bit < 10u; bit++)
+    {
+        const u32 mine = (joint->tracks >> bit) & 1u;
+        u32 *field;
+
+        if (bit == 3u)
+        {
+            continue;
+        }
+        field = ndsShieldPoseTrackField(joint->dobj, bit);
+        if (*field == *at)
+        {
+            at++;
+            continue;
+        }
+        if ((mine != 0u) || ((bit < 7u) && (range == 0u) &&
+                             ((joint->tracks & NDS_SHIELD_HELD_BLENDED) != 0u)))
+        {
+            *field = *at++;
+            *moved = 1u;
+        }
+        else if ((bit >= 7u) || ((joint->tracks & NDS_SHIELD_HELD_BLENDED) == 0u))
+        {
+            *at++ = *field;         /* not the guard's */
+        }
+        else
+        {
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+static inline __attribute__((always_inline, target("arm"))) u32
+ndsShieldHeldDiffers(const NDSShieldHeldJoint *joint)
+{
+    const u32 *rotate = (const u32 *)(const void *)&joint->dobj->rotate.vec.f;
+    const u32 *translate = (const u32 *)(const void *)&joint->dobj->translate.vec.f;
+    u32 differs = (rotate[0] ^ joint->at[0]) | (rotate[1] ^ joint->at[1]) |
+        (rotate[2] ^ joint->at[2]) | (translate[0] ^ joint->at[3]) |
+        (translate[1] ^ joint->at[4]) | (translate[2] ^ joint->at[5]);
+
+    if ((joint->tracks & NDS_SHIELD_HELD_SCALES) != 0u)
+    {
+        const u32 *scale = (const u32 *)(const void *)&joint->dobj->scale.vec.f;
+
+        differs |= (scale[0] ^ joint->at[6]) | (scale[1] ^ joint->at[7]) |
+            (scale[2] ^ joint->at[8]);
+    }
+    return differs;
+}
+
+/* The shield goes up with the stick at rest: the kept pose is put down over whatever the
+ * joints hold, and what the guard leaves of their players with it. */
+static s32 NDS_SHIELD_POSE_LONG_CODE ndsShieldHeldPutDown(NDSShieldHeld *held, DObj *root)
+{
+    NDSShieldHeldJoint *joint = held->joint;
+    DObj *current;
+    u32 node = 0u;
+    u32 moved;
+
+    for (current = root; current != NULL;
+         current = lbCommonGetTreeDObjNextFromRoot(current, root), node++)
+    {
+        if (node >= held->nodes)
+        {
+            return FALSE;
+        }
+        if (((held->posed[node >> 5] >> (node & 31u)) & 1u) == 0u)
         {
             current->anim_wait = AOBJ_ANIM_NULL;
             continue;
         }
-        for (mask &= 0x3ffu; mask != 0u; mask &= mask - 1u)
-        {
-            *ndsShieldPoseTrackField(current, (u32)__builtin_ctz(mask)) =
-                *values++;
-        }
-        current->anim_frame = *frames++;
+        joint->dobj = current;
+        (void)ndsShieldHeldPutBack(joint, 0u, &moved);
         current->anim_joint.event32 = NULL;
         if (current->aobj != NULL)
         {
             gcRemoveAObjFromDObj(current);
         }
-        current->anim_wait = AOBJ_ANIM_NULL;
+        current->anim_frame = 0.0F;     /* the angle at rest */
+        current->anim_wait = ((joint->tracks & NDS_SHIELD_HELD_BLENDED) != 0u) ?
+            AOBJ_ANIM_NULL : AOBJ_ANIM_END;
+        joint++;
     }
-    root_dobj->parent_gobj->anim_frame = memo->parent_anim_frame;
+    return (node == held->nodes) ? TRUE : FALSE;
+}
+
+/* ftCommonGuardInitJoints for a shield that is held. FALSE: the source's way, from the
+ * joints as they are (some may be where that puts them already). */
+s32 NDS_SHIELD_POSE_HOT_CODE ndsShieldHeldTick(GObj *fighter_gobj, FTStruct *fp)
+{
+    NDSShieldHeld *held = ndsShieldHeldFor(fp);
+    ftCommonGuardStatusVars *guard = &fp->status_vars.common.guard;
+    DObj *root = fp->joints[nFTPartsJointXRotN];
+    DObj *yrotn = fp->joints[nFTPartsJointYRotN];
+    u32 moved = 0u;
+
+    if ((held == NULL) || (held->state != NDS_SHIELD_HELD_STILL) ||
+        (held->gobj != fighter_gobj) ||
+        (held->heap_generation != gNdsTaskmanHeapGeneration) ||
+        (held->fkind != (s16)fp->fkind) || (held->content != (u8)fp->nds_p4_content) ||
+        ((fighter_gobj->flags & GOBJ_FLAG_NOANIM) != 0u) ||
+        (held->speed != ndsShieldPoseF32Bits(root->anim_speed)))
+    {
+        return FALSE;
+    }
+    if (fp->status_id != nFTCommonStatusGuardSetOff)
+    {
+        if ((held->stick_x == fp->input.pl.stick_range.x) &&
+            (held->stick_y == fp->input.pl.stick_range.y) && (held->lr == fp->lr))
+        {
+            guard->angle_i = held->sector;
+            *(u32 *)(void *)&guard->angle_f = held->angle;
+            *(u32 *)(void *)&guard->shield_rotate_range = held->range;
+        }
+        else
+        {
+            ndsBaseFTCommonGuardUpdateShieldAngle(fp);
+        }
+    }
+    if ((guard->angle_i != (s32)held->sector) ||
+        (ndsShieldPoseF32Bits(guard->angle_f) != held->angle) ||
+        (ndsShieldPoseF32Bits(guard->shield_rotate_range) != held->range))
+    {
+        return FALSE;
+    }
+    if (fp->status_id != nFTCommonStatusGuardSetOff)
+    {
+        held->stick_x = fp->input.pl.stick_range.x;
+        held->stick_y = fp->input.pl.stick_range.y;
+        held->lr = fp->lr;
+    }
+    ndsFtPoseLook(fighter_gobj);
+    if (held->attach_count == gNdsFtAttachCount[fp->player])
+    {
+        NDSShieldHeldJoint *joint = held->joint;
+        const NDSShieldHeldJoint *const end = joint + held->joints;
+
+        for (; joint != end; joint++)
+        {
+            if ((ndsShieldHeldDiffers(joint) != 0u) &&
+                (ndsShieldHeldPutBack(joint, held->range, &moved) == FALSE))
+            {
+                return FALSE;
+            }
+        }
+    }
+    else
+    {
+        if ((held->range != 0u) || (ndsShieldHeldPutDown(held, root) == FALSE) ||
+            (ndsShieldHeldAlone(fp) == FALSE))
+        {
+            return FALSE;
+        }
+        held->attach_count = gNdsFtAttachCount[fp->player];
+        gNdsShieldHeldRaised++;
+        moved = 1u;
+    }
+    fp->anim_desc.flags.is_anim_joint = TRUE;
+    fighter_gobj->anim_frame = held->gobj_frame;
+    if (fp->anim_desc.flags.is_use_transn_joint)
+    {
+        fp->anim_vel = fp->joints[nFTPartsJointTransN]->translate.vec.f;
+    }
+    if ((held->health != fp->shield_health) ||
+        (held->scale != ndsShieldPoseF32Bits(yrotn->scale.vec.f.x)))
+    {
+        ndsBaseFTCommonGuardUpdateShieldCollision(fp);
+        held->health = fp->shield_health;
+        held->scale = ndsShieldPoseF32Bits(yrotn->scale.vec.f.x);
+        moved = 1u;
+    }
+    if (moved != 0u)
+    {
+        ftParamsUpdateFighterPartsTransform(fp->joints[nFTPartsJointTopN]);
+    }
+    else
+    {
+        /* The joints' own matrices hold. */
+        ftParamsUpdateFighterPartsTransformAll(fp->joints[nFTPartsJointTopN]);
+    }
+    gNdsShieldHeldTicks++;
     return TRUE;
 }
 
-/* After a full apply: what it wrote, for the next tick of the same pose. */
-static void ndsShieldPoseMemoFill(NDSShieldPoseMemo *memo, DObj *root_dobj,
-                                  const u16 *row_tracks, u32 rows,
-                                  u32 package, u32 sector, f32 angle)
+/* Behind a tick that went the source's way: what it has left. */
+void NDS_SHIELD_POSE_LONG_CODE ndsShieldHeldKeep(GObj *fighter_gobj, FTStruct *fp)
 {
-    u16 *tracks = (u16 *)(void *)((u8 *)memo + NDS_SHIELD_POSE_MEMO_HEAD_BYTES);
-    f32 *frames = (f32 *)(void *)
-        ((u8 *)tracks + (((rows * sizeof(u16)) + 3u) & ~3u));
-    u32 *values;
-    u32 *end = (u32 *)(void *)((u8 *)memo + NDS_SHIELD_POSE_MEMO_BYTES);
+    NDSShieldHeld *held = ndsShieldHeldFor(fp);
+    const ftCommonGuardStatusVars *guard = &fp->status_vars.common.guard;
+    DObj *root = fp->joints[nFTPartsJointXRotN];
+    const DObj *yrotn = fp->joints[nFTPartsJointYRotN];
+    const u32 nodes = sNdsShieldPoseNodes;
+    const u32 speed = ndsShieldPoseF32Bits(root->anim_speed);
+    const u32 angle = ndsShieldPoseF32Bits(guard->angle_f);
+    const u32 range = ndsShieldPoseF32Bits(guard->shield_rotate_range);
+    NDSShieldHeldJoint *joint;
     DObj *current;
-    u32 posed = 0u;
-    u32 row;
+    u32 node = 0u;
+    u32 same;
 
-    memo->valid = 0u;
-    if ((rows == 0u) || (rows > NDS_SHIELD_POSE_MEMO_ROWS) ||
-        ((root_dobj->parent_gobj->flags & GOBJ_FLAG_NOANIM) != 0u))
+    sNdsShieldPoseNodes = 0u;
+    if (held == NULL)
     {
         return;
     }
-    for (row = 0u; row < rows; row++)
-    {
-        if ((row_tracks[row] == 0xffffu) || ((row_tracks[row] & 0x8u) != 0u))
-        {
-            return;     /* unread script, or a TraI track (never decoded) */
-        }
-        tracks[row] = row_tracks[row];
-        if ((row_tracks[row] & NDS_SHIELD_POSE_MEMO_POSED) != 0u)
-        {
-            posed++;
-        }
-    }
-    values = (u32 *)(void *)(frames + posed);
-    if (values > end)
+    same = ((held->state != NDS_SHIELD_HELD_NONE) && (held->gobj == fighter_gobj) &&
+            (held->heap_generation == gNdsTaskmanHeapGeneration) &&
+            (held->fkind == (s16)fp->fkind) &&
+            (held->content == (u8)fp->nds_p4_content) && (held->speed == speed) &&
+            (held->sector == (u8)guard->angle_i) && (held->angle == angle) &&
+            (held->range == range) && (held->nodes == (u8)nodes)) ? 1u : 0u;
+    held->state = NDS_SHIELD_HELD_NONE;
+    if ((nodes == 0u) || (nodes > NDS_SHIELD_HELD_NODES) ||
+        ((fighter_gobj->flags & GOBJ_FLAG_NOANIM) != 0u))
     {
         return;
     }
-    row = 0u;
-    for (current = root_dobj; (current != NULL) && (row < rows);
-         current = lbCommonGetTreeDObjNextFromRoot(current, root_dobj), row++)
+    held->posed[0] = 0u;
+    held->posed[1] = 0u;
+    joint = held->joint;
+    for (current = root; current != NULL;
+         current = lbCommonGetTreeDObjNextFromRoot(current, root), node++)
     {
-        u32 mask = tracks[row];
+        u32 tracks = (node < nodes) ? sNdsShieldPoseNodeTracks[node] :
+            NDS_SHIELD_HELD_UNREAD;
+        u32 *at = joint->at;
+        u32 bit;
 
-        if ((mask & NDS_SHIELD_POSE_MEMO_POSED) == 0u)
+        if (tracks == 0u)
         {
             continue;
         }
-        for (mask &= 0x3ffu; mask != 0u; mask &= mask - 1u)
+        /* (TraI is a track the decode does not have.) */
+        if (((tracks & 8u) != 0u) ||
+            (joint == (held->joint + NDS_SHIELD_HELD_JOINTS)))
         {
-            if (values >= end)
-            {
-                return;
-            }
-            *values++ = *ndsShieldPoseTrackField(current,
-                                                 (u32)__builtin_ctz(mask));
+            return;
         }
-        *frames++ = current->anim_frame;
+        held->posed[node >> 5] |= 1u << (node & 31u);
+        tracks &= 0x3ffu;
+        if (NDS_FCMP_EQ_C(current->anim_wait, AOBJ_ANIM_NULL))
+        {
+            tracks |= NDS_SHIELD_HELD_BLENDED;
+        }
+        if (current == yrotn)
+        {
+            tracks &= ~NDS_SHIELD_HELD_SCALES;  /* the shield's size is written over it */
+        }
+        if ((joint->dobj != current) || (joint->tracks != tracks))
+        {
+            joint->dobj = current;
+            joint->tracks = tracks;
+            same = 0u;
+        }
+        for (bit = 0u; bit < 10u; bit++)
+        {
+            if (bit != 3u)
+            {
+                const u32 value = *ndsShieldPoseTrackField(current, bit);
+
+                if (*at != value)
+                {
+                    *at = value;
+                    same &= (bit < 7u) ? 0u : (((tracks >> bit) & 1u) ^ 1u);
+                }
+                at++;
+            }
+        }
+        joint++;
     }
-    memo->gobj = root_dobj->parent_gobj;
-    memo->heap_generation = gNdsTaskmanHeapGeneration;
-    memo->angle_bits = ndsShieldPoseF32Bits(angle);
-    memo->speed_bits = ndsShieldPoseF32Bits(root_dobj->anim_speed);
-    memo->parent_anim_frame = root_dobj->parent_gobj->anim_frame;
-    memo->rows = (u16)rows;
-    memo->package = (u8)package;
-    memo->sector = (u8)sector;
-    memo->valid = 1u;
-    gNdsShieldPoseMemoFills++;
+    if (node != nodes)
+    {
+        return;
+    }
+    held->gobj = fighter_gobj;
+    held->heap_generation = gNdsTaskmanHeapGeneration;
+    held->attach_count = gNdsFtAttachCount[fp->player];
+    held->speed = speed;
+    held->angle = angle;
+    held->range = range;
+    held->scale = ndsShieldPoseF32Bits(yrotn->scale.vec.f.x);
+    held->gobj_frame = fighter_gobj->anim_frame;
+    held->health = fp->shield_health;
+    /* A shield that was hit keeps its angle whatever the stick does. */
+    held->lr = (fp->status_id != nFTCommonStatusGuardSetOff) ? fp->lr : 0;
+    held->fkind = (s16)fp->fkind;
+    held->content = (u8)fp->nds_p4_content;
+    held->stick_x = fp->input.pl.stick_range.x;
+    held->stick_y = fp->input.pl.stick_range.y;
+    held->sector = (u8)guard->angle_i;
+    held->nodes = (u8)nodes;
+    held->joints = (u32)(joint - held->joint);
+    held->state = (((range == 0u) || (same != 0u)) &&
+                   (ndsShieldHeldAlone(fp) != FALSE)) ?
+        NDS_SHIELD_HELD_STILL : NDS_SHIELD_HELD_SEEN;
+    gNdsShieldHeldKept++;
 }
 
 s32 ndsShieldPoseTryApplyAll(DObj *root_dobj, f32 angle)
 {
     FTStruct *fp;
-    NDSShieldPoseMemo *memo;
-    u16 row_tracks[NDS_SHIELD_POSE_MEMO_ROWS];
-    u32 rows = 0u;
+    u32 nodes = 0u;
     NDSShieldPoseView view;
     s32 package;
     u32 sector;
@@ -1821,6 +2055,7 @@ s32 ndsShieldPoseTryApplyAll(DObj *root_dobj, f32 angle)
     u32 hint = 0u;
     DObj *current;
 
+    sNdsShieldPoseNodes = 0u;
     if ((root_dobj == NULL) || (root_dobj->parent_gobj == NULL))
     {
         return 0;
@@ -1841,36 +2076,18 @@ s32 ndsShieldPoseTryApplyAll(DObj *root_dobj, f32 angle)
         gNdsShieldPoseDecodeFailCount++;
         return -1;
     }
-    memo = ndsShieldPoseMemoFor(fp);
-    if ((memo != NULL) &&
-        (ndsShieldPoseMemoMatches(memo, root_dobj, (u32)package, sector,
-                                  angle) != FALSE) &&
-        (ndsShieldPoseMemoApply(memo, root_dobj) != FALSE))
-    {
-        gNdsShieldPoseMemoHits++;
-        sNdsShieldPoseBatchGObj = root_dobj->parent_gobj;
-        sNdsShieldPoseBatchRoot = root_dobj;
-        sNdsShieldPoseBatchPackage = (u8)package;
-        sNdsShieldPoseBatchSector = (u8)sector;
-        gNdsShieldPoseAllApplyCount++;
-        return 1;
-    }
-    if (memo != NULL)
-    {
-        memo->valid = 0u;
-    }
     root_dobj->parent_gobj->anim_frame = angle;
     for (current = root_dobj; current != NULL;
          current = lbCommonGetTreeDObjNextFromRoot(current, root_dobj), joint++)
     {
         u16 handle;
         u32 tracks = 0u;
+        const u32 node = nodes++;
 
-        if (rows < NDS_SHIELD_POSE_MEMO_ROWS)
+        if (node < NDS_SHIELD_HELD_NODES)
         {
-            row_tracks[rows] = 0u;
+            sNdsShieldPoseNodeTracks[node] = 0u;
         }
-        rows++;
 
         /* A static part takes no guard row and no animation
          * (lbCommonAddDObjAnimJointAll_extended_), nor does a joint the
@@ -1905,10 +2122,10 @@ s32 ndsShieldPoseTryApplyAll(DObj *root_dobj, f32 angle)
             ndsShieldPoseMarkBatchFailure(root_dobj->parent_gobj);
             return -1;
         }
-        if (rows <= NDS_SHIELD_POSE_MEMO_ROWS)
+        if (node < NDS_SHIELD_HELD_NODES)
         {
-            row_tracks[rows - 1u] = (tracks > 0x3ffu) ? 0xffffu :
-                (u16)(NDS_SHIELD_POSE_MEMO_POSED | tracks);
+            sNdsShieldPoseNodeTracks[node] = (tracks > 0x3ffu) ?
+                (u16)NDS_SHIELD_HELD_UNREAD : (u16)(NDS_SHIELD_HELD_POSED | tracks);
         }
     }
     if (joint < view.h->joint_count)
@@ -1917,11 +2134,7 @@ s32 ndsShieldPoseTryApplyAll(DObj *root_dobj, f32 angle)
         ndsShieldPoseMarkBatchFailure(root_dobj->parent_gobj);
         return -1;
     }
-    if ((memo != NULL) && (rows <= NDS_SHIELD_POSE_MEMO_ROWS))
-    {
-        ndsShieldPoseMemoFill(memo, root_dobj, row_tracks, rows,
-                              (u32)package, sector, angle);
-    }
+    sNdsShieldPoseNodes = nodes;
     sNdsShieldPoseBatchGObj = root_dobj->parent_gobj;
     sNdsShieldPoseBatchRoot = root_dobj;
     sNdsShieldPoseBatchPackage = (u8)package;
@@ -1981,3 +2194,112 @@ s32 ndsShieldPoseTryPlayBatch(GObj *fighter_gobj)
     return 1;
 }
 
+#if defined(NDS_LAB_FOURCPU_SWEEP) && NDS_LAB_FOURCPU_SWEEP
+/* LAB (poke gNdsLabShieldHeldVerify = 1): each tick that ndsShieldHeldTick takes is made
+ * the source's way as well, from the fighter as he was, and the two are compared. */
+__attribute__((used, section(".data"))) volatile u32 gNdsLabShieldHeldVerify = 0u;
+__attribute__((used)) volatile u32 gNdsLabShieldHeldChecked;
+__attribute__((used)) volatile u32 gNdsLabShieldHeldWrong;
+__attribute__((used)) volatile u32 gNdsLabShieldHeldFirst;  /* joint << 8 | word, + 1 */
+
+typedef struct NDSLabShieldFighter
+{
+    u32 joint[ARRAY_COUNT(((FTStruct *)0)->joints)][12];
+    u32 rest[8];
+} NDSLabShieldFighter;
+static NDSLabShieldFighter sNdsLabShieldWas;
+static NDSLabShieldFighter sNdsLabShieldShort;
+
+static void NDS_SHIELD_POSE_CODE ndsLabShieldCopy(GObj *fighter_gobj, FTStruct *fp,
+                                                  NDSLabShieldFighter *to, s32 back)
+{
+    ftCommonGuardStatusVars *guard = &fp->status_vars.common.guard;
+    u32 *const rest[8] = {
+        (u32 *)&guard->angle_i, (u32 *)&guard->angle_f,
+        (u32 *)&guard->shield_rotate_range, (u32 *)&fighter_gobj->anim_frame,
+        (u32 *)&fp->anim_vel.x, (u32 *)&fp->anim_vel.y, (u32 *)&fp->anim_vel.z,
+        &fp->anim_desc.word };
+    u32 i;
+    u32 k;
+
+    for (i = 0u; i < ARRAY_COUNT(fp->joints); i++)
+    {
+        DObj *joint = fp->joints[i];
+
+        if (joint != NULL)
+        {
+            u32 *const field[12] = {
+                (u32 *)&joint->rotate.vec.f.x, (u32 *)&joint->rotate.vec.f.y,
+                (u32 *)&joint->rotate.vec.f.z, (u32 *)&joint->translate.vec.f.x,
+                (u32 *)&joint->translate.vec.f.y, (u32 *)&joint->translate.vec.f.z,
+                (u32 *)&joint->scale.vec.f.x, (u32 *)&joint->scale.vec.f.y,
+                (u32 *)&joint->scale.vec.f.z, (u32 *)&joint->anim_wait,
+                (u32 *)&joint->anim_joint, (u32 *)&joint->anim_frame };
+
+            for (k = 0u; k < 12u; k++)
+            {
+                if (back != FALSE)
+                {
+                    *field[k] = to->joint[i][k];
+                }
+                else
+                {
+                    to->joint[i][k] = *field[k];
+                }
+            }
+        }
+    }
+    for (k = 0u; k < 8u; k++)
+    {
+        if (back != FALSE)
+        {
+            *rest[k] = to->rest[k];
+        }
+        else
+        {
+            to->rest[k] = *rest[k];
+        }
+    }
+}
+
+s32 ndsLabShieldHeldTick(GObj *fighter_gobj, FTStruct *fp, void (*whole)(GObj *))
+{
+    NDSShieldHeld *held = ndsShieldHeldFor(fp);
+    const u32 *made = &sNdsLabShieldWas.joint[0][0];
+    const u32 *shortly = &sNdsLabShieldShort.joint[0][0];
+    u32 i;
+
+    if (gNdsLabShieldHeldVerify == 0u)
+    {
+        return ndsShieldHeldTick(fighter_gobj, fp);
+    }
+    ndsLabShieldCopy(fighter_gobj, fp, &sNdsLabShieldWas, FALSE);
+    if (ndsShieldHeldTick(fighter_gobj, fp) == FALSE)
+    {
+        return FALSE;
+    }
+    ndsLabShieldCopy(fighter_gobj, fp, &sNdsLabShieldShort, FALSE);
+    ndsLabShieldCopy(fighter_gobj, fp, &sNdsLabShieldWas, TRUE);
+    whole(fighter_gobj);
+    sNdsShieldPoseNodes = 0u;
+    ndsLabShieldCopy(fighter_gobj, fp, &sNdsLabShieldWas, FALSE);
+    gNdsLabShieldHeldChecked++;
+    for (i = 0u; i < (sizeof(sNdsLabShieldWas) / sizeof(u32)); i++)
+    {
+        /* (a frame of 0 may have either sign) */
+        if ((made[i] != shortly[i]) &&
+            ((i >= (u32)(sizeof(sNdsLabShieldWas.joint) / sizeof(u32))) ||
+             ((i % 12u) != 11u) || (((made[i] | shortly[i]) << 1) != 0u)))
+        {
+            gNdsLabShieldHeldWrong++;
+            if (gNdsLabShieldHeldFirst == 0u)
+            {
+                gNdsLabShieldHeldFirst = (((i / 12u) << 8) | (i % 12u)) + 1u;
+            }
+            break;
+        }
+    }
+    held->attach_count = gNdsFtAttachCount[fp->player];
+    return TRUE;
+}
+#endif

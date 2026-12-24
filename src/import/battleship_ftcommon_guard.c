@@ -240,9 +240,26 @@ static void ndsP4GuardUpdateJoints(GObj *fighter_gobj)
     ndsP4GuardRun(fighter_gobj, ndsBaseFTCommonGuardUpdateJoints);
 }
 
-static void ndsP4GuardInitJoints(GObj *fighter_gobj)
+#if defined(NDS_LAB_FOURCPU_SWEEP) && NDS_LAB_FOURCPU_SWEEP
+s32 ndsLabShieldHeldTick(GObj *fighter_gobj, FTStruct *fp, void (*whole)(GObj *));
+
+static void ndsLabGuardInitJointsWhole(GObj *fighter_gobj)
 {
     ndsP4GuardRun(fighter_gobj, ndsBaseFTCommonGuardInitJoints);
+}
+#define ndsShieldHeldTick(gobj_, fp_) \
+    ndsLabShieldHeldTick((gobj_), (fp_), ndsLabGuardInitJointsWhole)
+#endif
+
+static void ndsP4GuardInitJoints(GObj *fighter_gobj)
+{
+    FTStruct *fp = ftGetStruct(fighter_gobj);
+
+    if (ndsShieldHeldTick(fighter_gobj, fp) == FALSE)
+    {
+        ndsP4GuardRun(fighter_gobj, ndsBaseFTCommonGuardInitJoints);
+        ndsShieldHeldKeep(fighter_gobj, fp);
+    }
 }
 #undef ftCommonGuardOnProcUpdate
 #undef ftCommonGuardCommonProcInterrupt
