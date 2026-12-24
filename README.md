@@ -185,7 +185,7 @@ If you cannot connect, check that everyone's build said it **matches** at the en
   every item.
 - **Wireless VS:** 2 to 4 players, each on their own DS ([how](#playing-together)).
 - **Training Mode** and **Bonus Practice** with every fighter.
-- **Data** (Characters, VS Record, Sound Test), **Options**, and saving of your unlocks, records and settings.
+- **Data** (VS Record, Sound Test), **Options**, and saving of your unlocks, records and settings.
 
 ### Unlocking fighters and stages
 
@@ -240,7 +240,7 @@ your save keeps them.
 ## What's not finished yet
 
 - **Missing:** the opening movie (the game starts at the title screen), the demo the title screen plays when you
-  leave it alone, and How to Play.
+  leave it alone, How to Play, and the Characters screen under Data (the row is there but does not open).
 - **Not every moment runs at 60 frames per second.** Matches do, as on the N64, also with four players. The DS is much
   less powerful, though, and in the busiest moments a picture can stay a little longer.
 - **Loading** between screens takes a little longer than on the N64, and longer still from a slow SD card.
