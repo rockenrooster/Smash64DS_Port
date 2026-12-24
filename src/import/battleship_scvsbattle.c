@@ -15,6 +15,7 @@
 #include <nds/nds_audio_fgm.h>
 #include <nds/nds_battle.h>
 #include <nds/nds_effect_quads.h>
+#include "nds_p4_effects.generated.h"
 #include <nds/nds_effects.h>
 #include <nds/nds_ft_pose.h>
 #include <nds/nds_ifcommon_oam.h>
@@ -360,9 +361,9 @@ void ndsBattlePrepareSceneTextures(void)
      * texels and 32-byte palette now, after the large scene allocations;
      * first use must only bind the resident name. */
     (void)ndsRendererHardwarePrepareFoxGunTexture();
-    /* The hits' orbs, sparks and small shocks. A VS match, whose fighters
-     * need this room, brings them in its first ticks instead
-     * (ndsSCVSBattleEntryRetireStep). */
+    /* The hits' orbs, sparks and small shocks, and what Remix's own effects
+     * need. A VS match, whose fighters need this room, brings them in its
+     * first ticks instead (ndsSCVSBattleEntryRetireStep). */
     if (gSCManagerSceneData.scene_curr != nSCKindVSBattle)
     {
         u32 sheet;
@@ -370,6 +371,10 @@ void ndsBattlePrepareSceneTextures(void)
         for (sheet = 0u; sheet < NDS_EFFECT_SHEET_FIRE; sheet++)
         {
             (void)ndsRendererHardwarePrepareEffectSheet(sheet);
+        }
+        for (sheet = 0u; sheet < NDS_P4_EFFECT_SHEETS; sheet++)
+        {
+            (void)ndsRendererHardwarePrepareP4EffectSheet(sheet);
         }
     }
     /* P2-2p8 Phase 1 slice 2c: LAST. The fighter texture admission (when
@@ -546,6 +551,16 @@ static void ndsSCVSBattleEntryRetireStep(void)
             (ndsRendererHardwarePrepareEffectSheet(
                  sNdsSCVSBattleEntryRetireNext) != FALSE))
         {
+            sNdsSCVSBattleEntryRetireNext++;
+            return;
+        }
+        /* Then those of Remix's own effects, if a fighter here makes them. */
+        if ((sNdsSCVSBattleEntryRetireNext >= NDS_EFFECT_SHEET_FIRE) &&
+            (sNdsSCVSBattleEntryRetireNext <
+             (NDS_EFFECT_SHEET_FIRE + NDS_P4_EFFECT_SHEETS)))
+        {
+            (void)ndsRendererHardwarePrepareP4EffectSheet(
+                sNdsSCVSBattleEntryRetireNext - NDS_EFFECT_SHEET_FIRE);
             sNdsSCVSBattleEntryRetireNext++;
             return;
         }

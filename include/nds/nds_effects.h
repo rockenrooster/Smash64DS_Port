@@ -49,6 +49,12 @@ void ndsEffectShockProcDisplay(GObj *effect_gobj);
 void ndsEffectFireProcDisplay(GObj *effect_gobj);
 u32 ndsEffectQuadsPending(void);
 void ndsEffectQuadsSubmit(void);
+/* One of Remix's own effects (scripts/p4/p4_effects.py) is made by a maker of
+ * the source's, with a particle script of its own. Begin says whose maker, or
+ * gives a source's effect back as it is; End follows the maker, which starts no
+ * script when the pool is full. */
+s32 ndsParticleP4EffectBegin(s32 effect_id);
+void ndsParticleP4EffectEnd(void);
 /* One textured parallelogram in world space under the current camera:
  * corners centre +- right_leg +- up_leg, the texture's (0,0)-(texture_w,
  * texture_h) texels across it with T increasing against up_leg. For quads the

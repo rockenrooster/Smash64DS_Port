@@ -396,6 +396,43 @@ void ndsP4FTMainUpdateAbsorbStatWeapon(WPStruct *wp, WPAttackColl *wp_attack_col
  * also answers for GObjs that hold no fighter, and none gets here; it was
  * called ~150 times a tick from this file and ftcomputer.c, four fighters. */
 #define ftGetStruct(fighter_gobj) ((FTStruct *)(fighter_gobj)->user_data.p)
+/* P4: a fighter's hit of Remix's damage type 7 makes the dark cross alone
+ * (Damage.asm create_shadow_gfx_), by the fire's maker. The source's switch
+ * knows no such type, and what it makes of a plain hit is asked for there and
+ * nowhere else in this TU, with the hit in `hitlog`. */
+#include <ef/effect.h>
+#include <nds/nds_effects.h>
+#define NDS_P4_SHADOW_ELEMENT 7
+#define NDS_P4_SHADOW_EFFECT 0x6C
+static LBParticle *ndsP4DarkCrossMakeEffect(Vec3f *pos, s32 damage)
+{
+    LBParticle *pc;
+
+    (void)ndsParticleP4EffectBegin(NDS_P4_SHADOW_EFFECT);
+    pc = efManagerDamageFireMakeEffect(pos, damage);
+    ndsParticleP4EffectEnd();
+    return pc;
+}
+#define NDS_P4_SHADOW_HIT                                                    \
+    ((hitlog->attacker_object_class == nFTHitLogObjectFighter) &&            \
+     (((const FTAttackColl *)hitlog->attack_coll)->element ==                \
+      NDS_P4_SHADOW_ELEMENT))
+#define efManagerDamageNormalLightMakeEffect(pos_, player_, size_, static_)  \
+    (NDS_P4_SHADOW_HIT ? ndsP4DarkCrossMakeEffect((pos_), (size_)) :         \
+     (efManagerDamageNormalLightMakeEffect)((pos_), (player_), (size_),      \
+                                            (static_)))
+#define efManagerDamageNormalHeavyMakeEffect(pos_, player_, size_)           \
+    (NDS_P4_SHADOW_HIT ? ndsP4DarkCrossMakeEffect((pos_), (size_)) :         \
+     (efManagerDamageNormalHeavyMakeEffect)((pos_), (player_), (size_)))
+#define efManagerDamageSpawnOrbsRandomMakeEffect(pos_)                       \
+    (NDS_P4_SHADOW_HIT ? (void)0 :                                           \
+     (void)(efManagerDamageSpawnOrbsRandomMakeEffect)(pos_))
+#define efManagerDamageSpawnSparksRandomMakeEffect(pos_, lr_)                \
+    (NDS_P4_SHADOW_HIT ? (void)0 :                                           \
+     (void)(efManagerDamageSpawnSparksRandomMakeEffect)((pos_), (lr_)))
+#define efManagerDamageSpawnMDustRandomMakeEffect(pos_, lr_)                 \
+    (NDS_P4_SHADOW_HIT ? (void)0 :                                           \
+     (void)(efManagerDamageSpawnMDustRandomMakeEffect)((pos_), (lr_)))
 /* ftMainProcParams' last step, the sword trails: the one use of either here. */
 #define func_ovl2_800EDBA4 ndsFtTrailWalk
 #define func_ovl0_800C9A38 ndsFtTrailMatrix
@@ -404,6 +441,11 @@ void ndsP4FTMainUpdateAbsorbStatWeapon(WPStruct *wp, WPAttackColl *wp_attack_col
 
 #undef func_ovl2_800EDBA4
 #undef func_ovl0_800C9A38
+#undef efManagerDamageNormalLightMakeEffect
+#undef efManagerDamageNormalHeavyMakeEffect
+#undef efManagerDamageSpawnOrbsRandomMakeEffect
+#undef efManagerDamageSpawnSparksRandomMakeEffect
+#undef efManagerDamageSpawnMDustRandomMakeEffect
 #undef gmCollisionGetFighterPartsWorldPosition
 #if NDS_P5
 #undef ftMainProcessHitCollisionStatsMain

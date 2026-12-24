@@ -1708,6 +1708,10 @@ extern u32 gNdsEffectSheetsScene;       /* the scene whose memory has them */
 s32 ndsRendererHardwarePrepareEffectSheet(u32 sheet);
 void ndsRendererSubmitEffectQuads(const struct NDSEffectQuad *quads,
                                   u32 count);
+/* The sheets of Remix's own effects, behind the particle atlas's
+ * (nds_renderer_p4_effects.c): FALSE when the match should have the sheet and
+ * it is not there. */
+s32 ndsRendererHardwarePrepareP4EffectSheet(u32 index);
 /* Nonzero for a particle pass whose source display sets a no-Z render mode
  * (efDisplayZPerspCLDProcDisplay's G_RM_CLD_SURF, efDisplayZPerspXLU's
  * G_RM_XLU_SURF): each batch the pass opens draws at the next foreground

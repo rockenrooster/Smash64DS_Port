@@ -691,6 +691,7 @@ void *ftParamMakeEffect(GObj *fighter_gobj, s32 effect_id, s32 joint_id,
                         sb32 is_scale_pos, u32 arg7)
 {
     FTStruct *fp = (fighter_gobj != NULL) ? ftGetStruct(fighter_gobj) : NULL;
+    void *effect;
     Vec3f pos;
     Vec3f charge_effect_pos;
 
@@ -748,7 +749,10 @@ void *ftParamMakeEffect(GObj *fighter_gobj, s32 effect_id, s32 joint_id,
     }
     ndsFTParamGetVisualPosition(fighter_gobj, joint_id, effect_pos,
                                 effect_scatter, is_scale_pos, &pos);
-    return ndsFTParamMakeSourceEffect(fighter_gobj, fp, effect_id, lr, &pos);
+    effect = ndsFTParamMakeSourceEffect(
+        fighter_gobj, fp, ndsParticleP4EffectBegin(effect_id), lr, &pos);
+    ndsParticleP4EffectEnd();
+    return effect;
 }
 
 /* ftparam.c:2115: a star where Kirby newly touches a wall, the ceiling or the
