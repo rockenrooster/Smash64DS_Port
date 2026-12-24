@@ -168,7 +168,7 @@ ndsShadowFloorFind(NDSShadowFloor *floor, FTStruct *fp, DObj *root, s32 center)
 }
 
 /* ftshadow.c:81-379. FALSE: no shadow. */
-static sb32 ndsFighterShadowStrip(FTStruct *fp, DObj *root, NDSRendererShadow *out)
+static inline sb32 ndsFighterShadowStrip(FTStruct *fp, DObj *root, NDSRendererShadow *out)
 {
     NDSShadowFloor *const floor = &sNdsShadowFloors[fp->player];
     const s32 line_id = fp->coll_data.floor_line_id;
@@ -267,7 +267,9 @@ static sb32 ndsFighterShadowStrip(FTStruct *fp, DObj *root, NDSRendererShadow *o
 }
 
 _Static_assert(GMCOMMON_PLAYERS_MAX <= NDS_RENDERER_SHADOWS_MAX, "a shadow a player");
-static void ndsFighterShadowProcDisplay(GObj *shadow_gobj)
+/* ARM: Thumb's few registers made it half as long again. */
+static __attribute__((noinline, target("arm"), optimize("Os"))) void
+ndsFighterShadowProcDisplay(GObj *shadow_gobj)
 {
     NDSRendererShadow shadows[NDS_RENDERER_SHADOWS_MAX];
     u32 count = 0u;
@@ -276,12 +278,13 @@ static void ndsFighterShadowProcDisplay(GObj *shadow_gobj)
     (void)shadow_gobj;
     for (player = 0; player < GMCOMMON_PLAYERS_MAX; player++)
     {
-        GObj *const fighter_gobj = gSCManagerBattleState->players[player].fighter_gobj;
+        GObj *fighter_gobj;
 
-        if ((((sNdsShadowPlayers >> player) & 1u) != 0u) && (fighter_gobj != NULL) &&
+        if ((((sNdsShadowPlayers >> player) & 1u) != 0u) &&
+            ((fighter_gobj = gSCManagerBattleState->players[player].fighter_gobj) != NULL) &&
             (DObjGetStruct(fighter_gobj) != NULL) &&
-            (ndsFighterShadowStrip(ftGetStruct(fighter_gobj), DObjGetStruct(fighter_gobj),
-                                   &shadows[count]) != FALSE))
+            (ndsFighterShadowStrip((FTStruct *)fighter_gobj->user_data.p,
+                                   DObjGetStruct(fighter_gobj), &shadows[count]) != FALSE))
         {
             count++;
         }
