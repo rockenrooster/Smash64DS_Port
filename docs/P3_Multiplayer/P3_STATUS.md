@@ -209,7 +209,14 @@ ACK, GO or CANCEL of a withdrawn round decides nothing. Until 2026-10-07 the
 guest went to battle on START itself, after one or two ACKs, so a burst of
 loss over those ACKs left the host back in the lobby and the guest alone in a
 match that ended NO CONTEST (owner, hardware: Yoshi vs Kirby, Sector Z).
-Results return
+
+START itself counts down for thirty tics, as the source's does, and the others go on
+choosing meanwhile: one may put the fighter back, or a player may come in who has
+none yet. Until 2026-12-23 the match then had a player without a fighter, and every
+console in the room crashed while it loaded. The host asks again in each of those
+tics whether all are ready and withdraws the start if not, and nobody offers or takes
+a match with an empty player (`ndsNetConfigPlayable`,
+`scripts/net/test_net_start_ready.py`). Results return
 everyone to the lobby for a rematch; a player still on Results is not ready
 until they are back. The lower screen lists every player by firmware name
 with "ready" once their token is down, and one line of the host's rules (rule,
@@ -519,6 +526,9 @@ shown for a refresh more than planned. 0 desyncs, 0 lost connections in all of t
 | `k2` | `k1` with 3% of the packets lost | 3 matches: 1 to 27 waits, 59.5-59.7 FPS, 0 to 2 late pictures |
 | `k3` | `k1` with 10% lost | 3 matches: 30 to 70 waits, 59.5-59.7 FPS, 0 to 1 late pictures; the delay stays at one tick |
 | `sd5` | real pads scripted, one console with a slow card (1 ms to begin a read, 0.25 ms a sector) | 2 matches: 0 to 236 waits, 59.5-59.7 FPS, 0 to 5 late pictures |
+| `q3` | four consoles, four humans on scripted pads | 2 matches and a sudden death: 2 to 25 waits, 59.5-59.7 FPS, 0 to 1 late pictures |
+| `late-join` | with the debugger, a third player without a fighter comes in 15 tics before the host's start is over | withdrawn one tic later; then the match of the two others, to its end |
+| `late-back` | the same with a guest who puts the fighter back | the same |
 
 ## Open
 
