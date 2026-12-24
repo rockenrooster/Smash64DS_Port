@@ -35,7 +35,6 @@
 #include <nds/nds_ft_trail.h>
 #include <it/item.h>
 #include <wp/weapon.h>
-#include <sys/taskman.h>
 #include <macros.h>
 
 /* The DS divide and square-root units for the kernel's two overridable
@@ -65,7 +64,6 @@
  * or three chains a tick. The victims' own joints are the batch's
  * (sNdsHbVictim); while they went through here it took 128. */
 #define NDS_HB_CACHE_SLOTS 64u
-#define NDS_HB_CACHE_SHIFT 26u
 
 __attribute__((used)) volatile u32 gNdsHurtboxRejects;
 __attribute__((used)) volatile u32 gNdsHurtboxPasses;
@@ -134,30 +132,27 @@ static inline void ndsHbTag(NDSHbWorld *slot, const DObj *dobj, u32 epoch,
     slot->gen = ++sNdsHbWorldGen;
 }
 
-/* A world of this epoch for a DObj is in the slot its place hashes to. A
- * fighter's DObjs are 136 bytes apart, so (ptr >> 4) & 63 put a joint and the
- * joints eight or nine places along the pool on one slot; the multiplicative
- * hash spreads them.
+/* A world of this epoch for a joint is in the slot of its FTParts, by the number
+ * that record has in the match's pool. The joints a fighter is made with have theirs one
+ * behind the other, so those do not push each other out.
  *
  * THE CONSOLES OF A WIRELESS MATCH KEEP THE SAME WORLDS (2026-12-24). A world that
  * was pushed out is worked out again, and where the source's own float walk has
  * marked the joint in between it comes from that, as much as one and a half units
  * away: a hitbox's place among others. So every console has to push the same out:
- *  - the place is the one in the battle's heap, whose start goes by the card (the
- *    heaps are equally large, ndsNetBattleArenaBytes). What lies outside it, in the
- *    overlay's loan and the shared WRAM, is at the same address everywhere;
+ *  - no address decides. The battle's heap begins where the card's map ends, and
+ *    drawing takes from it as well (ndsFtrLeanSpareTake), at another tick on a
+ *    console that leaves out a picture: a joint made after that, a hidden part's,
+ *    lies elsewhere. The pool is one block of the load, and only ticks give its
+ *    records out and take them back;
  *  - a picture, drawn between two ticks, takes what is there and leaves its own
  *    beside: one console may draw a picture more than another. */
-static inline NDSHbWorld *ndsHbSlot(const void *dobj)
-{
-    const u32 start = (u32)(uintptr_t)gSYTaskmanGeneralHeap.start;
-    u32 at = (u32)(uintptr_t)dobj;
+extern FTParts *sFTManagerPartsAllocBuf;
 
-    if ((at - start) < ((u32)(uintptr_t)gSYTaskmanGeneralHeap.end - start))
-    {
-        at -= start;
-    }
-    return &sNdsHbCache[(at * 0x9E3779B1u) >> NDS_HB_CACHE_SHIFT];
+static inline NDSHbWorld *ndsHbSlot(const FTParts *parts)
+{
+    return &sNdsHbCache[(u32)(parts - sFTManagerPartsAllocBuf) &
+                        (NDS_HB_CACHE_SLOTS - 1u)];
 }
 
 extern volatile u32 gNdsBattleBetweenTicks;
@@ -682,7 +677,7 @@ static int ndsHbRejectLocal(const NDSCfxMtx *w, const int32_t off[3],
  * Returns the joint's world -- in the joint's cache slot, or in *scratch when
  * the walk stopped on a latched world at the joint itself -- or NULL to
  * decline; *slot_out is the joint's slot when the world is in one. The slot is
- * checked before the DObj's FTParts is read, each level is composed straight
+ * checked before the FTParts itself is read, each level is composed straight
  * into its slot, and a slot's tag is cleared before its world is written, so a
  * failed build never leaves a tag on a stale world (P2-2p8, 2026-09-29: the
  * previous walk read FTParts first and copied every level three times). */
@@ -701,19 +696,18 @@ static const NDSCfxMtx *ndsHbWorldOf(DObj *joint, NDSCfxMtx *scratch,
     *slot_out = NULL;
     for (;;)
     {
-        const FTParts *parts;
+        const FTParts *const parts = ftGetParts(cursor);
 
-        slot = ndsHbSlot(cursor);
+        if (parts == NULL)
+        {
+            return NULL;
+        }
+        slot = ndsHbSlot(parts);
         if ((slot->dobj == cursor) && (slot->epoch == epoch) &&
             (slot->lock == 0u))
         {
             acc = &slot->world;
             break;
-        }
-        parts = ftGetParts(cursor);
-        if (parts == NULL)
-        {
-            return NULL;
         }
         if (parts->unk_dobjtrans_0x5 != 0)
         {
@@ -757,7 +751,7 @@ static const NDSCfxMtx *ndsHbWorldOf(DObj *joint, NDSCfxMtx *scratch,
 
         depth--;
         cursor = chain[depth];
-        slot = ndsHbSlotToWrite(ndsHbSlot(cursor));
+        slot = ndsHbSlotToWrite(ndsHbSlot(chain_parts[depth]));
         if (ndsHbLocal(&local, cursor, chain_parts[depth]) == 0)
         {
             return NULL;
@@ -951,20 +945,19 @@ static const NDSCfxMtx *ndsHbWorldOfLock(DObj *joint, NDSCfxMtx *scratch,
     *slot_out = NULL;
     for (;;)
     {
-        const FTParts *parts;
+        const FTParts *const parts = ftGetParts(cursor);
 
-        slot = ndsHbSlot(cursor);
+        if (parts == NULL)
+        {
+            return NULL;
+        }
+        slot = ndsHbSlot(parts);
         if ((slot->dobj == cursor) && (slot->epoch == epoch) &&
             (slot->lock != 0u))
         {
             acc = &slot->world;
             acc_scale = slot->nscale;
             break;
-        }
-        parts = ftGetParts(cursor);
-        if (parts == NULL)
-        {
-            return NULL;
         }
         if (parts->unk_dobjtrans_0x5 != 0)
         {
@@ -1028,7 +1021,7 @@ static const NDSCfxMtx *ndsHbWorldOfLock(DObj *joint, NDSCfxMtx *scratch,
 
         depth--;
         cursor = chain[depth];
-        slot = ndsHbSlotToWrite(ndsHbSlot(cursor));
+        slot = ndsHbSlotToWrite(ndsHbSlot(ftGetParts(cursor)));
         if (ndsHbLocalLock(&local, scale, cursor, acc_scale) == 0)
         {
             return NULL;
@@ -3111,7 +3104,7 @@ ndsJointWorldDrawn(DObj *joint, NDSCfxMtx *scratch)
         /* The source's own walk has been here (a shield's test): only loaded. */
         return ndsJointWorldOf(joint, scratch);
     }
-    slot = ndsHbSlot(joint);
+    slot = ndsHbSlot(ftGetParts(joint));
     if ((slot->dobj == joint) && (slot->epoch == gNdsHurtboxLatchEpoch) &&
         (slot->lock == ((fp->is_use_animlocks != FALSE) ? 1u : 0u)))
     {
@@ -3319,8 +3312,8 @@ int NDS_SMALL ndsJointLeg(DObj *hip, int32_t shin, NDSFtLeg *leg)
  * this epoch and a latched one come before the joint's own numbers. */
 static int NDS_SMALL ndsJointScalePast(DObj *joint)
 {
-    const NDSHbWorld *const slot = ndsHbSlot(joint);
     const FTParts *const parts = ftGetParts(joint);
+    const NDSHbWorld *const slot = ndsHbSlot(parts);
     const f32 *const scale = &joint->scale.vec.f.x;
     const u32 most = 0x40800000u;       /* 4.0F */
 

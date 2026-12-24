@@ -575,7 +575,13 @@ pointers and handles aside.
 - The arena still starts where each console's libc leaves off (plan 7.2 item 4);
   only its size is agreed. No result of a tick goes by an address: the one table
   that could have made it so, the hit code's joint worlds, takes its slots by the
-  place in the heap (`scripts/fighters/test_joint_cache.py`).
+  number of the joint's `FTParts` record (`scripts/fighters/test_joint_cache.py`).
+- Two linked consoles may have different amounts of the heap left: drawing takes a
+  fighter's spare list from it (`ndsFtrLeanSpareTake`, 17,680 B), at another tick on
+  a console that leaves out a picture. Two limits in the tick look at what is left,
+  25 KB for new GObjs (`ifCommonSetMaxNumGObj`) and 8 KB for effects
+  (`gcMakeGObjSPAfter`). They stay as they are: the least that a measured match had
+  left was 108 KB (Ike, Palutena, Fox and Mario on Sector Z).
 - Reproducible builds, so players who build the same commit from their own
   N64 ROM get the same build identity. The binary holds no repository path,
   but libnds's inline asserts embedded the devkitPro install path
