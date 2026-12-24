@@ -525,6 +525,22 @@ typedef struct ITAttackEvent {
     u16 size;
 } ITAttackEvent;
 
+/* The same for the monsters of Saffron City's door, with the whole hit
+ * (decomp it/ittypes.h:120-132, whose first three are packed in a word). */
+typedef struct ITMonsterEvent {
+    u8 timer;
+    s32 angle;
+    u32 damage;
+    u16 size;
+    u32 knockback_scale;
+    u32 knockback_weight;
+    u32 knockback_base;
+    s32 element;
+    ub32 can_setoff;
+    s32 shield_damage;
+    u16 fgm_id;
+} ITMonsterEvent;
+
 /* DS-native semantic view of BattleShip's audited 0x48-byte ROM
  * ITAttributes record. The loader still owns relocation/endian conversion;
  * the item manager decodes the N64 packed words once into this ordinary ARM
@@ -984,6 +1000,10 @@ sb32 itDisplayCheckItemVisible(ITStruct *ip);
 ITAttackEvent *ndsItGetAttackEvent(const ITDesc *item_desc,
                                    const void *offset_token);
 #define itGetAttackEvent(it_desc, off) ndsItGetAttackEvent(&(it_desc), (off))
+/* Good until the next call, like its counterpart above. */
+ITMonsterEvent *ndsItGetMonsterEvent(const ITDesc *item_desc,
+                                     const void *offset_token);
+#define itGetMonsterEvent(it_desc, off) ndsItGetMonsterEvent(&(it_desc), (off))
 
 void itManagerInitItems(void);
 /* decomp it/itmanager.h:41. The port declared this void while the source

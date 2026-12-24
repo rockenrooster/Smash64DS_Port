@@ -764,6 +764,40 @@ ITAttackEvent *ndsItGetAttackEvent(const ITDesc *item_desc,
     return slot->events;
 }
 
+/* Two rows of nine words; the first is packed like a row above, can_setoff is the
+ * top bit of the seventh, the sound the upper half of the last. Venusaur and Porygon
+ * ask for them every tick they are out: decoding costs less than looking up. */
+static void ndsItDecodeMonsterEvents(const u32 *word, ITMonsterEvent *out)
+{
+    s32 i;
+
+    for (i = 0; i < 2; i++, word += 9)
+    {
+        out[i].timer = (u8)(word[0] >> 24);
+        out[i].angle = ndsItSignExtend((word[0] >> 14) & 0x3ffu, 10);
+        out[i].damage = (word[0] >> 6) & 0xffu;
+        out[i].size = (u16)(word[1] >> 16);
+        out[i].knockback_scale = word[2];
+        out[i].knockback_weight = word[3];
+        out[i].knockback_base = word[4];
+        out[i].element = (s32)word[5];
+        out[i].can_setoff = word[6] >> 31;
+        out[i].shield_damage = (s32)word[7];
+        out[i].fgm_id = (u16)(word[8] >> 16);
+    }
+}
+
+ITMonsterEvent *ndsItGetMonsterEvent(const ITDesc *item_desc,
+                                     const void *offset_token)
+{
+    static ITMonsterEvent s_events[2];
+
+    ndsItDecodeMonsterEvents(
+        lbRelocGetFileData(const u32 *, *item_desc->p_file, offset_token),
+        s_events);
+    return s_events;
+}
+
 static ITStruct *itManagerGetNextStructAlloc(void)
 {
     ITStruct *ip = sNdsItemStructsFree;

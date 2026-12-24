@@ -44,9 +44,21 @@ extern Vec3f *syVectorSub3D(Vec3f *dst, Vec3f *sub);
  */
 uintptr_t llCaptainMainMotionSpecialHiVec2h = 0x0u;
 
+/* The loader turns the file word by word, so the two halves of each word, x and y,
+ * have changed places. Read as they are named until 2026-12-23: Falcon Dive held Donkey
+ * Kong 250 to the side and 100 up instead of 100 and 250, and everybody else in the same
+ * way (scripts/fighters/test_turned_fields.py). The source's one use of the type is this
+ * table. */
+typedef struct NdsVec2hTurned
+{
+    s16 y, x;
+} NdsVec2hTurned;
+
 void ftCommonCaptureCaptainRelease(GObj *fighter_gobj);
 void ftCommonCaptureCaptainProcPhysics(GObj *fighter_gobj);
 void ftCommonCaptureCaptainUpdatePositions(GObj *fighter_gobj,
                                            GObj *capture_gobj, Vec3f *pos);
 
+#define Vec2h NdsVec2hTurned
 #include "../../decomp/BattleShip-main/decomp/src/ft/ftcommon/ftcommoncapturecaptain.c"
+#undef Vec2h

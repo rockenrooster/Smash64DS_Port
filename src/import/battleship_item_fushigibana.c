@@ -11,13 +11,7 @@
  * involvement, no hand-edited generated file). The WPDesc carries them with
  * the same &token shape as battleship_item_dogas.c:135-157.
  *
- * The monster hitbox script (ITMonsterEvent / itGetMonsterEvent) has no port
- * equivalent -- <it/item.h> only carries the attack-event helper -- so the
- * decomp definitions (ittypes.h:120-132, item.h:51) are transcribed verbatim
- * below, cited per line, the same way this TU carries the source header's
- * per-kind proc prototypes. They are TU-local (battleship_item_porygon.c
- * carries its own identical copy; separate TUs never share a symbol); nothing
- * under include/ is touched. Symbols the port headers do not publish yet
+ * Symbols the port headers do not publish yet
  * (nSYAudioVoiceYamabukiFushigibana, decomp gmsound.h:649;
  * dGRYamabukiMonsterAttackKind, defined by the Yamabuki stage TU's decomp
  * include :14) are referenced verbatim through local externs and listed in
@@ -88,32 +82,9 @@ extern LBParticle *efManagerDustLightMakeEffect(Vec3f *pos, s32 lr,
 /* efManagerDustCollideMakeEffect rides on <ef/effect.h> via decomp
  * ef/efmanager.h:35 (LBParticle *); no local extern needed. */
 
-/* decomp/BattleShip-main/decomp/src/it/ittypes.h:120-132 verbatim. Full-scale
- * hitbox subaction event; used by Venusaur and Porygon. Carried here because
- * no port header publishes it (see file header). */
-typedef struct ITMonsterEvent
-{
-    u8 timer;
-    s32 angle : 10;
-    u32 damage : 8;
-    u16 size;
-    u32 knockback_scale;
-    u32 knockback_weight;
-    u32 knockback_base;
-    s32 element;
-    ub32 can_setoff : 1;
-    s32 shield_damage;
-    u16 fgm_id;
-} ITMonsterEvent;
-
-/* decomp/BattleShip-main/decomp/src/it/item.h:51 verbatim. Guarded so a later
- * port declaration wins without a redefinition. */
-#ifndef itGetMonsterEvent
-/* `off` is `&llGRYamabukiMap...`: the address of the port variable holding
- * the offset, so it is read through (the source's symbol address IS the
- * offset). */
-#define itGetMonsterEvent(it_desc, off) ((ITMonsterEvent*)((uintptr_t) * (it_desc).p_file + (intptr_t) * (const uintptr_t *)(off)))
-#endif
+/* ITMonsterEvent and itGetMonsterEvent are in it/item.h: the table is decoded
+ * there, its words lie turned in the loaded file (2026-12-23; read as they lay,
+ * the first hit never came). */
 
 /* decomp itfushigibana.h:8-15 verbatim. The port publishes no per-kind item
  * procs, so the source header's declarations travel with this TU, exactly as

@@ -9,12 +9,7 @@
  * its uintptr_t tokens the same way battleship_item_gbumper.c owns GBumper's
  * (local tokens, no generator involvement, no hand-edited generated file).
  *
- * The monster hitbox script (ITMonsterEvent / itGetMonsterEvent) has no port
- * equivalent -- <it/item.h> only carries the attack-event helper -- so the
- * decomp definitions (ittypes.h:120-132, item.h:51) are transcribed verbatim
- * below, cited per line, the same way this TU carries the source header's
- * per-kind proc prototypes. They are TU-local; nothing under include/ is
- * touched. Symbols the port headers do not publish yet
+ * Symbols the port headers do not publish yet
  * (nSYAudioVoiceYamabukiPorygon, decomp gmsound.h:653) are referenced
  * verbatim and listed in the task report -- no values invented here.
  *
@@ -47,32 +42,9 @@ uintptr_t llGRYamabukiMapPorygonHitParties = 0x1B4u;
 extern LBParticle *efManagerDustLightMakeEffect(Vec3f *pos, s32 lr,
                                                 f32 f_index);
 
-/* decomp/BattleShip-main/decomp/src/it/ittypes.h:120-132 verbatim. Full-scale
- * hitbox subaction event; used by Venusaur and Porygon. Carried here because
- * no port header publishes it (see file header). */
-typedef struct ITMonsterEvent
-{
-    u8 timer;
-    s32 angle : 10;
-    u32 damage : 8;
-    u16 size;
-    u32 knockback_scale;
-    u32 knockback_weight;
-    u32 knockback_base;
-    s32 element;
-    ub32 can_setoff : 1;
-    s32 shield_damage;
-    u16 fgm_id;
-} ITMonsterEvent;
-
-/* decomp/BattleShip-main/decomp/src/it/item.h:51 verbatim. Guarded so a later
- * port declaration wins without a redefinition. */
-#ifndef itGetMonsterEvent
-/* `off` is `&llGRYamabukiMap...`: the address of the port variable holding
- * the offset, so it is read through (the source's symbol address IS the
- * offset). */
-#define itGetMonsterEvent(it_desc, off) ((ITMonsterEvent*)((uintptr_t) * (it_desc).p_file + (intptr_t) * (const uintptr_t *)(off)))
-#endif
+/* ITMonsterEvent and itGetMonsterEvent are in it/item.h: the table is decoded
+ * there, its words lie turned in the loaded file (2026-12-23; read as they lay,
+ * the first hit never came). */
 
 /* decomp itporygon.h:8-10 verbatim. The port publishes no per-kind item
  * procs, so the source header's declarations travel with this TU, exactly as
