@@ -186,6 +186,7 @@ ndsRendererSubmitEffectQuads(const NDSEffectQuad *quad, u32 count)
         u32 drop;
         u32 corner;
         u32 axis;
+        u32 made[16];
         u32 *out;
 
         ndsRendererEffectQuadPlace(quad->center_q8, 256, center);
@@ -211,14 +212,9 @@ ndsRendererSubmitEffectQuads(const NDSEffectQuad *quad, u32 count)
              (sNdsRendererParticleQuadTexture != binding->texture_name) ||
              (sNdsRendererParticleQuadPalette != 0u) ||
              (sNdsRendererParticleQuadAlpha != 31u)) &&
-            (ndsRendererParticleViewMaterial(binding, NULL, 31u) == FALSE))
+            (ndsRendererParticleViewMaterial(binding, 0u, 31u) == FALSE))
         {
             continue;
-        }
-        out = ndsRendererWhispyPacketReserve(16u);
-        if (out == NULL)
-        {
-            return;
         }
         for (corner = 0u; corner < 4u; corner++)
         {
@@ -233,20 +229,26 @@ ndsRendererSubmitEffectQuads(const NDSEffectQuad *quad, u32 count)
                 at[axis] = (value + ((value >> 31) & ((1 << drop) - 1))) >>
                            drop;
             }
-            out[word[corner]] = ((u32)at[0] & 0xffffu) | ((u32)at[1] << 16);
-            out[word[corner] + 1u] = (u32)at[2] & 0xffffu;
+            made[word[corner]] = ((u32)at[0] & 0xffffu) | ((u32)at[1] << 16);
+            made[word[corner] + 1u] = (u32)at[2] & 0xffffu;
         }
-        out[0] = FIFO_COMMAND_PACK(
+        made[0] = FIFO_COMMAND_PACK(
             FIFO_COLOR, FIFO_TEX_COORD, FIFO_VERTEX16, FIFO_TEX_COORD);
-        out[1] = 0x7fffu;
-        out[2] = s0 | t0;
-        out[5] = s0 | t1;
-        out[6] = FIFO_COMMAND_PACK(
+        made[1] = 0x7fffu;
+        made[2] = s0 | t0;
+        made[5] = s0 | t1;
+        made[6] = FIFO_COMMAND_PACK(
             FIFO_VERTEX16, FIFO_TEX_COORD, FIFO_VERTEX16, FIFO_TEX_COORD);
-        out[9] = s1 | t1;
-        out[12] = s1 | t0;
-        out[13] = FIFO_COMMAND_PACK(
+        made[9] = s1 | t1;
+        made[12] = s1 | t0;
+        made[13] = FIFO_COMMAND_PACK(
             FIFO_VERTEX16, FIFO_NOP, FIFO_NOP, FIFO_NOP);
+        out = ndsRendererWhispyPacketReserve(16u);
+        if (out == NULL)
+        {
+            return;
+        }
+        ndsRendererPacketBurst(out, made, 16u);
         sNdsRendererWhispyPacket.generic_words += 16u;
     }
 }

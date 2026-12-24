@@ -3036,6 +3036,10 @@ static void ndsParticleDrawFoxBlasterGlowAOT(
     u32 live = 0u;
     u32 index;
 
+    if (sNdsFoxBlasterGlowAOTCount != 0u)
+    {
+        ndsRendererSetWhispyNativeBasis(right, up);
+    }
     for (index = 0u; index < sNdsFoxBlasterGlowAOTCount; index++)
     {
         NDSFoxBlasterGlowAOT glow = sNdsFoxBlasterGlowAOT[index];
@@ -3263,6 +3267,44 @@ static sb32 ndsParticleCameraKeyEqual(const NDSParticleCameraKey *a,
  * conversion. Reading the shared camera global here was subtly different
  * because the Results callback does not prepare it, leaving the preceding
  * battle matrix paired with the Results CObj-derived billboard axes. */
+/* The matrices of a camera without any, the HUD's: the viewport alone maps its particles
+ * (lbparticle.c:1486-1649), whose Y runs down the screen; `view` turns it up, the way the
+ * images stand.
+ *
+ * Until 2026-12-24 the map went to the engine in 20.12 beside a w of a 256th. There 1/600
+ * is 6 instead of 6.8, and one step of the result eight pixels: the pieces of a lost stock
+ * stood on a grid of 8 by 6 pixels, many of them no pixel wide, their flash 10 pixels to the
+ * left of its place and more for each further player, and every image upside down. All of it
+ * times 1,024 has every corner within a twentieth of a pixel. */
+static sb32 ndsParticleFlatCamera(const CObj *cobj,
+                                  NDSRendererMatrix20p12 *projection,
+                                  NDSRendererMatrix20p12 *view)
+{
+    u32 axis;
+
+    memset(projection, 0, sizeof(*projection));
+    memset(view, 0, sizeof(*view));
+    projection->m[3][3] = 4096 << 10;
+    view->m[3][3] = 4096;
+    for (axis = 0u; axis < 3u; axis++)
+    {
+        const s32 scale = cobj->viewport.vp.vscale[axis];
+        const s32 middle = cobj->viewport.vp.vtrans[axis];
+
+        if (scale == 0)
+        {
+            return FALSE;
+        }
+        /* X from -1 to 1; Y, turned, from 1 to -1; Z from 1 to 0. */
+        view->m[axis][axis] = (axis == 1u) ? -4096 : 4096;
+        projection->m[axis][axis] = (s32)ndsHwMathDivide6432Fast(
+            (axis == 2u) ? -(4096 << 10) : (4096 << 10), scale, NULL);
+        projection->m[3][axis] = (s32)ndsHwMathDivide6432Fast(
+            (s64)((axis == 0u) ? -middle : middle) * (4096 << 10), scale, NULL);
+    }
+    return TRUE;
+}
+
 static sb32 ndsParticleSetCurrentCamera(Vec3f *right, Vec3f *up)
 {
     CObj *cobj = (gGCCurrentCamera != NULL) ?
@@ -3305,11 +3347,7 @@ static sb32 ndsParticleSetCurrentCamera(Vec3f *right, Vec3f *up)
      * BIT-EXACT BY CONSTRUCTION: the same float arithmetic produces the cached
      * value; a hit replays it rather than approximating it. The A/B for this
      * change therefore predicts ZERO differing pixels, which is a falsifiable
-     * claim rather than a fidelity budget.
-     *
-     * The xobjs_num == 0 branch is deliberately NOT cached. It has no sqrtf and
-     * no concat, it keys on viewport fields this key does not carry, and
-     * caching it would buy nothing while widening what the key has to prove. */
+     * claim rather than a fidelity budget. */
     key.cobj = cobj;
     key.xobjs_num = cobj->xobjs_num;
     key.kind_fold = ndsParticleCameraKindFold(cobj);
@@ -3403,31 +3441,7 @@ static sb32 ndsParticleSetCurrentCamera(Vec3f *right, Vec3f *up)
     }
     if (cobj->xobjs_num == 0)
     {
-        f32 vscale_x = (f32)cobj->viewport.vp.vscale[0];
-        f32 vscale_y = -(f32)cobj->viewport.vp.vscale[1];
-        f32 vscale_z = (f32)cobj->viewport.vp.vscale[2];
-
-        if ((vscale_x == 0.0F) || (vscale_y == 0.0F) ||
-            (vscale_z == 0.0F))
-        {
-            return FALSE;
-        }
-        guMtxIdentF(projection_f);
-        projection_f[0][0] = 1.0F / vscale_x;
-        projection_f[1][1] = 1.0F / vscale_y;
-        projection_f[2][2] = -1.0F / vscale_z;
-        projection_f[3][0] =
-            -(f32)cobj->viewport.vp.vtrans[0] / vscale_x;
-        projection_f[3][1] =
-            -(f32)cobj->viewport.vp.vtrans[1] / vscale_y;
-        projection_f[3][2] =
-            (f32)cobj->viewport.vp.vtrans[2] / vscale_z;
-        right->x = 1.0F;
-        right->y = 0.0F;
-        right->z = 0.0F;
-        up->x = 0.0F;
-        up->y = 1.0F;
-        up->z = 0.0F;
+        return FALSE;           /* the HUD's: ndsParticleBeginFlatPass */
     }
     else
     {
@@ -4380,6 +4394,8 @@ typedef struct NDSParticlePass
     u32 atlas_name;
     u32 link;
     sb32 view_space;
+    /* The axes are set for ndsRendererSubmitWhispyNativeQuad. */
+    sb32 whispy_axes;
     u32 whispy_native_names[3];
     u32 whispy_lean_source_frames;
     u32 whispy_lean_use_mask;
@@ -4686,6 +4702,11 @@ ndsParticleDrawOne(NDSParticlePass *pass, LBParticle *pc)
                 pc, &world_pos, &mirror_mask);
             if (transform_ok != FALSE)
             {
+                if (pass->whispy_axes == FALSE)
+                {
+                    ndsRendererSetWhispyNativeBasis(&pass->right, &pass->up);
+                    pass->whispy_axes = TRUE;
+                }
                 pass->whispy_lean_fixed_transforms++;
                 submit_result = ndsRendererSubmitWhispyNativeQuad(
                     texture_name, (u32)pc->texture_id,
@@ -5020,6 +5041,19 @@ ndsParticleDrawLink(NDSParticlePass *pass, LBParticle *pc)
     }
 }
 
+/* The HUD's pass, for which the viewport is the camera: a view pass as the battle's. */
+static sb32 ndsParticleBeginFlatPass(void)
+{
+    const CObj *const cobj = (gGCCurrentCamera != NULL) ?
+        CObjGetStruct(gGCCurrentCamera) : NULL;
+    NDSRendererMatrix20p12 projection;
+    NDSRendererMatrix20p12 view;
+
+    return ((cobj != NULL) && (cobj->xobjs_num == 0) &&
+            (ndsParticleFlatCamera(cobj, &projection, &view) != FALSE)) ?
+        ndsRendererBeginParticleViewPass(&projection, &view) : FALSE;
+}
+
 static void ndsLbParticleDrawTexturesBody(GObj *gobj)
 {
     NDSParticlePass pass = { .atlas_name = 0u };
@@ -5092,7 +5126,8 @@ static void ndsLbParticleDrawTexturesBody(GObj *gobj)
     ndsParticleHeavyLodDecide();
     pass.atlas_name = ndsRendererHardwareParticleAtlasName();
     if ((pass.atlas_name != 0u) &&
-        (ndsRendererAdapterBeginParticleViewPass(gGCCurrentCamera) != FALSE))
+        ((ndsRendererAdapterBeginParticleViewPass(gGCCurrentCamera) != FALSE) ||
+         (ndsParticleBeginFlatPass() != FALSE)))
     {
         /* LBTransform still supplies source world centres and signed X/Y
          * magnitudes. In the view-space pass those magnitudes scale two axes,
@@ -5111,7 +5146,6 @@ static void ndsLbParticleDrawTexturesBody(GObj *gobj)
     {
         u32 texture;
 
-        ndsRendererSetWhispyNativeBasis(&pass.right, &pass.up);
         for (texture = 0u; texture < ARRAY_COUNT(pass.whispy_native_names);
              texture++)
         {

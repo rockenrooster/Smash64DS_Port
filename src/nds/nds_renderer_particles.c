@@ -447,63 +447,30 @@ fail:
  * ndsRendererHardwareBlendPrimEnvTexel0 has it (ndsRendererParticleEnvBake),
  * and leave the vertex white with the alpha path untouched.
  *
- * A variant is keyed on (sheet, prim, env): prim ramps through a handful of
- * values per burst (script 46: 0xFFF94A -> 0xFFFF97) while env is constant per
- * script (script 46: 0x42FF21; script 54: 0xFF9305), so eight round-robin
- * entries cover a live burst and a miss only rebakes 32 entries plus a 64-byte
- * palette upload. Names are palette-only and share the sheet image through
- * glAssignColorTable -- no image re-upload, same mechanism as the entry-effect
- * KO palettes (nds_renderer_native_common.c) -- so each entry costs 64 bytes
- * of palette RAM and one GL name, 512 bytes total, and nothing from the atlas
- * budget (31,872 of 32,768 bytes; 896 free).
- *
  * Alpha is excluded from the key (and from the bake, which keeps the sheet
  * coverage bit): the 8-bit source alpha still becomes POLYGON_ATTR per quad,
  * exactly as the legacy path does.
  *
- * P2-2p8 (2026-10-05): DEFERRED REWRITES. Eight entries did not cover a burst:
- * the gate's KO frames carry up to 13 distinct (sheet, prim, env) keys a frame
- * (particles of different ages sit at different points of the prim ramp), so
- * the round robin rebaked 124 times in 19 frames, and each rebake was a
- * glColorTableEXT on a live name -- libnds frees the palette block, allocates
- * a new one (a walk of ~300 vramBlock nodes) and maps banks F/G to LCD
- * mid-frame, ~11.7K cycles. Worse, it rewrote palettes the frame on screen
- * was still rendering from (the previous frame's KO quads), and unmapped every
- * palette from the 3D engine while it rendered.
+ * THE KEPT PALETTES (2026-12-24). A colour ramp is the script's, so the same
+ * pairs come back with each flame and each KO: cast:7 asked for 146 in 1,450
+ * pictures. Sixteen entries, looked through one by one, baked 475 times;
+ * these bake 173 times. A pair stands in one of two sets of four, a cache line
+ * each, and all palettes are one block of palette memory, made with the atlas.
  *
- * Now each of 16 entries allocates its palette once and keeps it. A miss
- * takes the least recently used entry that NO draw of the frame being built
- * references, bakes into that entry's staging copy and queues it; the copy
- * lands in the palette at the VBlank that swaps the frame in
- * (ndsRendererParticleEnvVariantCommit, called from the platform's
- * scheduled-VBlank wait), when the frame it replaces has stopped rendering
- * and the next has not started. 16 entries: the burst's 44 distinct keys bake
- * 56 times and no frame runs out (the trace replay, 2026-10-05). 1,024 bytes
- * of palette RAM. */
-#define NDS_PARTICLE_ENV_VARIANT_COUNT 16u
+ * Entries are rewritten only at a retrace: a new pair takes the entry that has
+ * waited longest and that the frame being built does not draw with, bakes into a
+ * stage, and the stage lands in the palette at the VBlank that swaps this frame
+ * in (ndsRendererParticleEnvVariantCommit). The ones before it have left the
+ * screen by then, so they may draw with what the entry held.
+ * Before 2026-10-05 a rewrite was a glColorTableEXT on a palette that the
+ * picture on the screen still used, with banks F and G away from the engine. */
+#define NDS_PARTICLE_ENV_SETS 16u
+#define NDS_PARTICLE_ENV_WAYS 4u
+#define NDS_PARTICLE_ENV_VARIANT_COUNT \
+    (NDS_PARTICLE_ENV_SETS * NDS_PARTICLE_ENV_WAYS)
 #define NDS_PARTICLE_ENV_VARIANT_WHITE 0x7FFFu
-typedef struct NDSParticleEnvVariant
-{
-    u32 valid;
-    u32 sheet;
-    u32 prim;
-    u32 env;
-    int name;
-    u32 palette_format;
-    s32 palette_name;
-    /* The palette's LCD address (NULL: never rewritten in place), the banks
-     * it spans (bit 0 E, 1 F, 2 G), the last epoch that referenced it, and a
-     * refused allocation (palette RAM full) that is not retried. */
-    u32 *vram;
-    u32 banks;
-    u32 epoch;
-    u32 refused;
-} NDSParticleEnvVariant;
-static NDSParticleEnvVariant
-    sNdsParticleEnvVariants[NDS_PARTICLE_ENV_VARIANT_COUNT];
-/* What each entry holds, beside each other: a burst whose flames fade apart
- * asks for another entry with nearly every quad, and asking the entries
- * themselves is a cache line each. `prim` is 0 in an entry that holds none. */
+#define NDS_PARTICLE_ENV_WORDS (NDS_PARTICLE_QUAD_PALETTE_ENTRIES / 2u)
+/* What each entry holds; `prim` is 0 in one that holds none. */
 typedef struct NDSParticleEnvKey
 {
     u32 prim;                   /* 1 << 31 | sheet << 16 | BGR555 */
@@ -513,41 +480,35 @@ static NDSParticleEnvKey sNdsParticleEnvKeys[NDS_PARTICLE_ENV_VARIANT_COUNT]
     __attribute__((aligned(32)));
 #define NDS_PARTICLE_ENV_KEY(sheet, prim) \
     ((1u << 31) | ((u32)(sheet) << 16) | (u32)(prim))
+/* One epoch per presented frame, and the last one that drew with each entry. */
+static u32 sNdsParticleEnvUsed[NDS_PARTICLE_ENV_VARIANT_COUNT];
+static u32 sNdsParticleEnvVariantEpoch = 16u;
 static u32 sNdsParticleEnvLastSlot;
-/* One epoch per presented frame; entries start at 0, never the current one. */
-static u32 sNdsParticleEnvVariantEpoch = 1u;
+/* The block: the name that holds it, libnds's palette, PLTT_BASE of its first
+ * palette, and where the CPU finds it (NULL: there is none). */
+static int sNdsParticleEnvPoolName;
+static s32 sNdsParticleEnvPoolPalette;
+static u32 sNdsParticleEnvPoolFormat;
+static u32 *sNdsParticleEnvPoolVram;
+/* PLTT_BASE of an entry, counted from 1 as ndsRendererParticleEnvFind has it: a
+ * palette is 64 bytes, and the register counts in 16. */
+#define NDS_PARTICLE_ENV_FORMAT(entry) \
+    (sNdsParticleEnvPoolFormat + (((entry) - 1u) * 4u))
+/* The stages, taken in turn: which entry each is for, and the epoch that filled it,
+ * whose frame must have been shown before another may. (Three frames together filled
+ * 13 at most, in cast:7 and mixA:7.) */
+#define NDS_PARTICLE_ENV_STAGES 24u
+static u32 sNdsParticleEnvStage[NDS_PARTICLE_ENV_STAGES][NDS_PARTICLE_ENV_WORDS];
+static u32 sNdsParticleEnvStageEpoch[NDS_PARTICLE_ENV_STAGES];
+static u8 sNdsParticleEnvStageSlot[NDS_PARTICLE_ENV_STAGES];
+static u32 sNdsParticleEnvStageNext;
+/* Bits of stages, and the banks they go to. */
 static u32 sNdsParticleEnvVariantPending;
 static u32 sNdsParticleEnvVariantPendingBanks;
 /* gNdsRendererSceneTextureVramResetCount at the queue: a reset since then
  * retired the palettes the queue targets. */
 static u32 sNdsParticleEnvVariantPendingReset;
-static u32 sNdsParticleEnvVariantStage[NDS_PARTICLE_ENV_VARIANT_COUNT]
-                                      [NDS_PARTICLE_QUAD_PALETTE_ENTRIES / 2u];
 volatile u32 gNdsParticleEnvVariantCommits;
-/* P2-2p8 (2026-10-05): a burst's particles share one sheet, prim and env, and
- * each quad searched the sheet names and the variant table twice (the variant
- * for its colours, then the packet binding for that variant) to find the
- * answer the previous quad found. Both lookups are pure reads of the sheet,
- * variant and binding tables; every writer of those tables bumps this
- * generation, and a one-entry memo of each lookup holds only while it is
- * unchanged. */
-static u32 sNdsParticleEnvMemoGen;
-static u32 sNdsParticleEnvMemoAtlas;
-static u32 sNdsParticleEnvMemoPrim;
-static u32 sNdsParticleEnvMemoEnv;
-static u32 sNdsParticleEnvMemoName;
-/* Palette-only names holding each sheet's ORIGINAL palette, created the first
- * time that sheet bakes a variant. They exist because glAssignColorTable
- * copies the palette of the NAMED texture onto the BOUND one, so assigning a
- * variant onto a sheet overwrites the sheet's own palette pointer, and
- * assigning the sheet from itself afterwards is a no-op -- every later
- * particle on that sheet would keep the KO ramp. 64 bytes of palette RAM per
- * sheet that ever uses a variant, and none for a sheet that never does. */
-static int sNdsParticleBasePaletteName[NDS_PARTICLE_QUAD_ATLAS_SHEETS];
-static u32
-    sNdsParticleBasePaletteFormat[NDS_PARTICLE_QUAD_ATLAS_SHEETS];
-static s32
-    sNdsParticleBasePaletteActive[NDS_PARTICLE_QUAD_ATLAS_SHEETS];
 /* Any GL resource bind/upload performed while a particle primitive is open
  * invalidates the hardware material state that buffered vertices would have
  * inherited.  Resource writers flush first, then set this bit so the next
@@ -556,7 +517,6 @@ static s32
 static u32 sNdsRendererParticlePacketStateDirty;
 static void ndsRendererFlushWhispyNativePacket(void);
 volatile u32 gNdsParticleEnvVariantBakeCount;
-volatile u32 gNdsParticleEnvVariantHitCount;
 /* ENVCOLOR was set and no variant could be produced, so the quad drew with the
  * primitive tint alone -- the very defect this cache exists to remove. Not a
  * silent fallback: this is the recorded evidence that it happened. */
@@ -579,46 +539,6 @@ static u32 ndsRendererParticleSheetForName(u32 atlas_name)
         }
     }
     return NDS_PARTICLE_SHEETS;
-}
-
-/* The entry a deferred miss may take: one never allocated, else the least
- * recently referenced entry no draw of the frame being built references
- * (an older epoch), so the queued rewrite cannot change a palette this
- * frame's queued draws already point at. NDS_PARTICLE_ENV_VARIANT_COUNT when
- * every entry is in this frame's use. */
-static u32 ndsRendererParticleEnvVariantVictim(void)
-{
-    const u32 epoch = sNdsParticleEnvVariantEpoch;
-    u32 best = NDS_PARTICLE_ENV_VARIANT_COUNT;
-    /* (Nor one a waiting frame queued: its colours are still to land.) */
-    u32 best_age = (sNdsRendererFramesBehind != 0u) ? 1u : 0u;
-    u32 slot;
-
-    for (slot = 0u; slot < NDS_PARTICLE_ENV_VARIANT_COUNT; slot++)
-    {
-        const NDSParticleEnvVariant *variant = &sNdsParticleEnvVariants[slot];
-        u32 age;
-
-        if (variant->refused != 0u)
-        {
-            continue;
-        }
-        if (variant->valid == 0u)
-        {
-            return slot;
-        }
-        if (variant->vram == NULL)
-        {
-            continue;
-        }
-        age = epoch - variant->epoch;
-        if (age > best_age)
-        {
-            best_age = age;
-            best = slot;
-        }
-    }
-    return best;
 }
 
 /* `palette` under two colours, `prim` as BGR555 and `env` with its RGB in the high
@@ -654,203 +574,143 @@ ndsRendererParticleEnvBake(u16 *bake, const u16 *palette, u32 prim, u32 env)
     } while (palette != end);
 }
 
-/* Palette-only GL name for (sheet, prim, env), or 0 to stay on the legacy
- * vertex-tint path. 0 also covers non-sheet images (Hyrule native names),
- * which keep today's behaviour rather than failing closed. */
-static u32 ndsRendererParticleEnvVariant(u32 atlas_name, u32 prim_bgr555,
-                                         u32 env_word)
+/* A pair that no entry holds: baked for the longest unused one of its two sets, or of
+ * all when this frame draws with every one of these. NDS_PARTICLE_ENV_VARIANT_COUNT
+ * when it does with all, or the stages wait for their retraces. */
+static u32 __attribute__((noinline))
+ndsRendererParticleEnvMiss(u32 set, u32 prim, u32 env)
 {
-    u32 sheet;
-    u32 prim_key;
-    u32 env_key;
-    u32 slot;
-    u16 *bake;
-    NDSParticleEnvVariant *variant;
-    int name = 0;
-    int palette_width = 0;
+    const u32 sheet = (prim >> 16) & 0x7FFFu;
+    const u32 stage = sNdsParticleEnvStageNext;
+    u32 best = NDS_PARTICLE_ENV_VARIANT_COUNT;
+    u32 best_age = 0u;
+    u32 n;
 
-    sheet = ndsRendererParticleSheetForName(atlas_name);
-    if (sheet >= NDS_PARTICLE_QUAD_ATLAS_SHEETS)
+    /* (The four's effect sheets and a stage's own images have no ramp.) */
+    if ((sNdsParticleEnvPoolVram == NULL) ||
+        (sheet >= NDS_PARTICLE_QUAD_ATLAS_SHEETS) ||
+        ((sNdsParticleEnvVariantEpoch - sNdsParticleEnvStageEpoch[stage]) <=
+         sNdsRendererFramesBehind))
     {
-        return 0u;
+        return NDS_PARTICLE_ENV_VARIANT_COUNT;
     }
-    prim_key = prim_bgr555 & 0x7FFFu;
-    env_key = env_word & 0xFFFFFF00u;
-    for (slot = 0u; slot < NDS_PARTICLE_ENV_VARIANT_COUNT; slot++)
+    for (n = 0u; n < NDS_PARTICLE_ENV_VARIANT_COUNT; n++)
     {
-        if ((sNdsParticleEnvKeys[slot].prim ==
-             NDS_PARTICLE_ENV_KEY(sheet, prim_key)) &&
-            (sNdsParticleEnvKeys[slot].env == env_key))
+        const u32 slot = ((set * NDS_PARTICLE_ENV_WAYS) + n) %
+            NDS_PARTICLE_ENV_VARIANT_COUNT;
+        const u32 age = sNdsParticleEnvVariantEpoch - sNdsParticleEnvUsed[slot];
+
+        if ((n == (2u * NDS_PARTICLE_ENV_WAYS)) &&
+            (best != NDS_PARTICLE_ENV_VARIANT_COUNT))
         {
-            NDS_DIAG(gNdsParticleEnvVariantHitCount++);
-            sNdsParticleEnvVariants[slot].epoch = sNdsParticleEnvVariantEpoch;
-            sNdsParticleEnvLastSlot = slot;
-            return (u32)sNdsParticleEnvVariants[slot].name;
+            break;
+        }
+        if (age > best_age)
+        {
+            best_age = age;
+            best = slot;
         }
     }
-    slot = ndsRendererParticleEnvVariantVictim();
-    if (slot >= NDS_PARTICLE_ENV_VARIANT_COUNT)
+    if (best == NDS_PARTICLE_ENV_VARIANT_COUNT)
     {
-        return 0u;
+        return best;
     }
-    variant = &sNdsParticleEnvVariants[slot];
-    /* A miss rewrites the tables below (bake, base palette, failures). */
-    sNdsParticleMaterialGen++;
-    sNdsParticleEnvKeys[slot].prim = 0u;    /* until it is baked */
-    bake = (u16 *)sNdsParticleEnvVariantStage[slot];
     ndsRendererParticleEnvBake(
-        bake,
-        &sNdsRendererParticleAtlasPalette[sheet *
-                                          NDS_PARTICLE_QUAD_PALETTE_ENTRIES],
-        prim_key, env_key);
-    if (variant->valid != 0u)
-    {
-        /* Queued: the palette changes at the VBlank that swaps this frame
-         * in. No GL call, so an open packet keeps its material state. */
-        sNdsParticleEnvVariantPending |= 1u << slot;
-        sNdsParticleEnvVariantPendingBanks |= variant->banks;
-        sNdsParticleEnvVariantPendingReset =
-            gNdsRendererSceneTextureVramResetCount;
-        variant->sheet = sheet;
-        variant->prim = prim_key;
-        variant->env = env_key;
-        variant->epoch = sNdsParticleEnvVariantEpoch;
-        sNdsParticleEnvKeys[slot].prim = NDS_PARTICLE_ENV_KEY(sheet, prim_key);
-        sNdsParticleEnvKeys[slot].env = env_key;
-        sNdsParticleEnvLastSlot = slot;
-        sNdsParticleMaterialGen++;
-        gNdsParticleEnvVariantBakeCount++;
-        return (u32)variant->name;
-    }
-    /* Before the first variant is ever assigned onto this sheet, capture the
-     * sheet's own palette under a name of its own. Without this there is no
-     * way back to it. */
-    if (sNdsParticleBasePaletteName[sheet] == 0)
-    {
-        int base_name = 0;
-        int base_palette_format = -1;
-
-        /* glGen/bind/upload below changes live GX/libnds texture state.  A
-         * packet already carrying older vertices must reach GX first. */
-        ndsRendererFlushWhispyNativePacket();
-
-        if (ndsRendererHardwareFencedGlGenTextures(1, &base_name) == 0)
-        {
-            return 0u;
-        }
-        ndsRendererHardwareBindTextureName(NULL, (u32)base_name);
-        glColorTableEXT(GL_TEXTURE_2D, 0, NDS_PARTICLE_QUAD_PALETTE_ENTRIES,
-                        0, 0,
-                        &sNdsRendererParticleAtlasPalette[
-                            sheet * NDS_PARTICLE_QUAD_PALETTE_ENTRIES]);
-        glGetColorTableParameterEXT(GL_TEXTURE_2D, GL_COLOR_TABLE_WIDTH_EXT,
-                                    &palette_width);
-        if (palette_width != (int)NDS_PARTICLE_QUAD_PALETTE_ENTRIES)
-        {
-            ndsRendererHardwareFencedGlDeleteTextures(1, &base_name);
-            sNdsRendererHardwareBoundTextureName = 0u;
-            return 0u;
-        }
-        glGetColorTableParameterEXT(
-            GL_TEXTURE_2D, GL_COLOR_TABLE_FORMAT_EXT, &base_palette_format);
-        if (base_palette_format < 0)
-        {
-            ndsRendererHardwareFencedGlDeleteTextures(1, &base_name);
-            sNdsRendererHardwareBoundTextureName = 0u;
-            return 0u;
-        }
-        sNdsParticleBasePaletteFormat[sheet] = (u32)base_palette_format;
-        sNdsParticleBasePaletteActive[sheet] = (s32)glGlob->activePalette;
-        sNdsRendererParticlePacketStateDirty = TRUE;
-        sNdsParticleBasePaletteName[sheet] = base_name;
-    }
-    if (variant->valid == 0u)
-    {
-        ndsRendererFlushWhispyNativePacket();
-        if (ndsRendererHardwareFencedGlGenTextures(1, &name) == 0)
-        {
-            return 0u;
-        }
-        variant->name = name;
-        variant->valid = TRUE;
-    }
-    else
-    {
-        /* The palette object is about to be rewritten.  No queued GX command
-         * may retain its old PLTT_BASE contents past this point. */
-        ndsRendererFlushWhispyNativePacket();
-    }
-    ndsRendererHardwareBindTextureName(NULL, (u32)variant->name);
-    glColorTableEXT(GL_TEXTURE_2D, 0, NDS_PARTICLE_QUAD_PALETTE_ENTRIES, 0, 0,
-                    bake);
-    glGetColorTableParameterEXT(GL_TEXTURE_2D, GL_COLOR_TABLE_WIDTH_EXT,
-                                &palette_width);
-    if (palette_width != (int)NDS_PARTICLE_QUAD_PALETTE_ENTRIES)
-    {
-        ndsRendererHardwareFencedGlDeleteTextures(1, &variant->name);
-        variant->name = 0;
-        variant->valid = FALSE;
-        variant->refused = 1u;
-        sNdsRendererHardwareBoundTextureName = 0u;
-        return 0u;
-    }
-    {
-        int variant_palette_format = -1;
-
-        glGetColorTableParameterEXT(
-            GL_TEXTURE_2D, GL_COLOR_TABLE_FORMAT_EXT,
-            &variant_palette_format);
-        if (variant_palette_format < 0)
-        {
-            ndsRendererHardwareFencedGlDeleteTextures(1, &variant->name);
-            variant->name = 0;
-            variant->valid = FALSE;
-            variant->refused = 1u;
-            sNdsRendererHardwareBoundTextureName = 0u;
-            return 0u;
-        }
-        variant->palette_format = (u32)variant_palette_format;
-        variant->palette_name = (s32)glGlob->activePalette;
-        sNdsRendererParticlePacketStateDirty = TRUE;
-    }
-    /* Where the palette lives, so later misses rewrite it in place. */
-    variant->vram = NULL;
-    variant->banks = 0u;
-    {
-        const gl_palette_data *palette = (const gl_palette_data *)
-            DynamicArrayGet(&glGlob->palettePtrs,
-                            (unsigned int)glGlob->activePalette);
-
-        if ((palette != NULL) &&
-            (((uintptr_t)palette->vramAddr & 3u) == 0u))
-        {
-            variant->banks = ndsRendererPaletteBanksFor(
-                palette->vramAddr,
-                NDS_PARTICLE_QUAD_PALETTE_ENTRIES * sizeof(u16));
-            if (variant->banks != 0u)
-            {
-                variant->vram = (u32 *)palette->vramAddr;
-            }
-        }
-    }
-    variant->sheet = sheet;
-    variant->prim = prim_key;
-    variant->env = env_key;
-    variant->epoch = sNdsParticleEnvVariantEpoch;
-    sNdsParticleEnvKeys[slot].prim = NDS_PARTICLE_ENV_KEY(sheet, prim_key);
-    sNdsParticleEnvKeys[slot].env = env_key;
-    sNdsParticleEnvLastSlot = slot;
-    sNdsParticleMaterialGen++;
+        (u16 *)sNdsParticleEnvStage[stage],
+        &sNdsRendererParticleAtlasPalette[
+            sheet * NDS_PARTICLE_QUAD_PALETTE_ENTRIES],
+        prim & 0x7FFFu, env);
+    sNdsParticleEnvStageSlot[stage] = (u8)best;
+    sNdsParticleEnvStageEpoch[stage] = sNdsParticleEnvVariantEpoch;
+    sNdsParticleEnvStageNext = (stage + 1u) % NDS_PARTICLE_ENV_STAGES;
+    sNdsParticleEnvVariantPending |= 1u << stage;
+    sNdsParticleEnvVariantPendingBanks |= ndsRendererPaletteBanksFor(
+        &sNdsParticleEnvPoolVram[best * NDS_PARTICLE_ENV_WORDS],
+        NDS_PARTICLE_ENV_WORDS * sizeof(u32));
+    sNdsParticleEnvVariantPendingReset = gNdsRendererSceneTextureVramResetCount;
+    sNdsParticleEnvKeys[best].prim = prim;
+    sNdsParticleEnvKeys[best].env = env;
     gNdsParticleEnvVariantBakeCount++;
-    return (u32)variant->name;
+    return best;
 }
 
-/* The frame is built: what its draws queued is its own. Every epoch ends here,
- * which also drops the lookup memos -- a memo hit does not restamp its entry. */
+/* The entry an environment ramp is drawn with, counted from 1: a sheet's palette under
+ * two colours. 0 when none could be had, and the quad draws with the plain tint. */
+static u32 __attribute__((noinline, target("arm")))
+ndsRendererParticleEnvFind(u32 sheet, u32 color, u32 envcolor)
+{
+    const u32 prim = NDS_PARTICLE_ENV_KEY(sheet, color & 0x7FFFu);
+    const u32 env = envcolor & 0xFFFFFF00u;
+    u32 slot = sNdsParticleEnvLastSlot;
+
+    if ((sNdsParticleEnvKeys[slot].prim != prim) ||
+        (sNdsParticleEnvKeys[slot].env != env))
+    {
+        const u32 set = ((prim ^ (env >> 3)) * 2654435761u) >> 28;
+        u32 n;
+
+        _Static_assert(NDS_PARTICLE_ENV_SETS == (1u << (32u - 28u)), "sets");
+        for (n = 0u; n < (2u * NDS_PARTICLE_ENV_WAYS); n++)
+        {
+            slot = ((set * NDS_PARTICLE_ENV_WAYS) + n) %
+                NDS_PARTICLE_ENV_VARIANT_COUNT;
+            if ((sNdsParticleEnvKeys[slot].prim == prim) &&
+                (sNdsParticleEnvKeys[slot].env == env))
+            {
+                break;
+            }
+        }
+        if (n == (2u * NDS_PARTICLE_ENV_WAYS))
+        {
+            slot = ndsRendererParticleEnvMiss(set, prim, env);
+            if (slot == NDS_PARTICLE_ENV_VARIANT_COUNT)
+            {
+                gNdsParticleEnvVariantFallbackCount++;
+                return 0u;
+            }
+        }
+        sNdsParticleEnvLastSlot = slot;
+    }
+    sNdsParticleEnvUsed[slot] = sNdsParticleEnvVariantEpoch;
+    return slot + 1u;
+}
+
+/* The block of palettes, with the atlas. Without room for it the ramps draw with the
+ * plain tint (gNdsParticleEnvVariantFallbackCount). */
+static NDS_RENDERER_COLD void ndsRendererParticleEnvPoolPrepare(void)
+{
+    const gl_palette_data *palette;
+    int format = -1;
+
+    if ((sNdsParticleEnvPoolName != 0) ||
+        (ndsRendererHardwareFencedGlGenTextures(1, &sNdsParticleEnvPoolName) == 0))
+    {
+        return;
+    }
+    ndsRendererHardwareBindTextureName(NULL, (u32)sNdsParticleEnvPoolName);
+    memset(sNdsRendererHardwareTextureScratch, 0,
+           NDS_PARTICLE_ENV_VARIANT_COUNT * NDS_PARTICLE_ENV_WORDS * sizeof(u32));
+    glColorTableEXT(GL_TEXTURE_2D, 0,
+                    NDS_PARTICLE_ENV_VARIANT_COUNT *
+                        NDS_PARTICLE_QUAD_PALETTE_ENTRIES,
+                    0, 0, (const u16 *)sNdsRendererHardwareTextureScratch);
+    glGetColorTableParameterEXT(GL_TEXTURE_2D, GL_COLOR_TABLE_FORMAT_EXT, &format);
+    palette = (const gl_palette_data *)DynamicArrayGet(
+        &glGlob->palettePtrs, (unsigned int)glGlob->activePalette);
+    if ((format >= 0) && (palette != NULL) &&
+        (((uintptr_t)palette->vramAddr & 3u) == 0u) &&
+        (ndsRendererPaletteBanksFor(palette->vramAddr, sizeof(u32)) != 0u))
+    {
+        sNdsParticleEnvPoolPalette = (s32)glGlob->activePalette;
+        sNdsParticleEnvPoolFormat = (u32)format;
+        sNdsParticleEnvPoolVram = (u32 *)palette->vramAddr;
+    }
+}
+
+/* The frame is built: what its draws queued is its own. Every epoch ends here. */
 static void ndsRendererParticleEnvVariantSeal(NDSDeferredPalettes *sealed)
 {
     sNdsParticleEnvVariantEpoch++;
-    sNdsParticleMaterialGen++;
     sealed->env = sNdsParticleEnvVariantPending;
     sealed->env_banks = sNdsParticleEnvVariantPendingBanks;
     sealed->env_reset = sNdsParticleEnvVariantPendingReset;
@@ -868,7 +728,7 @@ static void ndsRendererParticleEnvVariantCommit(const NDSDeferredPalettes *seale
     const u32 banks = sealed->env_banks;
     u32 saved;
 
-    if ((pending == 0u) ||
+    if ((pending == 0u) || (sNdsParticleEnvPoolVram == NULL) ||
         (sealed->env_reset != gNdsRendererSceneTextureVramResetCount))
     {
         return;
@@ -876,13 +736,14 @@ static void ndsRendererParticleEnvVariantCommit(const NDSDeferredPalettes *seale
     saved = ndsRendererPaletteBanksToLcd(banks);
     do
     {
-        const u32 slot = (u32)__builtin_ctz(pending);
-        const u32 *src = sNdsParticleEnvVariantStage[slot];
-        u32 *dst = sNdsParticleEnvVariants[slot].vram;
+        const u32 stage = (u32)__builtin_ctz(pending);
+        const u32 *src = sNdsParticleEnvStage[stage];
+        u32 *dst = &sNdsParticleEnvPoolVram[
+            sNdsParticleEnvStageSlot[stage] * NDS_PARTICLE_ENV_WORDS];
         u32 i;
 
         pending &= pending - 1u;
-        for (i = 0u; i < (NDS_PARTICLE_QUAD_PALETTE_ENTRIES / 2u); i++)
+        for (i = 0u; i < NDS_PARTICLE_ENV_WORDS; i++)
         {
             dst[i] = src[i];
         }
@@ -893,53 +754,24 @@ static void ndsRendererParticleEnvVariantCommit(const NDSDeferredPalettes *seale
 
 NDS_RENDERER_COLD static void ndsRendererParticleEnvVariantDiscard(void)
 {
-    u32 slot;
-
     sNdsParticleMaterialGen++;
-    for (slot = 0u; slot < NDS_PARTICLE_ENV_VARIANT_COUNT; slot++)
+    if (sNdsParticleEnvPoolName != 0)
     {
-        if (sNdsParticleEnvVariants[slot].valid != 0u)
+        if (sNdsRendererHardwareBoundTextureName ==
+            (u32)sNdsParticleEnvPoolName)
         {
-            if (sNdsRendererHardwareBoundTextureName ==
-                (u32)sNdsParticleEnvVariants[slot].name)
-            {
-                sNdsRendererHardwareBoundTextureName = 0u;
-            }
-            ndsRendererHardwareFencedGlDeleteTextures(
-                1, &sNdsParticleEnvVariants[slot].name);
-            sNdsParticleEnvVariants[slot].name = 0;
-            sNdsParticleEnvVariants[slot].valid = FALSE;
-            sNdsParticleEnvVariants[slot].palette_format = 0u;
-            sNdsParticleEnvVariants[slot].palette_name = 0;
+            sNdsRendererHardwareBoundTextureName = 0u;
         }
-        sNdsParticleEnvKeys[slot].prim = 0u;
-        sNdsParticleEnvVariants[slot].vram = NULL;
-        sNdsParticleEnvVariants[slot].banks = 0u;
-        sNdsParticleEnvVariants[slot].epoch = 0u;
-        sNdsParticleEnvVariants[slot].refused = 0u;
+        ndsRendererHardwareFencedGlDeleteTextures(1, &sNdsParticleEnvPoolName);
+        sNdsParticleEnvPoolName = 0;
     }
-    /* A queued rewrite targets a palette that no longer exists. */
+    /* (What a frame still has queued for the block goes nowhere.) */
+    sNdsParticleEnvPoolVram = NULL;
+    memset(sNdsParticleEnvKeys, 0, sizeof(sNdsParticleEnvKeys));
     sNdsParticleEnvVariantPending = 0u;
     sNdsParticleEnvVariantPendingBanks = 0u;
-    for (slot = 0u; slot < NDS_PARTICLE_QUAD_ATLAS_SHEETS; slot++)
-    {
-        if (sNdsParticleBasePaletteName[slot] != 0)
-        {
-            if (sNdsRendererHardwareBoundTextureName ==
-                (u32)sNdsParticleBasePaletteName[slot])
-            {
-                sNdsRendererHardwareBoundTextureName = 0u;
-            }
-            ndsRendererHardwareFencedGlDeleteTextures(
-                1, &sNdsParticleBasePaletteName[slot]);
-            sNdsParticleBasePaletteName[slot] = 0;
-            sNdsParticleBasePaletteFormat[slot] = 0u;
-            sNdsParticleBasePaletteActive[slot] = 0;
-        }
-    }
     sNdsRendererParticlePacketStateDirty = TRUE;
 }
-
 
 /* A sheet that goes in under a picture comes in halves, two frames' work. */
 #define NDS_PARTICLE_SHEET_HALF (NDS_PARTICLE_QUAD_SHEET_BYTES / 2u)
@@ -1132,6 +964,7 @@ NDS_RENDERER_COLD s32 ndsRendererHardwarePrepareParticleAtlas(void)
         goto fail;
     }
     file = NULL;
+    ndsRendererParticleEnvPoolPrepare();
     if (ndsRendererHardwarePrepareWhispyNativeTextures() == FALSE)
     {
         goto fail;
@@ -2011,33 +1844,6 @@ _Static_assert(NDS_RENDERER_PARTICLE_CENTER_SHIFT ==
                NDS_RENDERER_PARTICLE_COORD_SHIFT,
                "the fixed-centre entry takes the submitter's own Q8 centre");
 
-/* The palette an environment-ramp quad draws with (see the variant cache
- * above), or 0 for the sheet's own: a failed bake draws the plain tint. */
-static u32 __attribute__((noinline))
-ndsRendererParticleEnvPalette(u32 atlas_name, u32 color, u32 envcolor)
-{
-    const u32 prim_key = color & 0x7FFFu;
-    const u32 env_key = envcolor & 0xFFFFFF00u;
-
-    if ((sNdsParticleEnvMemoGen != sNdsParticleMaterialGen) ||
-        (sNdsParticleEnvMemoAtlas != atlas_name) ||
-        (sNdsParticleEnvMemoPrim != prim_key) ||
-        (sNdsParticleEnvMemoEnv != env_key))
-    {
-        sNdsParticleEnvMemoName = ndsRendererParticleEnvVariant(
-            atlas_name, color, envcolor);
-        sNdsParticleEnvMemoGen = sNdsParticleMaterialGen;
-        sNdsParticleEnvMemoAtlas = atlas_name;
-        sNdsParticleEnvMemoPrim = prim_key;
-        sNdsParticleEnvMemoEnv = env_key;
-    }
-    if (sNdsParticleEnvMemoName == 0u)
-    {
-        gNdsParticleEnvVariantFallbackCount++;
-    }
-    return sNdsParticleEnvMemoName;
-}
-
 s32 ndsRendererSubmitParticleQuad(u32 atlas_name, const Vec3f *pos, f32 size,
                                   u32 color, u8 alpha,
                                   u32 envcolor, u32 particle_flags,
@@ -2225,7 +2031,8 @@ s32 ndsRendererSubmitParticleQuadQ8(u32 atlas_name, const s32 center[3],
     if ((particle_flags & NDS_RENDERER_PARTICLE_QUAD_ENVCOLOR) != 0u)
     {
         env_palette_name =
-            ndsRendererParticleEnvPalette(atlas_name, color, envcolor);
+            ndsRendererParticleEnvFind(
+                ndsRendererParticleSheetForName(atlas_name), color, envcolor);
     }
     return ndsRendererSubmitParticleQuadPacket(
         atlas_name, env_palette_name,
@@ -2257,10 +2064,14 @@ static s32 sNdsRendererWhispyLegCacheUp[3];
  * intentional policy: publish the current packet, then continue in the empty
  * buffer.  No source list pointer or particle lifetime is ever rewritten. */
 #define NDS_RENDERER_WHISPY_PACKET_WORDS 1024u
+/* What ndsRendererPacketBurst writes past the last word it is asked for, at most. */
+#define NDS_RENDERER_PACKET_BURST_OVER 7u
 typedef struct NDSRendererWhispyPacket
 {
-    u32 words[NDS_RENDERER_WHISPY_PACKET_WORDS];
-    u32 word_count;
+    /* (Only for a frame that is not recorded; ndsRendererWhispyPacketReserve.) */
+    u32 words[NDS_RENDERER_WHISPY_PACKET_WORDS + NDS_RENDERER_PACKET_BURST_OVER];
+    u32 waiting;                /* of them, not yet sent */
+    u32 word_count;             /* since the last flush, wherever they went */
     u32 final_texture_name;
     u32 final_texture_format;
     u32 final_palette_format;
@@ -2354,9 +2165,13 @@ ndsRendererFlushWhispyNativePacket(void)
     {
         return;
     }
-    /* The packet is filled again within the frame: its words are copied. */
-    NDS_GX_DMA0_WAIT(7u);
-    ndsGxsCopy(packet->words, word_count);
+    if (packet->waiting != 0u)
+    {
+        /* The packet is filled again within the frame: its words are copied. */
+        NDS_GX_DMA0_WAIT(7u);
+        ndsGxsCopy(packet->words, packet->waiting);
+        packet->waiting = 0u;
+    }
 
     if (packet->final_texture_name != 0u)
     {
@@ -2627,6 +2442,11 @@ ndsRendererAppendParticlePacketStateRaw(
     return TRUE;
 }
 
+/* Room for the batch's next `words`, to be written before anything else goes out. In a
+ * recorded frame it is the stream's own: they used to wait in the packet, and copying them
+ * into the stream read all of them back from main memory, 4K ticks in a picture with 28
+ * particles (2026-12-24). At the engine's port itself they still wait: a transfer may be
+ * under way there. */
 static u32 *ndsRendererWhispyPacketReserve(u32 words)
 {
     NDSRendererWhispyPacket *packet = &sNdsRendererWhispyPacket;
@@ -2637,13 +2457,42 @@ static u32 *ndsRendererWhispyPacketReserve(u32 words)
         gNdsWhispyAOTTier4PacketFallbacks++;
         return NULL;
     }
-    if (packet->word_count + words > NDS_RENDERER_WHISPY_PACKET_WORDS)
+    if (gNdsGxs.step == sizeof(u32))
     {
-        ndsRendererFlushWhispyNativePacket();
+        if ((gNdsGxs.at + words) > gNdsGxs.limit)
+        {
+            ndsGxsSpill();
+        }
+        out = (u32 *)gNdsGxs.at;
+        gNdsGxs.at = out + words;
     }
-    out = &packet->words[packet->word_count];
+    else
+    {
+        if (packet->waiting + words > NDS_RENDERER_WHISPY_PACKET_WORDS)
+        {
+            ndsRendererFlushWhispyNativePacket();
+        }
+        out = &packet->words[packet->waiting];
+        packet->waiting += words;
+    }
     packet->word_count += words;
     return out;
+}
+
+/* Words made on the stack, which is fast memory in a draw, to where they go: eight at a
+ * time, one by one they wait for main memory. The last eight are written whole, with
+ * whatever stands behind `words` in `from`; what follows writes over it. */
+static inline __attribute__((always_inline, target("arm"))) void
+ndsRendererPacketBurst(u32 *to, const u32 *from, u32 words)
+{
+    __asm__ volatile(
+        "1:  ldmia   %1!, {r3-r9, r12}\n"
+        "    subs    %2, %2, #8\n"
+        "    stmia   %0!, {r3-r9, r12}\n"
+        "    bhi     1b\n"
+        : "+r"(to), "+r"(from), "+r"(words)
+        :
+        : "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r12", "cc", "memory");
 }
 
 /* Its texture, when that changes: the quad brings the rest. */
@@ -2745,8 +2594,6 @@ static sb32 ndsRendererParticlePacketBindingFor(
     sheet = ndsRendererParticleSheetForName(texture_name);
     if (sheet < NDS_PARTICLE_SHEETS)
     {
-        u32 slot;
-
         if ((sNdsRendererParticleAtlasBinding[sheet].valid == FALSE) ||
             (sNdsRendererParticleAtlasBinding[sheet].texture_name !=
              texture_name))
@@ -2756,24 +2603,8 @@ static sb32 ndsRendererParticlePacketBindingFor(
         *out = sNdsRendererParticleAtlasBinding[sheet];
         if (env_palette_name != 0u)
         {
-            for (slot = 0u; slot < NDS_PARTICLE_ENV_VARIANT_COUNT; slot++)
-            {
-                if ((sNdsParticleEnvVariants[slot].valid != FALSE) &&
-                    ((u32)sNdsParticleEnvVariants[slot].name ==
-                     env_palette_name) &&
-                    (sNdsParticleEnvVariants[slot].sheet == sheet))
-                {
-                    out->palette_format =
-                        sNdsParticleEnvVariants[slot].palette_format;
-                    out->palette_name =
-                        sNdsParticleEnvVariants[slot].palette_name;
-                    break;
-                }
-            }
-            if (slot == NDS_PARTICLE_ENV_VARIANT_COUNT)
-            {
-                return FALSE;
-            }
+            out->palette_format = NDS_PARTICLE_ENV_FORMAT(env_palette_name);
+            out->palette_name = sNdsParticleEnvPoolPalette;
         }
         sNdsParticleBindMemo = *out;
         sNdsParticleBindMemoTexture = texture_name;
@@ -3103,51 +2934,11 @@ static s32 ndsRendererSubmitParticleQuadPacket(
     return TRUE;
 }
 
-/* The entry a view quad's environment ramp is baked in; NULL when none could
- * be, and it draws with the plain tint. */
-static const NDSParticleEnvVariant *__attribute__((noinline, target("arm")))
-ndsRendererParticleEnvFind(u32 sheet, u32 color, u32 envcolor)
-{
-    const u32 prim = NDS_PARTICLE_ENV_KEY(sheet, color & 0x7FFFu);
-    const u32 env = envcolor & 0xFFFFFF00u;
-    u32 slot = sNdsParticleEnvLastSlot;
-    NDSParticleEnvVariant *variant;
-
-    if ((sNdsParticleEnvKeys[slot].prim != prim) ||
-        (sNdsParticleEnvKeys[slot].env != env))
-    {
-        for (slot = 0u; slot < NDS_PARTICLE_ENV_VARIANT_COUNT; slot++)
-        {
-            if ((sNdsParticleEnvKeys[slot].prim == prim) &&
-                (sNdsParticleEnvKeys[slot].env == env))
-            {
-                break;
-            }
-        }
-        if (slot == NDS_PARTICLE_ENV_VARIANT_COUNT)
-        {
-            if (ndsRendererParticleEnvVariant(
-                    sNdsRendererParticleAtlasBinding[sheet].texture_name,
-                    color, envcolor) == 0u)
-            {
-                gNdsParticleEnvVariantFallbackCount++;
-                return NULL;
-            }
-            slot = sNdsParticleEnvLastSlot;
-        }
-        sNdsParticleEnvLastSlot = slot;
-    }
-    variant = &sNdsParticleEnvVariants[slot];
-    variant->epoch = sNdsParticleEnvVariantEpoch;
-    return variant;
-}
-
 /* A view quad's material, when the open batch does not already have it. (A
  * poly_alpha of its own: NDS_RENDERER_PARTICLE_POLY_OWN.) */
 static s32 __attribute__((noinline))
 ndsRendererParticleViewMaterial(const NDSRendererWhispyNativeBinding *binding,
-                                const NDSParticleEnvVariant *variant,
-                                u32 poly_alpha)
+                                u32 env_palette, u32 poly_alpha)
 {
     if (sNdsRendererParticleQuadOpen == 0u)
     {
@@ -3158,15 +2949,12 @@ ndsRendererParticleViewMaterial(const NDSRendererWhispyNativeBinding *binding,
             0u, 2u);
         sNdsRendererParticlePacketStateDirty = TRUE;
     }
-    return (variant != NULL) ?
-        ndsRendererAppendParticlePacketStateRaw(
-            binding->texture_name, binding->texture_format,
-            variant->palette_format, variant->palette_name,
-            (u32)variant->name, poly_alpha, FALSE) :
-        ndsRendererAppendParticlePacketStateRaw(
-            binding->texture_name, binding->texture_format,
-            binding->palette_format, binding->palette_name,
-            0u, poly_alpha, FALSE);
+    return ndsRendererAppendParticlePacketStateRaw(
+        binding->texture_name, binding->texture_format,
+        (env_palette != 0u) ? NDS_PARTICLE_ENV_FORMAT(env_palette) :
+                              binding->palette_format,
+        (env_palette != 0u) ? sNdsParticleEnvPoolPalette : binding->palette_name,
+        env_palette, poly_alpha, FALSE);
 }
 
 /* The open batch's coordinates grow until a view quad of `extent` fits them, ahead of
@@ -3224,7 +3012,6 @@ ndsRendererSubmitParticleViewQuad(const NDSParticleViewQuad *quad)
     NDSRendererWhispyPacket *const packet = &sNdsRendererWhispyPacket;
     const NDSRendererWhispyNativeBinding *const binding =
         &sNdsRendererParticleAtlasBinding[quad->sheet];
-    const NDSParticleEnvVariant *variant = NULL;
     const u32 columns = 1u + (quad->mirror & 1u);
     const u32 rows = 1u + ((quad->mirror >> 1) & 1u);
     const s32 half_x = quad->half_q8[0];
@@ -3239,6 +3026,10 @@ ndsRendererSubmitParticleViewQuad(const NDSParticleViewQuad *quad)
     s32 edge_y[3];
     u32 edge_s[3];
     u32 edge_t[3];
+    /* A particle's head and its four quads at most. */
+    u32 made[NDS_RENDERER_PARTICLE_HEAD_WORDS +
+             (4u * NDS_RENDERER_PARTICLE_QUAD_WORDS) +
+             NDS_RENDERER_PACKET_BURST_OVER];
     s32 z;
     s32 round;
     u32 drop;
@@ -3260,9 +3051,8 @@ ndsRendererSubmitParticleViewQuad(const NDSParticleViewQuad *quad)
     }
     if (quad->env_ramp != 0u)
     {
-        variant = ndsRendererParticleEnvFind(quad->sheet, color,
-                                             quad->env_color);
-        env_palette_name = (variant != NULL) ? (u32)variant->name : 0u;
+        env_palette_name = ndsRendererParticleEnvFind(quad->sheet, color,
+                                                      quad->env_color);
     }
     /* Under a power of two exactly when every part is. */
     extent = (ndsRendererParticleAbsQ8(center[0]) +
@@ -3298,7 +3088,8 @@ ndsRendererSubmitParticleViewQuad(const NDSParticleViewQuad *quad)
          (sNdsRendererParticleQuadTexture != binding->texture_name) ||
          (sNdsRendererParticleQuadPalette != env_palette_name)) &&
         (ndsRendererParticleViewMaterial(
-             binding, variant, NDS_RENDERER_PARTICLE_POLY_OWN) == FALSE))
+             binding, env_palette_name, NDS_RENDERER_PARTICLE_POLY_OWN) ==
+         FALSE))
     {
         return FALSE;
     }
@@ -3334,14 +3125,7 @@ ndsRendererSubmitParticleViewQuad(const NDSParticleViewQuad *quad)
 
     words = NDS_RENDERER_PARTICLE_HEAD_WORDS +
             (NDS_RENDERER_PARTICLE_QUAD_WORDS * columns * rows);
-    out = ndsRendererWhispyPacketReserve(words);
-    if (out == NULL)
-    {
-        gNdsParticlePacketFallbacks++;
-        return FALSE;
-    }
-    packet->generic_words += words;
-    out = ndsRendererParticleHead(out, color, poly_alpha);
+    out = ndsRendererParticleHead(made, color, poly_alpha);
     for (row = 0u; row < rows; row++)
     {
         const u32 y0 = (u32)edge_y[row] << 16;
@@ -3374,6 +3158,14 @@ ndsRendererSubmitParticleViewQuad(const NDSParticleViewQuad *quad)
             out += NDS_RENDERER_PARTICLE_QUAD_WORDS;
         }
     }
+    out = ndsRendererWhispyPacketReserve(words);
+    if (out == NULL)
+    {
+        gNdsParticlePacketFallbacks++;
+        return FALSE;
+    }
+    packet->generic_words += words;
+    ndsRendererPacketBurst(out, made, words);
     NDS_DIAG(gNdsParticlePacketQuads += columns * rows);
     return TRUE;
 }
