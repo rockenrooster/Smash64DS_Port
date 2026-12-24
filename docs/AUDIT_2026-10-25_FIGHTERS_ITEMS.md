@@ -14,7 +14,7 @@ implement all 11 of those". Rule for all of it: measured, and in only if it cost
 | V6 | done, b7eaba80235 |
 | V3 | done: the source's switch without substitutes 0d2ddaa7c74, the pieces of crates and barrels e1593d42c36, stone puffs and Sheik's smoke |
 | V7 | done, a32fe5f78db |
-| V4 | in work (work/n64-feet-sounds) |
+| V4 | done, 488c9ba2665: `src/port/nds_ft_slope.c`; level floors, which are most, cost a flag test |
 | S1, S2, S3 | done, b8075a5b6f7: 18 sounds, five more than listed here |
 | L4, H1 | left as they are |
 
