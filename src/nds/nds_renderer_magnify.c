@@ -154,7 +154,11 @@ void ndsRendererDrawMagnifyFrames(const NDSRendererMagnifyFrame *frames,
     glLoadIdentity();
     ndsRendererHardwareSetMatrixMode(GL_MODELVIEW);
     glLoadIdentity();
-    glBindTexture(GL_TEXTURE_2D, 0);
+    /* No texture, written behind libnds: a fighter's list binds behind it too and
+     * leaves it the name 0, so its own bind of 0 wrote nothing, and fill, rim and
+     * arrow took the tint of the last fighter's last texture. */
+    ndsRendererForgetLibndsTexture();
+    GFX_TEX_FORMAT = 0u;
     for (i = 0u; i < count; i++)
     {
         ndsGxsCopy(words, ndsRendererMagnifyWords(&frames[i], words));
