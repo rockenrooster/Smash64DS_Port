@@ -2557,6 +2557,18 @@ sb32 ftCommonDamageCheckCaptureKeepHold(FTStruct *fp)
 sb32 ftCommonDamageCheckElementSetColAnim(GObj *fighter_gobj, s32 element,
                                           s32 damage_level)
 {
+    /* Remix's damage type 7, Ganondorf's dark hits: four of its own colour
+     * scripts, by the damage level (Damage.asm begin_shadow_gfx_routine_;
+     * scripts/p4/p4_colanims.py has the rows). */
+#define NDS_P4_ELEMENT_SHADOW 7
+#define NDS_P4_COLANIM_SHADOW 0x59
+#if NDS_P4_COLANIM_LAST >= (NDS_P4_COLANIM_SHADOW + 3)
+    if (element == NDS_P4_ELEMENT_SHADOW)
+    {
+        return ftParamCheckSetFighterColAnimID(
+            fighter_gobj, NDS_P4_COLANIM_SHADOW + damage_level, 0);
+    }
+#endif
     return ndsBaseFTCommonDamageCheckElementSetColAnim(fighter_gobj, element, damage_level);
 }
 

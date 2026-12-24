@@ -49,6 +49,9 @@ EV_SETCOLANIM = 44       # remix_export.EVENTS index of SetColAnim
 CODE_COLANIMS = {
     "sheik": (0x6D,),    # SheikNSP full charge, GFXRoutine.id.SHEIK_CHARGE
     "dedede": (0x74,),   # DededeDSP full charge, GFXRoutine.id.DEDEDE_CHARGE
+    # His dark hits, by damage level: GFXRoutine.id.SHADOW_1 to _4, begun by
+    # the hit itself (Damage.asm; NDS_P4_COLANIM_SHADOW).
+    "ganondorf": (0x59, 0x5A, 0x5B, 0x5C),
 }
 
 # GMColEvent opcodes (gm/gmdef.h) -> (field widths of the first word, MSB

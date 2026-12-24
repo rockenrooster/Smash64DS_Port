@@ -412,6 +412,9 @@ u8 gSC1PGameBonusGiantImpact;
 #define NDS_GM_COL_COMMAND_SET_COLOR1(r, g, b, a) \
     NDS_GM_COL_COMMAND_SET_COLOR1_S1(), \
         NDS_GM_COL_COMMAND_SET_COLOR1_S2(r, g, b, a)
+#define NDS_GM_COL_COMMAND_SET_COLOR2(r, g, b, a) \
+    NDS_GM_COL_FIELD(nGMColEventSetColor2, 0, 6), \
+        NDS_GM_COL_COMMAND_SET_COLOR1_S2(r, g, b, a)
 #define NDS_GM_COL_COMMAND_BLEND_COLOR1_S1(frames) \
     (NDS_GM_COL_FIELD(nGMColEventBlendColor1, 0, 6) | \
      NDS_GM_COL_FIELD(frames, 6, 26))
@@ -465,6 +468,16 @@ u8 gSC1PGameBonusGiantImpact;
 #define NDS_GM_COL_COMMAND_EFFECT(joint, effect_id, flag, off_x, off_y, off_z, \
                                   rng_x, rng_y, rng_z) \
     NDS_GM_COL_COMMAND_EFFECT_S1(joint, effect_id, flag), \
+        NDS_GM_COL_COMMAND_EFFECT_S2(off_x, off_y), \
+        NDS_GM_COL_COMMAND_EFFECT_S3(off_z, rng_x), \
+        NDS_GM_COL_COMMAND_EFFECT_S4(rng_y, rng_z)
+/* The same at the item in the fighter's hand. */
+#define NDS_GM_COL_COMMAND_EFFECT_ITEM_HOLD(joint, effect_id, flag, off_x, \
+                                            off_y, off_z, rng_x, rng_y, rng_z) \
+    (NDS_GM_COL_FIELD(nGMColEventEffectItemHoldOffset, 0, 6) | \
+     NDS_GM_COL_FIELD(joint, 6, 7) | \
+     NDS_GM_COL_FIELD(effect_id, 13, 9) | \
+     NDS_GM_COL_FIELD(flag, 22, 10)), \
         NDS_GM_COL_COMMAND_EFFECT_S2(off_x, off_y), \
         NDS_GM_COL_COMMAND_EFFECT_S3(off_z, rng_x), \
         NDS_GM_COL_COMMAND_EFFECT_S4(rng_y, rng_z)
@@ -607,9 +620,17 @@ static u32 sNdsGMColScriptsFighterPikachuSpecialHi[] = {
     NDS_GM_COL_COMMAND_WAIT(2),
     NDS_GM_COL_COMMAND_GOTO(sNdsGMColScriptsFighterPikachuSpecialHi)
 };
+/* (The source's has no end: it runs on into the loop behind it.) */
+static u32 sNdsGMColScriptsFighterPikachuSpecialHiStartLoop[] = {
+    NDS_GM_COL_COMMAND_SET_COLOR1(0xFF, 0xFF, 0xFF, 0x40),
+    NDS_GM_COL_COMMAND_WAIT(1),
+    NDS_GM_COL_COMMAND_SET_COLOR1(0x00, 0xFF, 0xFF, 0x40),
+    NDS_GM_COL_COMMAND_WAIT(1),
+    NDS_GM_COL_COMMAND_GOTO(sNdsGMColScriptsFighterPikachuSpecialHiStartLoop)
+};
 static u32 sNdsGMColScriptsFighterPikachuSpecialHiStart[] = {
     NDS_GM_COL_COMMAND_PLAY_FGM(nSYAudioFGMPikachuSpecialHiStart),
-    NDS_GM_COL_COMMAND_GOTO(sNdsGMColScriptsFighterPikachuSpecialHi)
+    NDS_GM_COL_COMMAND_GOTO(sNdsGMColScriptsFighterPikachuSpecialHiStartLoop)
 };
 static u32 sNdsGMColScriptsFighterPikachuSpecialN[] = {
     NDS_GM_COL_COMMAND_LOOP_BEGIN(4),
@@ -1191,6 +1212,137 @@ static u32 sNdsGMColScriptsFighterNessAppear[] = {
     NDS_GM_COL_COMMAND_END()
 };
 
+/* The rest of the source's, 2026-12-23: until then these requests found no
+ * script, and Falcon Punch did not glow. */
+static u32 sNdsGMColScriptsFighterSamusSpecialNEnd[] = {
+    NDS_GM_COL_COMMAND_SET_LIGHT(75, 0),
+    NDS_GM_COL_COMMAND_SET_COLOR1(0xFF, 0xFF, 0xFF, 0x80),
+    NDS_GM_COL_COMMAND_WAIT(1),
+    NDS_GM_COL_COMMAND_CLEAR_COLOR_ALL(),
+    NDS_GM_COL_COMMAND_WAIT(8),
+    NDS_GM_COL_COMMAND_CLEAR_LIGHT(),
+    NDS_GM_COL_COMMAND_END()
+};
+static u32 sNdsGMColScriptsFighterSamusSpecialHi[] = {
+    NDS_GM_COL_COMMAND_SET_COLOR1(0x80, 0xFF, 0xAA, 0xBE),
+    NDS_GM_COL_COMMAND_WAIT(1),
+    NDS_GM_COL_COMMAND_SET_COLOR1(0x96, 0xFF, 0xC8, 0x8C),
+    NDS_GM_COL_COMMAND_WAIT(1),
+    NDS_GM_COL_COMMAND_SET_COLOR1(0xFF, 0xFF, 0xFF, 0x64),
+    NDS_GM_COL_COMMAND_WAIT(2),
+    NDS_GM_COL_COMMAND_CLEAR_COLOR_ALL(),
+    NDS_GM_COL_COMMAND_WAIT(1),
+    NDS_GM_COL_COMMAND_GOTO(sNdsGMColScriptsFighterSamusSpecialHi),
+    NDS_GM_COL_COMMAND_END()
+};
+static u32 sNdsGMColScriptsFighterLinkSpecialHi[] = {
+    NDS_GM_COL_COMMAND_SET_LIGHT(0, -80),
+    NDS_GM_COL_COMMAND_SET_COLOR1(0xFF, 0xAA, 0x00, 0x46),
+    NDS_GM_COL_COMMAND_WAIT(4),
+    NDS_GM_COL_COMMAND_SET_COLOR1(0xD2, 0x8C, 0x00, 0x46),
+    NDS_GM_COL_COMMAND_WAIT(4),
+    NDS_GM_COL_COMMAND_EFFECT(0, nEFKindDustHeavyDouble, 0, 0, 0, 0, 0, 0, 0),
+    NDS_GM_COL_COMMAND_GOTO(sNdsGMColScriptsFighterLinkSpecialHi)
+};
+static u32 sNdsGMColScriptsFighterCaptainSpecialN[] = {
+    NDS_GM_COL_COMMAND_SET_LIGHT(0, -80),
+    NDS_GM_COL_COMMAND_LOOP_BEGIN(20),
+    NDS_GM_COL_COMMAND_SET_COLOR1(0xFF, 0xF0, 0x78, 0x78),
+    NDS_GM_COL_COMMAND_WAIT(1),
+    NDS_GM_COL_COMMAND_SET_COLOR1(0xDC, 0x6E, 0x1E, 0x50),
+    NDS_GM_COL_COMMAND_WAIT(1),
+    NDS_GM_COL_COMMAND_LOOP_END(),
+    NDS_GM_COL_COMMAND_CLEAR_COLOR_ALL(),
+    NDS_GM_COL_COMMAND_SET_LIGHT(75, -10),
+    NDS_GM_COL_COMMAND_LOOP_BEGIN(6),
+    NDS_GM_COL_COMMAND_EFFECT(-1, nEFKindFlameLR, 0, 0, 0, 0, 0, 0, 0),
+    NDS_GM_COL_COMMAND_WAIT(4),
+    NDS_GM_COL_COMMAND_LOOP_END(),
+    NDS_GM_COL_COMMAND_CLEAR_LIGHT(),
+    NDS_GM_COL_COMMAND_END()
+};
+static u32 sNdsGMColScriptsFighterCaptainSpecialHi[] = {
+    NDS_GM_COL_COMMAND_LOOP_BEGIN(11),
+    NDS_GM_COL_COMMAND_SET_COLOR1(0xFF, 0xFF, 0x64, 0x64),
+    NDS_GM_COL_COMMAND_WAIT(1),
+    NDS_GM_COL_COMMAND_SET_COLOR1(0xFF, 0x64, 0x00, 0x5A),
+    NDS_GM_COL_COMMAND_WAIT(1),
+    NDS_GM_COL_COMMAND_CLEAR_COLOR_ALL(),
+    NDS_GM_COL_COMMAND_WAIT(1),
+    NDS_GM_COL_COMMAND_LOOP_END(),
+    NDS_GM_COL_COMMAND_END()
+};
+static u32 sNdsGMColScriptsFighterBossDeskArrange[] = {
+    NDS_GM_COL_COMMAND_SET_COLOR1(0x00, 0x00, 0x00, 0x96),
+    NDS_GM_COL_COMMAND_WAIT(1),
+    NDS_GM_COL_COMMAND_GOTO(sNdsGMColScriptsFighterBossDeskArrange),
+    NDS_GM_COL_COMMAND_END()
+};
+static u32 sNdsGMColScriptsFighterBossOkuhikouki[] = {
+    NDS_GM_COL_COMMAND_EFFECT(0, nEFKindSparkleWhite, 0, 0, 0, 0, 180, 180, 180),
+    NDS_GM_COL_COMMAND_WAIT(2),
+    NDS_GM_COL_COMMAND_GOTO(sNdsGMColScriptsFighterBossOkuhikouki)
+};
+static u32 sNdsGMColScriptsFighterBossOkupunch[] = {
+    NDS_GM_COL_COMMAND_EFFECT(0, nEFKindDustExpandLarge, 0, 0, 400, 0, 0, 0, 0),
+    NDS_GM_COL_COMMAND_WAIT(1),
+    NDS_GM_COL_COMMAND_GOTO(sNdsGMColScriptsFighterBossOkupunch),
+    NDS_GM_COL_COMMAND_END()
+};
+static u32 sNdsGMColScriptsFighterBossYubideppou2[] = {
+    NDS_GM_COL_COMMAND_SET_LIGHT(90, 0),
+    NDS_GM_COL_COMMAND_SET_COLOR1(0x5A, 0x00, 0x00, 0x14),
+    NDS_GM_COL_COMMAND_BLEND_COLOR1(60, 0x5A, 0x00, 0x00, 0xA0),
+    NDS_GM_COL_COMMAND_WAIT(60),
+    NDS_GM_COL_COMMAND_SET_COLOR1(0x5A, 0x00, 0x00, 0xA0),
+    NDS_GM_COL_COMMAND_WAIT(500),
+    NDS_GM_COL_COMMAND_END()
+};
+static u32 sNdsGMColScriptsFighterBossYubideppou3[] = {
+    NDS_GM_COL_COMMAND_SET_LIGHT(90, 0),
+    NDS_GM_COL_COMMAND_SET_COLOR1(0xFF, 0xFF, 0xFF, 0x28),
+    NDS_GM_COL_COMMAND_SET_COLOR2(0xFF, 0xFF, 0xFF, 0xFF),
+    NDS_GM_COL_COMMAND_WAIT(2),
+    NDS_GM_COL_COMMAND_SET_COLOR1(0x5A, 0x00, 0x00, 0xA0),
+    NDS_GM_COL_COMMAND_BLEND_COLOR1(40, 0x5A, 0x00, 0x00, 0x0A),
+    NDS_GM_COL_COMMAND_WAIT(40),
+    NDS_GM_COL_COMMAND_CLEAR_COLOR_ALL(),
+    NDS_GM_COL_COMMAND_WAIT(500),
+    NDS_GM_COL_COMMAND_END()
+};
+static u32 sNdsGMColScriptsFighterStarRod[] = {
+    NDS_GM_COL_COMMAND_EFFECT_ITEM_HOLD(-2, nEFKindStarRodSpark, 0, 0, 250, 0, 100, 100, 100),
+    NDS_GM_COL_COMMAND_WAIT(2),
+    NDS_GM_COL_COMMAND_GOTO(sNdsGMColScriptsFighterStarRod)
+};
+static u32 sNdsGMColScriptsFighterBat[] = {
+    NDS_GM_COL_COMMAND_SET_LIGHT(75, -10),
+    NDS_GM_COL_COMMAND_EFFECT_ITEM_HOLD(-2, nEFKindSparkleWhiteScale, 0, 0, 200, 0, 90, 90, 90),
+    NDS_GM_COL_COMMAND_SET_COLOR1(0xFF, 0xFF, 0x00, 0x78),
+    NDS_GM_COL_COMMAND_WAIT(1),
+    NDS_GM_COL_COMMAND_SET_COLOR1(0x80, 0x00, 0x00, 0x78),
+    NDS_GM_COL_COMMAND_WAIT(1),
+    NDS_GM_COL_COMMAND_CLEAR_COLOR_ALL(),
+    NDS_GM_COL_COMMAND_WAIT(2),
+    NDS_GM_COL_COMMAND_GOTO(sNdsGMColScriptsFighterBat)
+};
+static u32 sNdsGMColScriptsItemBombHeiCritical[] = {
+    NDS_GM_COL_COMMAND_SET_COLOR1(0xFF, 0xFF, 0x00, 0x8C),
+    NDS_GM_COL_COMMAND_BLEND_COLOR1(8, 0x80, 0x00, 0x00, 0x8C),
+    NDS_GM_COL_COMMAND_WAIT(8),
+    NDS_GM_COL_COMMAND_SET_COLOR1(0x80, 0x00, 0x00, 0x8C),
+    NDS_GM_COL_COMMAND_BLEND_COLOR1(8, 0xFF, 0xFF, 0x00, 0x8C),
+    NDS_GM_COL_COMMAND_WAIT(8),
+    NDS_GM_COL_COMMAND_GOTO(sNdsGMColScriptsItemBombHeiCritical)
+};
+static u32 sNdsGMColScriptsItemHammerEnd[] = {
+    NDS_GM_COL_COMMAND_SET_COLOR1(0xFF, 0xFF, 0x00, 0x8C),
+    NDS_GM_COL_COMMAND_WAIT(1),
+    NDS_GM_COL_COMMAND_SET_COLOR1(0x80, 0x00, 0x00, 0x8C),
+    NDS_GM_COL_COMMAND_WAIT(1),
+    NDS_GM_COL_COMMAND_GOTO(sNdsGMColScriptsItemHammerEnd)
+};
+
 GMColDesc dGMColScriptsDescs[NDS_GM_COL_DESC_COUNT] = {
     [nGMColAnimFighterComPlayer] =
         { sNdsGMColScriptsFighterComPlayer, 1, FALSE },
@@ -1268,6 +1420,34 @@ GMColDesc dGMColScriptsDescs[NDS_GM_COL_DESC_COUNT] = {
         { sNdsGMColScriptsFighterFoxSpecialHiStart, 60, TRUE },
     [nGMColAnimFighterFoxSpecialHi] =
         { sNdsGMColScriptsFighterFoxSpecialHi, 60, TRUE },
+    [nGMColAnimFighterLinkSpecialHi] =
+        { sNdsGMColScriptsFighterLinkSpecialHi, 60, TRUE },
+    [nGMColAnimFighterSamusSpecialHi] =
+        { sNdsGMColScriptsFighterSamusSpecialHi, 60, TRUE },
+    [nGMColAnimFighterSamusSpecialNEnd] =
+        { sNdsGMColScriptsFighterSamusSpecialNEnd, 60, TRUE },
+    [nGMColAnimFighterCaptainSpecialN] =
+        { sNdsGMColScriptsFighterCaptainSpecialN, 60, TRUE },
+    [nGMColAnimFighterCaptainSpecialHi] =
+        { sNdsGMColScriptsFighterCaptainSpecialHi, 60, TRUE },
+    [nGMColAnimFighterBossDeskArrange] =
+        { sNdsGMColScriptsFighterBossDeskArrange, 60, TRUE },
+    [nGMColAnimFighterBossOkuhikouki] =
+        { sNdsGMColScriptsFighterBossOkuhikouki, 60, TRUE },
+    [nGMColAnimFighterBossOkupunch] =
+        { sNdsGMColScriptsFighterBossOkupunch, 60, TRUE },
+    [nGMColAnimFighterBossYubideppou2] =
+        { sNdsGMColScriptsFighterBossYubideppou2, 60, TRUE },
+    [nGMColAnimFighterBossYubideppou3] =
+        { sNdsGMColScriptsFighterBossYubideppou3, 60, TRUE },
+    [nGMColAnimFighterStarRod] =
+        { sNdsGMColScriptsFighterStarRod, 10, TRUE },
+    [nGMColAnimFighterBat] =
+        { sNdsGMColScriptsFighterBat, 60, TRUE },
+    [nGMColAnimItemBombHeiCritical] =
+        { sNdsGMColScriptsItemBombHeiCritical, 60, TRUE },
+    [nGMColAnimItemHammerEnd] =
+        { sNdsGMColScriptsItemHammerEnd, 60, TRUE },
     [nGMColAnimFighterPikachuAttackS4] =
         { sNdsGMColScriptsFighterPikachuAttackS4, 60, TRUE },
     [nGMColAnimFighterPikachuSpecialHiStart] =

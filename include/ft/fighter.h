@@ -4885,12 +4885,23 @@ enum {
     nGMColAnimFighterFuraSleep = 38,
     nGMColAnimFighterMarioSpecialN = 39,
     nGMColAnimFighterMarioAppeal = 40,
-    nGMColAnimFighterDonkeySpecialNLoop = 41,
-    nGMColAnimFighterDonkeySpecialNEnd = 42,
-    nGMColAnimFighterUnknown1 = 43,
-    nGMColAnimFighterFoxSpecialLw = 46,
-    nGMColAnimFighterFoxSpecialHiStart = 47,
-    nGMColAnimFighterFoxSpecialHi = 48,
+    /* 41 TO 49 BY WHAT LIES THERE. The decompilation's own names of these nine
+     * (gm/gmdef.h) stand in another order than its table of the scripts
+     * (gm/gmcolscripts.c dGMColScriptsDescs), and the table is right: Fox's
+     * moves ask for 41 to 43 and 47, Donkey Kong's for 48 and 49, Link's for
+     * 44, Samus's for 45 and 47. By the names Fox's reflector flashed like
+     * Donkey Kong's punch until 2026-12-23, and his blaster like the start of
+     * Fire Fox (scripts/effects/test_colour_scripts.py). */
+    nGMColAnimFighterFoxSpecialLw = 41,
+    nGMColAnimFighterFoxSpecialHiStart = 42,
+    nGMColAnimFighterFoxSpecialHi = 43,
+    nGMColAnimFighterLinkSpecialHi = 44,
+    nGMColAnimFighterSamusSpecialHi = 45,
+    nGMColAnimFighterUnknown1 = 46,
+    nGMColAnimFighterSamusSpecialNEnd = 47,
+    nGMColAnimFighterDonkeySpecialNLoop = 48,
+    nGMColAnimFighterDonkeySpecialNEnd = 49,
+    nGMColAnimFighterCaptainSpecialN = 50,
     /* BattleShip gmdef.h: Kirby's five Stone scripts sit between Captain's
      * SpecialN (50) and Pikachu's block; ftkirby.h's STONE_COLANIM_ID_HIGH/
      * MID/LOW are 0x33..0x35. */
@@ -4908,13 +4919,18 @@ enum {
     nGMColAnimFighterPikachuSpecialN = 59,
     nGMColAnimFighterPikachuSpecialLwHit = 60,
     nGMColAnimFighterPikachuSpecialLwEnd = 61,
-    /* Ness's five follow Captain's SpecialHi (62); ftness.h's
-     * PSYCHICMAGNET_COLANIM_ID is 0x3F. */
+    nGMColAnimFighterCaptainSpecialHi = 62,
+    /* Ness's five; ftness.h's PSYCHICMAGNET_COLANIM_ID is 0x3F. */
     nGMColAnimFighterNessSpecialLwHold = 63,
     nGMColAnimFighterNessSpecialLwHit = 64,
     nGMColAnimFighterNessSpecialHiHold = 65,
     nGMColAnimFighterNessSpecialHiJibaku = 66,
     nGMColAnimFighterNessAppear = 67,
+    nGMColAnimFighterBossDeskArrange = 68,
+    nGMColAnimFighterBossOkuhikouki = 69,
+    nGMColAnimFighterBossOkupunch = 70,
+    nGMColAnimFighterBossYubideppou2 = 71,
+    nGMColAnimFighterBossYubideppou3 = 72,
     nGMColAnimFighterHammer = 73,
     /* P2-5 Hammer expiry (ithammer.c:122). Counted from the same enum start
      * that gives FighterHammer 73 above. */
@@ -4922,6 +4938,8 @@ enum {
     nGMColAnimItemBombHeiCritical = 77,
     nGMColAnimItemHammerEnd = 78,
     nGMColAnimFighterStar = 74,
+    nGMColAnimFighterStarRod = 75,
+    nGMColAnimFighterBat = 76,
     nGMColAnimItemLinkBombCritical = 79,
     nGMColAnimFighterChallenger = 80,
     nGMColAnimScreenFlashDeadExplode = 81,
