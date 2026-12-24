@@ -1628,6 +1628,20 @@ static sb32 ndsP4TablesRead(FILE *file, u32 at, void *dst, u32 bytes, u32 sum)
     return FALSE;
 }
 
+/* The clips of a VS battle are asked for by the rows of its fighters' motions: while it
+ * loads, the clip stream gets their part of its directory (nds_reloc_assets.c). */
+static void ndsP4KnowClips(const FTMotionDesc *motion, u32 count)
+{
+    if (ndsSceneIsVSBattle() == FALSE)
+    {
+        return;
+    }
+    for (; count != 0u; count--, motion++)
+    {
+        ndsRelocAssetFighterStreamKnow((u32)motion->anim_file_id);
+    }
+}
+
 const NDSP4TablesHeader *ndsP4LoadTables(u32 content)
 {
     const NDSP4Fighter *f = ndsP4Fighter(content);
@@ -1689,18 +1703,8 @@ const NDSP4TablesHeader *ndsP4LoadTables(u32 content)
     sNdsP4Tables[content] = t;
     sNdsP4TablesGeneration[content] = gNdsTaskmanHeapGeneration;
     f->data->mainmotion = (FTMotionDescArray *)(void *)((u8 *)t + t->motion_off);
-    if (ndsSceneIsVSBattle() != FALSE)
-    {
-        const FTMotionDesc *motion = (const FTMotionDesc *)(const void *)
-            ((const u8 *)t + t->motion_off);
-        u32 left;
-
-        for (left = t->motion_count; left != 0u; left--, motion++)
-        {
-            ndsRelocAssetFighterStreamKnow((u32)motion->anim_file_id);
-        }
-    }
-
+    ndsP4KnowClips((const FTMotionDesc *)(const void *)
+                       ((const u8 *)t + t->motion_off), t->motion_count);
     return t;
 }
 
@@ -2301,6 +2305,9 @@ FTData *ndsP4KirbyMatchData(void)
     if (ndsP4KirbyMatchLoaded() == FALSE)
     {
         sNdsP4KirbyMotions = ndsP4KirbyLoadMotions();
+        /* (All powers': the rows do not say whose they are.) */
+        ndsP4KnowClips(sNdsP4KirbyMotions + NDS_P4_KIRBY_MOTION_FIRST,
+                       NDS_P4_KIRBY_MOTION_COUNT);
         sNdsP4KirbyScriptFile = lbRelocGetExternHeapFile(
             id, syTaskmanMalloc(lbRelocGetFileSize(id), 0x10));
         /* The powers' Remix hat textures (their images read them as foreign

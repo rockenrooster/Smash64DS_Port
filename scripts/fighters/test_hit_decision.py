@@ -42,10 +42,9 @@ DRIVER = r'''
 #include <string.h>
 #include <ft/fighter.h>
 #include <sys/objman.h>
-#include <sys/taskman.h>
 #include <nds/nds_hurtbox_pair.h>
 enum { JOINTS = 12, BOXES = 11, ATTACKS = 8 };
-SYMallocRegion gSYTaskmanGeneralHeap;
+FTParts *sFTManagerPartsAllocBuf;
 typedef struct {
     f32 joint[JOINTS][9];               /* translate, rotate, scale */
     s32 parent[JOINTS], kept[JOINTS];   /* kept: on a local the source holds (ftParamSetAnimLocks) */
