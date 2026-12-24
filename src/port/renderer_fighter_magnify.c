@@ -143,6 +143,12 @@ ndsFighterMagnifyPosition(s32 px, s32 py, s32 scale_q12, s32 *x, s32 *y)
     }
 }
 
+static s32 __attribute__((noinline, cold))
+ndsFighterMagnifyScaled(s32 x_q12, s32 to, s32 from)
+{
+    return (s32)ndsHwMathDivideFast((s64)x_q12 * to, from);
+}
+
 /* Source pixels at Q12 (under 2^25) -> DS pixels at Q12, toward zero, the battle
  * 3D's mapping: 300 x 220 onto 256 x 192. Any other viewport (How to Play's is 150
  * high) is divided by. In ARM code, where a constant divides without a call. */
@@ -151,7 +157,7 @@ static inline __attribute__((always_inline)) s32 ndsFighterMagnifyPixelsX(s32 x_
     const s32 width = gGMCameraStruct.viewport_width;
 
     return (width == 300) ? ((x_q12 * 64) / 75) :
-        (s32)ndsHwMathDivideFast((s64)x_q12 * 256, width);
+        ndsFighterMagnifyScaled(x_q12, 256, width);
 }
 
 static inline __attribute__((always_inline)) s32 ndsFighterMagnifyPixelsY(s32 y_q12)
@@ -159,7 +165,7 @@ static inline __attribute__((always_inline)) s32 ndsFighterMagnifyPixelsY(s32 y_
     const s32 height = gGMCameraStruct.viewport_height;
 
     return (height == 220) ? ((y_q12 * 48) / 55) :
-        (s32)ndsHwMathDivideFast((s64)y_q12 * 192, height);
+        ndsFighterMagnifyScaled(y_q12, 192, height);
 }
 
 /* What the glasses of a frame share: the source's scale, and half the fighter's
@@ -255,6 +261,55 @@ static void ndsFighterMagnifyProjection(const DObj *topn)
     m->m[3][3] = (s32)(k * 4096);
 }
 
+/* THE ARROWS AT THE SIDES (2026-12-23). For a fighter who is out of the picture farther
+ * to the left or right than up or down, the source shows three triangles in a row at
+ * that edge, one after the other. All of it is the source's:
+ * - the place: a root at -134 and one at 134 turned by half a turn, at half height
+ *   (ifCommonPlayerArrowsInitInterface), and the triangles 5, 16 and 27 from it (the
+ *   joints at 0x188 of its file IFCommonPlayer);
+ * - the size: corners at (5, 0), (-5, -5) and (-5, 5) (0x80 in that file), in pixels of
+ *   the picture about its centre, y up (gmCameraOrthoLookAtFuncMatrix);
+ * - the colour: full red at 0x80 of 0xff, over the picture without a look at its depth
+ *   (dIFCommonPlayerArrowsDisplayList), under the glasses, whose camera comes after;
+ * - the order: each joint's flags, which its animation sets, nine ticks round (0x270 in
+ *   the file, ifCommonPlayerArrowsLeftProcUpdate and ...Right...).
+ * Which are to be seen is gmCameraPlayerArrowsProcDisplay's to say
+ * (battleship_gmcamera_fixed.c). */
+#define NDS_FIGHTER_MAGNIFY_ARROWS_ROOT 134
+static u8 sNdsFighterMagnifyArrows;     /* a bit a joint: left 0-2, right 3-5 */
+
+void ndsFighterMagnifyArrows(u32 seen)
+{
+    sNdsFighterMagnifyArrows = (u8)seen;
+}
+
+/* The corners of those to be seen, in DS pixels at Q12; returns how many. */
+static u32 __attribute__((noinline, target("arm")))
+ndsFighterMagnifyArrowCorners(u32 seen, s32 (*to)[2])
+{
+    static const u8 along[3] = { 5u, 16u, 27u };
+    static const s8 corner[3][2] = { { 5, 0 }, { -5, -5 }, { -5, 5 } };
+    u32 count = 0u;
+    u32 i;
+    u32 k;
+
+    for (i = 0u; i < 6u; i++)
+    {
+        const s32 turn = (i < 3u) ? 1 : -1;
+
+        for (k = 0u; (((seen >> i) & 1u) != 0u) && (k < 3u); k++, count++)
+        {
+            const s32 x = ((s32)along[i % 3u] - NDS_FIGHTER_MAGNIFY_ARROWS_ROOT +
+                           corner[k][0]) * turn;
+            const s32 y = corner[k][1] * turn;
+
+            to[count][0] = (128 << 12) + ndsFighterMagnifyPixelsX(x * 4096);
+            to[count][1] = (96 << 12) - ndsFighterMagnifyPixelsY(y * 4096);
+        }
+    }
+    return count;
+}
+
 static unsigned int ndsFighterMagnifySubmitOnHotStack(void *arg)
 {
     GObj *const fighter_gobj = arg;
@@ -277,9 +332,12 @@ static void ndsFighterMagnifyDrawAll(void)
 {
     NDSRendererMagnifyFrame frames[GMCOMMON_PLAYERS_MAX];
     NDSFighterMagnifyLens lens;
+    s32 arrows[NDS_RENDERER_MAGNIFY_ARROW_CORNERS][2];
+    const u32 seen = sNdsFighterMagnifyArrows;
     u32 count = 0u;
     u32 slot;
 
+    sNdsFighterMagnifyArrows = 0u;
     if ((gIFCommonPlayerInterface.is_magnify_display == FALSE) ||
         (gGMCameraGObj == NULL) || (gGMCameraStruct.viewport_width <= 0) ||
         (gGMCameraStruct.viewport_height <= 0))
@@ -346,9 +404,11 @@ static void ndsFighterMagnifyDrawAll(void)
                                    gMPCollisionGroundData->fog_color.g,
                                    gMPCollisionGroundData->fog_color.b) : 0u;
     }
-    if (count != 0u)
+    if ((count | seen) != 0u)
     {
         ndsPlatformReset3DViewport();
-        ndsRendererDrawMagnifyFrames(frames, count);
+        ndsRendererDrawMagnifyFrames(frames, count, (const s32 (*)[2])arrows,
+                                     (seen != 0u) ?
+                                         ndsFighterMagnifyArrowCorners(seen, arrows) : 0u);
     }
 }
