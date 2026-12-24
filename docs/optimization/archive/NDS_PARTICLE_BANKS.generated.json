@@ -774,20 +774,20 @@
     },
     "animation_sheets": 8,
     "animation_texels": 67472,
-    "atlas_bytes": 139264,
+    "atlas_bytes": 163840,
     "atlas_height": 64,
     "atlas_width": 128,
     "base_sheets": 9,
-    "budget_bytes": 139264,
+    "budget_bytes": 163840,
     "bytes": 41904,
     "cell_cap": 64,
     "excluded": [],
     "frame_cap": 1,
-    "frame_count": 193,
+    "frame_count": 207,
     "held_frames": {
       "25": 2
     },
-    "palette_bytes": 1088,
+    "palette_bytes": 1280,
     "palette_entries": 32,
     "palette_sheet_entries": [
       32,
@@ -806,11 +806,15 @@
       32,
       17,
       32,
-      32
+      32,
+      1,
+      8,
+      8
     ],
     "palette_stride_bytes": 64,
     "sheet_bytes": 8192,
-    "sheets": 17
+    "sheets": 20,
+    "soft_sheets": 3
   },
   "reach": {
     "p1_seams": [

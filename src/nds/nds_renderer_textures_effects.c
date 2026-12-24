@@ -1909,6 +1909,7 @@ s32 ndsNativeThunderGroundReleaseOneCoverageTexture(void);
 
 s32 ndsFtrLeanAdmitOpenHoles(void);
 void ndsFtrLeanAdmitCloseHoles(void);
+static u32 ndsFtrLeanAdmitHolesClosed(void);
 /* Uploads that took A+B's holes (ndsFtrLeanAdmitOpenHoles). */
 volatile u32 gNdsFtrAdmitHoleUploads;
 
@@ -1956,9 +1957,17 @@ static s32 ndsRendererHardwareEvictIdleTexture(
     return FALSE;
 }
 
+/* nds_renderer_particles.c */
+static s32 ndsRendererParticleSoftRelease(void);
+
 static s32 ndsRendererHardwareEvictTexture(
     const NDSRendererHardwareTextureCacheEntry *exclude)
 {
+    /* A finer copy of an image goes before anything a match needs. */
+    if (ndsRendererParticleSoftRelease() != FALSE)
+    {
+        return TRUE;
+    }
     /* What the frames still to be shown use goes last. */
     if (((sNdsRendererFramesBehind != 0u) &&
          (ndsRendererHardwareEvictIdleTexture(
