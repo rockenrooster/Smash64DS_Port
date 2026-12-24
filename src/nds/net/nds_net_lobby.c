@@ -7,13 +7,15 @@
  *             selected, costume, cursor state, puck x s16, puck y s16, cursor
  *             x s16, cursor y s16), the host's build id (8 bytes) and its
  *             stage-select cursor cell (u8). Doubles as the room beacon.
- *   JOIN_REQ  guest -> host: nonce u32, name (10 bytes), build id (8 bytes)
+ *   JOIN_REQ  guest -> host: nonce u32, name (10 bytes), build id (8 bytes),
+ *             its heap u16 (ndsNetBattleArenaBytes)
  *   JOIN_ACK  host -> all: target MAC (6), port u8, result u8 (0 = in,
  *             1 = full or closed, 2 = a different build)
  *   PROPOSE   guest -> host, every 2 frames: port u8, pad, its 16-byte slot
  *   LEAVE     guest -> host: port u8; host -> all with port 0xFF: room closed
  *   START     host -> all: seed u32, delay u8, host port u8, human mask u8,
- *             pad, four transfer-state handicaps, then the descriptor
+ *             pad, four transfer-state handicaps, then the descriptor and
+ *             the least heap u16
  *   START_ACK guest -> host: port u8
  *
  * The transport's sender MAC, never a self-asserted port, identifies a guest:
@@ -59,6 +61,7 @@
 #define NDS_NET_SLOT_BYTES         16u
 #define NDS_NET_DESC_BYTES         50u
 #define NDS_NET_BUILD_ID_BYTES     8u
+#define NDS_NET_ARENA_BYTES        2u
 #define NDS_NET_BUILD_ID_PATH      "nitro:/net/build.id"
 /* After the slots and the build identity: the host's stage-select cursor
  * cell, its save's unlock mask (plan 7.1: the host's unlocks govern the room),
@@ -80,6 +83,7 @@
 #define NDS_NET_LOBBY_BODY_BYTES (NDS_NET_LOBBY_P7_AT + NDS_NET_LOBBY_P7_BYTES)
 
 extern void ndsNetLinkGetUserName(char out[NDS_NET_NAME_LEN + 1u]);
+extern size_t ndsTaskmanArenaSize(void);
 
 typedef struct NdsNetMember
 {
@@ -87,6 +91,7 @@ typedef struct NdsNetMember
     u8 has_proposal;
     u8 start_acked;
     u8 present;          /* proposing from the lobby since the last match */
+    u16 arena;           /* its heap, in units of ndsNetBattleArenaBytes */
     u8 mac[6];
     char name[NDS_NET_NAME_LEN + 1u];
     u32 last_heard;
@@ -453,9 +458,15 @@ uint32_t ndsNetJoinSees(void)
     return best;
 }
 
+static u32 ndsNetArenaUnits(void)
+{
+    return (u32)ndsTaskmanArenaSize() >> NDS_NET_ARENA_SHIFT;
+}
+
 static void ndsNetJoinSend(void)
 {
-    u8 buf[NDS_NET_HDR_BYTES + 4u + NDS_NET_NAME_LEN + NDS_NET_BUILD_ID_BYTES];
+    u8 buf[NDS_NET_HDR_BYTES + 4u + NDS_NET_NAME_LEN + NDS_NET_BUILD_ID_BYTES +
+           NDS_NET_ARENA_BYTES];
     u32 n;
 
     sJoinResentFrame = sFrame;
@@ -466,6 +477,8 @@ static void ndsNetJoinSend(void)
     n += NDS_NET_NAME_LEN;
     memcpy(buf + n, sBuildId, NDS_NET_BUILD_ID_BYTES);
     n += NDS_NET_BUILD_ID_BYTES;
+    ndsNetPut16(buf + n, ndsNetArenaUnits());
+    n += NDS_NET_ARENA_BYTES;
     ndsNetSend(buf, n);
 }
 
@@ -551,7 +564,7 @@ static void ndsNetHostJoin(const u8 *src, const u8 *body, u32 len)
 
     if (len < 4u + NDS_NET_NAME_LEN)
         return;
-    if (len < 4u + NDS_NET_NAME_LEN + NDS_NET_BUILD_ID_BYTES ||
+    if (len < 4u + NDS_NET_NAME_LEN + NDS_NET_BUILD_ID_BYTES + NDS_NET_ARENA_BYTES ||
         memcmp(body + 4u + NDS_NET_NAME_LEN, sBuildId, NDS_NET_BUILD_ID_BYTES) != 0)
     {
         /* Plan 7.1: a different build never joins (it would desync). */
@@ -588,6 +601,9 @@ static void ndsNetHostJoin(const u8 *src, const u8 *body, u32 len)
             }
         }
     }
+    if (port < NDS_NET_PORTS)
+        sMembers[port].arena = (u16)ndsNetGet16(
+            body + 4u + NDS_NET_NAME_LEN + NDS_NET_BUILD_ID_BYTES);
 answer:
     n = ndsNetHeaderWrite(buf, NDS_NET_KIND_JOIN_ACK, sSession);
     memcpy(buf + n, src, 6);
@@ -678,7 +694,7 @@ static void ndsNetGuestStart(const u8 *body, u32 len)
     u32 mask;
     u32 i;
 
-    if (len < 8u + 4u + NDS_NET_DESC_BYTES)
+    if (len < 8u + 4u + NDS_NET_DESC_BYTES + NDS_NET_ARENA_BYTES)
         return;
     seed = ndsNetGet32(body);
     if ((sStartReady != 0u) ||
@@ -700,6 +716,7 @@ static void ndsNetGuestStart(const u8 *body, u32 len)
         gSCManagerTransferBattleState.players[i].handicap = body[8 + i];
     ndsNetLockstepConfigure(sSession, sLocalPort, host_port, mask);
     ndsNetLockstepSetSeed(seed);
+    ndsNetLockstepSetArena(ndsNetGet16(body + 12u + NDS_NET_DESC_BYTES));
     sPhase = NDS_NET_PHASE_MATCH;
     /* Accepted, not yet committed: the host may still withdraw the start if
      * another guest (or this one's ACKs) never reaches it. */
@@ -1291,7 +1308,8 @@ static void ndsNetLabSweepDescriptor(NdsMatchConfig *cfg)
 
 int ndsNetLobbyHostStartMatch(void)
 {
-    u8 buf[NDS_NET_HDR_BYTES + 12u + NDS_NET_DESC_BYTES];
+    u8 buf[NDS_NET_HDR_BYTES + 12u + NDS_NET_DESC_BYTES + NDS_NET_ARENA_BYTES];
+    u32 arena = ndsNetArenaUnits();
     const u32 seed = ((u32)cpuGetTiming() * 2246822519u) ^ (sFrame * 3266489917u) ^ sSession;
     u32 n;
     u32 p;
@@ -1301,7 +1319,11 @@ int ndsNetLobbyHostStartMatch(void)
     if (sRole != NDS_NET_ROLE_HOST)
         return -1;
     for (p = 1u; p < NDS_NET_PORTS; p++)
+    {
         sMembers[p].start_acked = 0u;
+        if ((sMembers[p].active != 0u) && (sMembers[p].arena < arena))
+            arena = sMembers[p].arena;
+    }
     sStartRound = seed;
     sPhase = NDS_NET_PHASE_MATCH;
     memset(buf, 0, sizeof(buf));
@@ -1324,6 +1346,8 @@ int ndsNetLobbyHostStartMatch(void)
     }
     ndsNetDescriptorWrite(buf + n + 12, &gNdsMatchConfig);
     n += 12u + NDS_NET_DESC_BYTES;
+    ndsNetPut16(buf + n, arena);
+    n += NDS_NET_ARENA_BYTES;
 
     for (f = 0u; f < NDS_NET_START_TIMEOUT; f++)
     {
@@ -1366,6 +1390,7 @@ int ndsNetLobbyHostStartMatch(void)
     gNdsNetLobbyStarts++;
     ndsNetLockstepConfigure(sSession, 0u, 0u, sHumanMask);
     ndsNetLockstepSetSeed(seed);
+    ndsNetLockstepSetArena(arena);
     return 0;
 }
 

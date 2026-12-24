@@ -72,6 +72,8 @@ static inline uint32_t ndsNetHeaderRead(const uint8_t *buf, uint32_t len,
 void ndsNetLockstepConfigure(uint32_t session, uint32_t local_port,
                              uint32_t host_port, uint32_t human_mask);
 void ndsNetLockstepSetSeed(uint32_t seed);
+/* The least heap of the match's consoles (ndsNetBattleArenaBytes). */
+void ndsNetLockstepSetArena(uint32_t units);
 void ndsNetLockstepDisarm(void);
 
 #endif

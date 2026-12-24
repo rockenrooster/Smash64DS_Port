@@ -248,7 +248,8 @@ void ndsSCVSBattleManagerFuncUpdate(SYTaskmanSetup *setup)
     SYTaskmanSetup ds_setup = *setup;
 
     ds_setup.scene_setup.arena_start = ndsTaskmanArenaStart();
-    ds_setup.scene_setup.arena_size = ndsTaskmanArenaSize();
+    ds_setup.scene_setup.arena_size =
+        ndsNetBattleArenaBytes((u32)ndsTaskmanArenaSize());
     if (ds_setup.scene_setup.func_update == ndsBaseSCVSBattleFuncUpdate)
     {
         ds_setup.scene_setup.func_update = scVSBattleFuncUpdate;

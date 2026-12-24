@@ -35,6 +35,16 @@ void ndsNetLockstepDisarm(void);
  * source's setup runs: installs the agreed seed once per match. */
 void ndsNetBattleSceneStart(void);
 
+/* THE MEMORY OF A WIRELESS MATCH (2026-12-24). The game's heap is what libc has left when
+ * it starts, and that goes by the card: the map of where the ROM's pieces lie on it, what
+ * reading its file system takes, a second card in a DSi. The source looks at the heap that
+ * is left (ifCommonSetMaxNumGObj), so consoles with different heaps must not play on; the
+ * first digest saw it, and two DS with different cards could not play together at all.
+ * Now each says how much it has as it joins, START tells the least of all, in units of 256
+ * bytes, and every console's battle takes that. `own`: this console's. */
+#define NDS_NET_ARENA_SHIFT 8u
+uint32_t ndsNetBattleArenaBytes(uint32_t own);
+
 /* Battle loop seams (src/nds/nds_battle.c). */
 void ndsNetBattleBegin(void);
 void ndsNetBattleGate(void);                  /* blocks until the tick can run */

@@ -132,6 +132,7 @@ volatile u32 gNdsNetWaitTicks;
 
 static u32 sNetSession;
 static u32 sNetHostPort;
+static u32 sNetArenaUnits;
 /* Records: one u32 per (port, tick): buttons | stick_x << 16 | stick_y << 24. */
 static u32 sNetRecords[NDS_NET_PORTS][NDS_NET_RING_TICKS];
 /* Next tick whose record this console does not hold, per port. */
@@ -605,6 +606,19 @@ void ndsNetLockstepConfigure(uint32_t session, uint32_t local_port,
     gNdsNetSessionState = NDS_NET_SESSION_RUNNING;
 }
 
+void ndsNetLockstepSetArena(uint32_t units)
+{
+    sNetArenaUnits = units;
+}
+
+uint32_t ndsNetBattleArenaBytes(uint32_t own)
+{
+    const u32 least = sNetArenaUnits << NDS_NET_ARENA_SHIFT;
+
+    return ((gNdsNetSessionState == NDS_NET_SESSION_RUNNING) && (least != 0u) &&
+            (least < own)) ? least : own;
+}
+
 /* --- Battle loop seams ---------------------------------------------------- */
 
 
@@ -953,7 +967,7 @@ void ndsNetBattleInstallTick(void)
  * digest, a difference ends the match at once like any divergence.
  * The arena's address is not compared: it still varies with the boot
  * environment (plan 7.2 item 4). */
-static u32 ndsNetSetupDigest(void)
+static u32 ndsNetSetupDigest(void)      /* (all have the least one's: ndsNetBattleArenaBytes) */
 {
     const u32 size = (u32)((uintptr_t)gSYTaskmanGeneralHeap.end -
                            (uintptr_t)gSYTaskmanGeneralHeap.start);
