@@ -116,7 +116,7 @@ typedef struct { s32 m[4][4]; } NDSRendererMatrix20p12;
 typedef struct { u32 texture_name, texture_format, palette_format; s32 palette_name; u32 valid; } NDSRendererWhispyNativeBinding;
 #define NDS_RENDERER_WHISPY_PACKET_WORDS 1024u
 typedef struct { u32 words[NDS_RENDERER_WHISPY_PACKET_WORDS]; u32 word_count, final_texture_name, final_texture_format,
-    final_palette_format; s32 final_palette_name; u32 final_poly_alpha, generic_words, lean_counters, lean_quads,
+    final_palette_format; s32 final_palette_name; u32 final_poly_fmt, generic_words, lean_counters, lean_quads,
     lean_state_groups, lean_sheet_breaks, lean_alpha_breaks; } NDSRendererWhispyPacket;
 static NDSRendererWhispyPacket sNdsRendererWhispyPacket;
 static u32 sNdsRendererParticleQuadTexture, sNdsRendererParticleQuadPalette, sNdsRendererParticleQuadAlpha,
@@ -151,11 +151,12 @@ static u32 ndsRendererParticleEnvVariant(u32 atlas, u32 prim, u32 env)
 }
 '''
 MAIN = r'''
+static u32 first = NDS_PARTICLE_POLY_ID_FIRST;      /* the first number of the pass */
 static u32 draw(LBParticle *pc, int compact, u32 *out)
 {
     NDSParticlePass pass = { .atlas_name = 1u, .view_space = TRUE, .link = 0u };
     sNdsRendererWhispyPacket.word_count = 0; sNdsRendererParticleQuadOpen = 0; sNdsRendererParticleScaleShift = 0;
-    sNdsRendererParticlePacketStateDirty = 0;
+    sNdsRendererParticlePacketStateDirty = 0; sNdsRendererParticlePolyId = first;
     pass.right.x = 1.0f; pass.up.y = 1.0f;
     ndsParticleBankStridesRefresh(); dLBParticleCurrentTransformID++; sNdsParticleDrawPass++;
     if (compact) ndsParticleDrawLink(&pass, pc);
@@ -185,6 +186,7 @@ int main(void)
             p[i].xf = (k[3] & 4u) ? NULL : &x[i];
         }
         if (dLBParticleCurrentTransformID > 250) dLBParticleCurrentTransformID = 0;
+        first = NDS_PARTICLE_POLY_ID_FIRST + (view[0] % (NDS_PARTICLE_POLY_ID_LAST - NDS_PARTICLE_POLY_ID_FIRST + 1u));
         for (int i = 0; i < 4; i++) x[i].transform_id = (u8)(dLBParticleCurrentTransformID - 5);
         /* A set transform draws from the affine its first draw left. */
         draw(p, 0, a); memcpy(keep, x, sizeof(x));
@@ -239,6 +241,10 @@ def build(tmp_path):
               between(renderer, 'typedef struct NDSParticleViewQuad', 's32 ndsRendererSubmitParticleViewQuad(')]
     parts += ['#define NDS_PARTICLE_ENV_VARIANT_COUNT 16u', 'static u32 sNdsParticleEnvVariantEpoch;',
               between(draw, 'typedef struct NDSParticleEnvVariant', '/* One epoch per presented frame'), VARIANTS]
+    parts += [between(draw, '#define NDS_PARTICLE_POLY_ID_FIRST', "/* What a particle's quads begin with"),
+              function(draw, 'ndsRendererParticleHead'),
+              between(draw, '#define NDS_RENDERER_PARTICLE_HEAD_WORDS', 'static inline __attribute__((always_inline)) void\nndsRendererParticleQuadWords('),
+              function(draw, 'ndsRendererParticleQuadWords')]
     parts += [function(draw, n) for n in (
         'ndsRendererParticleFloatToFixed', 'ndsRendererParticleAbsQ8', 'ndsRendererParticleTruncShiftS32',
         'ndsRendererParticleScaleBasisQ8', 'ndsRendererParticleQ8ToV16', 'ndsRendererParticleScaleShiftForQ8',
@@ -290,7 +296,8 @@ def test_compact_path_writes_the_general_paths_words(tmp_path):
             sca = [1.0] * 3 if rng.random() < 0.4 else [rng.choice([1.0, -1.0, 0.0, rng.uniform(-3, 3), rng.uniform(0, 20)]) for _ in range(3)]
             blob += struct.pack('<4I13f', flags, prim, env, status, *pos, size, *tra, *rot, *sca)
     out = subprocess.run([str(exe)], input=blob, capture_output=True, check=True).stdout
-    at, quads, worst, exact, corners, grown = 0, 0, 0.0, 0, 0, 0
+    at, quads, worst, exact, corners, grown, heads = 0, 0, 0.0, 0, 0, 0, 0
+    n0 = lambda words: next(words[i + 1] >> 24 for i, w in enumerate(words) if w == 0x204029)
     for n in range(cases):
         na, nb = struct.unpack_from('<2I', out, at)
         assert na == nb, f'case {n}: {na:#x} words/drawn/seen against {nb:#x}'
@@ -300,21 +307,26 @@ def test_compact_path_writes_the_general_paths_words(tmp_path):
         at += 8 + count * 8
         quads += (na >> 16) & 0xff
         exact += a == b
-        i = 0
+        i, last = 0, None
         while i < count:
             assert a[i] == b[i], f'case {n}: command {a[i]:#x} against {b[i]:#x} at word {i}'
-            if a[i] != 0x22232220:                              # material, scale: exact
-                size = {0x402a: 4, 0x40292b2a: 5, 0x4029: 3, 0x402b2a: 4, 0x1b1112: 5}[a[i]]
+            if a[i] != 0x23222322:          # head, material, scale: exact
+                size = {0x204029: 4, 0x2b2a: 3, 0x1b1112: 5}[a[i]]
                 assert a[i:i + size] == b[i:i + size], (n, i)
                 grown += a[i] == 0x1b1112
+                if a[i] == 0x204029:        # a number no particle before it in the pass has, from 8 to 58 in turn
+                    number = a[i + 1] >> 24
+                    assert 8 <= number <= 58 and number == (n0(a) if last is None else 8 + (last - 7) % 51), (n, i)
+                    last = number
+                    heads += 1
                 i += size
                 continue
-            signed = [(v + 0x8000) % 0x10000 - 0x8000 for v in (a[i + 3], a[i + 7], a[i + 3] >> 16, a[i + 10] >> 16)]
+            signed = [(v + 0x8000) % 0x10000 - 0x8000 for v in (a[i + 2], a[i + 5], a[i + 2] >> 16, a[i + 9] >> 16)]
             # Half a mirrored quad is a quad: its extent is the half size itself.
             half = max(abs(signed[1] - signed[0]), abs(signed[3] - signed[2]))
-            for k in range(16):
+            for k in range(14):
                 x, y = a[i + k], b[i + k]
-                if k in (3, 4, 7, 8, 10, 11, 14, 15):
+                if k in (2, 3, 5, 6, 9, 10, 12, 13):
                     for s in (0, 16):
                         d = ((x >> s) & 0xffff) - ((y >> s) & 0xffff)
                         d = abs((d + 0x8000) % 0x10000 - 0x8000)
@@ -322,9 +334,10 @@ def test_compact_path_writes_the_general_paths_words(tmp_path):
                         worst = max(worst, d - half * 0.002)
                 else:
                     assert x == y, f'case {n}: word {k} of a quad, {x:#x} against {y:#x}'
-            i += 16
+            i += 14
     assert at == len(out)
     print(f'{quads} particles in {cases} passes, {exact} of them word for word, the scale grown {grown} times; '
           f'of {corners} coordinates the furthest is {worst:.1f}/16 of a unit past 0.2% of its size')
+    assert heads == quads       # one for each particle, its mirrored halves behind it
     assert worst <= 2
     assert grown > 1000

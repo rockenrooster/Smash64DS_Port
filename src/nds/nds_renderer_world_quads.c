@@ -477,8 +477,7 @@ s32 ndsRendererSubmitWhispyNativeQuad(u32 texture_name,
     }
     if (packet != FALSE)
     {
-        if (ndsRendererAppendWhispyPacketState(
-                texture_slot, poly_alpha) == FALSE)
+        if (ndsRendererAppendWhispyPacketState(texture_slot) == FALSE)
         {
             return -1;
         }
@@ -524,7 +523,7 @@ s32 ndsRendererSubmitWhispyNativeQuad(u32 texture_name,
         }
         if (ndsRendererAppendWhispyPacketQuad(
                 color, packed_vertex, texture_w, texture_h,
-                texture_slot, poly_alpha) == FALSE)
+                poly_alpha) == FALSE)
         {
             return -1;
         }
