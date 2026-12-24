@@ -155,7 +155,9 @@ def emulator(place, port, exe=SLOT + 'melonDS.exe'):
 def emulator_slot():
     """One of the PC's EMULATORS places, held while the block runs. The locks are
     files under the main checkout, so every tree's runs share them; Windows drops
-    a lock when its process ends, however it ends."""
+    a lock when its process ends, however it ends. Whoever gives one back leaves it
+    alone for longer than the others take to look again: a run of many matches kept
+    its place to the end, and single ones waited an hour for theirs."""
     folder = f'{MAIN}/builds/emulator-slots'
     os.makedirs(folder, exist_ok=True)
     while True:
@@ -173,8 +175,9 @@ def emulator_slot():
                 f.seek(0)
                 msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
                 f.close()
+                time.sleep(1.5)
             return
-        time.sleep(1.0)
+        time.sleep(0.5)
 
 
 def listening(port):
