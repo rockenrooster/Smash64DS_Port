@@ -22,6 +22,9 @@ from test_slope_contour import DECOMP, END, IN, OUT, ROOT, STACK, carry, local, 
 REJECT = 'src/port/nds_hurtbox_reject.c'
 JOINTS, BOXES, ATTACKS = 12, 11, 8
 KINDS = ('', 'scaled', 'kept', 'locks', 'stretched', 'shrunk', 'scaled locks')
+# Samus's grapple beam: seven joints behind one that is short on every axis, on the lock walk.
+# A joint of Samus's grapple beam in two of its statuses: short on all axes, and flat along one.
+BEAM = ((0.04, 0.04, 0.04), (1.0, 0.99976, 0.00806))
 # Joints' scales in Crash's special: he curls up to a tenth a joint, three joints deep, and lands flat, with what hangs below
 # the flat joint drawn out again.
 SHRUNK, FLAT, DRAWN = ((0.1, 0.1, 0.1), (0.23, 0.23, 0.23), (0.4, 0.832, 0.07), (0.855, 0.725, 0.55)), (0.5, 0.2, 0.5), (2.0, 2.0, 5.0)
@@ -65,8 +68,12 @@ extern u16 gSYSinTable[0x800];
 u16 gNdsFtrLeanSinHalf[0x400];
 const u16 *ndsFtrLeanSinTable(void) { memcpy(gNdsFtrLeanSinHalf, gSYSinTable, sizeof(gNdsFtrLeanSinHalf)); return gNdsFtrLeanSinHalf; }
 int ndsHurtboxDecidePoints(const Vec3f *, const Vec3f *, f32, s32, const FTDamageColl *);
+int ndsJointWorldMatrix(DObj *joint, s32 m[4][4], f32 *row0);
+int ndsJointWorldPosition(DObj *joint, Vec3f *vec);
 void source_gmCollisionTransformMatrixAll(DObj *dobj, FTParts *parts, Mtx44f mtx);
 sb32 source_gmCollisionCheckFighterAttackDamageCollide(FTAttackColl *, FTDamageColl *);
+void source_func_ovl2_800EDBA4(DObj *);
+void source_gmCollisionGetWorldPosition(Mtx44f mtx, Vec3f *vec);
 
 static void make(Body *body, const Case *c)
 {
@@ -90,6 +97,32 @@ static void make(Body *body, const Case *c)
         FTDamageColl *coll = &body->fp.damage_colls[i];
         coll->hitstatus = nGMHitStatusNormal; coll->joint_id = c->box[i].joint; coll->joint = &body->dobj[c->box[i].joint];
         memcpy(&coll->offset, c->box[i].offset, 12); memcpy(&coll->size, c->box[i].size, 12);
+    }
+}
+
+/* Each joint for a picture (ndsJointWorldMatrix), then as the tick has it (ndsJointWorldPosition, or the source's floats where
+ * that declines): whether there is one, its first row's length, and where its origin and the ends of its axes, 100 units long,
+ * are. */
+void drawn(const Case *c, f32 *out)
+{
+    s32 i, k, x;
+
+    ndsFtrLeanSinTable();
+    make(&sBody[0], c); make(&sBody[1], c);
+    for (i = 0; i < JOINTS; i++) {
+        s32 m[4][4];
+        gNdsHurtboxLatchEpoch++;
+        out[0] = ndsJointWorldMatrix(&sBody[0].dobj[i], m, &out[1]); out += 2;
+        for (k = -1; k < 3; k++) for (x = 0; x < 3; x++) *out++ = (m[3][x] + ((k < 0) ? 0 : 100 * m[k][x])) / 4096.0F;
+        gNdsHurtboxLatchEpoch++;
+        for (k = -1; k < 3; k++, out += 3) {
+            Vec3f at = { (k == 0) ? 100 : 0, (k == 1) ? 100 : 0, (k == 2) ? 100 : 0 };
+            if (ndsJointWorldPosition(&sBody[0].dobj[i], &at) == 0) {
+                source_func_ovl2_800EDBA4(&sBody[1].dobj[i]);
+                source_gmCollisionGetWorldPosition(sBody[1].parts[i].mtx_translate, &at);
+            }
+            memcpy(out, &at, 12);
+        }
     }
 }
 
@@ -120,7 +153,7 @@ void decide(const Case *c, u8 *out, f32 *hair)
 
 
 def build(folder, change=None):
-    return slope.linked(folder, 'decide', {'driver.c': DRIVER, 'source.c': slope.source_unit(SOURCE), 'reject.c': slope.changed(REJECT, change)},
+    return slope.linked(folder, 'decide drawn', {'driver.c': DRIVER, 'source.c': slope.source_unit(SOURCE), 'reject.c': slope.changed(REJECT, change)},
                         (('driver.c', '-mthumb'), ('source.c', '-mthumb'), ('reject.c', '-marm'), (ROOT / 'src/import/battleship_sys_utils.c', '-mthumb'),
                          (DECOMP / 'sys/sintable.c', '-mthumb'), (ROOT / 'src/nds/nds_hurtbox_arm.s', '-mthumb')))
 
@@ -128,22 +161,38 @@ def build(folder, change=None):
 class Console(slope.Console):
     def __init__(self, elf, names):
         super().__init__(elf, names)
-        self.exact = 0                  # pairs that went on to the joint's matrix
-        at = names['ndsHbDecideNear'] & ~1
-        self.mu.hook_add(unicorn.UC_HOOK_CODE, self.count, begin=at, end=at)
+        self.ran = {'ndsHbDecideNear': 0, 'ndsHbWorldOf': 0, 'ndsHbWorldOfLock': 0}
+        for name in self.ran:
+            at = names[name] & ~1
+            self.mu.hook_add(unicorn.UC_HOOK_CODE, self.count, name, begin=at, end=at)
 
-    def count(self, *_):
-        self.exact += 1
+    def count(self, mu, address, size, name):
+        self.ran[name] += 1
+
+    @property
+    def exact(self):
+        """Pairs that went on to the joint's matrix."""
+        return self.ran['ndsHbDecideNear']
+
+    def call(self, name, case, *rest):
+        self.mu.mem_write(IN, case)
+        for r, v in zip((reg.UC_ARM_REG_R0, reg.UC_ARM_REG_R1, reg.UC_ARM_REG_R2), (IN, *rest)):
+            self.mu.reg_write(r, v)
+        self.mu.reg_write(reg.UC_ARM_REG_SP, STACK)
+        self.mu.reg_write(reg.UC_ARM_REG_LR, END)
+        self.mu.emu_start(self.names[name] | 1, END)
 
     def decide(self, case):
-        mu = self.mu
-        mu.mem_write(IN, case)
-        mu.mem_write(OUT - 4, struct.pack('<f', HAIR))
-        for r, v in ((reg.UC_ARM_REG_R0, IN), (reg.UC_ARM_REG_R1, OUT), (reg.UC_ARM_REG_R2, OUT - 4),
-                     (reg.UC_ARM_REG_SP, STACK), (reg.UC_ARM_REG_LR, END)):
-            mu.reg_write(r, v)
-        mu.emu_start(self.names['decide'] | 1, END)
-        return list(struct.iter_unpack('<2B', bytes(mu.mem_read(OUT, 2 * ATTACKS * BOXES))))
+        self.mu.mem_write(OUT - 4, struct.pack('<f', HAIR))
+        self.call('decide', case, OUT, OUT - 4)
+        return list(struct.iter_unpack('<2B', bytes(self.mu.mem_read(OUT, 2 * ATTACKS * BOXES))))
+
+    def drawn(self, case):
+        """For each joint: whether a picture gets it, the length of its first row, four points of it, the same as the tick has them."""
+        self.call('drawn', case, OUT)
+        v = struct.unpack(f'<{26 * JOINTS}f', self.mu.mem_read(OUT, 104 * JOINTS))
+        points = lambda k: [v[k + 3 * i:k + 3 * i + 3] for i in range(4)]
+        return [(v[k], v[k + 1], points(k + 2), points(k + 14)) for k in range(0, 26 * JOINTS, 26)]
 
 
 def fighter(r, kind):
@@ -156,6 +205,8 @@ def fighter(r, kind):
     for i in range(1, JOINTS):
         parents.append(max(0, i - r.choice((1, 1, 1, 2, 3))))
         scale = (1.0, 1.0, 1.0)
+        if kind == 'beam locks' and i == 5:
+            scale = r.choice(BEAM)
         if 'scaled' in kind and r.random() < 0.4:
             scale = tuple(r.uniform(0.6, 1.7) for _ in range(3)) if r.random() < 0.6 else (r.uniform(0.5, 2.0),) * 3
         if kind == 'shrunk' and joints[parents[i]][2] == FLAT:
@@ -262,6 +313,28 @@ def test_the_answer_is_the_matrix_s_and_the_source_s(console, matrix, kind):
     # Joints shrunk below a quarter or grown past four have no matrix in fixed point; within four units of such a hurtbox
     # the float code is asked, and only there.
     assert n['near'] < {'shrunk': 0.09, 'scaled': 0.05, 'scaled locks': 0.05}.get(kind, 0.02) * n['asked']
+
+
+@pytest.mark.parametrize('kind', ('', 'scaled', 'kept', 'locks', 'scaled locks', 'beam locks'))
+def test_what_hangs_on_a_joint_is_drawn_where_the_tick_has_it(console, kind):
+    """An effect and a held item get the joint from the hit boxes' kernel, not from the walk the tick uses: near enough for
+    a picture, and without that walk on the lock walk (whatever its joints' scales) and where the joints are only turned."""
+    r, far, long, given = random.Random(8), 0.0, 0.0, 0
+    before = console.ran['ndsHbWorldOf'] + console.ran['ndsHbWorldOfLock']
+    for _ in range(100):
+        for has, row, picture, tick in console.drawn(fighter(r, kind)):
+            if has:
+                given += 1
+                far = max(far, *map(math.dist, picture, tick))
+                length = math.dist(tick[0], tick[1]) / 100
+                long = max(long, abs(row - length) / max(length, 1.0))
+    walks = console.ran['ndsHbWorldOf'] + console.ran['ndsHbWorldOfLock'] - before
+    print(kind or 'turned', f'{given} joints, at most {far:.2f} units and {long:.4f} of a row off, {walks - 48 * 100} walks')
+    assert given > (900 if kind == 'scaled' else 1199)
+    # Where the tick's own walk declines, the source's floats are held against it, with their cosine (HAIR); and the joints
+    # of 'scaled locks' grow up to five times.
+    assert far < {'beam locks': 2.5, 'scaled locks': 4.5}.get(kind, 1.0) and long < 0.01
+    assert kind == 'scaled' or walks == 48 * 100            # those of the comparison: four points of twelve joints
 
 
 @pytest.mark.parametrize('change', (
