@@ -1390,6 +1390,118 @@ ndsRendererSubmitShadows(const NDSRendererMatrix20p12 *camera,
     return TRUE;
 }
 
+/* A QUAD THAT FACES THE CAMERA. Its corners are always one unit from its middle, and the
+ * matrix has the rest: a unit to its right and a unit up as they are on the screen, and
+ * where its middle is there. Through the particles' batch, which one quad had to open and
+ * close for itself, this took 11K ticks (2026-12-24). */
+#define NDS_FACING_WORDS 36u
+s32 __attribute__((noinline, target("arm"), optimize("Os")))
+ndsRendererSubmitFacingQuad(const NDSRendererMatrix20p12 *camera,
+                            const s32 right[3], const s32 up[3],
+                            const NDSRendererFacingQuad *quad)
+{
+    const NDSRendererImage *const image = quad->image;
+    const u32 across = quad->texels << 4;               /* in sixteenths */
+    const u32 down = quad->texels << (4u + 16u);
+    s32 words[3][4];
+    volatile uint32_t *out;
+    u32 move;
+    u32 row;
+    u32 col;
+
+    NDS_FIGHTER_PACKET_DMA_WAIT();
+    if (image->name == 0u)
+    {
+        return FALSE;
+    }
+    for (col = 0u; col < 4u; col++)
+    {
+        const s32 a = camera->m[0][col];
+        const s32 b = camera->m[1][col];
+        const s32 c = camera->m[2][col];
+        s32 x = (s32)((((s64)right[0] * a) + ((s64)right[1] * b) +
+                       ((s64)right[2] * c)) >> 4);
+        const s32 y = (s32)((((s64)up[0] * a) + ((s64)up[1] * b) +
+                             ((s64)up[2] * c)) >> 4);
+
+        if (quad->is_mirrored != FALSE)
+        {
+            x = -x;
+        }
+        /* Q20 of the axis, Q15 of the turn, Q8 of the size, to Q12; and a vertex's unit
+         * is 256 of the world's. */
+        words[0][col] = (s32)((((((s64)quad->cosine * x) + ((s64)quad->sine * y)) >> 15) *
+                               quad->half + (1 << 23)) >> 24);
+        words[1][col] = (s32)((((((s64)quad->cosine * y) - ((s64)quad->sine * x)) >> 15) *
+                               quad->half + (1 << 23)) >> 24);
+        words[2][col] = (s32)((((((s64)quad->center[0] * a) + ((s64)quad->center[1] * b) +
+                                 ((s64)quad->center[2] * c)) >> 8) +
+                               camera->m[3][col] + 128) >> 8);
+    }
+    if ((sNdsRendererParticleQuadOpen != 0u) ||
+        (sNdsRendererWhispyPacket.word_count != 0u))
+    {
+        ndsRendererFlushWhispyNativePacket();
+        ndsRendererEndParticleQuads();
+    }
+    ndsRendererHardwareEndBatch();
+    glEnable(GL_TEXTURE_2D);
+    move = gNdsGxs.step;
+    if ((move != 0u) && ((gNdsGxs.at + NDS_FACING_WORDS) > gNdsGxs.limit))
+    {
+        ndsGxsSpill();
+    }
+    out = gNdsGxs.at;
+#define NDS_FACING_PUT(word_) (*out = (word_), out = ndsGxsNext(out, move))
+#define NDS_FACING_CORNER(x_, y_) \
+    ((((u32)(x_) * 64u) & 0x3ffu) | ((((u32)(y_) * 64u) & 0x3ffu) << 10))
+    NDS_FACING_PUT(FIFO_COMMAND_PACK(NDS_GX_CMD_MTX_MODE, NDS_GX_CMD_MTX_IDENTITY,
+                                     NDS_GX_CMD_MTX_MODE, NDS_GX_CMD_MTX_LOAD4X4));
+    NDS_FACING_PUT(GL_PROJECTION);
+    NDS_FACING_PUT(GL_MODELVIEW);
+    for (row = 0u; row < 4u; row++)
+    {
+        for (col = 0u; col < 4u; col++)
+        {
+            /* (Nothing has a third dimension here.) */
+            NDS_FACING_PUT((row == 2u) ? 0u : (u32)words[(row == 3u) ? 2u : row][col]);
+        }
+    }
+    NDS_FACING_PUT(FIFO_COMMAND_PACK(NDS_GX_CMD_TEXIMAGE, NDS_GX_CMD_PLTT,
+                                     NDS_GX_CMD_POLY_ATTR, NDS_GX_CMD_BEGIN));
+    NDS_FACING_PUT(image->format);
+    NDS_FACING_PUT(image->palette);
+    NDS_FACING_PUT(POLY_ALPHA(quad->alpha) | POLY_CULL_NONE |
+                   POLY_ID(ndsRendererNextPolyId()));
+    NDS_FACING_PUT(GL_QUAD);
+    NDS_FACING_PUT(FIFO_COMMAND_PACK(NDS_GX_CMD_COLOR, NDS_GX_CMD_TEXCOORD,
+                                     NDS_GX_CMD_VTX10, NDS_GX_CMD_TEXCOORD));
+    NDS_FACING_PUT(0x7FFFu);
+    NDS_FACING_PUT(down);
+    NDS_FACING_PUT(NDS_FACING_CORNER(-1, -1));
+    NDS_FACING_PUT(across | down);
+    NDS_FACING_PUT(FIFO_COMMAND_PACK(NDS_GX_CMD_VTX10, NDS_GX_CMD_TEXCOORD,
+                                     NDS_GX_CMD_VTX10, NDS_GX_CMD_TEXCOORD));
+    NDS_FACING_PUT(NDS_FACING_CORNER(1, -1));
+    NDS_FACING_PUT(across);
+    NDS_FACING_PUT(NDS_FACING_CORNER(1, 1));
+    NDS_FACING_PUT(0u);
+    NDS_FACING_PUT(NDS_GX_CMD_VTX10);
+    NDS_FACING_PUT(NDS_FACING_CORNER(-1, 1));
+#undef NDS_FACING_CORNER
+#undef NDS_FACING_PUT
+    gNdsGxs.at = out;
+    /* What the others are told: this image is bound, and no matrix is theirs. */
+    sNdsRendererHardwareBoundTextureName = image->name;
+    sNdsRendererHardwareActiveTextureEntry = NULL;
+    glGlob->activeTexture = (int)image->name;
+    glGlob->activePalette = image->palette_name;
+    ndsRendererHardwareInvalidateGXState(NDS_RENDERER_GX_STATE_ALL);
+    sNdsRendererHardwareMatrixLoaded = FALSE;
+    sNdsRendererHardwareMatrixMode = NDS_RENDERER_HW_MATRIX_MODE_NONE;
+    return TRUE;
+}
+
 /* DEBUG-ONLY world-space collision-diamond, for tuning the fireball's
  * stage-collision box. The DS geometry engine has no line primitive, so the
  * diamond is drawn as two filled translucent triangles (a flat diamond shape)

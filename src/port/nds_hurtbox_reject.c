@@ -2815,6 +2815,98 @@ int NDS_SMALL ndsJointWorldMatrix(DObj *joint, s32 m[4][4], f32 *row0)
     }
     return 1;
 }
+
+/* A guard's joint, whose own scale is the size of the bubble and past what a world's
+ * cells hold: where it stands (Q12) and how long the first row of its world is, which is
+ * its own row's length times its parents' scale (Q12). Its turn takes no part in either as
+ * long as its parent's three rows are equally long. 0 = decline, nothing written. */
+int NDS_SMALL ndsJointWorldBall(DObj *joint, s32 at[3], s32 *row0)
+{
+    NDSCfxMtx scratch;
+    const NDSCfxMtx *w;
+    const FTParts *parts;
+    const FTParts *above;
+    const f32 *place;
+    const f32 *across;
+    s32 to[3];
+    s64 square[3];
+    s64 own;
+    u32 row;
+    u32 col;
+
+    if ((joint == NULL) || (joint == DOBJ_PARENT_NULL) || (joint->parent == NULL) ||
+        (joint->parent == DOBJ_PARENT_NULL) || (joint->parent_gobj == NULL) ||
+        (joint->parent_gobj->id != nGCCommonKindFighter))
+    {
+        return 0;
+    }
+    ndsFtPoseLookJoint(joint);
+    parts = ftGetParts(joint);
+    above = ftGetParts(joint->parent);
+    if ((parts == NULL) || (above == NULL) ||
+        (ftGetStruct(joint->parent_gobj)->is_use_animlocks != FALSE))
+    {
+        return 0;
+    }
+    /* (ndsHbLocal: a matrix of its own, or its vectors.) */
+    place = (parts->transform_update_mode != 0) ?
+        &((const f32 (*)[4])parts->unk_dobjtrans_0x10)[3][0] :
+        &joint->translate.vec.f.x;
+    across = (parts->transform_update_mode != 0) ?
+        &((const f32 (*)[4])parts->unk_dobjtrans_0x10)[0][0] : &joint->scale.vec.f.x;
+    own = 0;
+    for (col = 0u; col < ((parts->transform_update_mode != 0) ? 3u : 1u); col++)
+    {
+        const s32 cell = ndsCollisionF32ToFixed(across[col], 16u);
+
+        if (ndsCfxAbs32(cell) >= (64 << 16))
+        {
+            return 0;
+        }
+        own += (s64)cell * cell;
+    }
+    /* A guard's logic walks in floats and has left the parent's world latched. */
+    w = (above->unk_dobjtrans_0x5 == 0) ? ndsJointWorldOf(joint->parent, &scratch) :
+        ((ndsCfxLoadF32(&scratch, (float (*)[4])above->mtx_translate) != 0) ?
+            &scratch : NULL);
+    if (w == NULL)
+    {
+        return 0;
+    }
+    for (row = 0u; row < 3u; row++)
+    {
+        to[row] = ndsCollisionF32ToFixed(place[row], NDS_CFX_POS_BITS);
+        if (ndsCfxAbs32(to[row]) >= NDS_CFX_POS_MAX)
+        {
+            return 0;
+        }
+        square[row] = 0;
+        for (col = 0u; col < 3u; col++)
+        {
+            square[row] += (s64)w->r[row][col] * w->r[row][col];
+        }
+    }
+    for (row = 1u; row < 3u; row++)
+    {
+        const s64 apart = square[row] - square[0];
+
+        if (((apart < 0) ? -apart : apart) > (square[0] >> 9))
+        {
+            return 0;
+        }
+    }
+    for (col = 0u; col < 3u; col++)
+    {
+        at[col] = w->t[col] + (s32)((((s64)w->r[0][col] * to[0]) +
+                                     ((s64)w->r[1][col] * to[1]) +
+                                     ((s64)w->r[2][col] * to[2])) >>
+                                    NDS_CFX_ROT_BITS);
+    }
+    *row0 = (s32)(((u64)ndsHwMathSqrt64((u64)square[0]) *
+                   ndsHwMathSqrt64((u64)own)) >>
+                  (NDS_CFX_ROT_BITS + 16 - NDS_CFX_POS_BITS));
+    return 1;
+}
 #else
 int NDS_COLD ndsJointLeg(DObj *hip, int32_t shin, NDSFtLeg *leg)
 {

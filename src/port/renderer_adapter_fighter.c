@@ -3740,6 +3740,64 @@ void ndsRendererAdapterDrawShadows(const NDSRendererShadow *shadows, u32 count)
     }
 }
 
+static __attribute__((noinline)) s32
+ndsRendererAdapterDrawFacingQuadApart(const NDSRendererAdapterCameraCacheEntry *entry,
+                                      const NDSRendererFacingQuad *quad)
+{
+    NDSRendererMatrix20p12 camera;
+
+    return ((entry->projection_valid != FALSE) &&
+            (ndsRendererAdapterComposeNativeRootMatrix(
+                 &entry->modelview, &entry->projection, &camera) != FALSE)) ?
+        ndsRendererSubmitFacingQuad(&camera, entry->billboard_right_q12,
+                                    entry->billboard_up_q12, quad) : FALSE;
+}
+
+s32 __attribute__((target("arm"), optimize("Os")))
+ndsRendererAdapterDrawFacingQuad(NDSRendererFacingQuad *quad, s32 nearer)
+{
+    CObj *const cobj = (gGCCurrentCamera != NULL) ? CObjGetStruct(gGCCurrentCamera) : NULL;
+    const NDSRendererAdapterCameraCacheEntry *const entry =
+        (cobj != NULL) ? ndsRendererAdapterFrameCameraEntry(cobj) : NULL;
+
+    if ((entry == NULL) || (entry->billboard_basis_valid == FALSE))
+    {
+        return FALSE;
+    }
+    if (nearer != 0)
+    {
+        const f32 *const eye = &cobj->vec.eye.x;
+        s32 way[3];
+        u64 square = 0u;
+        u32 far;
+        u32 i;
+
+        for (i = 0u; i < 3u; i++)
+        {
+            way[i] = ndsCollisionF32ToFixed(eye[i], 8u) - quad->center[i];
+            square += (u64)((s64)way[i] * way[i]);
+        }
+        far = ndsHwMathSqrt64Fast(square);
+        if (far > (u32)(nearer + (1 << 8)))
+        {
+            const s32 part = (s32)ndsHwMathDivide6432Fast((s64)nearer << 24, (s32)far,
+                                                          NULL);
+
+            for (i = 0u; i < 3u; i++)
+            {
+                quad->center[i] += (s32)(((s64)way[i] * part) >> 24);
+            }
+            quad->half -= (s32)(((s64)quad->half * part) >> 24);
+        }
+    }
+    if ((entry->modelview_valid != FALSE) || (entry->projection_valid == FALSE))
+    {
+        return ndsRendererAdapterDrawFacingQuadApart(entry, quad);
+    }
+    return ndsRendererSubmitFacingQuad(&entry->projection, entry->billboard_right_q12,
+                                       entry->billboard_up_q12, quad);
+}
+
 /* P2-2p8 Phase 1 slice 1: the lean fighter path, defined in
  * renderer_fighter_lean.c (#included at the end of this file). */
 #include <nds/renderer_fighter_lean.h>

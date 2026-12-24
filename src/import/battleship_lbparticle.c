@@ -4184,32 +4184,6 @@ static sb32 ndsWhispyAOTTier2TransformForDraw(LBParticle *pc,
 }
 
 
-volatile u32 gNdsSourceAssetQuadAttempts;
-volatile u32 gNdsSourceAssetQuadDrawn;
-volatile u32 gNdsSourceAssetQuadMissMask;
-
-/* ONE camera-facing textured quad from the shared sheet, drawn OUTSIDE the
- * particle pass.
- *
- * The shield and the respawn pad are not particles -- they are GObj effects on
- * DL link 18 with their own display procs -- but they are exactly what this
- * path draws: a small alpha-blended source texture that always faces the
- * camera. They were procedural untextured discs, which is what the owner filed
- * against both.
- *
- * SELF-CONTAINED ON PURPOSE. It re-derives the basis, re-sets the camera and
- * closes its own batch rather than joining the particle pass, because the two
- * draws are ordered by the GObj display list and this file cannot know whether
- * lbParticleDrawTextures has already run this frame. Borrowing the pass's state
- * would make the shield correct or a frame stale depending on link order -- the
- * kind of dependency that reads as an intermittent visual bug. The cost is one
- * extra glBegin/glEnd and one atlas bind per shielding fighter, at most three
- * on screen at once against the 599 batch opens a match already does.
- *
- * Fails closed and counts: a missing atlas, an unseated texture or a degenerate
- * camera all leave the effect undrawn rather than drawing it wrong, and set a
- * bit in gNdsSourceAssetQuadMissMask so an absent shield is diagnosable instead
- * of mysterious. */
 /* TOWARD THE EYE, not along a cross product. right x up would give the view
  * axis up to a sign that depends on the basis handedness, and getting that sign
  * wrong pushes the quad BEHIND the fighter -- the same bug, silently inverted.
@@ -4255,98 +4229,6 @@ static void ndsParticleBiasTowardEye(const Vec3f *pos, f32 depth_bias,
 void ndsParticleTransformTowardEye(LBTransform *xf)
 {
     (void)xf;
-}
-
-/* ONE CAMERA-FACING QUAD OVER A TEXTURE THIS PASS DOES NOT OWN. Same submit as
- * the atlas path, but the caller supplies the texture name and the whole image
- * is the cell -- for art that cannot live on the shared sheet. The shield is
- * the reason: its combiner needs a per-texel colour ramp, which a sheet whose
- * cells are all white cannot express (see NDS_SHIELD_A5I3_* in the generated
- * header). Fails closed and shares the source-asset miss mask. */
-sb32 ndsParticleDrawOwnTextureQuad(u32 texture_name, u32 texture_w,
-                                   u32 texture_h, const Vec3f *pos, f32 size,
-                                   u32 color, u8 alpha, f32 depth_bias,
-                                   f32 roll, sb32 mirror_x)
-{
-    Vec3f right;
-    Vec3f up;
-    Vec3f draw_pos;
-
-    NDS_DIAG(gNdsSourceAssetQuadAttempts++);
-    if ((pos == NULL) || (size <= 0.0F) || (alpha == 0u) ||
-        (texture_name == 0u) || (texture_w == 0u) || (texture_h == 0u))
-    {
-        gNdsSourceAssetQuadMissMask |= 1u << 0;
-        return FALSE;
-    }
-    if (ndsParticleSetCurrentCamera(&right, &up) == FALSE)
-    {
-        gNdsSourceAssetQuadMissMask |= 1u << 3;
-        return FALSE;
-    }
-    /* The source spin: the weapon update adds 0.349066 rad (20 deg) to
-     * dobj->rotate.vec.f.x every frame, and the 0x47 matrix kind applies it
-     * as RotRpyR(rotate.x, rotate.y, 0) -- a roll of the camera-facing quad
-     * about the axis pointing at the camera. Replicated with the source's OWN
-     * sin table and its exact index/sign convention (lbdef.h syGetSinCosUShort),
-     * so the quad spins at the same rate and phase the interpreter path
-     * does. Rotating the billboard basis in its own plane is the whole
-     * operation; nothing else about the quad changes.
-     *
-     * The mirror MUST land before the roll, not after: the 0x47 pitch term
-     * (rotate.y = +-90 deg from wpMainVelSetModelPitch, wpmain.c:52-57)
-     * maps the quad's local Z to -screen-X or +screen-X, which mirrors the
-     * texture AND reverses the apparent roll direction. Negating the right
-     * basis is that mirror; the roll then spins the mirrored basis exactly
-     * as the source's RotRpyR composes the two terms. */
-    if (mirror_x != FALSE)
-    {
-        right.x = -right.x;
-        right.y = -right.y;
-        right.z = -right.z;
-    }
-    if (roll != 0.0F)
-    {
-        s32 roll_id = SINTABLE_RAD_TO_ID(roll) & 0xFFF;
-        s32 roll_sin = gSYSinTable[roll_id & 0x7FF];
-        s32 roll_cos;
-        Vec3f base_right;
-        Vec3f base_up;
-
-        if ((roll_id & 0x800) != 0)
-        {
-            roll_sin = -roll_sin;
-        }
-        roll_id = (roll_id + 0x400) & 0xFFF;
-        roll_cos = gSYSinTable[roll_id & 0x7FF];
-        if ((roll_id & 0x800) != 0)
-        {
-            roll_cos = -roll_cos;
-        }
-        base_right = right;
-        base_up = up;
-        /* Q15 table: sin/cos sit in the top 15 bits of the u16. The division
-         * is by the same 32768.0F constant the source's own fixed-to-float
-         * matrix conversions use, so the angle is reproduced as-is. */
-        right.x = (roll_cos * base_right.x + roll_sin * base_up.x) / 32768.0F;
-        right.y = (roll_cos * base_right.y + roll_sin * base_up.y) / 32768.0F;
-        right.z = (roll_cos * base_right.z + roll_sin * base_up.z) / 32768.0F;
-        up.x = (-roll_sin * base_right.x + roll_cos * base_up.x) / 32768.0F;
-        up.y = (-roll_sin * base_right.y + roll_cos * base_up.y) / 32768.0F;
-        up.z = (-roll_sin * base_right.z + roll_cos * base_up.z) / 32768.0F;
-    }
-    ndsParticleBiasTowardEye(pos, depth_bias, &draw_pos);
-    if (ndsRendererSubmitParticleQuad(texture_name, &draw_pos, size, color,
-                                      alpha, 0u, 0u, &right, &up, 0u, 0u, 0u,
-                                      texture_w, texture_h) == FALSE)
-    {
-        ndsRendererEndParticleQuads();
-        gNdsSourceAssetQuadMissMask |= 1u << 4;
-        return FALSE;
-    }
-    ndsRendererEndParticleQuads();
-    NDS_DIAG(gNdsSourceAssetQuadDrawn++);
-    return TRUE;
 }
 
 sb32 ndsParticleDrawOwnTextureParallelogram(u32 texture_name, u32 texture_w,
@@ -4402,56 +4284,6 @@ sb32 ndsParticleDrawOwnTextureParallelogram(u32 texture_name, u32 texture_w,
     }
     ndsRendererEndParticleQuads();
     ndsRendererHardwareNoteQuadFrame();
-    return TRUE;
-}
-
-sb32 ndsParticleDrawSourceAssetQuad(u32 texture_id, const Vec3f *pos, f32 size,
-                                    u32 color, u8 alpha, f32 depth_bias)
-{
-    const NDSParticleQuadFrame *row;
-    Vec3f right;
-    Vec3f up;
-    Vec3f draw_pos;
-    u32 atlas_name;
-
-    NDS_DIAG(gNdsSourceAssetQuadAttempts++);
-    if ((pos == NULL) || (size <= 0.0F) || (alpha == 0u))
-    {
-        gNdsSourceAssetQuadMissMask |= 1u << 0;
-        return FALSE;
-    }
-    atlas_name = ndsRendererHardwareParticleAtlasName();
-    if (atlas_name == 0u)
-    {
-        gNdsSourceAssetQuadMissMask |= 1u << 1;
-        return FALSE;
-    }
-    row = ndsParticleQuadFrameFor(texture_id, 0u);
-    if (row == NULL)
-    {
-        gNdsSourceAssetQuadMissMask |= 1u << 2;
-        return FALSE;
-    }
-    if (ndsParticleSetCurrentCamera(&right, &up) == FALSE)
-    {
-        gNdsSourceAssetQuadMissMask |= 1u << 3;
-        return FALSE;
-    }
-    ndsParticleBiasTowardEye(pos, depth_bias, &draw_pos);
-    /* Bind the sheet this cell was packed into -- see the note at the other
-     * submit site. atlas_name above only proves the atlas prepared. */
-    if (ndsRendererSubmitParticleQuad(
-            ndsRendererHardwareParticleAtlasNameForSheet(row->sheet),
-            &draw_pos, size, color, alpha, 0u, 0u,
-                                      &right, &up, 0u, row->x, row->y,
-                                      row->width, row->height) == FALSE)
-    {
-        ndsRendererEndParticleQuads();
-        gNdsSourceAssetQuadMissMask |= 1u << 4;
-        return FALSE;
-    }
-    ndsRendererEndParticleQuads();
-    NDS_DIAG(gNdsSourceAssetQuadDrawn++);
     return TRUE;
 }
 

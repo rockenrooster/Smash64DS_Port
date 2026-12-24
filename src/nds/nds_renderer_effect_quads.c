@@ -73,6 +73,20 @@ NDS_RENDERER_COLD static s32 ndsRendererEffectSheetBind(
     return TRUE;
 }
 
+NDS_RENDERER_COLD s32 ndsRendererHardwareImageWords(NDSRendererImage *image)
+{
+    NDSRendererWhispyNativeBinding binding;
+
+    if (ndsRendererEffectSheetBind(&image->name, &binding) == FALSE)
+    {
+        return FALSE;
+    }
+    image->format = binding.texture_format;
+    image->palette = binding.palette_format;
+    image->palette_name = binding.palette_name;
+    return TRUE;
+}
+
 /* TRUE when the sheet is resident. A match brings the common two before GO and
  * the fire's when it is first drawn; by then the banks that hold the fighters'
  * textures are locked, and their holes are asked last. */
