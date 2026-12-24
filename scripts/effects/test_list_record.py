@@ -236,6 +236,21 @@ int main(void)
         }
         for (i = 0u; i < lists; i++) { assert(open[i] != 0u); }
     }
+    /* A flash runs through its sixteen colours again and again, two lists each: in its
+     * second round nearly all of them come to be recorded. */
+    {
+        u32 flash, round, missed = 0u;
+        for (flash = 0u; flash < 500u; flash++) {
+            u32 keys[32][2];
+            for (i = 0u; i < 32u; i++) { keys[i][0] = flash; keys[i][1] = ((u32)rand() << 17) ^ ((u32)rand() << 8) ^ (u32)rand(); }
+            for (round = 0u; round < 2u; round++) for (i = 0u; i < 32u; i++) {
+                if ((i & 1u) == 0u) sNdsRendererHardwareFrameSerial++;
+                missed += (ndsRendererListRecordOpen(keys[i], 0u, 5u) == FALSE) ? round : 0u;
+                (void)ndsRendererListRecordClose(FALSE, 5u, &never);
+            }
+        }
+        assert(missed < 500u * 32u / 20u);
+    }
     /* A full table is emptied two seconds later, not sooner. */
     gNdsTaskmanHeapGeneration++;
     (void)ndsRendererListRecordOpen(key, 0u, 5u);

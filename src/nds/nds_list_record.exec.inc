@@ -169,26 +169,31 @@ const NDSListRecord *ndsRendererListRecordFind(const u32 key[2])
 }
 
 /* Whether the key came before; it is noted if not, in one of four places, with
- * the frame in its low byte. A place taken in this frame or the last is not
- * given up: lists that share theirs would go on pushing each other out. They
- * come through four at a time. */
+ * the frame in its low byte: in the one noted longest ago. (The last of the four
+ * had each key of a cluster push out the one before it: ten of the sixteen colours
+ * a bomb of Link's flashes through never came to a list, 45K ticks each time.) A
+ * place taken in this frame or the last is not given up: lists that share theirs
+ * would go on pushing each other out. They come through four at a time. */
 static u32 ndsListAskedBefore(u32 key)
 {
     const u32 now = sNdsRendererHardwareFrameSerial & 0xffu;
     u32 *old = NULL;
+    u32 oldest = 1u;
     u32 i;
 
     for (i = 0u; i < 4u; i++)
     {
         u32 *const asked = &sNdsListRecordAsked[
             ((key >> 16) + i) & (NDS_LIST_RECORD_ASKED - 1u)];
+        const u32 age = (now - *asked) & 0xffu;
 
         if (((*asked ^ key) >> 8) == 0u)
         {
             return TRUE;
         }
-        if (((now - *asked) & 0xffu) >= 2u)
+        if (age > oldest)
         {
+            oldest = age;
             old = asked;
         }
     }
