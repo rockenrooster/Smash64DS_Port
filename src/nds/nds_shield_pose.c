@@ -1649,8 +1649,10 @@ extern void ndsBaseFTCommonGuardUpdateShieldCollision(FTStruct *fp);
 
 typedef struct NDSShieldHeldJoint
 {
-    DObj *dobj;
-    u32 tracks;             /* its script's, and BLENDED */
+    DObj *dobj;             /* where the last tick had it: XRotN and YRotN are taken
+                             * out and made anew by some motions */
+    u16 tracks;             /* its script's, and BLENDED */
+    u16 id;                 /* FTParts.joint_id */
     u32 at[9];              /* rotate, translate, scale: the floats' words */
 } NDSShieldHeldJoint;
 
@@ -1894,9 +1896,9 @@ static u32 NDS_SHIELD_POSE_HOT_CODE ndsShieldHeldSettle(NDSShieldHeldJoint *join
 
 /* The shield goes up: what the guard leaves of the joints' players, in the tree that the
  * pose was kept of. (The source's way does this to them too.) */
-static s32 NDS_SHIELD_POSE_LONG_CODE ndsShieldHeldStop(const NDSShieldHeld *held, DObj *root)
+static s32 NDS_SHIELD_POSE_LONG_CODE ndsShieldHeldStop(NDSShieldHeld *held, DObj *root)
 {
-    const NDSShieldHeldJoint *joint = held->joint;
+    NDSShieldHeldJoint *joint = held->joint;
     DObj *current;
     u32 node = 0u;
 
@@ -1912,10 +1914,11 @@ static s32 NDS_SHIELD_POSE_LONG_CODE ndsShieldHeldStop(const NDSShieldHeld *held
         {
             continue;
         }
-        if (joint->dobj != current)
+        if (ftGetParts(current)->joint_id != joint->id)
         {
             return FALSE;
         }
+        joint->dobj = current;
         current->anim_joint.event32 = NULL;
         if (current->aobj != NULL)
         {
@@ -2011,10 +2014,12 @@ s32 NDS_SHIELD_POSE_LONG_CODE ndsShieldHeldRise(GObj *fighter_gobj, FTStruct *fp
         return FALSE;
     }
     joint = &held->joint[held->joints - 1u];
-    if ((joint->dobj != yrotn) || ((joint->tracks & NDS_SHIELD_HELD_BLENDED) == 0u))
+    if ((joint->id != (u16)nFTPartsJointYRotN) ||
+        ((joint->tracks & NDS_SHIELD_HELD_BLENDED) == 0u))
     {
         return FALSE;
     }
+    joint->dobj = yrotn;
     /* Over the pose that the clip begins with; and the joint is the shield's from here. */
     ndsFtPoseLook(fighter_gobj);
     (void)ndsShieldHeldSettle(joint, held->range);
@@ -2088,7 +2093,7 @@ void NDS_SHIELD_POSE_LONG_CODE ndsShieldHeldKeep(GObj *fighter_gobj, FTStruct *f
             continue;
         }
         /* (TraI is a track the decode does not have.) */
-        if (((tracks & 8u) != 0u) ||
+        if (((tracks & 8u) != 0u) || (ftGetParts(current) == NULL) ||
             (joint == (held->joint + NDS_SHIELD_HELD_JOINTS)))
         {
             return;
@@ -2124,7 +2129,8 @@ void NDS_SHIELD_POSE_LONG_CODE ndsShieldHeldKeep(GObj *fighter_gobj, FTStruct *f
             tracks &= ~NDS_SHIELD_HELD_SCALES;  /* the shield's size is written over it */
         }
         joint->dobj = current;
-        joint->tracks = tracks;
+        joint->tracks = (u16)tracks;
+        joint->id = ftGetParts(current)->joint_id;
         for (bit = 0u, i = 0u; bit < 10u; bit++)
         {
             u32 value;
