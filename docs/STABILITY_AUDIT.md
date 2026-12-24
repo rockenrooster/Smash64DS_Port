@@ -9,9 +9,19 @@ the FIFO receives, by processor and by DMA, against GBATEK's table counted them:
 
 | State | Scenes | Packed words | Without a last parameter |
 | --- | --- | --- | --- |
+| `be30582040c` | character select with previews, stage select, VS and Results, twice | 22,009,026 | 0 |
+| `be30582040c` | the 1P Game: all 14 stages with both bonus rounds, Master Hand, the ending, 4,100 pictures of the credits | 23,596,629 | 0 (*) |
+| `efebbf8d5ef` | Break the Targets with Luigi, Kirby, Crash; Board the Platforms with Luigi, Crash | 1,770,632 | 0 |
+| `efebbf8d5ef` | VS on Dream Land, 700 pictures, with pauses | 1,915,143 | 0 |
 | dev `25e64e6c15f` (+ effects' polygon numbers) | two four-player matches, 1,500 pictures each, entrances, magnifying glass, items at the highest rate | 6,428,821 | 0 |
 | dev `3837c92da25` | menus, stage select, VS, Results, twice; Break the Targets with Luigi, Kirby, Crash; Board the Platforms with Luigi, Crash; VS on Dream Land with pauses | 26,430,577 | 31,481, all END of the fighters' shadows (new on 12-24, mended in `25e64e6c15f`) |
 | released `344a07131f0` | Break the Targets with Mario and Kirby, 650 pictures; VS on Peach's Castle, Sector Z, Dream Land, 1,792 pictures | | 13 and 17 a picture on the boards, 12, 21 and 40 in VS |
+
+(*) 16,989 packed words of that run end without a parameter and have the 0 behind them that
+such a word asks for; the packer of the fighters' lists writes them so
+(`scripts/fighters/fighter_list_emitter.py`). By the reference that is the same case as an
+END of its own with its 0. The first four rows count from power-on, menus included; with
+their parameters that is 303 million words.
 
 The released version has 1,187 of them in its stage lists (775 PUSH_MTX, 412 END, in 67
 stage programs: `scripts/stages/compile_nds_stage_gx.py`, lines 246 to 256 there). They go
