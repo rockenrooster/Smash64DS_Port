@@ -14,6 +14,7 @@
  * attack's swept segment bounds are separated from them on some world axis by
  * more than NDS_HB_MARGIN_Q12 -- a thousand times the measured error. Every
  * other case returns 0 and the decomp float path decides exactly as before.
+ * (Few pairs come this far: THE VICTIM'S BOXES below settle the rest.)
  *
  * Nothing here writes a source latch (FTParts unk_dobjtrans_0x5/6/7, locals,
  * matrices): a rejected test leaves the joint's latches as they were, and the
@@ -211,7 +212,7 @@ static int32_t __attribute__((noinline)) ndsHbToFixed(f32 value,
  * (ndsCfxBuildLocal, about five times this code): the index truncates as
  * above, and the cosine reads the index a quarter turn on rather than indexing
  * angle + 90 degrees -- each one table step (1/4096 turn) at a rounding edge,
- * far inside the reject's four-unit margin. 0 = decline (a scale past 4, a
+ * far inside the reject's four-unit margin. 0 = decline (a scale past 8, a
  * translation past 131,072 units, an angle the index declines). */
 static int ndsHbLocalFromDObj(NDSCfxMtx *dst, const DObj *dobj)
 {
@@ -282,15 +283,17 @@ static int ndsHbLocalFromDObj(NDSCfxMtx *dst, const DObj *dobj)
             continue;
         }
         s = ndsHbToFixed(scale[row], NDS_CFX_ROT_BITS);
+        /* Up to 8: its parents may make up for it, and the compose sees to
+         * the product. */
         if ((s == NDS_COLLISION_F32_OVERFLOW) ||
-            (ndsCfxAbs32(s) > NDS_CFX_ROT_MAX))
+            (ndsCfxAbs32(s) > (2 * NDS_CFX_ROT_MAX)))
         {
             return 0;
         }
         NDS_HB_LOOP_ONCE
         for (col = 0u; col < 3u; col++)
         {
-            /* Q30 x Q26 -> Q26: at most 2^58 before the shift. */
+            /* Q30 x Q26 -> Q26: at most 2^59 before the shift. */
             dst->r[row][col] =
                 (int32_t)ndsCfxShr((int64_t)rot[row][col] * s, 30u);
         }
@@ -1094,10 +1097,11 @@ static NDSHbDamageMemo *ndsHbDamageBox(const FTDamageColl *damage)
  * fighter, on the frames that are the slowest already. Here the first try
  * places all of the victim's boxes, on a skeleton composed once in 16-bit
  * rotations, and the attack is held against the lot: on the world's axes, then
- * on the box's own (ndsHbRejectLocal's faces). A box neither separates is the
- * narrow test's.
+ * on the box's own (ndsHbRejectLocal's faces). Against a box neither separates
+ * its way is clipped (ndsHbBoxClip). What comes within four units of that box's
+ * surface is asked of an exact one (ndsHbBoxOfWorld), and what comes within a
+ * quarter of a unit of that, of the narrow test.
  *
- * It only ever says "certainly a miss", by the four units the tests below ask.
  * The angles index the sine table exactly as ndsHbLocalFromDObj's do; what
  * differs from the worlds the narrow test decides on is the products' rounding
  * to Q14, a fraction of a unit at the end of the longest chain.
@@ -1107,13 +1111,16 @@ static NDSHbDamageMemo *ndsHbDamageBox(const FTDamageColl *damage)
  * radius divisor where the joints below it are unscaled, so a lock fighter gets
  * boxes there and nowhere else. A joint the source's own walk has been over is
  * composed from the local it left (on the lock walk it is not); any value
- * outside the guards leaves the hurtboxes below it to the tests below.
+ * outside the guards leaves the hurtboxes below it to ndsHbBoxOfWorld, and to
+ * the tests below where that has none either.
  *
  * NONE OF THEM WHERE THE FIGHTER IS OUT OF REACH (2026-12-22). The source's own
  * range is wide: four placings in five ended with every box 200 units and more
  * from the attack. However the joints below the hip are turned, no hurtbox is
  * farther from it than the bones between are long: their lengths are summed,
- * which composes nothing, and an attack beyond that misses them all. */
+ * which composes nothing, and an attack beyond that misses them all. Asking all
+ * the joints for them costs as much as half the boxes, though, so it is done
+ * only for an attack farther from the hip than the sum was last (24 December). */
 #define NDS_HB_VICTIM_NODES 26u
 #define NDS_HB_VICTIM_BOXES 11u
 #define NDS_HB_Q14_ONE (1 << 14)
@@ -1134,7 +1141,8 @@ typedef struct NDSHbVictimBox
                          * on scaled rows has the rows here until its normals
                          * are asked for (face[0] negated), and face[0] 0 when
                          * they give none */
-    int16_t pad;
+    int16_t lean[3];    /* what of the radius counts along them, Q14: all of it,
+                         * but for ndsHbBoxOfWorld's where they lean over */
 } NDSHbVictimBox;
 
 /* src/nds/nds_hurtbox_arm.s, whose offsets these and nds_hurtbox_node.h's are. */
@@ -1149,7 +1157,7 @@ NDS_HB_AT(NDSHbVictimBox, half, 12);
 NDS_HB_AT(NDSHbVictimBox, grow, 24);
 NDS_HB_AT(NDSHbVictimBox, face, 36);
 NDS_HB_AT(NDSHbVictimBox, axis, 48);
-_Static_assert(sizeof(NDSHbVictimBox) == 68u, "NDSHbVictimBox size");
+_Static_assert(sizeof(NDSHbVictimBox) == 72u, "NDSHbVictimBox size");
 NDS_HB_AT(NDSHbRoot, scale, 12);
 NDS_HB_AT(NDSHbAttackMemo, p1, offsetof(NDSHbAttackMemo, p0) + 12);
 NDS_HB_AT(NDSHbAttackMemo, radius, offsetof(NDSHbAttackMemo, p0) + 24);
@@ -1175,6 +1183,8 @@ typedef struct NDSHbPlan
     u8 box[NDS_HB_VICTIM_BOXES];            /* a hurtbox's joint, or NONE */
     u8 parent[NDS_HB_VICTIM_NODES];
     u8 whole;                               /* every hurtbox has its joint */
+    int32_t reach;                          /* ndsHbPlanReach's, when it was
+                                             * last asked for; 0: never */
     u16 corner[NDS_HB_VICTIM_NODES];        /* the farthest corner of a joint's
                                              * hurtboxes from it, Q4 */
     const DObj *dobj[NDS_HB_VICTIM_NODES];
@@ -1189,19 +1199,28 @@ typedef struct NDSHbVictim
     sb32 lock;          /* fp->is_use_animlocks */
     u32 boxes;          /* bit i: box[i] is fp->damage_colls[i]'s */
     u32 scaled;         /* bit i: box[i]'s normals are still to be made */
+    u32 plain;          /* bit i: box[i] is no larger than the hurtbox */
+    u32 exact;          /* bit i: box[i] is ndsHbBoxOfWorld's */
+    u32 aloof;          /* bit i: and keeps four units off, not a quarter */
+    u32 tried;          /* bit i: it has been asked for one */
+    u32 askew;          /* a joint was made that is not only turned */
     u32 attack;         /* the attack points `missed` is for (their gen) */
+    u32 is_point;       /* ...and whether the first of them is all of it */
     u32 known;          /* bit i: `missed` speaks of hurtbox i */
     u32 missed;         /* bit i: that attack certainly misses hurtbox i */
-    const NDSHbPlan *plan;
+    u32 hit;            /* bit i: it certainly hits hurtbox i */
+    NDSHbPlan *plan;
     u32 placed;         /* the boxes are made, as far as they can be */
     u32 wide;           /* their axes may be askew */
     int32_t reach;      /* no hurtbox is farther from the hip (Q4, in the
-                         * world); -1: not known */
+                         * world); -1: not known; NDS_HB_REACH_OPEN: not
+                         * asked for yet */
     int32_t middle[3];  /* twice the hip's place, Q4 */
-    NDSHbNode hip;
+    NDSHbNode hip;      /* its dobj NULL: none */
     NDSHbRoot root;
     NDSHbVictimBox box[NDS_HB_VICTIM_BOXES];
 } NDSHbVictim;
+#define NDS_HB_REACH_OPEN (-2)
 static NDSHbVictim sNdsHbVictim;
 NDSHbPair gNdsHbPair;
 u32 gNdsHbSearch = 1u;
@@ -1232,13 +1251,32 @@ static inline int32_t ndsHbQ(u32 bits, u32 q, u32 *bad)
     return ((bits & 0x80000000u) != 0u) ? -(int32_t)m : (int32_t)m;
 }
 
+/* A row's square from 1/128 short of one to 1/512 over: the kernel's UNIT. */
+static inline int ndsHbRowIsUnit(const int32_t *r)
+{
+    const u32 square = (u32)NDS_HB_MUL16(r[0], r[0]) +
+        (u32)NDS_HB_MUL16(r[1], r[1]) + (u32)NDS_HB_MUL16(r[2], r[2]);
+
+    return ((square - 0x0fe00000u) <= 0x00280000u) ? 1 : 0;
+}
+
 /* The ends of ndsHbNodeMake for a joint whose rows are more than turned: a
- * scaled one (`dobj`'s, within the guards' four; none on the animation-lock
- * walk), and one on a cached local. 0 = no boxes below it. */
+ * scaled one (`dobj`'s, up to four: more would blow up the rounding of a parent
+ * that is flat; none on the animation-lock walk), and one on a cached local. 0 =
+ * no boxes below it but ndsHbBoxOfWorld's. */
 int ndsHbNodeColumns(const NDSHbNode *node)
 {
     u32 c;
 
+    /* A joint whose parents are only turned is as well if its rows are of one;
+     * so while none was marked, no box is askew. */
+    for (c = 0u; c < 3u; c++)
+    {
+        if (ndsHbRowIsUnit(node->r[c]) == 0)
+        {
+            sNdsHbVictim.askew = 1u;
+        }
+    }
     for (c = 0u; c < 3u; c++)
     {
         const int32_t a = node->r[0][c];
@@ -1588,8 +1626,9 @@ unplaced:
  * parent, and by how much it lengthens what hangs below it, Q12, one at least.
  * *wide is set by a scale, which may leave its children's axes askew. 0: not
  * known. */
-static u32 ndsHbStretch(const DObj *dobj, const FTParts *parts, sb32 lock,
-                        const Vec3f **place, u32 *wide)
+static u32 NDS_SMALL
+ndsHbStretch(const DObj *dobj, const FTParts *parts, sb32 lock,
+             const Vec3f **place, u32 *wide)
 {
     u32 most = 0x3f800000u;
     u32 bad = 0u;
@@ -1639,8 +1678,8 @@ static u32 ndsHbStretch(const DObj *dobj, const FTParts *parts, sb32 lock,
         {
             continue;
         }
-        /* From 1/16 to 4. */
-        if ((lock != FALSE) || (bits < 0x3d800000u) || (bits > 0x40800000u))
+        /* Up to 8, as ndsHbLocalFromDObj; a small one only draws things nearer. */
+        if ((lock != FALSE) || (bits > 0x41000000u))
         {
             return 0u;
         }
@@ -1668,13 +1707,23 @@ static int32_t ndsHbPlanReach(const NDSHbPlan *plan, sb32 lock, u32 *wide)
     for (n = (u32)plan->nodes - 1u; n != 0u; n--)
     {
         const DObj *dobj = plan->dobj[n];
+        const FTParts *parts = plan->parts[n];
         const u32 parent = plan->parent[n];
-        const Vec3f *place;
-        const u32 stretch =
-            ndsHbStretch(dobj, plan->parts[n], lock, &place, wide);
         const u32 at = (n > plan->hip) ? n : plan->hip;
+        const Vec3f *place = &dobj->translate.vec.f;
+        u32 stretch = 0x1002u;
+        int32_t v[3];
         u32 far;
 
+        /* Nearly every joint is only turned. */
+        if ((parts->transform_update_mode != 0) ||
+            (parts->unk_dobjtrans_0x5 != 0) ||
+            (((ndsHbBits(dobj->scale.vec.f.x) ^ 0x3f800000u) |
+              (ndsHbBits(dobj->scale.vec.f.y) ^ 0x3f800000u) |
+              (ndsHbBits(dobj->scale.vec.f.z) ^ 0x3f800000u)) != 0u))
+        {
+            stretch = ndsHbStretch(dobj, parts, lock, &place, wide);
+        }
         if ((stretch == 0u) || (reach[at] > 0xffffu) ||
             (dobj->parent != plan->dobj[parent]))
         {
@@ -1687,7 +1736,17 @@ static int32_t ndsHbPlanReach(const NDSHbPlan *plan, sb32 lock, u32 *wide)
             reach[at] = far;
             continue;
         }
-        far += ndsHbLength(place);
+        if (ndsF32Truncs(&place->x, v, 3u) == 0)
+        {
+            return -1;
+        }
+        /* Its place is no farther than the longest part and half the others. */
+        v[0] = ndsCfxAbs32(v[0]) + 1;
+        v[1] = ndsCfxAbs32(v[1]) + 1;
+        v[2] = ndsCfxAbs32(v[2]) + 1;
+        far += (u32)(v[0] + v[1] + v[2]) * 8u;
+        v[0] = (v[0] > v[1]) ? v[0] : v[1];
+        far += (u32)((v[0] > v[2]) ? v[0] : v[2]) * 8u;
         reach[parent] = (far > reach[parent]) ? far : reach[parent];
     }
     return (reach[plan->hip] < 0xffffu) ? (int32_t)reach[plan->hip] : -1;
@@ -1724,6 +1783,11 @@ static void ndsHbVictimTake(NDSHbVictim *v, const FTStruct *fp, u32 epoch)
     v->lock = fp->is_use_animlocks;
     v->boxes = 0u;
     v->scaled = 0u;
+    v->plain = 0u;
+    v->exact = 0u;
+    v->aloof = 0u;
+    v->tried = 0u;
+    v->askew = 0u;
     v->attack = 0u;
     v->plan = plan;
     v->reach = -1;
@@ -1735,12 +1799,14 @@ static void ndsHbVictimTake(NDSHbVictim *v, const FTStruct *fp, u32 epoch)
     {
         return;
     }
+    v->placed = 0u;
+    v->hip.dobj = NULL;
     for (n = 0u; n <= plan->hip; n++)
     {
         if (ndsHbNodeOf(&path[n & 1u], (n != 0u) ? &path[~n & 1u] : NULL,
                         plan, n, v) == 0)
         {
-            /* Every hurtbox hangs below it. */
+            /* Every hurtbox hangs below it: ndsHbBoxOfWorld's, if anyone's. */
             return;
         }
         if ((n == 0u) && (plan->parts[0]->transform_update_mode == 0))
@@ -1748,32 +1814,27 @@ static void ndsHbVictimTake(NDSHbVictim *v, const FTStruct *fp, u32 epoch)
             ndsHbNodeMirror(&path[0], plan->dobj[0]);
         }
     }
-    v->placed = 0u;
     v->hip = path[plan->hip & 1u];
-    v->reach = ndsHbPlanReach(plan, v->lock, &v->wide);
-    if (v->reach >= 0)
+    v->reach = NDS_HB_REACH_OPEN;
+    for (c = 0u; c < 3u; c++)
     {
-        v->reach = ((v->reach * v->root.scale) >> 14) + 1;
-        for (c = 0u; c < 3u; c++)
-        {
-            v->middle[c] = (v->root.at[c] + (int32_t)
-                (((int64_t)v->hip.at[c] * v->root.scale) >> 14)) >> 7;
-        }
+        v->middle[c] = (v->root.at[c] + (int32_t)
+            (((int64_t)v->hip.at[c] * v->root.scale) >> 14)) >> 7;
     }
 }
 
 /* 1 = the attack `am` is farther from the hip than any hurtbox can be. The radius
  * widens a box by itself along each of the joint's axes: by sqrt(3) of it at a
  * corner, or by all three where they may be askew. */
-static int ndsHbVictimFar(const NDSHbVictim *v, const NDSHbAttackMemo *am)
+static int ndsHbVictimFar(NDSHbVictim *v, const NDSHbAttackMemo *am)
 {
     int64_t apart = 0;
     int32_t span = 0;
     int32_t most = 0;
-    int32_t near;
+    int64_t near;
     u32 c;
 
-    if ((v->reach < 0) || (am->radius < 0) || (am->radius > NDS_HB_BONE_MAX))
+    if ((v->reach == -1) || (am->radius < 0) || (am->radius > NDS_HB_BONE_MAX))
     {
         return 0;
     }
@@ -1786,21 +1847,224 @@ static int ndsHbVictimFar(const NDSHbVictim *v, const NDSHbAttackMemo *am)
         span += s;
         most = (s > most) ? s : most;
     }
-    /* All of it doubled: the reach, the radius, the margin, half the way the
-     * attack came, and what the shifts above dropped. */
+    /* All of it doubled: the margin, half the way the attack came, what the
+     * shifts above dropped, the radius and the reach. */
+    span = (2 * (NDS_HB_MARGIN_Q12 >> 8)) + ((span + most) >> 1) + 8;
+    if (v->reach == NDS_HB_REACH_OPEN)
+    {
+        /* The reach asks all the joints. Once the boxes are made they answer
+         * sooner, and an attack that was near by the last reach is so now. */
+        near = (2 * v->plan->reach) + (((am->radius >> 8) * 7) >> 1) + span;
+        if ((v->placed != 0u) || (apart <= (near * near)))
+        {
+            return 0;
+        }
+        v->reach = ndsHbPlanReach(v->plan, v->lock, &v->wide);
+        if (v->reach < 0)
+        {
+            return 0;
+        }
+        v->reach = ((v->reach * v->root.scale) >> 14) + 1;
+        v->plan->reach = v->reach;
+    }
     near = (2 * v->reach) +
-        (((am->radius >> 8) * ((v->wide != 0u) ? 12 : 7)) >> 1) +
-        (2 * (NDS_HB_MARGIN_Q12 >> 8)) + ((span + most) >> 1) + 8;
-    return (apart > ((int64_t)near * near)) ? 1 : 0;
+        (((am->radius >> 8) * ((v->wide != 0u) ? 12 : 7)) >> 1) + span;
+    return (apart > (near * near)) ? 1 : 0;
 }
 
-/* Places the boxes of the victim's hurtboxes, from the hip on. */
-static void __attribute__((noinline, optimize("Os")))
+/* What ndsHbBoxOfWorld's boxes may be off by and a good deal more: a quarter of a
+ * unit, Q12. */
+#define NDS_HB_FINE_Q12 (INT32_C(1) << (NDS_CFX_POS_BITS - 2))
+
+/* 1 / a length, for the three cells it goes with: a divide is 110 to 220 ticks. */
+typedef struct NDSHbOver
+{
+    int32_t mantissa;
+    u32 shift;
+} NDSHbOver;
+
+static NDSHbOver ndsHbOver(uint32_t length)
+{
+    const u32 up = (u32)__builtin_clz(length);
+    const NDSHbOver over = {
+        NDS_CFX_DIV64(((int64_t)1 << 62) - 1, (int64_t)length << up), 48u - up
+    };
+
+    return over;
+}
+
+/* value / length at Q14. */
+static inline int32_t ndsHbTimes(int32_t value, NDSHbOver over)
+{
+    return (int32_t)(((int64_t)value * over.mantissa) >> over.shift);
+}
+
+static inline uint32_t ndsHbLengthOf(const int32_t *v)
+{
+    return NDS_CFX_ISQRT64(((int64_t)v[0] * v[0]) + ((int64_t)v[1] * v[1]) +
+                           ((int64_t)v[2] * v[2]));
+}
+
+static inline int32_t ndsHbDot(const int32_t *a, const int32_t *b)
+{
+    return (a[0] * b[0]) + (a[1] * b[1]) + (a[2] * b[2]);
+}
+
+/* A HURTBOX AS IT IS (24 December 2026), from its joint's world at Q26: each row by its
+ * own length, and the faces' true normals where a parent's uneven scale leans the
+ * rows over. For the pairs the 16-bit boxes leave open: it costs half of what the
+ * matrix's inverse and the test on it do, and answers the next attack as well.
+ *
+ * And for a joint that has no 16-bit box, shrunk below a quarter or drawn out too
+ * far. The matrix declines it too, so each pair was the source's float code's: Crash
+ * curls up in one of his specials, a tenth a joint and three joints deep, and three
+ * flames at him made 30 pairs a tick, 140K. Near such a box that code still has the
+ * word: its cosines are a table step beside these.
+ *
+ * Hurtbox i of the victim; TRUE if box[i] is that now. */
+static sb32 NDS_SMALL ndsHbBoxOfWorld(NDSHbVictim *v, u32 i)
+{
+    static const u8 next[4] = { 1u, 2u, 0u, 1u };
+    const FTDamageColl *coll = &v->fp->damage_colls[i];
+    const NDSHbDamageMemo *dm = ndsHbDamageBox(coll);
+    NDSHbVictimBox box;
+    NDSCfxMtx scratch;
+    NDSHbWorld *slot;
+    const NDSCfxMtx *w;
+    int32_t nscale[3];
+    int32_t unit[3][3];                 /* Q14 */
+    int32_t size[3];                    /* in the world, Q12 */
+    int32_t part[3];                    /* of the radius, along the row, Q14 */
+    int32_t margin = NDS_HB_FINE_Q12;
+    u32 past = 0u;
+    u32 skew = 0u;
+    u32 k;
+    u32 c;
+
+    v->tried |= 1u << i;
+    w = (v->lock != FALSE) ?
+        ndsHbWorldOfLock(coll->joint, &scratch, &slot, nscale) :
+        ndsHbWorldOf(coll->joint, &scratch, &slot);
+    if ((w == NULL) || (dm == NULL) ||
+        ((dm->size[0] | dm->size[1] | dm->size[2]) < 0))
+    {
+        return FALSE;
+    }
+    for (c = 0u; c < 3u; c++)
+    {
+        box.center[c] = w->t[c];
+        box.half[c] = 0;
+        box.grow[c] = 3;
+    }
+    for (k = 0u; k < 3u; k++)
+    {
+        const int32_t *r = w->r[k];
+        const uint32_t length = ndsHbLengthOf(r);
+        NDSHbOver over;
+
+        /* Twelve bits of it at least, and sizes within 8,192 units. */
+        if ((length < (1u << 12)) || (dm->size[k] > (1 << 25)))
+        {
+            return FALSE;
+        }
+        /* The matrix's own range: ndsCfxRowScales. */
+        if ((length < (u32)(NDS_CFX_ROT_ONE / 4)) ||
+            (length > (u32)NDS_CFX_ROT_MAX))
+        {
+            margin = NDS_HB_MARGIN_Q12;
+        }
+        size[k] = (int32_t)(((int64_t)dm->size[k] * length) >>
+                            NDS_CFX_ROT_BITS);
+        /* The source adds the radius over the row's length, but on the lock walk
+         * over its scale, and the table's sines and cosines are a half step off
+         * each other: the rows of a long chain are up to a percent short. */
+        part[k] = (v->lock != FALSE) ?
+            NDS_CFX_DIV64((int64_t)length << 4, nscale[k]) : NDS_HB_Q14_ONE;
+        over = ndsHbOver(length);
+        for (c = 0u; c < 3u; c++)
+        {
+            unit[k][c] = ndsHbTimes(r[c], over);
+            box.center[c] += (int32_t)(((int64_t)dm->off[k] * r[c]) >>
+                                       NDS_CFX_ROT_BITS);
+            box.half[c] += (int32_t)(((int64_t)dm->size[k] *
+                                      ndsCfxAbs32(r[c])) >>
+                                     NDS_CFX_ROT_BITS) + 1;
+            box.grow[c] += ((ndsCfxAbs32(unit[k][c]) * part[k]) >> 14) + 1;
+        }
+    }
+    for (k = 0u; k < 3u; k++)
+    {
+        /* Rows square to each other within a 256th are the normals, to four
+         * units. */
+        skew |= (u32)(ndsHbDot(unit[k], unit[next[k]]) + (1 << 20)) >> 21;
+    }
+    if (margin == NDS_HB_FINE_Q12)
+    {
+        skew = 1u;
+    }
+    for (k = 0u; k < 3u; k++)
+    {
+        const int32_t *axis = unit[k];
+        int32_t n[3];
+        int32_t lean = NDS_HB_Q14_ONE;
+
+        if (skew != 0u)
+        {
+            const int32_t *a = unit[next[k]];
+            const int32_t *b = unit[next[k + 1u]];
+            uint32_t length;
+            NDSHbOver over;
+
+            n[0] = ((a[1] * b[2]) - (a[2] * b[1])) >> 8;        /* Q20 */
+            n[1] = ((a[2] * b[0]) - (a[0] * b[2])) >> 8;
+            n[2] = ((a[0] * b[1]) - (a[1] * b[0])) >> 8;
+            length = ndsHbLengthOf(n);
+            if (length < (1u << 14))
+            {
+                return FALSE;
+            }
+            over = ndsHbOver(length);
+            for (c = 0u; c < 3u; c++)
+            {
+                n[c] = ndsHbTimes(n[c], over);
+            }
+            axis = n;
+            lean = (ndsCfxAbs32(ndsHbDot(unit[k], n)) >> 14) + 1;
+        }
+        for (c = 0u; c < 3u; c++)
+        {
+            box.axis[k][c] = (int16_t)axis[c];
+        }
+        box.lean[k] = (int16_t)((lean * part[k]) >> 14);
+        box.face[k] = ((int32_t)(((int64_t)size[k] * lean) >> 14) + margin +
+                       2) >> 1;
+        past |= (u32)(box.center[k] + (1 << 27)) >> 28;
+        box.center[k] *= 2;
+        box.half[k] = (box.half[k] + margin) * 2;
+        box.grow[k] >>= 1;
+    }
+    if (past != 0u)
+    {
+        return FALSE;
+    }
+    v->box[i] = box;
+    v->boxes |= 1u << i;
+    v->exact |= 1u << i;
+    v->aloof |= ((margin != NDS_HB_FINE_Q12) ? 1u : 0u) << i;
+    return TRUE;
+}
+
+/* Places the boxes of the victim's hurtboxes, from the hip on. -> those it has none
+ * for (bit i): ndsHbBoxOfWorld's, and that not from here, where the nodes already
+ * take 1.4 of the tick's 6 KB of stack. */
+static u32 __attribute__((noinline, optimize("Os")))
 ndsHbVictimPlace(NDSHbVictim *v)
 {
     const NDSHbPlan *plan = v->plan;
     const FTDamageColl *coll = v->fp->damage_colls;
     NDSHbNode nodes[NDS_HB_VICTIM_NODES];
+    u32 turned = 0u;                        /* bit i: box[i]'s rows are of one */
+    u32 none = 0u;
     u32 made;                               /* bit n: nodes[n] is */
     u32 n;
     u32 i;
@@ -1808,7 +2072,7 @@ ndsHbVictimPlace(NDSHbVictim *v)
     v->placed = 1u;
     n = plan->hip;
     nodes[n] = v->hip;
-    made = 1u << n;
+    made = (v->hip.dobj != NULL) ? (1u << n) : 0u;
     while (++n < plan->nodes)
     {
         const u32 parent = plan->parent[n];
@@ -1827,26 +2091,127 @@ ndsHbVictimPlace(NDSHbVictim *v)
             break;
         }
         n = plan->box[i];
-        if ((n == NDS_HB_PLAN_NONE) || (((made >> n) & 1u) == 0u))
+        if (n == NDS_HB_PLAN_NONE)
         {
             continue;
         }
-        switch (ndsHbBoxMake(&v->box[i], &nodes[n], coll, &v->root))
+        switch ((((made >> n) & 1u) == 0u) ? 0 :
+                    ndsHbBoxMake(&v->box[i], &nodes[n], coll, &v->root))
         {
-        case 2:
-            if (ndsHbBoxScale(&v->box[i], &nodes[n]) == 0)
-            {
-                break;
-            }
-            v->scaled |= 1u << i;
-            /* fall through */
         case 1:
             v->boxes |= 1u << i;
+            /* The box takes a size without its sign. */
+            turned |= ((~(ndsHbBits(coll->size.x) | ndsHbBits(coll->size.y) |
+                          ndsHbBits(coll->size.z))) >> 31) << i;
             break;
+        case 2:
+            if (ndsHbBoxScale(&v->box[i], &nodes[n]) != 0)
+            {
+                v->scaled |= 1u << i;
+                v->boxes |= 1u << i;
+                break;
+            }
+            /* fall through */
         default:
+            none |= 1u << i;
             break;
         }
     }
+    v->plain = (v->askew == 0u) ? turned : 0u;
+    return none;
+}
+
+/* THE WAY CLIPPED (24 December 2026). The exact test asks whether the attack's way,
+ * or its place alone in its second tick (`is_point`), passes through the hurtbox
+ * grown by the radius: 3 to 4.5K ticks, most of them for the joint's world and its
+ * inverse, and two in three of those asked passed an edge by, which no one face
+ * tells. The box has all of that measured. In its own axes the way and it are apart
+ * if they are on one of the three, or on one square to an axis and the way. 1: they
+ * are apart with the box's margin added, a miss. 2: they are together with it taken
+ * away and a little more for axes that are a little short, a hit; only for a box that
+ * is no larger than the hurtbox. 0: neither is certain. */
+#define NDS_HB_BOX_LARGE 0u
+#define NDS_HB_BOX_PLAIN 1u
+#define NDS_HB_BOX_EXACT 2u     /* ndsHbBoxOfWorld's */
+#define NDS_HB_BOX_ALOOF 3u
+static int NDS_SMALL
+ndsHbBoxClip(const NDSHbVictimBox *box, const NDSHbAttackMemo *am, u32 is_point,
+             u32 kind)
+{
+    static const u8 next[3] = { 1u, 2u, 0u };
+    int32_t from[3];                    /* half Q12, from the box's middle */
+    int32_t way[3];
+    int32_t most[3];
+    int apart = 1;
+    u32 k;
+    u32 c;
+
+    if (box->face[0] <= 0)
+    {
+        return 0;
+    }
+    for (k = 0u; k < 3u; k++)
+    {
+        int32_t a = 0;
+        int32_t b = 0;
+
+        for (c = 0u; c < 3u; c++)
+        {
+            a += ndsHbMulWord((am->p0[c] * 2) - box->center[c],
+                              box->axis[k][c]);
+            b += ndsHbMulWord((am->p1[c] * 2) - box->center[c],
+                              box->axis[k][c]);
+        }
+        from[k] = a;
+        way[k] = (is_point != 0u) ? 0 : (b - a);
+        most[k] = box->face[k] + 1 +
+            ndsHbMulWord(am->radius * 2, (kind >= NDS_HB_BOX_EXACT) ?
+                                             box->lean[k] : NDS_HB_Q14_ONE);
+    }
+    for (;;)
+    {
+        for (k = 0u; k < 3u; k++)
+        {
+            const u32 n = next[k];
+            const int32_t end = from[k] + way[k];
+            const int64_t off = ((int64_t)from[k] * way[n]) -
+                                ((int64_t)from[n] * way[k]);
+            const int64_t side = ((int64_t)most[k] * ndsCfxAbs32(way[n])) +
+                                 ((int64_t)most[n] * ndsCfxAbs32(way[k]));
+
+            if (((from[k] > most[k]) && (end > most[k])) ||
+                ((from[k] < -most[k]) && (end < -most[k])) ||
+                (off > side) || (off < -side))
+            {
+                return apart;
+            }
+        }
+        if (apart == 0)
+        {
+            return 2;
+        }
+        if (kind == NDS_HB_BOX_LARGE)
+        {
+            return 0;
+        }
+        apart = 0;
+        for (k = 0u; k < 3u; k++)
+        {
+            most[k] -= (kind == NDS_HB_BOX_EXACT) ?
+                (NDS_HB_FINE_Q12 + (most[k] >> 11)) :
+                (NDS_HB_MARGIN_Q12 + (most[k] >> 7));
+            if (most[k] <= 0)
+            {
+                return 0;
+            }
+        }
+    }
+}
+
+static u32 ndsHbBoxKind(const NDSHbVictim *v, u32 i)
+{
+    return (((v->exact >> i) & 1u) != 0u) ?
+        (NDS_HB_BOX_EXACT + ((v->aloof >> i) & 1u)) : ((v->plain >> i) & 1u);
 }
 
 /* The hurtboxes the attack `am` is separated from; none for points or a radius
@@ -1883,13 +2248,37 @@ static u32 ndsHbVictimMissed(NDSHbVictim *v, const NDSHbAttackMemo *am)
         }
         missed |= ndsHbBoxesMissed(v->box, left, am->p0);
     }
+    /* The searches ask in this order, and no further than the first it hits. */
+    left = v->boxes & ~missed;
+    for (i = 0u; left != 0u; i++, left >>= 1)
+    {
+        if ((left & 1u) != 0u)
+        {
+            int answer = ndsHbBoxClip(&v->box[i], am, v->is_point,
+                                      ndsHbBoxKind(v, i));
+
+            if ((answer == 0) && (((v->tried >> i) & 1u) == 0u) &&
+                (ndsHbBoxOfWorld(v, i) != FALSE))
+            {
+                answer = ndsHbBoxClip(&v->box[i], am, v->is_point,
+                                      ndsHbBoxKind(v, i));
+            }
+            if (answer == 2)
+            {
+                v->hit = 1u << i;
+                break;
+            }
+            missed |= (u32)answer << i;
+        }
+    }
     return missed;
 }
 
 /* Of `damage`, one of a fighter's hurtboxes: 1 = the attack certainly misses it,
- * 0 = it has a box the attack comes near, -1 = it has none. */
+ * 2 = it certainly hits it, 0 = it has a box the attack comes near, -1 = it has
+ * none. */
 static int NDS_SMALL
-ndsHbVictimMiss(const NDSHbAttackMemo *am, const Vec3f *attack,
+ndsHbVictimMiss(const NDSHbAttackMemo *am, const Vec3f *attack, u32 is_point,
                            const FTDamageColl *damage)
 {
     NDSHbVictim *v = &sNdsHbVictim;
@@ -1918,9 +2307,11 @@ ndsHbVictimMiss(const NDSHbAttackMemo *am, const Vec3f *attack,
         ndsFtPoseLook(damage->joint->parent_gobj);
         ndsHbVictimTake(v, fp, epoch);
     }
-    if (v->attack != am->gen)
+    if ((v->attack != am->gen) || (v->is_point != is_point))
     {
         v->attack = am->gen;
+        v->is_point = is_point;
+        v->hit = 0u;
         if (ndsHbVictimFar(v, am) != 0)
         {
             v->known = ~0u;
@@ -1930,7 +2321,16 @@ ndsHbVictimMiss(const NDSHbAttackMemo *am, const Vec3f *attack,
         {
             if (v->placed == 0u)
             {
-                ndsHbVictimPlace(v);
+                u32 none = ndsHbVictimPlace(v);
+                u32 i;
+
+                for (i = 0u; none != 0u; i++, none >>= 1)
+                {
+                    if ((none & 1u) != 0u)
+                    {
+                        (void)ndsHbBoxOfWorld(v, i);
+                    }
+                }
             }
             v->known = v->boxes;
             v->missed = ndsHbVictimMissed(v, am);
@@ -1941,7 +2341,7 @@ ndsHbVictimMiss(const NDSHbAttackMemo *am, const Vec3f *attack,
     gNdsHbPair.search = gNdsHbSearch;
     gNdsHbPair.missed = v->missed;
     return (((v->known >> at) & 1u) == 0u) ? -1 :
-        (int)((v->missed >> at) & 1u);
+        (((v->hit >> at) & 1u) != 0u) ? 2 : (int)((v->missed >> at) & 1u);
 }
 
 /* The world-axis separation test on its pieces: ext0[c] = margin + sum_k
@@ -2323,10 +2723,12 @@ ndsHbDecidePoints(const Vec3f *pos_curr, const Vec3f *pos_prev,
 {
     const NDSHbAttackMemo *am =
         ndsHbAttackPoints(pos_curr, pos_prev, attack_size);
-    const int boxed = (am != NULL) ? ndsHbVictimMiss(am, pos_curr, damage) :
-                                     -1;
+    const int boxed = (am != NULL) ?
+        ndsHbVictimMiss(am, pos_curr,
+                        (attack_state == nGMAttackStateTransfer) ? 1u : 0u,
+                        damage) : -1;
 
-    return (boxed > 0) ? 0 :
+    return (boxed > 0) ? (boxed - 1) :
         ndsHbDecideNear(pos_curr, pos_prev, attack_size, attack_state, damage,
                         boxed);
 }

@@ -161,13 +161,13 @@ def run(*command):
     return r.stdout
 
 
-def source_unit():
+def source_unit(source=SOURCE):
     """The source's functions, each named source_..., with the sine table lbCommonSin reads."""
-    names = [n for group in SOURCE.values() for n in group]
+    names = [n for group in source.values() for n in group]
     head = ['#include <ft/fighter.h>', '#include <sys/objman.h>', '#include <macros.h>', '#include <math.h>',
             '#define DObjGetStruct(gobj) ((DObj *)((gobj)->obj))', 'void scManagerRunPrintGObjStatus(void);'] + [f'#define {n} source_{n}' for n in names]
     body = []
-    for file, wanted in SOURCE.items():
+    for file, wanted in source.items():
         text = (DECOMP / file).read_text(encoding='utf-8', errors='replace')
         if file == 'lb/lbcommon.c':
             body.append(re.search(r'^f32 dLBCommonSinLookup.*?^\};', text, re.M | re.S).group(0))
@@ -181,29 +181,39 @@ def source_unit():
 
 def build(folder, change=None):
     """The console's code, or a copy with `change` made to nds_ft_slope.c, linked with the source's and the driver."""
-    folder.mkdir(parents=True, exist_ok=True)
-    slope = (ROOT / 'src/port/nds_ft_slope.c').read_text(encoding='utf-8')
+    return linked(folder, 'play', {'driver.c': DRIVER, 'source.c': source_unit(), 'slope.c': changed('src/port/nds_ft_slope.c', change)},
+                  (('driver.c', '-mthumb'), ('source.c', '-mthumb'), ('slope.c', '-mthumb'),
+                   (ROOT / 'src/port/nds_hurtbox_reject.c', '-marm'),
+                   (ROOT / 'src/import/battleship_sys_utils.c', '-mthumb'), (DECOMP / 'sys/sintable.c', '-mthumb'),
+                   (ROOT / 'src/nds/nds_hurtbox_arm.s', '-mthumb')))
+
+
+def changed(file, change=None):
+    """A source file's text, with `change` (what, by what) made in it."""
+    text = (ROOT / file).read_text(encoding='utf-8')
     if change is not None:
-        assert slope.count(change[0]) == 1
-        slope = slope.replace(*change)
-    units = {'driver.c': DRIVER, 'source.c': source_unit(), 'slope.c': slope}
-    for name, text in {**units, 'nds_build_config.h': CONFIG, 'layout.ld': LAYOUT}.items():
+        assert text.count(change[0]) == 1
+        text = text.replace(*change)
+    return text
+
+
+def linked(folder, entry, texts, units):
+    """`units` (a file, those of `texts` too, and its state) linked around the function `entry`; -> the image and its symbols."""
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, text in {**texts, 'nds_build_config.h': CONFIG, 'layout.ld': LAYOUT.replace('play', entry)}.items():
         (folder / name).write_text(text, encoding='utf-8')
     flags = ['-std=gnu11', '-O2', '-ffunction-sections', '-fdata-sections', '-march=armv5te', '-mtune=arm946e-s', '-w',
              '-Wno-error=int-conversion', f'-I{folder}', '-D_LANGUAGE_C', '-DSSB64_TARGET_NDS', '-DREGION_US', '-DAVOID_UB', '-DARM9', f'-I{ROOT}/include',
              f'-I{DECOMP}', f'-I{DECOMP}/sys', f'-I{ROOT}/decomp/BattleShip-main/decomp', '-IC:/devkitPro/calico/include',
              '-IC:/devkitPro/libnds/include', '-include', folder / 'nds_build_config.h']
     objects = []
-    for unit, state in (('driver.c', '-mthumb'), ('source.c', '-mthumb'), ('slope.c', '-mthumb'),
-                        (ROOT / 'src/port/nds_hurtbox_reject.c', '-marm'),
-                        (ROOT / 'src/import/battleship_sys_utils.c', '-mthumb'), (DECOMP / 'sys/sintable.c', '-mthumb'),
-                        (ROOT / 'src/nds/nds_hurtbox_arm.s', '-mthumb')):
+    for unit, state in units:
         path = folder / unit
         objects.append(folder / (path.name + '.o'))
         run(GCC + 'gcc', *(['-march=armv5te'] if path.suffix == '.s' else flags), state, '-c', path, '-o', objects[-1])
     elf = folder / 't.elf'
     run(GCC + 'gcc', '-march=armv5te', '-mthumb', '-nostartfiles', '-T', folder / 'layout.ld', '-Wl,--gc-sections',
-        '-Wl,-u,play', '-Wl,--no-warn-rwx-segments', *objects, '-o', elf, '-lgcc', '-lc', '-lm', '-lgcc')
+        f'-Wl,-u,{entry}', '-Wl,--no-warn-rwx-segments', *objects, '-o', elf, '-lgcc', '-lc', '-lm', '-lgcc')
     names = {l.split()[2]: int(l.split()[0], 16) for l in run(GCC + 'nm', elf).splitlines() if len(l.split()) == 3}
     return elf.read_bytes(), names
 

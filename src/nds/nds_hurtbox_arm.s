@@ -22,7 +22,7 @@
 	/* NDSHbVictimBox */
 	.equ BOX_FACE, 36
 	.equ BOX_AXIS, 48
-	.equ BOX_SIZE, 68
+	.equ BOX_SIZE, 72
 	/* NDSHbRoot */
 	.equ ROOT_SCALE, 12
 
