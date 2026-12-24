@@ -1768,6 +1768,22 @@ static s32 ndsRendererParticleTransformCenter(s32 center[3], u32 fraction_bits)
 static s32 ndsRendererHardwareNextProjectedDepth(void);
 static void ndsRendererHardwareBindNoTexture(NDSRendererStats *stats);
 
+/* The particle camera's projection for what compares no Z: X, Y and W stay,
+ * clip Z becomes the renderer's next painter depth. */
+static void ndsRendererParticlePainterProjection(
+    NDSRendererMatrix20p12 *projection)
+{
+    const s16 projected_z = (s16)ndsRendererHardwareNextProjectedDepth();
+    u32 row;
+
+    *projection = sNdsRendererParticleProjection;
+    for (row = 0u; row < 4u; row++)
+    {
+        projection->m[row][2] = (s32)ndsRendererRoundShiftS64(
+            (s64)projection->m[row][3] * projected_z, 12u);
+    }
+}
+
 /* Fox's source list is a projected no-Z weapon. Preserve the cached camera's
  * X/Y/W transform and replace only clip Z with the renderer's painter depth,
  * exactly like the promoted split-matrix Rebirth Halo path. Loading the raw
@@ -1775,23 +1791,17 @@ static void ndsRendererHardwareBindNoTexture(NDSRendererStats *stats);
  * beam even though the source renderer submits the beam over it. */
 static s32 ndsRendererLoadFoxBlasterNoZCameraMatrices(void)
 {
-    NDSRendererMatrix20p12 projection = sNdsRendererParticleProjection;
+    NDSRendererMatrix20p12 projection;
     NDSRendererMatrix20p12 scaled_modelview;
     m4x4 projection_hw;
     m4x4 modelview_hw;
-    s16 projected_z;
     u32 row;
 
     if (sNdsRendererParticleCameraValid == FALSE)
     {
         return FALSE;
     }
-    projected_z = (s16)ndsRendererHardwareNextProjectedDepth();
-    for (row = 0u; row < 4u; row++)
-    {
-        projection.m[row][2] = (s32)ndsRendererRoundShiftS64(
-            (s64)projection.m[row][3] * projected_z, 12u);
-    }
+    ndsRendererParticlePainterProjection(&projection);
     ndsRendererMatrixCopy20p12(&scaled_modelview,
                                &sNdsRendererParticleModelview);
     for (row = 0u; row < 4u; row++)
