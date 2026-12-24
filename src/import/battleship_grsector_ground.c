@@ -155,7 +155,7 @@ void ndsBaseGRCommonSetupInitAll(void);
 void ndsGRSectorSetupInitAll(void)
 {
     /* FoxSpecial3's body list, 300 corners of the ship that never change. */
-    const u32 bytes = ndsRendererEntryStillWords(161u, 0x1fa0u) * sizeof(u32);
+    const u32 bytes = ndsRendererEntryStillWords(161u, 0x1fa0u, 1u) * sizeof(u32);
 
     ndsBaseGRCommonSetupInitAll();
     if ((bytes != 0u) &&
@@ -163,7 +163,7 @@ void ndsGRSectorSetupInitAll(void)
                (uintptr_t)gSYTaskmanGeneralHeap.ptr) >=
          bytes + NDS_GR_SECTOR_LIST_HEAP_MARGIN))
     {
-        ndsRendererEntryStillLend(161u, 0x1fa0u,
+        ndsRendererEntryStillLend(NDS_ENTRY_STILL_ARWING, 161u, 0x1fa0u, 1u,
                                   syTaskmanMalloc(bytes, 0x20u));
     }
 }

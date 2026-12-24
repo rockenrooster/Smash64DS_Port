@@ -7,9 +7,12 @@ the light in that one's space where the engine lights them. A group has one
 colour in front only when all its corners have that one. A colour goes on the
 light only where every channel is full or empty, and stays a plain one where the
 light cannot shade it. A root goes out half as large
-only when all of its corners fit the engine's 16 bits that way. And the list that
+only when all of its corners fit the engine's 16 bits that way. The list that
 stays (the Arwing's body) is written again when an image has moved, and only
-then."""
+then. And a tree of eight roots that has its words (the wings again) goes out as
+them only when its parts are those, in their order: behind its own matrix each, and
+in the memory it was lent."""
+import re
 import subprocess
 import sys
 import tempfile
@@ -21,11 +24,14 @@ sys.path.insert(0, str(ROOT / 'scripts/menus'))
 from source_test_helpers import braced, function
 
 PARTS = ROOT / 'src/nds/nds_renderer_native_entry_parts.c'
+HEADER = ROOT / 'include/nds/nds_renderer.h'
 NAMES = ('ndsRendererEntryPartTakes', 'ndsRendererEntryPartOneColor',
          'ndsRendererEntryPartPureColor', 'ndsRendererEntryPartUnshaded',
          'ndsRendererEntryPartHalves',
-         'ndsRendererEntryPartJointCorners', 'ndsRendererEntryStillStamp',
-         'ndsRendererEntryStillDraw')
+         'ndsRendererEntryPartJointCorners', 'ndsRendererEntryStillWords',
+         'ndsRendererEntryStillStamp', 'ndsRendererEntryStillWrite',
+         'ndsRendererEntryStillName', 'ndsRendererEntryStillDraw',
+         'ndsRendererEntryStillTree', 'ndsRendererEntryStillTreeEnd')
 
 STUB = r'''
 #include <assert.h>
@@ -49,7 +55,7 @@ typedef struct { int16_t x, y, z; } NDSEntryEffectPosition;
 #define NDS_RENDERER_HW_WORLD_UNIT_SHIFT 8u
 static u16 sNdsEntryCornerPosition[256]; static NDSEntryEffectPosition sNdsEntryEffectPositions[64];
 typedef struct { u8 r, g, b, a; } NDSEntryEffectColor;
-typedef struct { u8 root_index, first_group, group_count, joint; } NDSEntryPart;
+typedef struct { u8 root_index, first_group, group_count, joint, flags; } NDSEntryPart;
 typedef struct { int unused; } NDSEntryPartDraw;
 typedef struct { int unused; } NDSRendererMatrix20p12;
 #define CORNERS 48u
@@ -61,8 +67,9 @@ typedef struct NDSEntryPartGroup { u32 poly_fmt; u16 first_vertex, flags; u8 cor
 static NDSEntryPartGroup sNdsEntryPartGroups[4];
 #define ndsRendererEntryPartGroups(part) (&sNdsEntryPartGroups[(part)->first_group])
 /* The engine's stack level each corner met. */
-static u32 level, met[256], drawn, foregrounds;
-#define MATRIX_RESTORE level
+static u32 level, met[256], drawn, foregrounds, restores;
+static u32 *restored(void) { restores++; return &level; }
+#define MATRIX_RESTORE (*restored())
 static u32 light, lit_by[256], sNdsEntryPartJointLight[2] = { 0x3001u, 0x3002u };
 #define GFX_LIGHT_VECTOR light
 #define ndsRendererHardwareEnterProjectedForeground() (foregrounds++)
@@ -80,23 +87,25 @@ static gl_texture_data images[8]; static u32 sNdsRendererEntryEffectTextureName[
 #define ndsRendererEntryPartImage(name) (&images[name])
 #define ndsRendererEntryPartPalette(image) ((image)->palette)
 static u32 gNdsTaskmanHeapGeneration = 4u, sNdsFighterPacketDmaPending, written, named, named_count, kept, flushed;
-static const u32 *named_words;
+static const u32 *named_words; static u32 roots = 1u;     /* a list has */
+static const NDSEntryEffectRoot *ndsRendererEntryEffectRoot(u32 owner, u32 offset) { return (owner == 5u) ? &sNdsEntryEffectRoots[offset] : NULL; }
 #define NDS_FIGHTER_PACKET_DMA_WAIT() ((void)0)
 static void ndsRendererEntryPartGroupsDraw(const NDSEntryPart *part, const NDSEntryPartDraw *draw, NDSRendererMatrix20p12 *painter)
 {
     u32 i;
-    (void)part; (void)draw; assert(painter == NULL); written++;
+    (void)draw; assert(painter == NULL); written++;
+    assert(roots == 1u || level == NDS_ENTRY_PART_JOINT_LEVEL(part->root_index));
     for (i = 0u; i < 37u; i++) { *gNdsGxs.at++ = i + images[1].texFormat; }
 }
 static void ndsGxsKeep(const u32 *words, u32 count) { (void)words; (void)count; assert(gNdsGxs.at == fifo); kept++; }
-static void ndsGxsCall(const u32 *words, u32 count) { assert(gNdsGxs.at == fifo && flushed == written); named++; named_words = words; named_count = count; }
-static void DC_FlushRange(const void *words, u32 bytes) { (void)words; assert(bytes == 37u * 4u); flushed++; }
+static void ndsGxsCall(const u32 *words, u32 count) { assert(gNdsGxs.at == fifo && flushed * roots == written); named++; named_words = words; named_count = count; }
+static void DC_FlushRange(const void *words, u32 bytes) { (void)words; assert(bytes == roots * 37u * 4u); flushed++; }
 '''
 
 MAIN = r'''
 int main(void)
 {
-    static u32 memory[64];
+    static u32 memory[400];
     const NDSEntryPartDraw draw = { 0 };
     NDSEntryPart part = { 5u, 0u, 1u, 0u };
     u32 t, i, color;
@@ -116,10 +125,14 @@ int main(void)
         }
         sNdsEntryEffectGroups[2] = (NDSEntryEffectGroup){ 100u, (u16)(count / 3u), (u16)first, (u8)joints };
         sNdsEntryPartGroups[0] = (NDSEntryPartGroup){ 0u, 100u, (u16)lit, (u8)count, 0u };
-        part.joint = 0u; drawn = foregrounds = 0u; level = light = 99u;
+        part.joint = 0u; drawn = foregrounds = restores = 0u; level = light = 99u;
         assert(ndsRendererEntryPartTakes(&part, &sNdsEntryEffectGroups[2]) != FALSE && part.joint == (joints != 0u));
         ndsRendererEntryPartJointCorners(&part, &sNdsEntryPartGroups[0], 7u);
         assert(drawn == count && foregrounds == 1u);
+        /* Eight such roots with their words: a corner's four, a state's ten, two for each matrix and one more in front. */
+        for (i = 0u; i < 8u; i++) { sNdsEntryEffectRoots[i] = (NDSEntryEffectRoot){ 2u, 1u }; }
+        assert(ndsRendererEntryStillWords(5u, 0u, 8u) >= 8u * (10u + count * 4u + (restores + 1u) * 2u));
+        assert(ndsRendererEntryStillWords(5u, 0u, 1u) == 10u + count * 5u && ndsRendererEntryStillWords(4u, 0u, 8u) == 0u);
         for (i = 0u; i < count; i++) { assert(met[i] == NDS_ENTRY_PART_JOINT_LEVEL(before[i] ? 4u : 5u)); }
         assert(level == NDS_ENTRY_PART_JOINT_LEVEL(5u));      /* the next group's */
         for (i = 0u; i < count; i++) { assert(lit_by[i] == ((lit == 0u) ? 99u : sNdsEntryPartJointLight[before[i] ? 0u : 1u])); }
@@ -186,10 +199,10 @@ int main(void)
         images[1u + i] = (gl_texture_data){ 0x1000u + i, 0x20u + i };
     }
     assert(ndsRendererEntryStillDraw(&part, &draw) == FALSE);
-    sNdsEntryStill.words = memory; sNdsEntryStill.heap = gNdsTaskmanHeapGeneration;
+    sNdsEntryStills[NDS_ENTRY_STILL_ARWING].root_count = 1u; sNdsEntryStills[NDS_ENTRY_STILL_ARWING].words = memory; sNdsEntryStills[NDS_ENTRY_STILL_ARWING].heap = gNdsTaskmanHeapGeneration;
     assert(ndsRendererEntryStillDraw(&part, &draw) == FALSE && written == 0u && named == 0u);
     /* Written once, named every time; the stream is where it was. */
-    sNdsEntryStill.heap = gNdsTaskmanHeapGeneration + 1u;
+    sNdsEntryStills[NDS_ENTRY_STILL_ARWING].heap = gNdsTaskmanHeapGeneration + 1u;
     for (i = 1u; i < 5u; i++) {
         assert(ndsRendererEntryStillDraw(&part, &draw) != FALSE && written == 1u && named == i && named_words == memory && named_count == 37u);
         assert(gNdsGxs.at == fifo && gNdsGxs.step == 4u && memory[36] == 36u + 0x1000u && fifo[0] == 0u);
@@ -203,6 +216,39 @@ int main(void)
     /* A colour or palette that is the draw's own: never. */
     sNdsEntryPartGroups[1].flags |= NDS_PART_RAMP;
     assert(ndsRendererEntryStillDraw(&part, &draw) == FALSE && written == 4u);
+    /* The tree: its eight roots have a level each, wherever they lie in the packet. */
+    for (i = 0u; i < 248u; i++) { u32 taken = 0u; for (t = 0u; t < 8u; t++) { assert(NDS_ENTRY_PART_JOINT_LEVEL(i + t) < 31u); taken |= 1u << NDS_ENTRY_PART_JOINT_LEVEL(i + t); } assert(__builtin_popcount(taken) == 8); }
+    {
+        NDSEntryStill *const tree = &sNdsEntryStills[NDS_ENTRY_STILL_TREE];
+        NDSEntryPart bone[8]; const NDSEntryPart *parts[8];
+        u32 fault;
+
+        roots = 8u; written = named = kept = flushed = foregrounds = 0u; images[1].texFormat = 0x3000u;
+        sNdsEntryPartGroups[0] = (NDSEntryPartGroup){ 0x1f0080u, 0u, NDS_PART_TEXTURED | NDS_PART_PRIM_OWN, 24u, 1u };
+        for (i = 0u; i < 8u; i++) { bone[i] = (NDSEntryPart){ (u8)(204u + i), 0u, 1u, (u8)(1u + i % 3u), 0u }; parts[i] = &bone[i]; }
+        *tree = (NDSEntryStill){ memory, gNdsTaskmanHeapGeneration, 0u, 0u, 204u, 8u };
+        ndsRendererEntryStillTree(parts, &draw); assert(sNdsEntryStillTree == NULL);     /* another battle's */
+        tree->heap = gNdsTaskmanHeapGeneration + 1u;
+        for (i = 1u; i < 4u; i++) {
+            /* Written once, and named behind the parts, not in front of them. */
+            ndsRendererEntryStillTree(parts, &draw); assert(sNdsEntryStillTree == tree && written == 8u && named == i - 1u && gNdsGxs.at == fifo);
+            ndsRendererEntryStillTreeEnd(); assert(sNdsEntryStillTree == NULL && named == i && named_words == memory && named_count == 8u * 37u && foregrounds == i);
+            ndsRendererEntryStillTreeEnd(); assert(named == i);
+        }
+        images[1].palette++; ndsRendererEntryStillTree(parts, &draw); assert(written == 16u); ndsRendererEntryStillTreeEnd(); assert(named == 4u);
+        /* Not the tree: a list of another kind, another order, one that is lit, one of no joint, a colour that is the draw's. */
+        for (fault = 0u; fault < 5u; fault++) {
+            i = (u32)rand() % 8u;
+            if (fault == 0u) { parts[i] = NULL; }
+            else if (fault == 1u) { parts[i] = &bone[(i + 1u) % 8u]; parts[(i + 1u) % 8u] = &bone[i]; }
+            else if (fault == 2u) { bone[i].flags = 1u; }
+            else if (fault == 3u) { bone[i].joint = 0u; }
+            else { sNdsEntryPartGroups[1] = sNdsEntryPartGroups[0]; sNdsEntryPartGroups[1].flags |= 0x0010u; bone[i].first_group = 1u; }
+            ndsRendererEntryStillTree(parts, &draw); assert(sNdsEntryStillTree == NULL && written == 16u);
+            for (i = 0u; i < 8u; i++) { bone[i] = (NDSEntryPart){ (u8)(204u + i), 0u, 1u, (u8)(1u + i % 3u), 0u }; parts[i] = &bone[i]; }
+        }
+        ndsRendererEntryStillTree(parts, &draw); assert(sNdsEntryStillTree == tree && written == 16u);
+    }
     puts("ok");
     return 0;
 }
@@ -214,11 +260,14 @@ class EntryPartCornerTests(unittest.TestCase):
         text = PARTS.read_text(encoding='utf-8')
         level = next(line for line in text.split('\n')
                      if line.startswith('#define NDS_ENTRY_PART_JOINT_LEVEL('))
-        still = braced(text, r'^static struct\s*\{\s*u32 \*words;', semicolon=True)
+        still = '\n'.join([line for line in (HEADER.read_text(encoding='utf-8') + text).split('\n')
+                           if line.startswith('#define NDS_ENTRY_STILL_')] +
+                          [braced(text, r'^typedef struct NDSEntryStill\b', semicolon=True)] +
+                          re.findall(r'^static (?:const )?NDSEntryStill \*?sNds\w+(?:\[\w+\])?;', text, re.M))
         bodies = '\n'.join(function(text, name) for name in NAMES)
         with tempfile.TemporaryDirectory() as folder:
             source, program = Path(folder) / 'parts.c', Path(folder) / 'parts.exe'
-            source.write_text('\n'.join((STUB, level, still, bodies, MAIN)), encoding='utf-8')
+            source.write_text('\n'.join((level, STUB, still, bodies, MAIN)), encoding='utf-8')
             built = subprocess.run(['gcc', '-std=gnu11', '-O1', '-Wall', '-Wno-unused',
                                     str(source), '-o', str(program)], capture_output=True, text=True)
             self.assertEqual(built.returncode, 0, built.stderr[:3000])
