@@ -889,6 +889,7 @@ extern volatile u32 gNdsParticlePoolStructsWanted;
 extern volatile u32 gNdsParticlePoolGeneratorsWanted;
 extern volatile u32 gNdsParticlePoolTransformsWanted;
 
+#define NDS_RESULTS_UPLOADS_BYTES (16u * 1024u)
 static void ndsMNVSResultsFuncStartTimed(void)
 {
     u32 start = cpuGetTiming();
@@ -939,6 +940,11 @@ static void ndsMNVSResultsFuncStartTimed(void)
      * position, colour or bytecode is changed; this is only the DS equivalent
      * of making the source texture bank resident before it is drawn. */
     (void)ndsRendererHardwarePrepareParticleAtlas();
+    /* The confetti's colours, and the winner's other hands and faces, come when the
+     * screen is lit: like a battle's textures they wait for the retrace
+     * (nds_platform_gl_wraps.c, UNDER A PICTURE). */
+    ndsPlatformGlLaterSetBuffer(syTaskmanMalloc(NDS_RESULTS_UPLOADS_BYTES, 32u),
+                                NDS_RESULTS_UPLOADS_BYTES);
     gNdsParticlePoolStructsWanted = 0u;
     gNdsParticlePoolGeneratorsWanted = 0u;
     gNdsParticlePoolTransformsWanted = 0u;
@@ -1247,4 +1253,5 @@ void mnVSResultsStartScene(void)
     ndsPlatformSet3DLayerEnabled(TRUE);
     ndsResultsOamEnter();
     ndsBaseMNVSResultsStartScene();
+    ndsPlatformGlLaterSetBuffer(NULL, 0u);
 }
