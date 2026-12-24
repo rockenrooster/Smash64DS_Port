@@ -2,6 +2,10 @@
 from pathlib import Path
 import shutil
 import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "menus"))
+from source_test_helpers import function  # noqa: E402
 
 
 def test_native_quad_submission_and_bind_failure(tmp_path):
@@ -10,6 +14,10 @@ def test_native_quad_submission_and_bind_failure(tmp_path):
     emitter = (kernel.parent / "nds_native_item_wave1_emit.exec.inc").read_text(encoding="utf-8")
     sender = emitter[emitter.index("/* A native owner's triangles from its vertices' words"):
                      emitter.index("static sb32 ndsNativeItemWave1Emit(")]
+    # The flip bits come from the renderer's own rule for a masked tile.
+    scene = (kernel.parent / "nds_renderer_texture_scene.c").read_text(encoding="utf-8")
+    params = "\n".join(function(scene, name) for name in (
+        "ndsRendererHardwareTextureMaskedClampNeedsWrap", "ndsRendererHardwareTextureParams"))
     source = r'''
 #include <assert.h>
 #include <stddef.h>
@@ -33,7 +41,7 @@ typedef struct { s32 m[4][4]; } NDSRendererMatrix20p12;
 static u32 ndsHwMathSqrt64(u64 v) { u64 r = 0u; while ((r + 1u) * (r + 1u) <= v) r++; return (u32)r; }
 static s32 ndsHwMathDiv64(s64 a, s32 b) { return (s32)(a / b); }
 typedef struct { s32 unused; } NDSRendererTraversalState;
-typedef struct { s32 uls,ult; u32 width,height; } NDSRendererTileState;
+typedef struct { s32 uls,ult; u32 width,height,masks,maskt,cms,cmt; } NDSRendererTileState;
 typedef struct {
     u32 geometry_mode, texture_scale_s, texture_scale_t;
     u32 hardware_triangle_count, hardware_zbuffer_triangle_count, hardware_vertex_count;
@@ -52,10 +60,26 @@ u32 palette_uploads; u16 last_color, build_pal[32], upload_pal[32];
 #define GL_TEXTURE_2D 1
 #define glColorTableEXT(t,l,n,f,x,pal) (palette_uploads++, memcpy(upload_pal,(pal),sizeof(upload_pal)))
 void *sNdsRendererHardwareActiveTextureEntry;
-u8 sNdsRendererHardwareTextureScratch[4096], graded_pixels[64];
+u8 sNdsRendererHardwareTextureScratch[4096], graded_pixels[4096];
+/* A texture's parameters as libnds keeps them. */
+u32 graded_w, graded_h, tex_param, param_sets;
+#define NDS_RENDERER_TX_MIRROR 1u
+#define NDS_RENDERER_TX_CLAMP 2u
+#define GL_TEXTURE_WRAP_S (1u << 16)
+#define GL_TEXTURE_WRAP_T (1u << 17)
+#define GL_TEXTURE_FLIP_S (1u << 18)
+#define GL_TEXTURE_FLIP_T (1u << 19)
+#define TEXGEN_OFF 0u
+#define TEXGEN_TEXCOORD (1u << 30)
+#define NDS_RENDERER_GX_STATE_TEXTURE_PARAMS 1u
+#define ndsRendererHardwareUseTextureMatrix(s) ((s) != NULL)
+#define ndsRendererHardwareInvalidateGXState(m) ((void)(m))
+#define glGetTexParameter() tex_param
+#define glTexParameter(t,p) (tex_param = (u32)(p), param_sets++)
 static s32 ndsRendererHardwarePrepareIFCommonA3I5Atlas(u32 w, u32 h, const u16 *pal,
     NDSRendererTextureFillCallback fill, void *user, u32 *name) {
     if (fail_graded) return FALSE;
+    graded_w = w; graded_h = h; tex_param = TEXGEN_TEXCOORD;
     memcpy(build_pal, pal, sizeof(build_pal));
     fill(graded_pixels, w * h, user); graded_builds++; *name = 77u; return TRUE; }
 #define ndsRendererHardwareBindTextureState(n) (graded_binds++)
@@ -104,7 +128,7 @@ struct { u32 open, calls, guard, faded; } sNdsListRecording;
 #define ndsRendererProfileRecordHardwareTriangle() ((void)0)
 #define ndsRendererHardwareEnterProjectedForeground() (foreground++)
 '''
-    source += sender
+    source += params + sender
     source += '\n#include "' + kernel.as_posix() + '"\n'
     source += r'''
 static s32 quad(const NDSRendererInputVertex v[4], const u16 indices[6],
@@ -195,6 +219,24 @@ int main(void) {
       assert(graded_pixels[8+1]==((2u<<5)|1u) && graded_pixels[8+6]==((2u<<5)|1u)); /* ...and fringe */
       assert(graded_pixels[0]==0u && graded_pixels[3]==((5u<<5)|1u) && graded_pixels[2]==((2u<<5)|1u));
       assert(graded_pixels[24+3]==((2u<<5)|1u) && graded_pixels[24]==0u); }
+    /* A burst's quarter that the tile mirrors over 64 texels: PK Thunder's head
+     * (0x000d4350) and wave (0x00094350), both ways and sideways only. The quarter
+     * goes up alone, and the flip bits mirror it; the trail's tile is its image. */
+    { static u8 burst[3][32 * 32 + 8]; NDSRendererStats g={0}; NDSRendererTileState *t=&g.texture_tiles[0]; u32 i, sets=param_sets, builds=graded_builds;
+      for (i=0;i<sizeof(burst);i++) ((u8 *)burst)[i]=(u8)(i*37u+5u);
+      t->width=t->height=64; t->masks=t->maskt=5; t->cms=t->cmt=NDS_RENDERER_TX_CLAMP|NDS_RENDERER_TX_MIRROR;
+      gx_words=0u; assert(ndsRendererNativeTexturedQuadIa8(v,indices,burst[0],&cfg,&g,&state)==31);
+      assert(graded_w==32u && graded_h==32u && graded_builds==builds+1u && param_sets==sets+1u);
+      assert(tex_param==(TEXGEN_TEXCOORD|GL_TEXTURE_WRAP_S|GL_TEXTURE_FLIP_S|GL_TEXTURE_WRAP_T|GL_TEXTURE_FLIP_T));
+      for (i=0;i<1024u;i++) { const u32 x=burst[0][i]; assert(graded_pixels[i]==(((x&15u)>>1)<<5|(x>>4)<<1|x>>7)); }
+      gx_words=0u; assert(ndsRendererNativeTexturedQuadIa8(v,indices,burst[0],&cfg,&g,&state)==31);
+      assert(graded_builds==builds+1u && param_sets==sets+1u);      /* the name keeps its bits */
+      t->height=32; t->cmt=NDS_RENDERER_TX_CLAMP;
+      gx_words=0u; assert(ndsRendererNativeTexturedQuadIa8(v,indices,burst[1],&cfg,&g,&state)==31);
+      assert(graded_w==32u && graded_h==32u && tex_param==(TEXGEN_TEXCOORD|GL_TEXTURE_WRAP_S|GL_TEXTURE_FLIP_S));
+      t->width=32; t->cms=NDS_RENDERER_TX_CLAMP; sets=param_sets;
+      gx_words=0u; assert(ndsRendererNativeTexturedQuadIa8(v,indices,burst[2],&cfg,&g,&state)==31);
+      assert(graded_w==32u && graded_h==32u && param_sets==sets && tex_param==TEXGEN_TEXCOORD); }
     return 0;
 }
 '''

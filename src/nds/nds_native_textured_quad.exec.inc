@@ -30,7 +30,13 @@
  * swapped in memory: logical byte i lives at i ^ 3. A fill that indexes the
  * image raw mirrors every four-texel group -- the defect family that has already
  * cost this port five sessions -- so both fills and the TLUT reader take the
- * lane from the config that names the file's layout. */
+ * lane from the config that names the file's layout.
+ *
+ * THE IMAGE, NOT THE TILE'S WINDOW. PK Thunder's head and wave and both of
+ * Thunder Jolt's bursts are a quarter, 32 by 32, that the tile mirrors over 64
+ * texels. Read as an image of the window's size they were stripes of the
+ * quarter and of the images behind it (until 2026-12-24). The quarter goes up
+ * as it is, and the texture's flip bits mirror it. */
 /* SIXTEEN SLOTS, BECAUSE THE LIVE SET IS PER-FRAME AND ROSTER-SIZED.
  *
  * A slot cannot be recycled inside the frame that bound it: the geometry is
@@ -72,6 +78,7 @@ typedef struct NDSGradedQuadTexture
     u32 env;
     u32 frame; /* sNdsRendererHardwareFrameSerial + 1 at the last bind */
     u32 serial; /* counts every fill and every new palette, of all rows */
+    u32 flips;
     u16 width;
     u16 height;
     u8 lane;
@@ -123,7 +130,16 @@ typedef struct NDSGradedQuadFill
     u32 width;
     u32 height;
     u32 lane; /* 3 for an O2R word-swapped file, else 0 */
+    u32 flips; /* The texture's wrap and flip bits. */
 } NDSGradedQuadFill;
+
+/* The image's texels along an axis of a tile: its mask's, where the window
+ * repeats or mirrors them. */
+static u32 ndsGradedQuadExtent(u32 mask, u32 window)
+{
+    return ((mask >= 3u) && (mask < 31u) && ((1u << mask) < window)) ?
+        (1u << mask) : window;
+}
 
 static s32 ndsGradedQuadIa8Fill(u8 *pixels, u32 bytes, void *user_data)
 {
@@ -337,6 +353,7 @@ static s32 ndsRendererNativeBindGraded(NDSGradedQuadFill *fill, u32 prim, u32 en
             if ((entry->tlut != fill->tlut) ||
                 (entry->width != (u16)width) ||
                 (entry->height != (u16)height) ||
+                (entry->flips != fill->flips) ||
                 (entry->lane != (u8)fill->lane))
             {
                 /* Same pointer, different content. Build a second entry rather
@@ -435,6 +452,13 @@ static s32 ndsRendererNativeBindGraded(NDSGradedQuadFill *fill, u32 prim, u32 en
         NDS_DIAG(gNdsGradedQuadTextureFails++);
         return FALSE;
     }
+    if (fill->flips != 0u)
+    {
+        glTexParameter(GL_TEXTURE_2D,
+                       (int)((u32)glGetTexParameter() | fill->flips));
+        ndsRendererHardwareInvalidateGXState(
+            NDS_RENDERER_GX_STATE_TEXTURE_PARAMS);
+    }
     sNdsRendererHardwareBoundTextureName = sNdsGradedQuadTextures[slot].name;
     sNdsRendererHardwareActiveTextureEntry = NULL;
     sNdsGradedQuadTextures[slot].image = image;
@@ -446,6 +470,7 @@ static s32 ndsRendererNativeBindGraded(NDSGradedQuadFill *fill, u32 prim, u32 en
     sNdsGradedQuadTextures[slot].width = (u16)width;
     sNdsGradedQuadTextures[slot].height = (u16)height;
     sNdsGradedQuadTextures[slot].lane = (u8)fill->lane;
+    sNdsGradedQuadTextures[slot].flips = fill->flips;
     ndsGradedQuadNoteBind(&sNdsGradedQuadTextures[slot]);
     NDS_DIAG(gNdsGradedQuadTextureBuilds++);
     return TRUE;
@@ -529,8 +554,12 @@ static s32 __attribute__((noinline, noclone)) ndsRendererNativeTexturedQuadGrade
 
         fill.image = image;
         fill.tlut = tlut;
-        fill.width = tile->width;
-        fill.height = tile->height;
+        fill.width = ndsGradedQuadExtent(tile->masks, tile->width);
+        fill.height = ndsGradedQuadExtent(tile->maskt, tile->height);
+        fill.flips = ndsRendererHardwareTextureParams(stats, tile, fill.width,
+                                                      fill.height) &
+            (GL_TEXTURE_WRAP_S | GL_TEXTURE_WRAP_T |
+             GL_TEXTURE_FLIP_S | GL_TEXTURE_FLIP_T);
         fill.lane = (config->texture_data_layout ==
                      NDS_RENDERER_TEXTURE_DATA_O2R_WORD_SWAPPED) ? 3u : 0u;
         graded = (u32)ndsRendererNativeBindGraded(&fill,
