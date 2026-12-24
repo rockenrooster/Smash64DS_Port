@@ -96,6 +96,7 @@ int main()
             dma.Executing = false;
         }
         else if (what == "busy") { nds.DMAs[1].Cnt = n[0] ? 0x80000000 : 0; nds.DMAs[1].StartMode = 7; }
+        else if (what == "sound") nds.DMAs[5].Executing = true;     // a channel of the ARM7
         else if (what == "store")                       // by one opcode at pc, to the packed port
         {
             nds.ARM9.R[15] = n[0] + 8;

@@ -108,10 +108,10 @@ index 3fc037d..e28276d 100644
          entry.Param = val;
 diff --git a/src/GXCheck.h b/src/GXCheck.h
 new file mode 100644
-index 0000000..5213b19
+index 0000000..574ea0f
 --- /dev/null
 +++ b/src/GXCheck.h
-@@ -0,0 +1,596 @@
+@@ -0,0 +1,597 @@
 +// Checkers for what a program gives the 3D engine. TEXTUAL INCLUDE ONLY: GPU3D.cpp includes it, inside namespace melonDS and
 +// behind its table of parameter counts. Nothing here changes what the emulator does; each checker sleeps until its variable
 +// names a file (scripts/tools/gpucheck/README.md):
@@ -386,8 +386,8 @@ index 0000000..5213b19
 +
 +    static bool Transferring(const NDS& nds)
 +    {
-+        for (const auto& dma : nds.DMAs)
-+            if ((dma.Cnt & 0x80000000) && dma.StartMode == 7) return true;
++        for (int i = 0; i < 4; i++)         // (the ARM9's)
++            if ((nds.DMAs[i].Cnt & 0x80000000) && nds.DMAs[i].StartMode == 7) return true;
 +        return false;
 +    }
 +
@@ -484,8 +484,9 @@ index 0000000..5213b19
 +
 +    void Source(NDS& nds, Word& w)
 +    {
-+        for (const auto& dma : nds.DMAs)
++        for (int i = 0; i < 4; i++)
 +        {
++            const auto& dma = nds.DMAs[i];
 +            if (!dma.Executing) continue;
 +            const auto word = [&](u32 address) { u32 v; memcpy(&v, &nds.MainRAM[address & nds.MainRAMMask & ~3u], 4); return v; };
 +            const u32 start = dma.SrcAddr;

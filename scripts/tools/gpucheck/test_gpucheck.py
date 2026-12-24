@@ -138,6 +138,11 @@ def test_the_report_names_the_writer(play, tmp_path, monkeypatch):
     assert re.search(r'^     Dc 00004120 at 02100000 pc=02001234 lr=02005678 transfer 1\n.*\n   > Dc 00000020 at 02100008 ', around, re.M)
 
 
+def test_a_word_of_the_processor_while_the_other_one_transfers(play, tmp_path):
+    play(tmp_path / 'one', ['sound', store(COLOUR, 0), 'sum'])
+    assert (tmp_path / 'one.words.sum').read_text().startswith('to frame 1 picture 0: words 2 (by the processor 2)')
+
+
 def test_the_sum_is_written_as_the_frames_pass(play, tmp_path):
     play(tmp_path / 'one', ['frame 10', transfer([COLOUR, 0]), 'frame 200', transfer([COLOUR, 0, COLOUR, 0])])
     total = tmp_path / 'one.words.sum'
