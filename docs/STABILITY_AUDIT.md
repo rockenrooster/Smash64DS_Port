@@ -11,14 +11,16 @@ the FIFO receives, by processor and by DMA, against GBATEK's table counted them:
 | --- | --- | --- | --- |
 | dev `25e64e6c15f` (+ effects' polygon numbers) | two four-player matches, 1,500 pictures each, entrances, magnifying glass, items at the highest rate | 6,428,821 | 0 |
 | dev `3837c92da25` | menus, stage select, VS, Results, twice; Break the Targets with Luigi, Kirby, Crash; Board the Platforms with Luigi, Crash; VS on Dream Land with pauses | 26,430,577 | 31,481, all END of the fighters' shadows (new on 12-24, mended in `25e64e6c15f`) |
-| released `344a07131f0` | Break the Targets with Kirby, 60 pictures | | 1,360 (1,118 PUSH_MTX, 242 END) |
+| released `344a07131f0` | Break the Targets with Mario and Kirby, 650 pictures; VS on Peach's Castle, Sector Z, Dream Land, 1,792 pictures | | 13 and 17 a picture on the boards, 12, 21 and 40 in VS |
 
 The released version has 1,187 of them in its stage lists (775 PUSH_MTX, 412 END, in 67
-stage programs: `scripts/stages/compile_nds_stage_gx.py`, lines 246 to 256 there), which
-makes them one suspect for the crashes a player reported from Break the Targets, beside
-failing card reads. In all these runs there was no undefined command, no list that ends
-inside a command, no processor write into a running transfer and no matrix stack over- or
-underflow.
+stage programs: `scripts/stages/compile_nds_stage_gx.py`, lines 246 to 256 there). They go
+out in every VS match measured as often as on the boards, so they do not set Break the
+Targets apart: a broken rule that dev has mended, not an explanation of the crashes a
+player reported from there. In all these runs there was no undefined command, no list that
+ends inside a command, no processor write into a running transfer and no matrix stack
+over- or underflow. (On the released Dream Land the stage's lists also set the matrix mode
+between the corners of a triangle, about 40 times a picture; dev does so nowhere.)
 
 ## P8 final matrix (2026-10-26, code `5e2b10ef04c`)
 
