@@ -35,6 +35,7 @@
 
 
 #include <ef/effect.h>
+#include <string.h>
 #include <sys/audio.h>
 #include "kirby/nds_p4_kirby.generated.h"
 
@@ -854,6 +855,12 @@ static const u32 sNdsP4MetaknightKirbyEndScript[] = {
 
 static NDSP4MetaknightKirby *ndsP4MetaknightKirbyState(const FTStruct *fp)
 {
+    static u32 generation;
+
+    if (ndsP4NewMatch(&generation) != FALSE)
+    {
+        memset(sNdsP4MetaknightKirby, 0, sizeof(sNdsP4MetaknightKirby));
+    }
     return &sNdsP4MetaknightKirby[fp->player & 3];
 }
 

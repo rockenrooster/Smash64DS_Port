@@ -33,6 +33,7 @@
 #include <ft/ftcomputer.h>
 #include <macros.h>
 #include <math.h>
+#include <string.h>
 #include <sys/audio.h>
 #include <sys/utils.h>
 #include <wp/weapon.h>
@@ -2104,12 +2105,18 @@ static void ndsP4PalutenaDress(GObj *fighter_gobj, FTStruct *fp)
  * and its flag0 makes the pillar once. */
 static void ndsP4PalutenaAfterProcMap(GObj *fighter_gobj)
 {
+    static u32 generation;
     FTStruct *fp = ftGetStruct(fighter_gobj);
     GObj *effect_gobj;
     Vec3f pos;
     s32 clip = ndsP4PalutenaWingsClip(fp->status_id);
     s32 i;
 
+    if (ndsP4NewMatch(&generation) != FALSE)
+    {
+        memset(sNdsP4PalutenaLight, 0, sizeof(sNdsP4PalutenaLight));
+        memset(sNdsP4PalutenaDress, 0, sizeof(sNdsP4PalutenaDress));
+    }
     ndsP4PalutenaDress(fighter_gobj, fp);
     ndsP4PalutenaLight(fighter_gobj, fp);
     if ((fp->status_id == PAL_STATUS_COUNTER_HIT) || (fp->status_id == (PAL_STATUS_COUNTER_HIT + PAL_AIR)))
