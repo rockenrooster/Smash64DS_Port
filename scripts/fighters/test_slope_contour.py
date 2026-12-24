@@ -46,6 +46,7 @@ DRIVER = r'''
 #include <string.h>
 #include <ft/fighter.h>
 #include <sys/objman.h>
+#include <sys/taskman.h>
 #include <nds/nds_ft_slope.h>
 
 enum { ROOT, WAIST, PELVIS, RHIP, RTHIGH, RSHIN, RFOOT, LHIP, LTHIGH, LSHIN, LFOOT, JOINTS };
@@ -60,6 +61,7 @@ static FTStruct sFighter; static FTAttributes sAttr;
 static struct { GObj gobj; DObj dobj[JOINTS]; FTParts parts[JOINTS]; } sBody;
 u32 gNdsFtPoseOwed, gNdsFtPoseMayOwe;
 volatile u32 gNdsBattleBetweenTicks, gNdsTaskmanHeapGeneration, gNdsFtPartsLatchWrites;
+SYMallocRegion gSYTaskmanGeneralHeap;
 FTStruct *ftGetStruct(GObj *g) { (void)g; return &sFighter; }
 void ndsFtPoseLookSlow(const GObj *g) { (void)g; }
 void ftParamsUpdateFighterPartsTransformAll(DObj *d) { (void)d; }

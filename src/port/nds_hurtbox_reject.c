@@ -35,6 +35,7 @@
 #include <nds/nds_ft_trail.h>
 #include <it/item.h>
 #include <wp/weapon.h>
+#include <sys/taskman.h>
 #include <macros.h>
 
 /* The DS divide and square-root units for the kernel's two overridable
@@ -133,14 +134,40 @@ static inline void ndsHbTag(NDSHbWorld *slot, const DObj *dobj, u32 epoch,
     slot->gen = ++sNdsHbWorldGen;
 }
 
-/* A world of this epoch for a DObj is in the slot its pointer hashes to. A
+/* A world of this epoch for a DObj is in the slot its place hashes to. A
  * fighter's DObjs are 136 bytes apart, so (ptr >> 4) & 63 put a joint and the
  * joints eight or nine places along the pool on one slot; the multiplicative
- * hash spreads them. */
+ * hash spreads them.
+ *
+ * THE CONSOLES OF A WIRELESS MATCH KEEP THE SAME WORLDS (2026-12-24). A world that
+ * was pushed out is worked out again, and where the source's own float walk has
+ * marked the joint in between it comes from that, as much as one and a half units
+ * away: a hitbox's place among others. So every console has to push the same out:
+ *  - the place is the one in the battle's heap, whose start goes by the card (the
+ *    heaps are equally large, ndsNetBattleArenaBytes). What lies outside it, in the
+ *    overlay's loan and the shared WRAM, is at the same address everywhere;
+ *  - a picture, drawn between two ticks, takes what is there and leaves its own
+ *    beside: one console may draw a picture more than another. */
 static inline NDSHbWorld *ndsHbSlot(const void *dobj)
 {
-    return &sNdsHbCache[((u32)(uintptr_t)dobj * 0x9E3779B1u) >>
-                          NDS_HB_CACHE_SHIFT];
+    const u32 start = (u32)(uintptr_t)gSYTaskmanGeneralHeap.start;
+    u32 at = (u32)(uintptr_t)dobj;
+
+    if ((at - start) < ((u32)(uintptr_t)gSYTaskmanGeneralHeap.end - start))
+    {
+        at -= start;
+    }
+    return &sNdsHbCache[(at * 0x9E3779B1u) >> NDS_HB_CACHE_SHIFT];
+}
+
+extern volatile u32 gNdsBattleBetweenTicks;
+/* (One is enough: a joint's world may be composed over its parent's.) */
+static NDSHbWorld sNdsHbDrawn;
+
+/* Where the world of `slot`'s joint is written. */
+static inline NDSHbWorld *ndsHbSlotToWrite(NDSHbWorld *slot)
+{
+    return (gNdsBattleBetweenTicks == 0u) ? slot : &sNdsHbDrawn;
 }
 
 static inline u32 ndsHbBits(f32 value)
@@ -705,6 +732,7 @@ static const NDSCfxMtx *ndsHbWorldOf(DObj *joint, NDSCfxMtx *scratch,
         if (cursor->parent == DOBJ_PARENT_NULL)
         {
             /* The root's world is its local (gmCollisionCopyMatrix). */
+            slot = ndsHbSlotToWrite(slot);
             slot->dobj = NULL;
             if (ndsHbLocal(&slot->world, cursor, parts) == 0)
             {
@@ -729,7 +757,7 @@ static const NDSCfxMtx *ndsHbWorldOf(DObj *joint, NDSCfxMtx *scratch,
 
         depth--;
         cursor = chain[depth];
-        slot = ndsHbSlot(cursor);
+        slot = ndsHbSlotToWrite(ndsHbSlot(cursor));
         if (ndsHbLocal(&local, cursor, chain_parts[depth]) == 0)
         {
             return NULL;
@@ -973,6 +1001,7 @@ static const NDSCfxMtx *ndsHbWorldOfLock(DObj *joint, NDSCfxMtx *scratch,
         }
         if (cursor->parent == DOBJ_PARENT_NULL)
         {
+            slot = ndsHbSlotToWrite(slot);
             slot->dobj = NULL;
             if (ndsHbLocalLock(&slot->world, slot->nscale, cursor, NULL) ==
                 0)
@@ -999,7 +1028,7 @@ static const NDSCfxMtx *ndsHbWorldOfLock(DObj *joint, NDSCfxMtx *scratch,
 
         depth--;
         cursor = chain[depth];
-        slot = ndsHbSlot(cursor);
+        slot = ndsHbSlotToWrite(ndsHbSlot(cursor));
         if (ndsHbLocalLock(&local, scale, cursor, acc_scale) == 0)
         {
             return NULL;
@@ -2805,7 +2834,6 @@ typedef struct NDSFtTrail
     } joint[NDS_FT_TRAIL_JOINTS];
 } NDSFtTrail;
 static NDSFtTrail sNdsFtTrails[NDS_FT_TRAIL_SLOTS];
-extern volatile u32 gNdsBattleBetweenTicks;
 extern volatile u32 gNdsTaskmanHeapGeneration;
 extern volatile u32 gNdsFtPartsLatchWrites;
 void func_ovl2_800EDBA4(DObj *main_dobj);
@@ -2873,8 +2901,8 @@ void NDS_SMALL ndsFtTrailSettle(const GObj *gobj)
         {
             continue;
         }
-        /* Fixed worlds worked out since, the trail's own and a draw's, would
-         * not have been from the root. */
+        /* Fixed worlds worked out since, the trail's own, would not have been
+         * from the root. */
         for (k = 0u; k < NDS_HB_CACHE_SLOTS; k++)
         {
             NDSHbWorld *slot = &sNdsHbCache[k];

@@ -42,8 +42,10 @@ DRIVER = r'''
 #include <string.h>
 #include <ft/fighter.h>
 #include <sys/objman.h>
+#include <sys/taskman.h>
 #include <nds/nds_hurtbox_pair.h>
 enum { JOINTS = 12, BOXES = 11, ATTACKS = 8 };
+SYMallocRegion gSYTaskmanGeneralHeap;
 typedef struct {
     f32 joint[JOINTS][9];               /* translate, rotate, scale */
     s32 parent[JOINTS], kept[JOINTS];   /* kept: on a local the source holds (ftParamSetAnimLocks) */
@@ -152,8 +154,8 @@ void decide(const Case *c, u8 *out, f32 *hair)
 '''
 
 
-def build(folder, change=None):
-    return slope.linked(folder, 'decide drawn', {'driver.c': DRIVER, 'source.c': slope.source_unit(SOURCE), 'reject.c': slope.changed(REJECT, change)},
+def build(folder, change=None, entries='decide drawn', more=''):
+    return slope.linked(folder, entries, {'driver.c': DRIVER + more, 'source.c': slope.source_unit(SOURCE), 'reject.c': slope.changed(REJECT, change)},
                         (('driver.c', '-mthumb'), ('source.c', '-mthumb'), ('reject.c', '-marm'), (ROOT / 'src/import/battleship_sys_utils.c', '-mthumb'),
                          (DECOMP / 'sys/sintable.c', '-mthumb'), (ROOT / 'src/nds/nds_hurtbox_arm.s', '-mthumb')))
 
