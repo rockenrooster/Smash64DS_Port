@@ -299,6 +299,9 @@ u32 ndsPlatformPlaytestEdges(u32 turn);
 /* Whether the engine waited for the next retrace with a SWAP_BUFFERS it got on line 198
  * (bit 0), 222 (bit 1) and 100 (bit 2), asked once at the start. */
 u32 ndsPlatformPlaytestSwapWaits(void);
+/* TRUE: the lower screen's rows outlive the clears of a scene's end and start; FALSE:
+ * the next clear takes them. */
+void ndsPlatformPlaytestRowsStay(u32 stay);
 u32 ndsPlatformQueueTicksToFree(u32 send);
 /* The VBlank a led frame swaps in at; `shown` when none is pending. */
 u32 ndsPlatformPresentLeadSwap(u32 shown);

@@ -391,6 +391,13 @@ void ndsSceneManagerExit(void)
     u32 freed = (u32)((uintptr_t)gSYTaskmanGeneralHeap.end -
                       (uintptr_t)gSYTaskmanGeneralHeap.ptr);
 
+#if NDS_PLAYTEST_LINES
+    if (gNdsSceneManagerCurrKind != (u32)nSCKindVSBattle)
+    {
+        /* A match's rows, which its Results kept (ndsHostBattleFinish). */
+        ndsPlatformPlaytestRowsStay(FALSE);
+    }
+#endif
     ndsPlatformBeginSceneTransition();
 
 #if NDS_STAGE_HYRULE
