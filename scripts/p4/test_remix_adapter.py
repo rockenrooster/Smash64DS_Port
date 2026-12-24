@@ -126,9 +126,8 @@ def main() -> int:
                  lambda: X.file_closure(MissingRom(ex.rom, 0x13A), {0x8AB}), R.RomError, "missing")
 
     # Negative control: an unclassified donor-modified vanilla file.
-    spec = G.FIGHTERS["FALCO"]
-    saved = dict(spec["equivalent_files"])
-    spec["equivalent_files"].clear()
+    saved = dict(G.EQUIVALENT_FILES)
+    G.EQUIVALENT_FILES.clear()
     out = Path(tempfile.mkdtemp(prefix="p4neg"))
     try:
         exp = out / "export"
@@ -144,7 +143,7 @@ def main() -> int:
         expect_raise("donor bytes under a vanilla ID need a classification", G.main, SystemExit,
                      "no classification")
     finally:
-        spec["equivalent_files"].update(saved)
+        G.EQUIVALENT_FILES.update(saved)
         shutil.rmtree(out, ignore_errors=True)
 
     # Negative control: the stager refuses a pin that is not the source lock.
