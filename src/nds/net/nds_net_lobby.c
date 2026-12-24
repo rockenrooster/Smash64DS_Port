@@ -603,6 +603,22 @@ static void ndsNetRoomSeen(const u8 *src, u32 session, const u8 *body)
     sRoomSeen[slot] = sFrame;
 }
 
+/* Every port that plays has a fighter. The host's character select sees to it
+ * (ndsMenuShellCssCheckReady); a match without one crashes all consoles while they
+ * load it, so nobody offers or takes one. */
+static u32 ndsNetConfigPlayable(const NdsMatchConfig *cfg)
+{
+    u32 i;
+
+    for (i = 0u; i < NDS_NET_PORTS; i++)
+    {
+        if ((cfg->fighters[i].pkind != (u8)nFTPlayerKindNot) &&
+            (cfg->fighters[i].fkind > (u8)nFTKindPlayableEnd))
+            return 0u;
+    }
+    return 1u;
+}
+
 static void ndsNetGuestStart(const u8 *body, u32 len)
 {
     NdsMatchConfig cfg;
@@ -625,6 +641,8 @@ static void ndsNetGuestStart(const u8 *body, u32 len)
     if (((mask >> sLocalPort) & 1u) == 0u)
         return;
     ndsNetDescriptorRead(body + 12, &cfg);
+    if (ndsNetConfigPlayable(&cfg) == 0u)
+        return;
     gNdsMatchConfig = cfg;
     ndsMatchConfigApply(&gNdsMatchConfig);
     for (i = 0u; i < NDS_NET_PORTS; i++)
@@ -1233,6 +1251,12 @@ int ndsNetLobbyHostStartMatch(void)
 #if NDS_NET_LAB_SWEEP
     ndsNetLabSweepDescriptor(&gNdsMatchConfig);
 #endif
+    if (ndsNetConfigPlayable(&gNdsMatchConfig) == 0u)
+    {
+        gNdsNetLobbyStartFailures++;
+        sPhase = NDS_NET_PHASE_CSS;
+        return -1;
+    }
     ndsNetDescriptorWrite(buf + n + 12, &gNdsMatchConfig);
     n += 12u + NDS_NET_DESC_BYTES;
 

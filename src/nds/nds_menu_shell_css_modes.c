@@ -808,6 +808,18 @@ static void ndsMenuShellUpdateCss(u32 held, u32 taps)
      * taking input and counts down before the scene changes. */
     if (sCssStartWait != 0u)
     {
+        if ((sCssNet != 0u) && (ndsMenuShellCssCheckReady() == FALSE))
+        {
+            /* The others go on choosing during these tics: one puts the
+             * fighter back, or a player comes in and has none yet. The match
+             * would start without that fighter and take every console in the
+             * room down (2026-12-23). START again once all are ready. */
+            sCssStartWait = 0u;
+            ndsMenuShellCssCue(NDS_CSS_FGM_DENIED);
+            gNdsMenuShellCssStartDeniedCount++;
+            ndsMenuShellCssPopulate();
+            return;
+        }
         sCssStartWait--;
         if (sCssStartWait == 0u)
         {
