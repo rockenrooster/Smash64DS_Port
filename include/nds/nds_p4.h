@@ -1013,6 +1013,21 @@ void ndsP4KirbyClearSilhouette(FTStruct *fp);
  * saw (ndsP4KirbyCatch); every battle's fighter pool starts without it. */
 void ndsKirbyMetalTake(FTStruct *fp);
 void ndsKirbyMetalResetMatch(void);
+/* TRUE when it is first asked in a match (`generation`: the asker's own): what a
+ * content keeps beside the fighter's struct is then the last match's, and has to go.
+ * Two consoles in one match may have played different ones before. */
+extern volatile u32 gNdsTaskmanHeapGeneration;
+static inline sb32 ndsP4NewMatch(u32 *generation)
+{
+    const u32 now = gNdsTaskmanHeapGeneration;
+
+    if (*generation == now)
+    {
+        return FALSE;
+    }
+    *generation = now;
+    return TRUE;
+}
 /* A custom power's status runs its own motion events in place of the copy
  * motion's, which carry the copied fighter's sounds and flashes (owner
  * BUGS.md 2026-10-12): one word of the source's motion command encoding
