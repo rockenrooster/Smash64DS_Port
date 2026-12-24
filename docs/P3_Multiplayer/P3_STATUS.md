@@ -536,7 +536,7 @@ shown for a refresh more than planned. 0 desyncs, 0 lost connections in all of t
 | `q3` | four consoles, four humans on scripted pads | 2 matches and a sudden death: 2 to 25 waits, 59.5-59.7 FPS, 0 to 1 late pictures |
 | `f3` | `k1` with the lower screen's picture | 59.6-59.8 FPS, 1 and 2 waits |
 | `late1` | the guest comes up 14 s after the host, whose match runs | waits it out, then two matches together, 0 to 62 waits, 59.4-59.8 FPS |
-| `q5` | four consoles, 3% of the packets lost (one of them did not start: its emulated SD card was full) | 2 matches and a sudden death with three: 1 to 204 waits, 58.5-59.6 FPS |
+| `q6` | four consoles, 3% of the packets lost | 3 matches and a sudden death: 0 to 129 waits, 59.5-59.7 FPS |
 | `late-join` | with the debugger, a third player without a fighter comes in 15 tics before the host's start is over | withdrawn one tic later; then the match of the two others, to its end |
 | `late-back` | the same with a guest who puts the fighter back | the same |
 
