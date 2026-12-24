@@ -829,10 +829,17 @@ typedef struct NDSP4MetaknightKirby
     s32 end_tics;     /* the end's tics so far */
     u16 angle;        /* the tornado's turn */
     u8 second;        /* the second hitbox is out */
-    u8 air_used;      /* the tornado ran since he last landed */
 } NDSP4MetaknightKirby;
 
 static NDSP4MetaknightKirby sNdsP4MetaknightKirby[GMCOMMON_PLAYERS_MAX];
+
+/* The tornado ran since he last landed. The word is the source's for a copied
+ * Jigglypuff, Meta Knight's parent, whose Pound he does not have: the source
+ * empties it for each stock (ftManagerInitFighter) and as he takes the power
+ * (ftKirbySpecialNInitPassiveVars). A word of our own outlived the knockout
+ * that a spent tornado often ends in, and with the power taken again B in the
+ * air did nothing (2026-12-24). */
+#define MK_KIRBY_AIR_USED(fp) ((fp)->passive_vars.kirby.copypurin_unk)
 
 /* moveset_tornadoLoop: a slash on joint 0, size 600 at y 300, 361 degrees,
  * 50 base; 12% with 80 growth, then from frame 1550 8% at size 520 with 70
@@ -895,7 +902,7 @@ void ndsP4MetaknightKirbyNSPGroundInitial(GObj *fighter_gobj)
     mpCommonSetFighterAir(fp);
     ndsP4MetaknightKirbyNSPStart(fighter_gobj);
     fp->physics.vel_air.y = 30.0F;
-    ndsP4MetaknightKirbyState(fp)->air_used = TRUE;
+    MK_KIRBY_AIR_USED(fp) = TRUE;
 }
 
 /* Once until he lands: a spent tornado leaves B doing nothing. */
@@ -904,18 +911,18 @@ void ndsP4MetaknightKirbyNSPAirInitial(GObj *fighter_gobj)
     FTStruct *fp = ftGetStruct(fighter_gobj);
     f32 y = fp->physics.vel_air.y * 0.3984375F;
 
-    if (ndsP4MetaknightKirbyState(fp)->air_used != FALSE)
+    if (MK_KIRBY_AIR_USED(fp) != FALSE)
     {
         return;
     }
     ndsP4MetaknightKirbyNSPStart(fighter_gobj);
     fp->physics.vel_air.y = (y < 0.0F) ? 0.0F : (y + 30.0F);
-    ndsP4MetaknightKirbyState(fp)->air_used = TRUE;
+    MK_KIRBY_AIR_USED(fp) = TRUE;
 }
 
 static void ndsP4MetaknightKirbyOnLanding(FTStruct *fp)
 {
-    ndsP4MetaknightKirbyState(fp)->air_used = FALSE;
+    MK_KIRBY_AIR_USED(fp) = FALSE;
 }
 
 void ndsP4MetaknightKirbyNSPStartUpdate(GObj *fighter_gobj)
