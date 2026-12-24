@@ -832,14 +832,22 @@ QUAD_ANIMATION_PRIORITY = (33, 34, 35, 36, 28, 41, 30, 2, 15, 40, 25, 17, 5,
 # than the cell above, and this one with it.
 #
 # A line a sheet, a cell all (texture, frame) that show the same image of the
-# source. They upload last, behind the animation sheets, and only where
+# source, by their share in what one sees of particles at more than 1.5 pixels
+# a texel (nine matches, 332 pixels a picture). They upload last, behind the animation sheets, and only where
 # texture memory has room for them (NDS_PARTICLE_SOFT_RESERVE, the renderer);
 # the cells above draw where it has none.
 QUAD_SOFT_SHEETS = (
-    # The puff: a third of what one sees of particles at more than 1.5 pixels
-    # a texel (nine matches, 101 pixels a picture of 332).
+    # The puff: 101.
     tuple(((15, frame),) for frame in range(8)),
+    # The glow round the items' flames, and an explosion's rays: 73.
+    (((224, 0),), ((29, 9),)),
+    # The white flash, of Smash attacks and at the end of two fires, and the
+    # cloud of a KO: 29.
+    (((24, 0), (29, 8), (45, 8)), ((19, 0),)),
 )
+# The scripts mirror the rays on both axes: sampled in the middle of the texel,
+# their halves meet.
+QUAD_SOFT_MIRRORED = frozenset(((29, 9),))
 QUAD_SOFT_PALETTE_ENTRIES = 8
 
 
@@ -2811,10 +2819,11 @@ def three_point(pixels: list[tuple[int, int, int, int]], width: int,
 
 
 def soft_cell(pixels: list[tuple[int, int, int, int]], width: int,
-              height: int) -> list[tuple[int, int, int, int]]:
+              height: int, mirrored: bool) -> list[tuple[int, int, int, int]]:
     """A frame of the source at twice its size (QUAD_SOFT_SHEETS)."""
+    off = -0.5 if mirrored else 0.0
     return [tuple(int(value + 0.5) for value in three_point(
-                pixels, width, height, (x + 0.5) / 2, (y + 0.5) / 2))
+                pixels, width, height, (x + 0.5) / 2 + off, (y + 0.5) / 2 + off))
             for y in range(2 * height) for x in range(2 * width)]
 
 
@@ -2843,7 +2852,8 @@ def add_soft_sheets(quads: dict,
                                  "draw where its sheet has no room")
             width, height = sizes[key]
             cells.append({"w": 2 * width, "h": 2 * height, "users": users,
-                          "pixels": soft_cell(image, width, height)})
+                          "pixels": soft_cell(image, width, height,
+                                              users[0] in QUAD_SOFT_MIRRORED)})
         placement = shelf_pack(cells, QUAD_ATLAS_WIDTH, QUAD_ATLAS_HEIGHT)
         if placement is None:
             raise SystemExit(f"soft particle sheet {sheet} does not fit")

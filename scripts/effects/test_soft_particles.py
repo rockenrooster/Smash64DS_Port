@@ -36,8 +36,11 @@ def test_the_filter_is_the_rdps():
 
 def soft():
     """(the atlas of every texture that has a soft cell with one blank sheet before it, the frames by texture)"""
-    textures = gen.parse_texture_bank(payload := gen.load_o2r_blob(ROOT, *gen.TEXTURE_BANK))
-    images = {t['id']: [gen.decode_texture_frame(payload, t, f) for f in range(t['frames'])] for t in textures if t['frames']}
+    textures, images = {}, {}
+    for stride, bank in ((0, gen.TEXTURE_BANK), (gen.ITEM_QUAD_TEXTURE_STRIDE, gen.ITMANAGER_TEXTURE_BANK)):
+        for t in gen.parse_texture_bank(payload := gen.load_o2r_blob(ROOT, *bank)):
+            textures[stride + t['id']] = t
+            images[stride + t['id']] = [gen.decode_texture_frame(payload, t, f) for f in range(t['frames'])]
     keys = {key for sheet in gen.QUAD_SOFT_SHEETS for users in sheet for key, _ in users}
     size = gen.QUAD_SHEET_BUDGET_BYTES
     quads = {'admitted': [{'texture': k, 'width': 12, 'height': 12, 'source_width': textures[k]['width'],
@@ -61,7 +64,8 @@ def test_the_sheet_holds_what_the_filter_shows():
         t = textures[row['texture']]
         assert (row['w'], row['h']) == (2 * t['width'], 2 * t['height'])
         table = struct.unpack_from('<8H', quads['payload'], quads['atlas_bytes'] + row['sheet'] * 64)
-        want = gen.soft_cell(images[row['texture']][row['frame']], t['width'], t['height'])
+        want = gen.soft_cell(images[row['texture']][row['frame']], t['width'], t['height'],
+                             (row['texture'], row['frame']) in gen.QUAD_SOFT_MIRRORED)
         for n, (r, g, b, a) in enumerate(want):
             at = (row['sheet'] * gen.QUAD_SHEET_BUDGET_BYTES + (row['y'] + n // row['w']) * gen.QUAD_ATLAS_WIDTH + row['x'] + n % row['w'])
             byte = quads['payload'][at]

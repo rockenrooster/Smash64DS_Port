@@ -1199,7 +1199,8 @@ static FILE *sNdsParticleAnimFile;
  * minutes). When it runs out all the same they are the first to go, for the
  * rest of the match (ndsRendererParticleSoftRelease): their images have a
  * coarser cell in the sheets before them. */
-#define NDS_PARTICLE_SOFT_RESERVE 40960u
+#define NDS_PARTICLE_SOFT_RESERVE(sheet) \
+    (((sheet) == NDS_PARTICLE_QUAD_SOFT_FIRST) ? 40960u : 57344u)
 #define NDS_PARTICLE_SOFT_SHEETS \
     (NDS_PARTICLE_QUAD_ATLAS_SHEETS - NDS_PARTICLE_QUAD_SOFT_FIRST)
 volatile u32 gNdsParticleSoftReleaseCount;
@@ -1321,7 +1322,7 @@ static NDS_RENDERER_COLD void ndsRendererParticleAnimationPumpSheet(void)
     }
     if ((sheet >= NDS_PARTICLE_QUAD_SOFT_FIRST) &&
         (ndsRendererTextureVramFree() <
-         NDS_PARTICLE_QUAD_SHEET_BYTES + NDS_PARTICLE_SOFT_RESERVE))
+         NDS_PARTICLE_QUAD_SHEET_BYTES + NDS_PARTICLE_SOFT_RESERVE(sheet)))
     {
         ndsRendererParticleAnimationStop();
         return;

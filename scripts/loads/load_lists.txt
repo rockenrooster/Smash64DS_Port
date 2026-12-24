@@ -28,7 +28,7 @@ turns 13
 6 reloc/reloc_effects/EFCommonEffects1
 6 reloc/reloc_effects/EFCommonEffects2
 6 reloc/reloc_effects/EFCommonEffects3
-8 particles/efcommon_particle_quads.a5i3.bin 147456 1152
+8 particles/efcommon_particle_quads.a5i3.bin 163840 1280
 8 particles/efcommon_particle_quads.a5i3.bin 0 73728
 8 particles/grpupupu_whispy_native.ds.bin
 8 particles/efcommon_particle_textures.ds.bin 113664 1536
