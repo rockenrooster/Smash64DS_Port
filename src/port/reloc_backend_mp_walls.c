@@ -57,18 +57,18 @@ volatile u32 gNdsMPWallSweepHits;
 extern volatile u32 gNdsTaskmanHeapGeneration;
 
 /* The floor and ceiling sweeps' per-segment x reject (P2-2p8, 2026-09-30).
- * ndsMPFCSegmentCrossesKernel's non-flat branch returns 0 when the segment's
- * x span [min(v1.x, v2.x), max(v1.x, v2.x)] misses the sweep's
+ * ndsMPFCSegmentCrossesKernel returns 0 when the segment's x span
+ * [min(v1.x, v2.x), max(v1.x, v2.x)] misses the sweep's
  * [min(position.x, translate.x), max(...)] -- the same selections and the
  * same bit compares (nds_fcmp.h) on the same floats. Made in the sweep loop,
  * that test skips the call, its NULL guards and the two subtractions it opens
- * with; on Sector Z the kernel ran ~810 times a frame. A flat segment
- * (v1.y == v2.y) tests its crossing point instead of the span, so it always
- * goes to the kernel. */
+ * with; on Sector Z the kernel ran ~810 times a frame. (Until 2026-12-24 a
+ * flat segment tested only its crossing point, and always went to the
+ * kernel.) */
 volatile u32 gNdsMPSweepSegmentXRejects;
 
-/* TRUE when a non-flat segment's x span misses the sweep's, with the sweep's
- * span as compare keys made once per group (2026-10-19; key_min the lesser of
+/* TRUE when a segment's x span misses the sweep's, with the sweep's span as
+ * compare keys made once per group (2026-10-19; key_min the lesser of
  * position.x's and translate.x's keys, key_max the greater): the keys of the
  * segment's ends order as the floats do (nds_fcmp.h). */
 static inline sb32 ndsMPSweepSegmentXMissesKeys(const Vec3f *v1, const Vec3f *v2,
@@ -91,61 +91,33 @@ static inline sb32 ndsMPSweepSegmentXMissesKeys(const Vec3f *v1, const Vec3f *v2
  * the sweep walks only that run.
  *
  * Exact, because the interval [lo, hi] contains everything a skipped segment
- * would need: a non-flat segment hits only where its x span meets the sweep's
+ * would need: a segment hits only where its x span meets the sweep's
  * [min, max] of position.x / translate.x (the reject above, and the kernel's
  * own gate), and lo/hi sit at least one unit outside that span (truncated
- * bounds less/plus one). A flat segment tests an extrapolated crossing x
- * instead (ndsMPFCSegmentCrossesKernel): for a floor it hits only while
- * position.y > translate.y, at position.x + t (position.x - translate.x) with
- * t in (-1, 0.001 / dy], so it can land outside the sweep's span by at most
- * 0.001 |dx| / dy. The window takes that as a margin when dy > 1 (truncated y
- * at least 3 apart): |dx| + 2 units, which also covers the truncation and the
- * rounding of the crossing; with dy <= 0 the flat branch never hits and needs
- * none; in between the line is walked whole. Ceilings mirror the sign. The
- * walked run is in the original order, so ties resolve as before. A long
- * ordered line whose whole x extent misses the window is skipped outright,
- * and the point queries (mpCollisionGetFCCommonFloor / ...Ceil) start their
- * walk where the point can first be bracketed (ndsMPLinePointSegmentSearch).
+ * bounds less/plus one). The walked run is in the original order, so ties
+ * resolve as before. A long ordered line whose whole x extent misses the
+ * window is skipped outright, and the point queries
+ * (mpCollisionGetFCCommonFloor / ...Ceil) start their walk where the point can
+ * first be bracketed (ndsMPLinePointSegmentSearch).
  * Only lines of at least NDS_MP_SEGMENT_WINDOW_MIN vertices take any of it:
  * on short or folded lines the bounds cost more than they saved. */
 volatile u32 gNdsMPSweepLineXRejects;
 
-/* [*lo, *hi] for one sweep (ud +1 floor, -1 ceiling), or FALSE to walk every
- * segment. */
+/* [*lo, *hi] for one sweep, or FALSE to walk every segment. */
 static sb32 __attribute__((noinline))
-ndsMPSweepWindowBounds(const Vec3f *position, const Vec3f *translate, s32 ud,
-                       s32 *lo, s32 *hi)
+ndsMPSweepWindowBounds(const Vec3f *position, const Vec3f *translate, s32 *lo,
+                       s32 *hi)
 {
     s32 px;
     s32 tx;
-    s32 py;
-    s32 ty;
-    s32 dx;
-    s32 margin;
 
     if ((ndsMPWallSweepTruncInline(position->x, &px) == FALSE) ||
-        (ndsMPWallSweepTruncInline(translate->x, &tx) == FALSE) ||
-        (ndsMPWallSweepTruncInline(position->y, &py) == FALSE) ||
-        (ndsMPWallSweepTruncInline(translate->y, &ty) == FALSE))
+        (ndsMPWallSweepTruncInline(translate->x, &tx) == FALSE))
     {
         return FALSE;
     }
-    dx = (px > tx) ? (px - tx) : (tx - px);
-    if ((ud > 0) ? NDS_FCMP_LE(position->y, translate->y) :
-                   NDS_FCMP_GE(position->y, translate->y))
-    {
-        margin = 0;
-    }
-    else if (((ud > 0) ? (py - ty) : (ty - py)) >= 3)
-    {
-        margin = dx + 2;
-    }
-    else
-    {
-        return FALSE;
-    }
-    *lo = ((px < tx) ? px : tx) - 1 - margin;
-    *hi = ((px > tx) ? px : tx) + 1 + margin;
+    *lo = ((px < tx) ? px : tx) - 1;
+    *hi = ((px > tx) ? px : tx) + 1;
     return TRUE;
 }
 
@@ -266,7 +238,7 @@ static inline sb32 ndsMPSweepSegmentRun(MPVertexArray *ids,
                                         s32 line_id, u32 vertex_first,
                                         u32 vertex_count,
                                         const Vec3f *sweep_position,
-                                        const Vec3f *sweep_translate, s32 ud,
+                                        const Vec3f *sweep_translate,
                                         u32 *state, s32 *lo, s32 *hi,
                                         u32 *first, u32 *last)
 {
@@ -283,8 +255,8 @@ static inline sb32 ndsMPSweepSegmentRun(MPVertexArray *ids,
     }
     if (*state == 0u)
     {
-        *state = (ndsMPSweepWindowBounds(sweep_position, sweep_translate, ud,
-                                         lo, hi) != FALSE) ? 1u : 2u;
+        *state = (ndsMPSweepWindowBounds(sweep_position, sweep_translate, lo,
+                                         hi) != FALSE) ? 1u : 2u;
     }
     if (*state != 1u)
     {
@@ -441,7 +413,7 @@ ndsStageMPAdjustFloorLoopWallSweep(Vec3f *position,
             TRUE : FALSE;
         if (box != NULL)
         {
-            (void)ndsMPNearGroup(group, line_kind, box, is_diff, &near);
+            (void)ndsMPNearGroup(group, box, is_diff, &near);
         }
         if (dynamic != FALSE)
         {

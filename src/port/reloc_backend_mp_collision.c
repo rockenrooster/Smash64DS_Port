@@ -42,8 +42,7 @@ typedef struct NDSMPKindGroup
 #define NDS_MP_GROUP_NONE 2u        /* no DObj */
 #define NDS_MP_GROUP_FAR 4u         /* too far out for a box */
 #define NDS_MP_GROUP_OWN 8u         /* its lines are in its own frame */
-#define NDS_MP_GROUP_STEPS 16u      /* it moved up or down */
-#define NDS_MP_GROUP_STEPS_FAR 32u  /* too far for a box */
+#define NDS_MP_GROUP_STEPS_FAR 16u  /* it moved too far for a box */
 /* A line's vertex box, a word a corner: x in the low half and y in the high,
  * each halved into 15 bits toward the box's outside, `hi` with the two spare
  * bits set. One subtract then compares both axes at once (ndsMPNearLine). */

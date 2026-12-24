@@ -12,25 +12,11 @@
  * of a kind's lines all miss a box around the segments it is swept with, each
  * of those sweeps returns FALSE having written nothing.
  *
- * One hit lies outside its segment's x range: a flat floor's (or ceiling's)
- * crossing is extrapolated by up to 0.001 |dx| / dy when the segment starts
- * within 0.001 past the surface (nds_mp_floor_crossing.h). A segment that does
- * not go toward the surface's far side never hits a flat one and needs no
- * margin; one that goes 1/128 or more needs at most |dx|; one between the two
- * takes every x.
- *
  * All in whole units. An operand's truncation is within 1 of it, a sweep's end
  * is a rounded sum of two and a moving platform's edge and speed are two more,
  * so NDS_MP_NEAR_SLACK covers them; an operand past 2^20 has every line
  * near. */
 #define NDS_MP_NEAR_SLACK 6
-
-enum
-{
-    NDS_MP_MARGIN_NONE,
-    NDS_MP_MARGIN_DX,
-    NDS_MP_MARGIN_ANY
-};
 
 typedef struct NDSMPNearBox
 {
@@ -38,12 +24,6 @@ typedef struct NDSMPNearBox
     s32 x_hi;
     s32 y_lo;
     s32 y_hi;
-    /* How far its segments go toward the surface's far side (down for a
-     * floor), least and most, and the widest margin any of them needs from
-     * lines that stand still. Walls need none. */
-    s32 cross_min;
-    s32 cross_max;
-    u32 margin;
 } NDSMPNearBox;
 
 /* trunc(v) when |v| < 2^20, else FALSE. */
@@ -130,10 +110,6 @@ static void __attribute__((noinline)) ndsMPPlatformsRefresh(void)
                 {
                     g->state |= NDS_MP_GROUP_STEPS_FAR;
                 }
-                if ((ndsFcmpBits(moved->y) << 1) != 0u)
-                {
-                    g->state |= NDS_MP_GROUP_STEPS;
-                }
                 if (g->speed[0] < 0)
                 {
                     g->speed[0] = -g->speed[0];
@@ -148,35 +124,25 @@ static void __attribute__((noinline)) ndsMPPlatformsRefresh(void)
 /* `box` moved by `edge` and grown, as the lines hold their boxes. */
 static inline __attribute__((always_inline)) void
 ndsMPNearQuery(const NDSMPNearBox *box, const s32 *edge, s32 wide_x,
-               s32 wide_y, u32 margin, NDSMPLineBox *q)
+               s32 wide_y, NDSMPLineBox *q)
 {
-    if (margin == NDS_MP_MARGIN_DX)
-    {
-        wide_x += box->x_hi - box->x_lo;
-    }
     q->lo = ndsMPBoxLo(box->x_lo - edge[0] - wide_x) |
         (ndsMPBoxLo(box->y_lo - edge[1] - wide_y) << 16);
     q->hi = ndsMPBoxHi(box->x_hi - edge[0] + wide_x) |
         (ndsMPBoxHi(box->y_hi - edge[1] + wide_y) << 16) |
         NDS_MP_LINE_BOX_GUARD;
-    if (margin == NDS_MP_MARGIN_ANY)
-    {
-        q->lo &= 0xffff0000u;
-        q->hi |= 0x0000ffffu;
-    }
 }
 
 /* `box` as group `g`'s lines hold their boxes, in the group's own frame: a
  * line NDS_MP_BOXES_MEET says it misses cannot be hit. FALSE when the group is
  * switched off. */
 static sb32 __attribute__((noinline, target("arm")))
-ndsMPNearGroup(const NDSMPKindGroup *g, u32 line_kind, const NDSMPNearBox *box,
-               sb32 is_diff, NDSMPLineBox *q)
+ndsMPNearGroup(const NDSMPKindGroup *g, const NDSMPNearBox *box, sb32 is_diff,
+               NDSMPLineBox *q)
 {
     const u32 state = g->state;
     s32 wide_x = NDS_MP_NEAR_SLACK;
     s32 wide_y = NDS_MP_NEAR_SLACK;
-    u32 margin = box->margin;
 
     if ((state & NDS_MP_GROUP_OFF) != 0u)
     {
@@ -191,26 +157,11 @@ ndsMPNearGroup(const NDSMPKindGroup *g, u32 line_kind, const NDSMPNearBox *box,
     }
     if (is_diff != FALSE)
     {
-        const s32 toward = (line_kind == nMPLineKindFloor) ? g->speed[1] :
-                                                             -g->speed[1];
-
+        /* The speed moves the segment's start. */
         wide_x += g->speed[0];
         wide_y += (g->speed[1] < 0) ? -g->speed[1] : g->speed[1];
-        /* The speed moves the segment's start. */
-        if ((line_kind < nMPLineKindRWall) &&
-            ((state & NDS_MP_GROUP_STEPS) != 0u))
-        {
-            margin = ((box->cross_min + toward) >= (NDS_MP_NEAR_SLACK + 3)) ?
-                    NDS_MP_MARGIN_DX :
-                ((box->cross_max + toward) <= -NDS_MP_NEAR_SLACK) ?
-                    NDS_MP_MARGIN_NONE : NDS_MP_MARGIN_ANY;
-        }
-        if (margin == NDS_MP_MARGIN_DX)
-        {
-            wide_x += g->speed[0];
-        }
     }
-    ndsMPNearQuery(box, g->edge, wide_x, wide_y, margin, q);
+    ndsMPNearQuery(box, g->edge, wide_x, wide_y, q);
     return TRUE;
 }
 
@@ -273,7 +224,7 @@ ndsMPNearLine(u32 line_kind, const NDSMPNearBox *box, sb32 is_diff)
     NDSMPLineBox still;
 
     /* What does not move is all in one frame. */
-    (void)ndsMPNearGroup(&at_rest, line_kind, box, FALSE, &still);
+    (void)ndsMPNearGroup(&at_rest, box, FALSE, &still);
     for (; g < end; g++)
     {
         const NDSMPLineBox *line = lines + g->first;
@@ -284,7 +235,7 @@ ndsMPNearLine(u32 line_kind, const NDSMPNearBox *box, sb32 is_diff)
         if ((g->state & (NDS_MP_GROUP_OFF | NDS_MP_GROUP_FAR |
                          NDS_MP_GROUP_OWN)) != 0u)
         {
-            if (ndsMPNearGroup(g, line_kind, box, is_diff, &own) == FALSE)
+            if (ndsMPNearGroup(g, box, is_diff, &own) == FALSE)
             {
                 continue;
             }
@@ -341,22 +292,6 @@ static inline sb32 ndsMPNearReady(void)
     return TRUE;
 }
 
-/* The margin a segment needs whose end lies `cross` whole units toward the
- * surface's far side, `dy` when that leaves the question open. */
-static inline u32 ndsMPNearMargin(s32 cross, f32 dy)
-{
-    if (cross >= (NDS_MP_NEAR_SLACK + 3))
-    {
-        return NDS_MP_MARGIN_DX;
-    }
-    if ((cross <= -NDS_MP_NEAR_SLACK) || NDS_FCMP_LE0(dy))
-    {
-        return NDS_MP_MARGIN_NONE;
-    }
-    return NDS_FCMP_GE(dy, 0.0078125F) ? NDS_MP_MARGIN_DX :
-                                         NDS_MP_MARGIN_ANY;
-}
-
 static inline void ndsMPNearSpan(s32 a, s32 b, s32 *lo, s32 *hi)
 {
     *lo = (a < b) ? a : b;
@@ -382,17 +317,6 @@ ndsMPNearSegment(const Vec3f *from, const Vec3f *to, u32 line_kind,
     }
     ndsMPNearSpan(f[0], t[0], &box->x_lo, &box->x_hi);
     ndsMPNearSpan(f[1], t[1], &box->y_lo, &box->y_hi);
-    box->margin = NDS_MP_MARGIN_NONE;
-    if (line_kind < nMPLineKindRWall)
-    {
-        const sb32 is_floor = (line_kind == nMPLineKindFloor) ? TRUE : FALSE;
-        const s32 cross = (is_floor != FALSE) ? (f[1] - t[1]) : (t[1] - f[1]);
-
-        box->cross_min = box->cross_max = cross;
-        box->margin = ndsMPNearMargin(cross, (is_floor != FALSE) ?
-                                                 (from->y - to->y) :
-                                                 (to->y - from->y));
-    }
     return (u32)ndsMPNearLine(line_kind, box, is_diff);
 }
 
@@ -458,37 +382,16 @@ static inline void ndsMPNearGrow(s32 a, s32 *lo, s32 *hi)
 
 /* One segment of the step's own, from the previous box's `from_y` to the
  * current one's `to_y`, `width` to either side. */
-static u32 ndsMPNearSweep(const MPCollData *coll_data, const NDSMPNearPose *was,
-                          const NDSMPNearPose *now, u32 line_kind, s32 from_y,
-                          s32 to_y, f32 was_offset, f32 now_offset, s32 width,
+static u32 ndsMPNearSweep(const NDSMPNearPose *was, const NDSMPNearPose *now,
+                          u32 line_kind, s32 from_y, s32 to_y, s32 width,
                           sb32 is_diff)
 {
-    const s32 cross = (line_kind == nMPLineKindFloor) ? (from_y - to_y) :
-                                                        (to_y - from_y);
     NDSMPNearBox box;
-    f32 dy = 0.0F;
 
     ndsMPNearSpan(was->x, now->x, &box.x_lo, &box.x_hi);
     box.x_lo -= width;
     box.x_hi += width;
     ndsMPNearSpan(from_y, to_y, &box.y_lo, &box.y_hi);
-    box.cross_min = box.cross_max = cross;
-    if ((cross < (NDS_MP_NEAR_SLACK + 3)) && (cross > -NDS_MP_NEAR_SLACK))
-    {
-        const f32 was_y = coll_data->pos_prev.y;
-        const f32 now_y = coll_data->p_translate->y;
-
-        if ((ndsFcmpBits(was_y) != ndsFcmpBits(now_y)) ||
-            (ndsFcmpBits(was_offset) != ndsFcmpBits(now_offset)))
-        {
-            /* The sweep's own ends, as it adds them. */
-            const f32 from = was_y + was_offset;
-            const f32 to = now_y + now_offset;
-
-            dy = (line_kind == nMPLineKindFloor) ? (from - to) : (to - from);
-        }
-    }
-    box.margin = ndsMPNearMargin(cross, dy);
     return (u32)ndsMPNearLine(line_kind, &box, is_diff);
 }
 
@@ -560,7 +463,6 @@ ndsMPNear(const MPCollData *coll_data, u32 parts)
         ndsMPNearGrow(now.bottom, &box.y_lo, &box.y_hi);
         box.y_lo -= NDS_MP_NEAR_RISE;
         box.y_hi += NDS_MP_NEAR_RISE;
-        box.margin = NDS_MP_MARGIN_NONE;
         if (ndsMPNearLine(nMPLineKindLWall, &box, is_diff) != FALSE)
         {
             held->near |= NDS_MP_NEAR_LWALL;
@@ -576,14 +478,13 @@ ndsMPNear(const MPCollData *coll_data, u32 parts)
     {
         const s32 width = (was.width > now.width) ? was.width : now.width;
 
-        if (ndsMPNearSweep(coll_data, &was, &now, nMPLineKindCeil, was.center,
-                           now.center, was_box->center, now_box->center,
+        if (ndsMPNearSweep(&was, &now, nMPLineKindCeil, was.center, now.center,
                            width, is_diff) != 0u)
         {
             held->near |= NDS_MP_NEAR_SIDE_CEIL;
         }
-        if (ndsMPNearSweep(coll_data, &was, &now, nMPLineKindCeil, was.top,
-                           now.top, was_box->top, now_box->top, 0, is_diff) != 0u)
+        if (ndsMPNearSweep(&was, &now, nMPLineKindCeil, was.top, now.top, 0,
+                           is_diff) != 0u)
         {
             held->near |= NDS_MP_NEAR_CEIL;
         }
@@ -593,15 +494,13 @@ ndsMPNear(const MPCollData *coll_data, u32 parts)
     {
         const s32 width = (was.width > now.width) ? was.width : now.width;
 
-        if (ndsMPNearSweep(coll_data, &was, &now, nMPLineKindFloor,
-                           was.center, now.center, was_box->center,
-                           now_box->center, width, is_diff) != 0u)
+        if (ndsMPNearSweep(&was, &now, nMPLineKindFloor, was.center, now.center,
+                           width, is_diff) != 0u)
         {
             held->near |= NDS_MP_NEAR_SIDE_FLOOR;
         }
-        if (ndsMPNearSweep(coll_data, &was, &now, nMPLineKindFloor,
-                           was.bottom, now.bottom, was_box->bottom,
-                           now_box->bottom, 0, is_diff) != 0u)
+        if (ndsMPNearSweep(&was, &now, nMPLineKindFloor, was.bottom, now.bottom,
+                           0, is_diff) != 0u)
         {
             held->near |= NDS_MP_NEAR_FLOOR;
         }
@@ -613,9 +512,9 @@ ndsMPNear(const MPCollData *coll_data, u32 parts)
         s32 at[2];
 
         if ((ndsF32Truncs(&reach->x, at, 2u) == FALSE) ||
-            (ndsMPNearSweep(coll_data, &was, &now, nMPLineKindFloor,
-                            was.y + at[1], now.y + at[1], reach->y, reach->y,
-                            (at[0] < 0) ? -at[0] : at[0], is_diff) != 0u))
+            (ndsMPNearSweep(&was, &now, nMPLineKindFloor, was.y + at[1],
+                            now.y + at[1], (at[0] < 0) ? -at[0] : at[0],
+                            is_diff) != 0u))
         {
             held->near |= NDS_MP_NEAR_CLIFF;
         }
@@ -627,22 +526,21 @@ ndsMPNear(const MPCollData *coll_data, u32 parts)
 /* TRUE when the bottom's sweep may meet a floor other than `line_id`. */
 sb32 ndsMPNearOtherFloor(const MPCollData *coll_data, s32 line_id)
 {
-    const MPObjectColl *was_box = coll_data->p_map_coll;
-    const MPObjectColl *now_box = &coll_data->map_coll;
     NDSMPNearPose was;
     NDSMPNearPose now;
     u32 near;
 
     if ((ndsMPNearReady() == FALSE) ||
-        (ndsMPNearPoseLoad(&was, &coll_data->pos_prev, was_box) == FALSE) ||
-        (ndsMPNearPoseLoad(&now, coll_data->p_translate, now_box) == FALSE))
+        (ndsMPNearPoseLoad(&was, &coll_data->pos_prev, coll_data->p_map_coll) ==
+         FALSE) ||
+        (ndsMPNearPoseLoad(&now, coll_data->p_translate, &coll_data->map_coll) ==
+         FALSE))
     {
         return TRUE;
     }
     sNdsMPSlopes.except = line_id;
     near = ndsMPNearSweep(
-        coll_data, &was, &now, nMPLineKindFloor, was.bottom, now.bottom,
-        was_box->bottom, now_box->bottom, 0,
+        &was, &now, nMPLineKindFloor, was.bottom, now.bottom, 0,
         (coll_data->update_tic != gMPCollisionUpdateTic) ? TRUE : FALSE);
     sNdsMPSlopes.except = -1;
     return (sb32)near;
@@ -651,12 +549,8 @@ sb32 ndsMPNearOtherFloor(const MPCollData *coll_data, s32 line_id)
 /* A WHOLE STEP IN ONE QUESTION (ndsMPProcessUpdateFree). FALSE when no line comes near
  * the way of the object's box from pos_prev to `to`: none of the four AdjNew tests'
  * sweeps would hit one, for all of them lie in the box around that way. TRUE
- * otherwise, and for what this does not judge: a tic of more than one step, a box that
- * is not the last tic's, places past 16,000 units, and a way that goes up or down by
- * less than an eightieth of a unit, where the lines a sweep can hit hang on how its
- * ends were rounded (NDS_MP_MARGIN_ANY). */
-#define NDS_MP_STEP_FAR 16000
-
+ * otherwise, and for what this does not judge: a tic of more than one step, and a box
+ * that is not the last tic's. */
 sb32 NDS_SMALL
 ndsMPNearStepAny(const MPCollData *coll_data, const Vec3f *to)
 {
@@ -664,16 +558,13 @@ ndsMPNearStepAny(const MPCollData *coll_data, const Vec3f *to)
     const sb32 is_diff =
         (coll_data->update_tic != gMPCollisionUpdateTic) ? TRUE : FALSE;
     NDSMPNearBox box;
-    u32 floor_margin = NDS_MP_MARGIN_NONE;
-    u32 ceil_margin = NDS_MP_MARGIN_NONE;
     s32 coll[4];                    /* top, center, bottom, width */
     s32 from[2];
     s32 at[2];
     s32 end[2];
-    s32 cross;
     s32 low;
     s32 high;
-    u32 far;
+    u32 kind;
 
     if ((coll_data->p_map_coll != &coll_data->map_coll) ||
         (ndsMPNearReady() == FALSE) ||
@@ -684,61 +575,31 @@ ndsMPNearStepAny(const MPCollData *coll_data, const Vec3f *to)
     {
         return TRUE;
     }
+    /* mpProcessUpdateMain takes a move of more than 250 in several steps. */
+    if (((u32)(at[0] - from[0] + 248) > 496u) ||
+        ((u32)(at[1] - from[1] + 248) > 496u))
+    {
+        return TRUE;
+    }
     low = high = coll[0];
     ndsMPNearGrow(coll[1], &low, &high);
     ndsMPNearGrow(coll[2], &low, &high);
     coll[3] = (coll[3] < 0) ? -coll[3] : coll[3];
-    /* mpProcessUpdateMain takes a move of more than 250 in several steps. */
-    far = ((u32)(at[0] - from[0] + 248) > 496u) |
-        ((u32)(at[1] - from[1] + 248) > 496u) |
-        ((u32)(from[1] + NDS_MP_STEP_FAR) > (2u * NDS_MP_STEP_FAR)) |
-        ((u32)(end[1] + NDS_MP_STEP_FAR) > (2u * NDS_MP_STEP_FAR)) |
-        ((u32)(low + 4000) > 8000u) | ((u32)(high + 4000) > 8000u);
-    if (far != 0u)
-    {
-        return TRUE;
-    }
-    cross = from[1] - end[1];
-    if (ndsFcmpBits(prev->y) != ndsFcmpBits(to->y))
-    {
-        const f32 down = prev->y - to->y;
-
-        /* The sweeps' ends are sums with the box's edges, each within 0.001. */
-        if (NDS_FCMP_GE(down, 0.0125F))
-        {
-            floor_margin = NDS_MP_MARGIN_DX;
-        }
-        else if (NDS_FCMP_LE(down, -0.0125F))
-        {
-            ceil_margin = NDS_MP_MARGIN_DX;
-        }
-        else
-        {
-            return TRUE;
-        }
-    }
     ndsMPNearSpan(from[0], end[0], &box.x_lo, &box.x_hi);
     box.x_lo -= coll[3];
     box.x_hi += coll[3];
     ndsMPNearSpan(from[1], end[1], &box.y_lo, &box.y_hi);
     box.y_lo += low;
     box.y_hi += high;
-    box.cross_min = box.cross_max = cross;
-    box.margin = floor_margin;
-    if (ndsMPNearLine(nMPLineKindFloor, &box, is_diff) != FALSE)
+    /* The floors first: they are what is near most often. */
+    for (kind = nMPLineKindFloor; kind < nMPLineKindEnumCount; kind++)
     {
-        return TRUE;
+        if (ndsMPNearLine(kind, &box, is_diff) != FALSE)
+        {
+            return TRUE;
+        }
     }
-    box.cross_min = box.cross_max = -cross;
-    box.margin = ceil_margin;
-    if (ndsMPNearLine(nMPLineKindCeil, &box, is_diff) != FALSE)
-    {
-        return TRUE;
-    }
-    box.margin = NDS_MP_MARGIN_NONE;
-    return ((ndsMPNearLine(nMPLineKindLWall, &box, is_diff) != FALSE) ||
-            (ndsMPNearLine(nMPLineKindRWall, &box, is_diff) != FALSE)) ?
-        TRUE : FALSE;
+    return FALSE;
 }
 
 /* One segment of a wall test, from the previous box to the current one (Diff
