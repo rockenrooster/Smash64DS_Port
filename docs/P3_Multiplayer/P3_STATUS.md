@@ -99,7 +99,11 @@ at. A console that is two ticks or more ahead of the slowest at every one of
 twelve gates shows one picture a VBlank longer, and does so again while it still
 is (`ndsNetLeadNote`, `gNdsNetHolds`). That happens at most a few times at a
 match's start. A smaller lead is left alone, so two consoles never take turns.
-The model has two to four consoles, and one that stumbles all the time.
+The model has two to four consoles, and one that stumbles all the time. On a link
+that jitters a console may stay just short of that rule for minutes and wait 2 to
+4 ms at some gates; the frame queue covers it. A second rule that counted such
+waits was tried in the model and left out (2026-12-23): it spares waits, but each
+hold is a picture shown twice itself, and a player would see no fewer of them.
 
 How many ticks a console draws in one frame is its own affair, by its own
 clock (`docs/HOW_IT_WORKS.md`, Timing): one short of time shows 30 frames a
@@ -513,7 +517,8 @@ shown for a refresh more than planned. 0 desyncs, 0 lost connections in all of t
 | `r1` | heavy, delay 1 | 2 matches: 0 to 32 waits, 59.9 FPS, 0 to 4 late pictures |
 | `k1` | delay from 1 tick, each packet twice | 3 matches: 1 to 15 waits of about 2 ms, 59.5-59.8 FPS, 0 to 3 late pictures of 4,086 |
 | `k2` | `k1` with 3% of the packets lost | 3 matches: 1 to 27 waits, 59.5-59.7 FPS, 0 to 2 late pictures |
-| `k3` | `k1` with 10% lost | 2 matches: 30 to 60 waits, 59.5-59.7 FPS, no late picture; the delay stays at one tick |
+| `k3` | `k1` with 10% lost | 3 matches: 30 to 70 waits, 59.5-59.7 FPS, 0 to 1 late pictures; the delay stays at one tick |
+| `sd5` | real pads scripted, one console with a slow card (1 ms to begin a read, 0.25 ms a sector) | 2 matches: 0 to 236 waits, 59.5-59.7 FPS, 0 to 5 late pictures |
 
 ## Open
 
