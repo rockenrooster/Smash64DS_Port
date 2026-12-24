@@ -59,6 +59,17 @@ sb32 ndsParticleDrawOwnTextureQuad(u32 texture_name, u32 texture_w,
                                    u32 texture_h, const Vec3f *pos, f32 size,
                                    u32 color, u8 alpha, f32 depth_bias,
                                    f32 roll, sb32 mirror_x);
+/* The hit effects that are one quad each (src/port/nds_effect_quads.c): the
+ * orbs and sparks of a hard hit, the Star Rod's trail (sparks), the small shock
+ * and the fire spark. Their display procs note them for the particle pass of
+ * the same camera, which draws them first in its own batch: how many wait for
+ * this pass, and their drawing (the pass has set its camera). */
+void ndsEffectOrbProcDisplay(GObj *effect_gobj);
+void ndsEffectSparkProcDisplay(GObj *effect_gobj);
+void ndsEffectShockProcDisplay(GObj *effect_gobj);
+void ndsEffectFireProcDisplay(GObj *effect_gobj);
+u32 ndsEffectQuadsPending(void);
+void ndsEffectQuadsSubmit(void);
 /* One textured parallelogram in world space under the current camera:
  * corners centre +- right_leg +- up_leg, the texture's (0,0)-(texture_w,
  * texture_h) texels across it with T increasing against up_leg. For quads the

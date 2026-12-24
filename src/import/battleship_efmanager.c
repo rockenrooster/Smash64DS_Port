@@ -2560,6 +2560,13 @@ static void ndsEFManagerResolveAllDescOffsets(void)
      * remembers and restores it, as the two rows above do. */
     dEFManagerCaptureKirbyStarEffectDesc.proc_display = gcDrawDObjDLHead1;
     dEFManagerLoseKirbyStarEffectDesc.proc_display = gcDrawDObjDLHead1;
+    /* The other five with that callback are one quad each. */
+    dEFManagerDamageFlyOrbsEffectDesc.proc_display = ndsEffectOrbProcDisplay;
+    dEFManagerDamageFlySparksEffectDesc.proc_display =
+        ndsEffectSparkProcDisplay;
+    dEFManagerStarRodSparkEffectDesc.proc_display = ndsEffectSparkProcDisplay;
+    dEFManagerShockSmallEffectDesc.proc_display = ndsEffectShockProcDisplay;
+    dEFManagerFireSparkEffectDesc.proc_display = ndsEffectFireProcDisplay;
 
 #define NDS_EF_RESOLVE_ONE(name) ndsEFManagerResolveDescOffsets(&name);
     NDS_EF_MANAGER_DESCS(NDS_EF_RESOLVE_ONE)

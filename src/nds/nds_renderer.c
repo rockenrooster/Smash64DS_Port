@@ -20,6 +20,7 @@
 #include "nds_renderer_texture_resolve.c"
 #include "nds_renderer_submit.c"
 #include "nds_renderer_fighter_vram.c"
+#include "nds_renderer_effect_quads.c"
 #include "nds_renderer_native_common.c"
 #include "nds_renderer_native_rebirth_halo.c"
 #include "nds_renderer_native_dl_walk.c"
