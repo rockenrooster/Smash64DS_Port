@@ -1128,6 +1128,132 @@ s32 ndsRendererSubmitAfterImage(const NDSRendererMatrix20p12 *composed,
     return TRUE;
 }
 
+/* THE FIGHTERS' SHADOWS (ft/ftshadow.c; nds_renderer.h). The source draws a four-bit
+ * image as black (or a team's colour) by its own strength times the primitive's alpha,
+ * with the texels under 15 of 255 left out, over whatever is there: it asks no depth.
+ * The DS keeps the strength as a five-bit alpha of its own (A5I3, 256 bytes) and does
+ * compare: a shadow under a wall or behind a hill is hidden like everything else. It
+ * lies in the floor, so its camera stands a little nearer, enough for the depth of the
+ * farthest picture and less than a foot is high in the nearest. */
+#define NDS_SHADOW_POLY_ID 2u
+#define NDS_SHADOW_NEARER 32                    /* world units */
+#define NDS_SHADOW_SCALE_BITS 3u                /* from half units to a v16's 1/16 */
+#define NDS_SHADOW_DEEP 400                     /* 200 units to each side */
+#define NDS_SHADOW_TEXELS_ACROSS 496            /* 31 texels, in sixteenths */
+static int sNdsRendererShadowName;
+volatile u32 gNdsRendererShadowDrawCount;
+
+NDS_RENDERER_COLD static void ndsRendererHardwareReleaseShadowTexture(void)
+{
+    if (sNdsRendererShadowName != 0)
+    {
+        if (sNdsRendererHardwareBoundTextureName == (u32)sNdsRendererShadowName)
+        {
+            sNdsRendererHardwareBoundTextureName = 0u;
+        }
+        ndsRendererHardwareFencedGlDeleteTextures(1, &sNdsRendererShadowName);
+        sNdsRendererShadowName = 0;
+    }
+}
+
+NDS_RENDERER_COLD s32 ndsRendererHardwarePrepareShadowTexture(const u32 *image)
+{
+    static const u16 kWhite[8] = { 0x7FFFu, 0x7FFFu, 0x7FFFu, 0x7FFFu,
+                                   0x7FFFu, 0x7FFFu, 0x7FFFu, 0x7FFFu };
+    u8 texels[16u * 16u] __attribute__((aligned(4)));
+    int name = 0;
+    u32 i;
+
+    if (sNdsRendererShadowName != 0)
+    {
+        return TRUE;
+    }
+    if ((image == NULL) || (ndsRendererHardwareFencedGlGenTextures(1, &name) == 0))
+    {
+        return FALSE;
+    }
+    for (i = 0u; i < sizeof(texels); i++)
+    {
+        /* A team's alpha, 180 of 255 (ftcommondata.c:353); without teams it is 160,
+         * which the polygon's own alpha makes of it. */
+        const u32 strength = (((image[i >> 3] >> (28u - ((i & 7u) * 4u))) & 15u) * 17u * 180u) / 255u;
+
+        texels[i] = (strength < 15u) ? 0u : (u8)((((strength * 31u) + 127u) / 255u) << 3);
+    }
+    sNdsRendererShadowName = name;
+    ndsRendererHardwareBindTextureName(NULL, (u32)name);
+    if (ndsRendererHardwareFencedGlTexImage2D(
+            GL_TEXTURE_2D, 0, GL_RGB8_A5, TEXTURE_SIZE_16, TEXTURE_SIZE_16, 0,
+            TEXGEN_TEXCOORD | GL_TEXTURE_WRAP_S | GL_TEXTURE_WRAP_T |
+                GL_TEXTURE_FLIP_S | GL_TEXTURE_FLIP_T,
+            texels) == 0)
+    {
+        ndsRendererHardwareReleaseShadowTexture();
+        return FALSE;
+    }
+    glColorTableEXT(GL_TEXTURE_2D, 0, 8, 0, 0, kWhite);
+    return TRUE;
+}
+
+s32 ndsRendererSubmitShadows(const NDSRendererMatrix20p12 *projection,
+                             const NDSRendererMatrix20p12 *modelview,
+                             const NDSRendererShadow *shadows, u32 count)
+{
+    NDS_FIGHTER_PACKET_DMA_WAIT();
+    NDSRendererMatrix20p12 nearer;
+    m4x4 loaded;
+    u32 row;
+    u32 col;
+
+    if (sNdsRendererShadowName == 0)
+    {
+        return FALSE;
+    }
+    ndsRendererFlushWhispyNativePacket();
+    ndsRendererEndParticleQuads();
+    ndsRendererHardwareEndBatch();
+    for (col = 0u; col < 4u; col++)
+    {
+        for (row = 0u; row < 3u; row++)
+        {
+            nearer.m[row][col] = modelview->m[row][col] * (1 << NDS_SHADOW_SCALE_BITS);
+        }
+        nearer.m[3][col] = ndsRendererRoundShiftS32Signed(
+            modelview->m[3][col] + ((col == 2u) ? (NDS_SHADOW_NEARER << 12) : 0),
+            NDS_RENDERER_HW_WORLD_UNIT_SHIFT);
+    }
+    ndsRendererCopyMtx20p12ToM4x4(projection, &loaded);
+    ndsRendererHardwareSetMatrixMode(GL_PROJECTION);
+    glLoadMatrix4x4(&loaded);
+    ndsRendererCopyMtx20p12ToM4x4(&nearer, &loaded);
+    ndsRendererHardwareSetMatrixMode(GL_MODELVIEW);
+    glLoadMatrix4x4(&loaded);
+    glEnable(GL_TEXTURE_2D);
+    ndsRendererHardwareBindTextureName(NULL, (u32)sNdsRendererShadowName);
+    for (; count != 0u; count--, shadows++)
+    {
+        u32 i;
+
+        ndsRendererHardwareSetPolyFmt(
+            POLY_ALPHA((shadows->is_team != FALSE) ? 31u : 27u) | POLY_CULL_NONE |
+            POLY_ID(NDS_SHADOW_POLY_ID));
+        glBegin(GL_QUAD_STRIP);
+        glColor(shadows->color);
+        for (i = 0u; i < shadows->points; i++)
+        {
+            glTexCoord2t16(0, shadows->t[i]);
+            glVertex3v16(shadows->x[i], shadows->y[i], NDS_SHADOW_DEEP);
+            glTexCoord2t16(NDS_SHADOW_TEXELS_ACROSS, shadows->t[i]);
+            glVertex3v16(shadows->x[i], shadows->y[i], -NDS_SHADOW_DEEP);
+        }
+        ndsRendererHardwareEndBatch();
+        gNdsRendererShadowDrawCount++;
+    }
+    sNdsRendererHardwareMatrixLoaded = FALSE;
+    sNdsRendererHardwareMatrixMode = NDS_RENDERER_HW_MATRIX_MODE_NONE;
+    return TRUE;
+}
+
 /* DEBUG-ONLY world-space collision-diamond, for tuning the fireball's
  * stage-collision box. The DS geometry engine has no line primitive, so the
  * diamond is drawn as two filled translucent triangles (a flat diamond shape)

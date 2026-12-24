@@ -3684,6 +3684,37 @@ static sb32 ndsFighterIntroTransientSubmit(GObj *fighter_gobj)
 }
 #endif
 
+/* The fighters' shadows (reloc_backend_fighter_shadow.c) under the frame's camera. The
+ * image is the source's, llEFCommonEffects2ShadowTextureImage; its name is the
+ * scene's, made once. */
+#define NDS_SHADOW_IMAGE_OFFSET 0x3A68u
+void ndsRendererAdapterPrepareShadows(void)
+{
+    if (gEFManagerFiles[1] != NULL)
+    {
+        (void)ndsRendererHardwarePrepareShadowTexture(
+            (const u32 *)((const u8 *)gEFManagerFiles[1] + NDS_SHADOW_IMAGE_OFFSET));
+    }
+}
+
+void ndsRendererAdapterDrawShadows(const NDSRendererShadow *shadows, u32 count)
+{
+    NDSRendererMatrix20p12 projection;
+    NDSRendererMatrix20p12 modelview;
+    u32 projection_valid = FALSE;
+    u32 modelview_valid = FALSE;
+
+    ndsRendererAdapterPrepareShadows();
+    ndsRendererAdapterGetFrameCameraMatrices(
+        (gGCCurrentCamera != NULL) ? CObjGetStruct(gGCCurrentCamera) : NULL,
+        &projection, &projection_valid, &modelview, &modelview_valid,
+        NULL, NULL, NULL);
+    if ((projection_valid != FALSE) && (modelview_valid != FALSE))
+    {
+        (void)ndsRendererSubmitShadows(&projection, &modelview, shadows, count);
+    }
+}
+
 /* P2-2p8 Phase 1 slice 1: the lean fighter path, defined in
  * renderer_fighter_lean.c (#included at the end of this file). */
 #include <nds/renderer_fighter_lean.h>

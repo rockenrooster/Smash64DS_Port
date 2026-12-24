@@ -359,6 +359,8 @@ void ndsBattlePrepareSceneTextures(void)
      * texels and 32-byte palette now, after the large scene allocations;
      * first use must only bind the resident name. */
     (void)ndsRendererHardwarePrepareFoxGunTexture();
+    /* And the fighters' shadows', 256 bytes, for the first picture. */
+    ndsRendererAdapterPrepareShadows();
     /* P2-2p8 Phase 1 slice 2c: LAST. The fighter texture admission (when
      * gNdsFtrLeanAdmit is set) packs around everything the scene placed above;
      * run before the reset, it was discarded by it. */

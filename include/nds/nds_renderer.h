@@ -1699,6 +1699,29 @@ s32 ndsRendererSubmitAfterImage(const NDSRendererMatrix20p12 *composed,
 #define NDS_RENDERER_AFTERIMAGE_VERTEX_LIMIT 2047
 extern volatile u32 gNdsRendererAfterImageDrawCount;
 extern volatile u32 gNdsRendererAfterImageRejectCount;
+/* The fighters' shadows (src/port/reloc_backend_fighter_shadow.c): each a strip
+ * that follows the floor from its left edge to its right one, in half world units,
+ * with the image's place across it in sixteenths of a texel. */
+#define NDS_RENDERER_SHADOW_POINTS 5u
+typedef struct NDSRendererShadow
+{
+    s16 x[NDS_RENDERER_SHADOW_POINTS];
+    s16 y[NDS_RENDERER_SHADOW_POINTS];
+    s16 t[NDS_RENDERER_SHADOW_POINTS];
+    u16 color;
+    u8 is_team;
+    u8 points;
+} NDSRendererShadow;
+/* `image`: the source's 16x16 of four bits, as the loader leaves its words. */
+s32 ndsRendererHardwarePrepareShadowTexture(const u32 *image);
+s32 ndsRendererSubmitShadows(const NDSRendererMatrix20p12 *projection,
+                             const NDSRendererMatrix20p12 *modelview,
+                             const NDSRendererShadow *shadows, u32 count);
+extern volatile u32 gNdsRendererShadowDrawCount;
+/* The same with the source's image and the frame's camera (src/port/
+ * renderer_adapter_fighter.c). */
+void ndsRendererAdapterPrepareShadows(void);
+void ndsRendererAdapterDrawShadows(const NDSRendererShadow *shadows, u32 count);
 void ndsRendererEndParticleQuads(void);
 /* Nonzero for a particle pass whose source display sets a no-Z render mode
  * (efDisplayZPerspCLDProcDisplay's G_RM_CLD_SURF, efDisplayZPerspXLU's
