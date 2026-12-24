@@ -483,25 +483,15 @@ extern LBParticle *efManagerDustDashMakeEffect(Vec3f *pos, s32 lr, f32 scale);
 extern LBParticle *efManagerSparkleWhiteMultiExplodeMakeEffect(Vec3f *pos);
 extern LBParticle *efManagerFuraSparkleMakeEffect(Vec3f *pos);
 extern LBParticle *efManagerMusicNoteMakeEffect(Vec3f *pos);
-/* These five ALSO have weak stand-in definitions further down this file, which
- * NDS_SOURCE_EFFECTS_PARTICLE overrides from battleship_efmanager.c. The
- * attribute has to appear here, ahead of the calls below -- a plain
- * declaration followed by a weak definition after first use is unspecified
- * behaviour, and GCC says so. */
-extern __attribute__((weak)) LBParticle *
-efManagerDustExpandSmallMakeEffect(Vec3f *pos, f32 f_index);
-extern __attribute__((weak)) LBParticle *
-efManagerSparkleWhiteMakeEffect(Vec3f *pos);
-extern __attribute__((weak)) LBParticle *
-efManagerSparkleWhiteScaleMakeEffect(Vec3f *pos, f32 scale);
+extern LBParticle *efManagerDustExpandSmallMakeEffect(Vec3f *pos,
+                                                      f32 f_index);
+extern LBParticle *efManagerSparkleWhiteMakeEffect(Vec3f *pos);
+extern LBParticle *efManagerSparkleWhiteScaleMakeEffect(Vec3f *pos, f32 scale);
 extern LBParticle *ndsEFManagerChargeSparkleMakeEffect(Vec3f *pos);
-extern __attribute__((weak)) LBParticle *
-efManagerFlashMiddleMakeEffect(Vec3f *pos);
-/* The source makers of the kinds that used to fall to a stand-in below (BUGS.md
- * 1P, owner 2026-10-06: "Generic yellow/green/green ring VFX still played for
- * some effects. Need to audit against source"). Every one starts an efcommon
- * bank script that the generator has packed since 2026-10-04, when it began
- * refusing an unlisted public maker (scripts/generate_nds_particle_banks.py). */
+extern LBParticle *efManagerFlashMiddleMakeEffect(Vec3f *pos);
+/* Every one of these starts an efcommon bank script that the generator has
+ * packed since 2026-10-04, when it began refusing an unlisted public maker
+ * (scripts/generate_nds_particle_banks.py). */
 extern LBParticle *efManagerFlashSmallMakeEffect(Vec3f *pos);
 extern LBParticle *efManagerFlashLargeMakeEffect(Vec3f *pos);
 extern LBGenerator *efManagerRippleMakeEffect(Vec3f *pos);
@@ -510,9 +500,9 @@ extern LBGenerator *efManagerKirbyStarMakeEffect(Vec3f *pos);
 extern LBParticle *efManagerSparkleWhiteMultiMakeEffect(Vec3f *pos);
 extern LBParticle *efManagerHealSparklesMakeEffect(Vec3f *pos);
 extern LBParticle *efManagerEggBreakMakeEffect(Vec3f *pos);
-extern __attribute__((weak)) LBParticle *
-efManagerDamageNormalLightMakeEffect(Vec3f *pos, s32 player, s32 size,
-                                     sb32 is_static);
+extern LBParticle *efManagerDamageNormalLightMakeEffect(Vec3f *pos, s32 player,
+                                                        s32 size,
+                                                        sb32 is_static);
 extern LBParticle *efManagerFlameLRMakeEffect(Vec3f *pos, s32 lr);
 extern LBParticle *efManagerFlameRandomMakeEffect(Vec3f *pos);
 extern LBParticle *efManagerFlameStaticMakeEffect(Vec3f *pos);
@@ -743,125 +733,6 @@ void *ftParamMakeEffect(GObj *fighter_gobj, s32 effect_id, s32 joint_id,
     ndsFTParamGetVisualPosition(fighter_gobj, joint_id, effect_pos,
                                 effect_scatter, is_scale_pos, &pos);
     return ndsFTParamMakeSourceEffect(fighter_gobj, fp, effect_id, lr, &pos);
-}
-
-static f32 ndsVisualDamageScale(s32 size, f32 base, f32 step)
-{
-    if (size < 0)
-    {
-        size = 0;
-    }
-    else if (size > 40)
-    {
-        size = 40;
-    }
-    return base + ((f32)size * step);
-}
-
-__attribute__((weak)) LBParticle *efManagerFlashMiddleMakeEffect(Vec3f *pos)
-{
-    (void)ndsEFManagerMakeVisualEffect(nNDSVisualEffectImpactWave, pos,
-                                       0.8F, 1, NULL);
-    return NULL;
-}
-
-__attribute__((weak)) LBParticle *
-efManagerSparkleWhiteScaleMakeEffect(Vec3f *pos, f32 scale)
-{
-    (void)ndsEFManagerMakeVisualEffect(nNDSVisualEffectSparkle, pos,
-                                       scale, 1, NULL);
-    return NULL;
-}
-
-__attribute__((weak)) LBParticle *
-efManagerDustExpandSmallMakeEffect(Vec3f *pos, f32 f_index)
-{
-    (void)ndsEFManagerMakeVisualEffect(nNDSVisualEffectDust, pos,
-                                       0.65F * f_index, 1, NULL);
-    return NULL;
-}
-
-__attribute__((weak)) LBParticle *efManagerFireGrindMakeEffect(Vec3f *pos)
-{
-    (void)ndsEFManagerMakeVisualEffect(nNDSVisualEffectHitFire, pos,
-                                       0.55F, 1, NULL);
-    return NULL;
-}
-
-__attribute__((weak)) LBParticle *efManagerSparkleWhiteMakeEffect(Vec3f *pos)
-{
-    (void)ndsEFManagerMakeVisualEffect(nNDSVisualEffectSparkle, pos,
-                                       0.75F, 1, NULL);
-    return NULL;
-}
-
-__attribute__((weak)) LBParticle *
-efManagerDamageNormalLightMakeEffect(Vec3f *pos, s32 player, s32 size,
-                                     sb32 is_static)
-{
-    NDS_FREEZE_DIAGNOSTICS_MARK(NDS_FREEZE_BREADCRUMB_EFFECT_SPAWN);
-    ndsFxEffectCensusRecord(
-        NDS_FX_EF_MANAGER_DAMAGE_NORMAL_LIGHT_MAKE_EFFECT,
-        NDS_FX_SUBSTITUTE);
-    (void)pos; (void)player; (void)size; (void)is_static;
-    return NULL;
-}
-
-__attribute__((weak)) LBParticle *
-efManagerDamageNormalHeavyMakeEffect(Vec3f *pos, s32 player, s32 size)
-{
-    NDS_FREEZE_DIAGNOSTICS_MARK(NDS_FREEZE_BREADCRUMB_EFFECT_SPAWN);
-    ndsFxEffectCensusRecord(
-        NDS_FX_EF_MANAGER_DAMAGE_NORMAL_HEAVY_MAKE_EFFECT,
-        NDS_FX_SUBSTITUTE);
-    (void)pos; (void)player; (void)size;
-    return NULL;
-}
-
-/* NOT the owner's "orange ball", and the correction is worth keeping because it
- * was asserted from memory and refuted by the source in one lookup. This seam
- * was briefly halved on the claim that Mario's forward smash is a flame attack.
- * It is not: nothing under src/ft/ftchar/ftmario sets an element field at all,
- * and Mario's ONLY fire-element source is Special N, whose fireball is a WEAPON
- * whose element comes from attr->element (wpmanager.c:197) and which reaches
- * this function through the weapon switch at ftmain.c:2770, not the fighter one
- * at ftmain.c:2715. A side-A attack is normal-element and never arrives here.
- *
- * The scale left alone at the source-derived value. The owner filed an orange
- * ball on side-A hits; normal-element hits go to the source particles under
- * NDS_TASK39_FX_SPRITES, which is where that row has to be answered. */
-__attribute__((weak)) LBParticle *efManagerDamageFireMakeEffect(Vec3f *pos,
-                                                               s32 size)
-{
-    (void)ndsEFManagerMakeVisualEffect(
-        nNDSVisualEffectHitFire, pos,
-        ndsVisualDamageScale(size, 0.60F, 0.03F), 1, NULL);
-    return NULL;
-}
-
-__attribute__((weak)) LBParticle *
-efManagerDamageElectricMakeEffect(Vec3f *pos, s32 size)
-{
-    (void)ndsEFManagerMakeVisualEffect(
-        nNDSVisualEffectHitElectric, pos,
-        ndsVisualDamageScale(size, 0.55F, 0.03F), 1, NULL);
-    return NULL;
-}
-
-__attribute__((weak)) LBParticle *efManagerDamageCoinMakeEffect(Vec3f *pos)
-{
-    (void)ndsEFManagerMakeVisualEffect(nNDSVisualEffectCoin, pos,
-                                       0.75F, 1, NULL);
-    return NULL;
-}
-
-__attribute__((weak)) LBParticle *efManagerSetOffMakeEffect(Vec3f *pos,
-                                                           s32 size)
-{
-    (void)ndsEFManagerMakeVisualEffect(
-        nNDSVisualEffectImpactWave, pos,
-        ndsVisualDamageScale(size, 0.55F, 0.03F), 1, NULL);
-    return NULL;
 }
 
 /* The real one comes with battleship_ftcommon_hammer.c, which imports

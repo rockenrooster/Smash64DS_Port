@@ -1,6 +1,6 @@
-/* The port's effect seams: the DS visual effect kinds and their bounded
- * presentations, the effect-pool samples and the counters the effect
- * owners publish. */
+/* The port's effect seams: what the native renderer draws of the source's
+ * effects, the effect-pool samples and the counters the effect owners
+ * publish. */
 
 #ifndef SSB64_NDS_EFFECTS_H
 #define SSB64_NDS_EFFECTS_H
@@ -8,27 +8,6 @@
 #include <PR/ultratypes.h>
 #include <ssb_types.h>
 #include <sys/objdef.h>
-
-/* Bounded, untextured DS presentations for the Mario/Fox P1 effect seams. */
-typedef enum NDSVisualEffectKind
-{
-    nNDSVisualEffectDust,
-    nNDSVisualEffectHitNormal,
-    nNDSVisualEffectHitFire,
-    nNDSVisualEffectHitElectric,
-    nNDSVisualEffectCoin,
-    nNDSVisualEffectSlash,
-    nNDSVisualEffectSparkle,
-    nNDSVisualEffectImpactWave,
-    /* Shield, Reflector and Rebirth are GONE (2026-08-04). Those three kinds
-     * were the procedural stand-ins for dEFManagerShieldEffectDesc,
-     * dEFManagerFoxReflectorEffectDesc and dEFManagerRebirthHaloEffectDesc,
-     * which all draw as source models now. The kinds that remain have no source
-     * EFDesc route and are still the DS presentation for their effect ids. */
-    nNDSVisualEffectDeath,
-    nNDSVisualEffectCatch,
-    nNDSVisualEffectKindCount
-} NDSVisualEffectKind;
 
 /* One camera-facing textured quad from the particle sheet, for a GObj effect
  * that is not a particle. Defined in src/import/battleship_lbparticle.c beside
@@ -171,15 +150,6 @@ extern volatile u32 gNdsFoxBlasterGlowAOTDrawCount;
 extern volatile u32 gNdsFoxBlasterGlowAOTFallbackCount;
 extern volatile u32 gNdsFoxBlasterGlowAOTMissCount;
 
-GObj *ndsEFManagerMakeVisualEffect(NDSVisualEffectKind kind,
-                                    const Vec3f *pos, f32 scale, s32 lr,
-                                    GObj *fighter_gobj);
-s32 ndsEFManagerIsVisualEffectGObj(GObj *effect_gobj);
-/* Resolves an effect GObj to its baked template index (0..6) for the native
- * owner. Identity only; the maker and the update proc still own the GObj.
- * FALSE for anything that is not a procedural visual template, including a
- * rebirth halo whose phase happens to land inside the kind range. */
-s32 ndsEFManagerVisualTemplateIndex(GObj *effect_gobj, u32 *template_out);
 /* Identity only; the source maker/update still own the GObj. The renderer uses
  * this to replace only ImpactWave's hot display-list execution. */
 s32 ndsEFManagerImpactWaveVariant(GObj *effect_gobj, u32 *variant_out);
@@ -302,13 +272,6 @@ extern volatile u32 gNdsKOBurstDropMask;
  * and the DS scale is applied to the transform on the way out of the maker.
  * Non-zero proves that adjust ran; see the block comment at its definition. */
 extern volatile u32 gNdsDamageSparkScaleCount;
-extern volatile u32 gNdsVisualEffectCreateCount;
-extern volatile u32 gNdsVisualEffectDestroyCount;
-extern volatile u32 gNdsVisualEffectDropCount;
-extern volatile u32 gNdsVisualEffectActiveCount;
-extern volatile u32 gNdsVisualEffectMaxActiveCount;
-extern volatile u32 gNdsVisualEffectKindMask;
-extern volatile u32 gNdsVisualEffectTemplateBytes;
 extern volatile u32 gNdsEffectRendererCaptureCount;
 extern volatile u32 gNdsEffectRendererDObjDrawCount;
 extern volatile u32 gNdsEffectRendererSubmitCount;
