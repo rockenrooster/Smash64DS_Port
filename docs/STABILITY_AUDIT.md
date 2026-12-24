@@ -22,6 +22,24 @@ ends inside a command, no processor write into a running transfer and no matrix 
 over- or underflow. (On the released Dream Land the stage's lists also set the matrix mode
 between the corners of a triangle, about 40 times a picture; dev does so nowhere.)
 
+## What DMA does not see (2026-12-24)
+
+DMA reads main memory and video memory, never the ARM9's own data memory (DTCM, 16 KB at
+0x02ff0000): it takes what main memory has at that address. Two of the stacks our code runs
+on lie there, the main thread's and the hot stack of `src/port/coroutine.c`, which most of
+the drawing uses. libnds uploads texels by DMA0, after it has written the cache back, so an
+image made in a local array is right on one stack and noise on another.
+
+- Seen on the owner's DS: the fighters stood on black specks instead of shadows. Only in
+  matches started from the menus: while the scene's cover is on, an upload goes to libnds
+  at once; under a picture it waits in a ring that the processor fills
+  (`ndsPlatformGlUnderPicture`). The gate ROMs boot into the match and never showed it.
+- `__wrap_glTexImage2D` now copies texels from that memory by the processor. All the same,
+  the source of a copy is never a local array: `scripts/3d_vfx/test_dma_sources.py` looks
+  through every copy and texture upload (two more were found, on stacks in main memory).
+- So: whatever is new to see is looked at in a match that was reached through the menus,
+  enlarged, on a light floor.
+
 ## P8 final matrix (2026-10-26, code `5e2b10ef04c`)
 
 The P8 goal's stability matrix on the final tree, ship layout. ROMs: walk
