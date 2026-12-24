@@ -8,6 +8,7 @@
 #if NDS_1P_GAME
 
 #include <nds/nds_frontend_overlay.h>
+#include <nds/nds_ifcommon_oam.h>
 #include <nds/nds_p7.h>
 #include <stdint.h>
 #include <ssb_types.h>
@@ -143,6 +144,13 @@ static void ndsSC1PGameMapObjIDsKind(s32 kind, s32 *ids)
 /* The common interface files, less IFCommonAnnounceCommon outside Race to
  * the Finish (below). */
 void ndsSC1PLoadCommonFiles(sb32 keep_letters);
+/* Master Hand's fight has neither the countdown nor GO's letters: its wait sets
+ * the status by itself. The source's body keeps a base name, and the one call
+ * (no argument) reaches the port's, below. */
+#define NDS_BOSS_WAIT_void ndsBaseSC1PGameWaitStageBossUpdate(void
+#define NDS_BOSS_WAIT_ ndsSC1PGameWaitStageBossUpdate(
+#define sc1PGameWaitStageBossUpdate(arg) NDS_BOSS_WAIT_##arg)
+static void ndsSC1PGameWaitStageBossUpdate(void);
 #pragma push_macro("lbRelocLoadFilesListed")
 #undef lbRelocLoadFilesListed
 #define lbRelocLoadFilesListed(file_ids, out_ptrs)     ndsSC1PLoadCommonFiles(         (gSCManagerSceneData.spgame_stage == nSC1PGameStageBonus3) ? TRUE : FALSE)
@@ -151,6 +159,13 @@ void ndsSC1PLoadCommonFiles(sb32 keep_letters);
 #undef ftManagerAllocFighter
 #undef mpCollisionGetMapObjCountKind
 #undef mpCollisionGetMapObjIDsKind
+#undef sc1PGameWaitStageBossUpdate
+
+static void ndsSC1PGameWaitStageBossUpdate(void)
+{
+    ndsBaseSC1PGameWaitStageBossUpdate();
+    ndsIFCommonStartWithoutLampsEnd();
+}
 
 /* Admit the copy hats this ladder fight can show before its fighter loop,
  * as the VS battle does (battleship_scvsbattle.c): the Kirby Team's members

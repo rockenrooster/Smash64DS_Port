@@ -1,5 +1,6 @@
-"""The particles' later sheets in a battle without the lamps' countdown (Training, the bonus boards, Master Hand, Sudden Death):
-when they start, that the lamps' atlases go first, that a countdown keeps its own start, and what room they ask for."""
+"""The particles' later sheets in a battle without the lamps' countdown (Training, the bonus boards, Race to the Finish, Master
+Hand, Sudden Death): when they start, that the lamps' atlases go first, that a countdown keeps its own start, what room they ask
+for, and that no way a battle of the 1P Game starts is left out."""
 import json
 import re
 import subprocess
@@ -34,6 +35,7 @@ static void ndsIFCommonNativeOamReleaseCloudTextures(void) { released++; release
 static u32 ndsRendererTextureVramFree(void) { return room; }
 static void ndsRendererParticleAnimationStart(void) { started++; started_at = ticks; }
 static void ndsBaseSC1PTrainingModeFuncUpdate(void) { ticks++; }
+static void ndsBaseSC1PGameWaitStageBossUpdate(void) { ticks += 600; }
 @LAMPS@
 @CODE@
 static void ndsIFCommonCountdownProcUpdate(GObj *gobj) { (void)gobj; }
@@ -80,6 +82,9 @@ int main(void)
         for (i = 0; i < 500; i++) sc1PTrainingModeFuncUpdate();
         if ((released != 1) || (started != 1) || (started_at != 60)) return 6;
     }
+    again(300000u);                                     /* Master Hand: behind his entrance, which sets GO without letters */
+    ndsSC1PGameWaitStageBossUpdate();
+    if ((released != 1) || (started != 1) || (started_at != 600)) return 7;
     return 0;
 }
 '''
@@ -100,8 +105,21 @@ def test_the_later_sheets_start_without_a_countdown(tmp_path):
     code = [function(particles, 'ndsRendererParticleAnimationStartWithRoom')]
     code += [function(hud, name) for name in ('ndsIFCommonStartWithoutLampsEnd', 'ndsIFCommonCountdownRuns', 'ndsIFCommonAnnounceProcUpdate')]
     code.append(function(training, 'sc1PTrainingModeFuncUpdate'))
+    code.append(function((ROOT / 'src/import/battleship_sc1pgame_runtime.c').read_text(encoding='utf-8'), 'ndsSC1PGameWaitStageBossUpdate'))
     assert 'sNdsTrainingStartTicks = NDS_TRAINING_START_TICKS;' in function(training, 'ndsSC1PTrainingModeInitDisplayVars')
     source, program = tmp_path / 'late.c', tmp_path / 'late.exe'
     source.write_text(HARNESS.replace('@LAMPS@', '\n'.join(lines)).replace('@CODE@', '\n'.join(code)), encoding='utf-8')
     subprocess.run(['gcc', '-std=gnu11', '-O1', '-Wall', '-Wextra', '-Werror', str(source), '-o', str(program)], check=True)
     assert subprocess.run([str(program)]).returncode == 0
+
+
+def test_every_start_of_a_1p_battle_has_its_end():
+    """Each wait of the 1P Game makes the countdown, or GO's letters, or is Master Hand's, whose one call the port takes."""
+    game = (ROOT / 'decomp/BattleShip-main/decomp/src/sc/sc1pmode/sc1pgame.c').read_text(encoding='utf-8')
+    called = re.findall(r'(sc1PGameWaitStage\w+Update)\(\);', function(game, 'sc1PGameWaitThreadUpdate'))
+    kinds = {name: ('lamps' if 'ifCommonCountdownMakeInterface();' in body else
+                    'letters' if 'ifCommonAnnounceGoMakeInterface();' in body else 'none')
+             for name in called for body in [function(game, name)]}
+    assert [name for name, kind in kinds.items() if kind == 'none'] == ['sc1PGameWaitStageBossUpdate']
+    assert set(kinds.values()) == {'lamps', 'letters', 'none'} and game.count('sc1PGameWaitStageBossUpdate(') == 2
+    assert 'gcSleepCurrentGObjThread(600);' in function(game, 'sc1PGameWaitStageBossUpdate')
