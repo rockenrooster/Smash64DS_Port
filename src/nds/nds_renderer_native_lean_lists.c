@@ -324,6 +324,7 @@ static struct
     u32 for_entry;
     u32 sound;                  /* its roots and tables are */
     u32 changed;                /* ndsFtrLeanPlanLooks: roots to show anew */
+    u32 changed_in;             /* ... in the list of this entry */
     u32 any;                    /* what its roots write (NDS_FTR_LEAN_ANY_*) */
     u32 any_blend;              /* one of them may set the blend colour */
     u32 blend_roots;            /* ... and these read what the last left */
