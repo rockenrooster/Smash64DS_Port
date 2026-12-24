@@ -38,6 +38,10 @@ volatile u32 gNdsNetAutopilotMatches;
 volatile u32 gNdsNetAutopilotStep;
 /* The matches the host starts in a room; a probe may raise it at boot. */
 volatile u32 gNdsNetLabMatchCap __attribute__((used)) = NDS_NET_AP_MATCHES;
+/* The players a match needs before the host asks for it (poked at boot): on a
+ * busy PC the last of several linked consoles comes up seconds after the
+ * first, and the host went without it. 0: whoever is there. */
+volatile u32 gNdsNetLabPlayers __attribute__((used));
 /* Nonzero (a probe pokes it at boot): after the first pick each console asks
  * for its own next costume once, as the sweep's guest does, so the rematches
  * show which costumes carry over. */
@@ -239,7 +243,8 @@ u32 ndsNetLabAutopilotKeys(void)
         /* The host asks to start every half second once everyone has picked;
          * the screen refuses until then. */
         if (sApRole == 1u && sApTics > NDS_NET_AP_PICK_AT + 300u &&
-            (sApTics % 30u) < 4u && gNdsNetAutopilotMatches < gNdsNetLabMatchCap)
+            (sApTics % 30u) < 4u && gNdsNetAutopilotMatches < gNdsNetLabMatchCap &&
+            (u32)__builtin_popcount(ndsNetLobbyHumanMask()) >= gNdsNetLabPlayers)
             keys |= KEY_START;
         break;
     case NDS_MENU_SHELL_SCREEN_SSS:
