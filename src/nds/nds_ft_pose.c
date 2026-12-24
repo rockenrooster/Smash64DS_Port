@@ -1036,6 +1036,68 @@ ndsFtPoseLinearRate(s32 base, s32 target, u32 frames, u32 i)
     return (d < 0) ? -(s32)q : (s32)q;
 }
 
+u32 ndsFtPoseValue(const NdsFtPose *pose, const NdsFtPoseTrack *track, u32 *moves);
+
+/* A place in the full pool, or the spare one. Four of the contents' clips have
+ * 129 to 138 tracks (Bowser's light throws, Crash's forward throw, Ike's second
+ * jab), and until 2026-12-23 the last joints' stood still. Each of the four also
+ * keeps whole joints where the status change has put them: such a track says
+ * what its float says already, and once its joint has no command left but the
+ * end, nothing will change that. It goes. */
+static u32 __attribute__((noinline, cold))
+ndsFtPosePlaceOfStill(NdsFtPose *pose)
+{
+    NdsFtPoseTracks *tracks = pose->tracks;
+    u32 e;
+    u32 i;
+
+    for (e = 0u; e < pose->entry_count; e++)
+    {
+        NdsFtPoseJoint *joint = &pose->joints[e];
+
+        /* No script, or commands of this tick still to come, or more later. */
+        if ((joint->script == NULL) ||
+            (pose->due[e] <= ((pose->whole != 0u) ? pose->now : 0)) ||
+            ((joint->script->u & 31u) != nGCAnimEvent16End))
+        {
+            continue;
+        }
+        for (i = 0u; i < NDS_FT_POSE_TRACKS; i++)
+        {
+            const u32 slot = joint->slot_of_track[i];
+            NdsFtPoseSet *set;
+            u32 bit;
+            u32 moves = 0u;
+            u32 value;
+
+            if ((slot == NDS_FT_POSE_NO_SLOT) ||
+                (i == NDS_FT_POSE_TRACK_TRAI) ||
+                (tracks->kind[slot] == NDS_FT_POSE_KIND_NONE))
+            {
+                continue;
+            }
+            set = &tracks->set[NDS_FT_POSE_WORD(slot)];
+            bit = NDS_FT_POSE_BIT(slot);
+            value = ((tracks->kind[slot] & (NDS_FT_POSE_KIND_FIXED |
+                                            NDS_FT_POSE_KIND_LAST)) != 0u) ?
+                (u32)tracks->track[slot].word :
+                ndsFtPoseValue(pose, &tracks->track[slot], &moves);
+            if ((moves != 0u) || (value != *tracks->track[slot].dst))
+            {
+                continue;
+            }
+            set->turn &= ~bit;
+            set->other &= ~bit;
+            set->fixed &= ~bit;
+            set->root &= ~bit;
+            joint->slot_of_track[i] = NDS_FT_POSE_NO_SLOT;
+            return slot;
+        }
+    }
+    gNdsFtPoseTrackOverflow++;
+    return NDS_FT_POSE_SPARE;
+}
+
 /* gcAddAObjForDObj's creation site (decomp sys/objman.c:1187), with the fresh
  * node's `length_invert = 1.0F` in the Q form the converter in
  * battleship_ftanim.c writes for a kind-None AObj. */
@@ -1049,12 +1111,14 @@ ndsFtPoseNewTrack(NdsFtPose *pose, u32 entry, u32 i)
 
     if (slot >= NDS_FT_POSE_POOL)
     {
-        gNdsFtPoseTrackOverflow++;
-        slot = NDS_FT_POSE_SPARE;
+        slot = ndsFtPosePlaceOfStill(pose);
     }
     else
     {
         pose->pool_used = slot + 1u;
+    }
+    if (slot != NDS_FT_POSE_SPARE)
+    {
         joint->slot_of_track[i] = (u8)slot;
         if (joint->body == 0u)
         {
@@ -1074,6 +1138,208 @@ ndsFtPoseNewTrack(NdsFtPose *pose, u32 entry, u32 i)
     tracks->id[slot] = (u8)i;
     tracks->entry[slot] = (u8)entry;
     return slot;
+}
+
+/* ---- a start in a clip's middle ------------------------------------------ */
+
+/* A special that lands, a walk that changes its pace, a fighter who comes back:
+ * their clips begin at a later frame, and the source makes every command from
+ * the first one on -- 835 of them for Palutena's landing at its latest, 165K
+ * ticks. What is left of them is little. A key hands a track's last target and
+ * target rate on as the base, so two keys later nothing of it is there but the
+ * length, where the later ones brought none, and a line's slope. So the joint's
+ * commands are read once for their places and waits, and made from the last one
+ * of each track that still counts; the rest is what they would have left. */
+#define NDS_FT_POSE_KEYS_AT_ONCE 64u
+#define NDS_FT_POSE_OPS_BLOCK 0x4296u   /* a payload is waited for */
+#define NDS_FT_POSE_OPS_CUBIC 0x1b0u
+#define NDS_FT_POSE_OPS_LINE 0x00cu
+#define NDS_FT_POSE_OPS_STEP 0x600u
+/* The tracks of a command. */
+#define NDS_FT_POSE_MASK (0x3ffu << 5)
+/* Words a track of the mask carries, two bits a command. */
+#define NDS_FT_POSE_OP_WORDS 0x155a50u
+/* Not worth the reading before this frame. */
+#define NDS_FT_POSE_SEEK_FROM 4
+
+typedef struct NdsFtPoseKeys
+{
+    u32 count;
+    /* The tracks, by a command's own bits, that some key of these names, brings
+     * a length, brings a slope. */
+    u32 named;
+    u32 lengths;
+    u32 slopes;
+    struct
+    {
+        s16 at;                         /* halfwords from the joint's cursor */
+        s16 wait;                       /* the anim_wait it is made at */
+    } key[NDS_FT_POSE_KEYS_AT_ONCE];
+} NdsFtPoseKeys;
+
+/* Those of `keys` that count, in their order; then there are none. */
+static void __attribute__((noinline, target("arm"), optimize("O2")))
+ndsFtPoseMakeKeys(NdsFtPose *pose, u32 e, const AObjEvent16 *from,
+                  NdsFtPoseKeys *keys)
+{
+    const u32 count = keys->count;
+    const u32 named = keys->named & NDS_FT_POSE_MASK;
+    const u32 with_length = keys->lengths & NDS_FT_POSE_MASK;
+    const u32 with_slope = keys->slopes & NDS_FT_POSE_MASK;
+    u32 made[NDS_FT_POSE_KEYS_AT_ONCE / 32u] = { 0u, 0u };
+    /* Tracks, by a command's own bits: with a value key behind this one, with
+     * two; whose length and whose slope a later one brings; whose next value is
+     * a slope's beginning. */
+    u32 once = 0u;
+    u32 twice = 0u;
+    u32 length = 0u;
+    u32 slope = 0u;
+    u32 begins = 0u;
+    u32 k = count;
+
+    while ((k != 0u) &&
+           (((named & ~twice) | (with_length & ~length) |
+             (with_slope & ~slope) | begins) != 0u))
+    {
+        const AObjEvent16 *pc = from + keys->key[--k].at;
+        const u32 command = pc->u;
+        const u32 op = 1u << (command & 31u);
+        const u32 mask = command & NDS_FT_POSE_MASK;
+        const u32 payload = ((command & 0x8000u) != 0u) ? pc[1].u : 0u;
+        u32 counts;
+
+        if ((op & (1u << nGCAnimEvent16SetTargetRate)) != 0u)
+        {
+            counts = mask & ~twice;
+        }
+        else if ((op & (NDS_FT_POSE_OPS_CUBIC | NDS_FT_POSE_OPS_LINE |
+                        NDS_FT_POSE_OPS_STEP)) == 0u)
+        {
+            /* A segment played on (1611). */
+            counts = mask & ~once;
+        }
+        else
+        {
+            const u32 lengths =
+                (((op & NDS_FT_POSE_OPS_STEP) != 0u) ||
+                 (((op & NDS_FT_POSE_OPS_CUBIC) != 0u) && (payload != 0u))) ?
+                (mask & ~length) : 0u;
+            const u32 slopes =
+                (((op & NDS_FT_POSE_OPS_LINE) != 0u) && (payload != 0u)) ?
+                (mask & ~slope) : 0u;
+
+            counts = (mask & (~twice | begins)) | lengths | slopes;
+            begins = (begins & ~mask) | slopes;
+            length |= lengths;
+            slope |= slopes;
+            twice |= once & mask;
+            once |= mask;
+        }
+        if (counts != 0u)
+        {
+            made[k >> 5] |= 1u << (k & 31u);
+        }
+    }
+    for (; k < count; k++)
+    {
+        if (((made[k >> 5] >> (k & 31u)) & 1u) != 0u)
+        {
+            const AObjEvent16 *pc = from + keys->key[k].at;
+            const u32 command = pc->u;
+            const u32 payload = ((command & 0x8000u) != 0u) ? pc[1].u : 0u;
+
+            (void)ndsFtPoseKeys(pose, e,
+                                pc + (((command & 0x8000u) != 0u) ? 2 : 1),
+                                command, payload,
+                                -(pose->phase_q +
+                                  ((s32)keys->key[k].wait *
+                                   (1 << NDS_AQ_LF))));
+        }
+    }
+    keys->count = keys->named = keys->lengths = keys->slopes = 0u;
+}
+
+/* ndsFtPoseParseWhole for a wait far below 0. */
+static void __attribute__((noinline, target("arm"), optimize("O2")))
+ndsFtPoseSeekWhole(NdsFtPose *pose, u32 e, s32 wait)
+{
+    NdsFtPoseKeys keys;
+    NdsFtPoseJoint *joint = &pose->joints[e];
+    const AObjEvent16 *const from = joint->script;
+    const AObjEvent16 *pc = from;
+    u32 budget = NDS_FT_POSE_EVENT_LIMIT;
+
+    keys.count = keys.named = keys.lengths = keys.slopes = 0u;
+    do
+    {
+        const u32 command = pc->u;
+        const u32 op = command & 31u;
+        const AObjEvent16 *const at = pc;
+        u32 payload = 0u;
+
+        if ((op == nGCAnimEvent16End) ||
+            (op == nGCAnimEvent16SetTranslateInterp) ||
+            (op > nGCAnimEvent16SetFlags) || (--budget == 0u))
+        {
+            /* The parser knows what follows. */
+            ndsFtPoseMakeKeys(pose, e, from, &keys);
+            joint->script = pc;
+            ndsFtPoseParseWhole(pose, e, wait);
+            return;
+        }
+        pc++;
+        if (op == nGCAnimEvent16Loop)
+        {
+            pc += pc->s / 2;
+            joint->frame = -(pose->now + wait);
+            pose->frame_entry = (s32)e;
+            continue;
+        }
+        if ((command & 0x8000u) != 0u)
+        {
+            payload = (pc++)->u;
+        }
+        if (op == nGCAnimEvent16SetFlags)
+        {
+            joint->dobj->flags = (u8)(command >> 5);
+        }
+        else if (op != nGCAnimEvent16Block)
+        {
+            u32 values = (command >> 5) & 0x3ffu;
+
+            if (keys.count == NDS_FT_POSE_KEYS_AT_ONCE)
+            {
+                ndsFtPoseMakeKeys(pose, e, from, &keys);
+            }
+            keys.key[keys.count].at = (s16)(at - from);
+            keys.key[keys.count].wait = (s16)wait;
+            keys.count++;
+            keys.named |= command;
+            if (((NDS_FT_POSE_OPS_LINE >> op) & 1u) != 0u)
+            {
+                keys.slopes |= (payload != 0u) ? command : 0u;
+            }
+            else if ((((NDS_FT_POSE_OPS_STEP >> op) & 1u) != 0u) ||
+                     (payload != 0u))
+            {
+                keys.lengths |= (((NDS_FT_POSE_OPS_STEP |
+                                   NDS_FT_POSE_OPS_CUBIC) >> op) & 1u) != 0u ?
+                    command : 0u;
+            }
+            values -= (values >> 1) & 0x155u;
+            values = (values & 0x333u) + ((values >> 2) & 0x333u);
+            values = (values + (values >> 4) + (values >> 8)) & 15u;
+            pc += values * ((NDS_FT_POSE_OP_WORDS >> (op * 2u)) & 3u);
+        }
+        if (((NDS_FT_POSE_OPS_BLOCK >> op) & 1u) != 0u)
+        {
+            wait += (s32)payload;
+        }
+    }
+    while (wait <= 0);
+    ndsFtPoseMakeKeys(pose, e, from, &keys);
+    joint->script = pc;
+    pose->due[e] = pose->now + wait;
 }
 
 /* The commands stop here: the joint's tracks play this tick's value once more
@@ -1621,7 +1887,14 @@ ndsFtPoseStartLater(NdsFtPose *pose, u32 frame_bits)
             {
                 ndsFtPoseLanded(pose);
             }
-            ndsFtPoseParseWhole(pose, e, pose->due[e]);
+            if (frame >= NDS_FT_POSE_SEEK_FROM)
+            {
+                ndsFtPoseSeekWhole(pose, e, pose->due[e]);
+            }
+            else
+            {
+                ndsFtPoseParseWhole(pose, e, pose->due[e]);
+            }
         }
         if (pose->due[e] < next)
         {
@@ -1694,7 +1967,14 @@ ndsFtPoseStart(NdsFtPose *pose, u32 speed_bits, u32 which)
             continue;
         }
         joint->frame = frame;
-        ndsFtPoseParseWhole(pose, e, -frame);
+        if (frame >= NDS_FT_POSE_SEEK_FROM)
+        {
+            ndsFtPoseSeekWhole(pose, e, -frame);
+        }
+        else
+        {
+            ndsFtPoseParseWhole(pose, e, -frame);
+        }
         if (pose->due[e] < next)
         {
             next = pose->due[e];

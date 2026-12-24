@@ -1,10 +1,16 @@
-"""A clip that begins at a whole frame takes the start image the pack keeps before it, and is then where the parser would be.
+"""A clip's start: the image the pack keeps before it, a start in its middle, and more tracks than there are places.
 
 From 22 to 23 December 2026 no clip took its image at frame 0, where nearly all begin: ndsFtPoseBindTree asked
 ndsF32BitsSmallInt, whose numbers begin at 1. Poses and states were right all the while, only some 20K ticks a status
 change later, so nothing noticed. The console's own code (nds_ft_pose.c, nds_ft_pose_arm.s) runs here in an emulated ARM
 (unicorn) over random clips, once with the image and once without: every joint must have the same bits after every tick,
-and the image must have been taken, or not, as the first frame says."""
+and the image must have been taken, or not, as the first frame says.
+
+A clip that begins at a later frame makes only those of its earlier commands that something is left of
+(ndsFtPoseSeekWhole): the same clips with every command made must give the same bits, then and for as long as they run.
+
+A clip of more tracks than the engine has places (four of the contents' clips) gives the places of tracks that only hold
+their joint where it is to the ones that move: it must look as the same clip without those joints' commands."""
 import pathlib
 import random
 import struct
@@ -200,6 +206,39 @@ class Console:
         return struct.unpack(f'<{words}I', mu.mem_read(OUT, 4 * words)), self.taken
 
 
+def any_stream(r):
+    """One joint's commands of every kind, some without frames, a loop at the end of some."""
+    tracks = [i for i in range(10) if i != 3 and r.random() < 0.5] or [r.randrange(3)]
+    out, starts = [], []
+    for k in range(r.randint(3, 40)):
+        starts.append(len(out))
+        op = 10 if k == 0 else r.choice((1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 7, 8, 9, 10, 11, 14))
+        payload = r.choice((None, 0, 1, 1, 2, 3, 5, 9)) if k else None
+        ids = [] if op == 1 else tracks if r.random() < 0.6 else [i for i in tracks if r.random() < 0.5]
+        out.append(op | sum(32 << i for i in ids) | (0x8000 if payload is not None else 0))
+        if payload is not None:
+            out.append(payload)
+        if op not in (1, 14):
+            out += [r.randrange(-900, 901) & 0xffff for _ in range(len(ids) * {4: 2, 5: 2, 11: 0}.get(op, 1))]
+    out += [0x8001, 7]
+    if r.random() < 0.3:
+        out.append(13)
+        out.append((r.choice(starts[1:]) - len(out)) * 2 & 0xffff)
+    out.append(0)
+    return struct.pack(f'<{len(out)}H', *out)
+
+
+def clip_of(streams):
+    """A clip of these joints' commands, b"" for a joint without."""
+    table, body = [], b''
+    for one in streams:
+        body += bytes(-len(body) % 4)
+        table.append(4 * SLOTS + len(body) if one else 0)
+        body += one
+    clip = struct.pack(f'<{SLOTS}I', *table) + body
+    return clip + bytes(-len(clip) % 16)
+
+
 def stream(r):
     """One joint's commands: values at once, then segments of some frames, then the end."""
     tracks = [i for i in range(10) if i != 3 and r.random() < 0.4] or [0]
@@ -222,16 +261,7 @@ def stream(r):
 def clips(seed, count):
     r = random.Random(seed)
     while count:
-        table, streams = [], b''
-        for _ in range(SLOTS):
-            if r.random() < 0.15:
-                table.append(0)
-                continue
-            streams += bytes(-len(streams) % 4)
-            table.append(4 * SLOTS + len(streams))
-            streams += stream(r)
-        clip = struct.pack(f'<{SLOTS}I', *table) + streams
-        clip += bytes(-len(clip) % 16)
+        clip = clip_of([b'' if r.random() < 0.15 else stream(r) for _ in range(SLOTS)])
         image = pack.start_image(clip, SLOTS, 8 * pack.IMAGE_MAX)
         if image:
             assert not pack.check_start_image(clip, SLOTS, image)
@@ -264,3 +294,38 @@ def test_the_mistake_of_december_is_noticed(tmp_path):
                               'if (((ndsF32BitsSmallInt'))
     wrong = differences(Console(*broken), count=2)
     assert wrong and all(w[1] == 0.0 and w[3] == 'image taken 0 times' for w in wrong)
+
+
+def test_a_start_in_the_middle_is_as_if_every_command_was_made(tmp_path):
+    short, long = (Console(*build(tmp_path / name, change)) for name, change in
+                   (('short', None), ('long', ('#define NDS_FT_POSE_SEEK_FROM 4', '#define NDS_FT_POSE_SEEK_FROM 9999'))))
+    r, wrong = random.Random(5), []
+    several = [(c, i) for c, i in clips(3, 6)] + [
+        (clip_of([b'' if r.random() < 0.15 else any_stream(r) for _ in range(SLOTS)]), b'') for _ in range(40)]
+    for n, (clip, image) in enumerate(several):
+        for begin in (4.0, 7.0, 16.0, 33.0, 90.0):
+            for owed in (0, 1):
+                if short.play(clip, image, begin, owed) != long.play(clip, image, begin, owed):
+                    wrong.append((n, begin, owed))
+    assert wrong == []
+
+
+def test_tracks_that_hold_a_joint_still_give_up_their_places(tmp_path):
+    console, r = Console(*build(tmp_path)), random.Random(8)
+    still = struct.pack('<13H', 10 | 0x3f7 << 5, *[0] * 9, 0x8001, 60, 0)
+    for _ in range(5):
+        # 14 joints of nine tracks move; two more, of nine each, stay where they are: 144 tracks for 128 places.
+        moves = [i for i in r.sample(range(SLOTS), 16)]
+        held = sorted(moves)[:2]
+        streams = [b''] * SLOTS
+        for i in moves:
+            keys = [struct.pack('<10H', 10 | 0x3f7 << 5, *(r.randrange(-900, 901) & 0xffff for _ in range(9)))]
+            for _ in range(6):
+                keys.append(struct.pack('<11H', 0x8000 | r.choice((2, 7, 9)) | 0x3f7 << 5, r.randint(4, 9),
+                                        *(r.randrange(-900, 901) & 0xffff for _ in range(9))))
+            streams[i] = still if i in held else b''.join(keys) + bytes(2)
+        all_of_them = console.play(clip_of(streams), b'', 0.0, 1)[0]
+        assert any(all_of_them)
+        for i in held:
+            streams[i] = b''
+        assert all_of_them == console.play(clip_of(streams), b'', 0.0, 1)[0]
