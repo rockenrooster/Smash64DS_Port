@@ -739,10 +739,14 @@ ndsFtPoseBindTree(DObj *root, void **figatree, const u8 *base, u32 size,
         pose->landing = (pose->landing_end != NULL) ? 1u : 0u;
     }
     {
-        int32_t frame;
+        const u32 bits = ndsAnimFloatBits(anim_frame);
+        int32_t frame = 0;
 
-        if ((ndsF32BitsSmallInt(ndsAnimFloatBits(anim_frame), &frame) != 0) &&
-            (frame >= 0))
+        /* 0 is none of ndsF32BitsSmallInt's numbers, and nearly every clip
+         * begins there: until 2026-12-23 no such start took its image
+         * (scripts/fighters/test_pose_start_image.py). */
+        if (((bits << 1) == 0u) ||
+            ((ndsF32BitsSmallInt(bits, &frame) != 0) && (frame > 0)))
         {
             pose->image = image;
         }
