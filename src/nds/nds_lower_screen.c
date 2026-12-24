@@ -77,7 +77,12 @@ _Static_assert(sizeof(NdsLowerHead) == 32u, "the head is a line of the cache");
 #define NDS_LOWER_LETTERS_FILE \
     ((NDS_LOWER_TEXT_PALETTES + NDS_LOWER_LETTERS) * 32u)
 
-static char sNdsLowerName[16];          /* the last one asked for, "": none */
+/* The longest name a picture has. What holds a name or a path takes its size from it:
+ * with 32 bytes for a path this one's and Hyrule Temple's, as long, were not found, and
+ * their screens stayed black (2026-12-24). test_lower_screen.py asks for every name. */
+#define NDS_LOWER_LONGEST "training_yellow"
+
+static char sNdsLowerName[sizeof(NDS_LOWER_LONGEST)];   /* the last one asked for, "": none */
 static u8 sNdsLowerHere;                /* it stands there */
 static u8 sNdsLowerDark[3];
 static u8 sNdsLowerLetters;
@@ -150,7 +155,7 @@ static NDS_COLD s32 ndsLowerScreenRead(const char *name, u32 letters)
 {
     u32 sector[512u / 4u] __attribute__((aligned(32)));
     NdsRelocAssetStream stream;
-    char path[32];
+    char path[sizeof("nitro:/lower/" NDS_LOWER_LONGEST ".bin")];
     u32 *buffer = ndsTaskmanFreeBytes(NDS_LOWER_FILE_MOST);
     u32 room = NDS_LOWER_FILE_MOST;
     u32 size = 0u;
@@ -240,7 +245,7 @@ static NDS_COLD void ndsLowerScreenShow(const char *name)
 NDS_COLD void ndsLowerScreenShowStage(void)
 {
     const char *file = ndsSObjBattleBackdropFile();
-    char name[16];
+    char name[sizeof(NDS_LOWER_LONGEST)];
 
     /* The race to the finish has no backdrop, only black: its card's stays. */
     if (file == NULL) return;

@@ -2,6 +2,7 @@
 src/nds/nds_lower_screen.c, compiled whole, that puts what it wrote on a screen."""
 from pathlib import Path
 import hashlib
+import re
 import shutil
 import subprocess
 import struct
@@ -11,8 +12,9 @@ import numpy as np
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "scripts/menus")]
+sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "scripts/menus"), str(ROOT / "scripts/p5")]
 import generate_lower_screen as lower  # noqa: E402
+import p5_stages  # noqa: E402
 
 
 def sky(bright: int = 255) -> np.ndarray:
@@ -138,6 +140,16 @@ void ndsRelocAssetStreamClose(NdsRelocAssetStream *stream);
 """,
 }
 
+def every_name() -> list[str]:
+    """Every picture's: those the makefile stages, and one for each Remix stage."""
+    said = dict(re.findall(r"^(NDS_\w+_NAMES) := (.+)$", (ROOT / "mk/toolchain.mk").read_text(encoding="utf-8"), re.M))
+    line = said["NDS_LOWER_NAMES"].replace("$(NDS_NATIVE_WALLPAPER_NAMES)", said["NDS_NATIVE_WALLPAPER_NAMES"])
+    line = re.sub(r"\$\(foreach (\w+),([^,]+),(\w+)\$\(\1\)\)", lambda m: " ".join(m[3] + word for word in m[2].split()), line)
+    line = re.sub(r"\$\(filter-out (\w+),([^()]+)\)", lambda m: " ".join(word for word in m[2].split() if word != m[1]), line)
+    assert "$" not in line, line
+    return line.split() + [f"p5_{row['c_name']}" for row in p5_stages.load_remix_rows(landed=False)]
+
+
 PROGRAM = r"""
 #include "module.c"
 #include <stdlib.h>
@@ -146,13 +158,13 @@ u8 vram[32768] __attribute__((aligned(32))); u32 gNdsCardOptional; __typeof__(gS
 const u8 default_font_bin[2048] = { [65 * 8] = 0x81 };
 static PrintConsole console = { (u16 *)(void *)(vram + 0x7800), 0, 15u << 12 }, *current = &console;
 PrintConsole *consoleSelect(PrintConsole *next) { PrintConsole *was = current; current = next; return was; }
-static u8 files[2][40000]; static u32 sizes[2], opened, open_now, cut; static const char *backdrop;
+static u8 files[2][40000]; static u32 sizes[2], opened, open_now, cut; static const char *backdrop; static char asked[96];
 static u8 heap[40000] __attribute__((aligned(32))); static int room;
 void *ndsTaskmanFreeBytes(uint32_t bytes) { return (room && bytes <= sizeof(heap)) ? heap : NULL; }
 const char *ndsSObjBattleBackdropFile(void) { return backdrop; }
 s32 ndsRelocAssetStreamOpen(NdsRelocAssetStream *stream, const char *path) {
     const int which = strcmp(path, "nitro:/lower/letters.bin") == 0 ? 0 : strcmp(path, "nitro:/lower/sky.bin") == 0 ? 1 : -1;
-    assert(gNdsCardOptional == 1u); opened++; memset(stream, 0, sizeof(*stream));
+    assert(gNdsCardOptional == 1u); opened++; memset(stream, 0, sizeof(*stream)); snprintf(asked, sizeof(asked), "%s", path);
     if (which < 0) return FALSE;
     stream->data = files[which]; stream->size = sizes[which]; open_now++; return TRUE;
 }
@@ -169,7 +181,7 @@ static void get(int which, const char *path) { FILE *f = fopen(path, "rb"); asse
 static int shown(void) { return (REG_DISPCNT_SUB & DISPLAY_BG3_ACTIVE) != 0u; }
 int main(int argc, char **argv) {
     u16 *text = console.fontBgMap; const u8 *f = files[1]; u32 i; FILE *out;
-    assert(argc == 4); get(0, argv[1]); get(1, argv[2]);
+    assert(argc > 4); get(0, argv[1]); get(1, argv[2]);
     /* Without the letters' file all is as it was. */
     { u32 n = sizes[0]; sizes[0] -= 32u; text[5] = 'A' | 15u << 12; ndsLowerScreenInit(); assert(console.fontCharOffset == 0u && text[5] == ('A' | 15u << 12)); sizes[0] = n; }
     ndsLowerScreenEnterScene(nSCKindTitle); assert(!shown() && opened == 1u);
@@ -214,6 +226,13 @@ int main(int argc, char **argv) {
     ndsLowerScreenShowStage(); assert(shown() && REG_BG0HOFS_SUB == 508u && memcmp(vram, f + 1888, sizes[1] - 1888u) == 0);
     /* The room's rows in another colour, their letters as they were. */
     text[16 * 32 + 2] = 768u + 48u; ndsLowerScreenInk(16u, 2u, 2u, 5u); assert(text[16 * 32 + 2] == ((768u + 48u) | 5u << 12) && text[16 * 32 + 4] >> 12 == 0u);
+    /* Each picture there is by its whole name, and once. */
+    for (i = 4; i < (u32)argc; i++) {
+        const u32 before = opened; char file[96], path[96];
+        snprintf(file, sizeof(file), "native_wallpaper_%s.bin", argv[i]); snprintf(path, sizeof(path), "nitro:/lower/%s.bin", argv[i]);
+        backdrop = file; ndsLowerScreenShowStage(); ndsLowerScreenShowStage();
+        if (strcmp(asked, path) != 0 || opened != before + 1u) { fprintf(stderr, "%s: asked for %s, %u times\n", argv[i], asked, opened - before); return 1; }
+    }
     puts("ok"); return 0;
 }
 """
@@ -238,7 +257,9 @@ def test_the_module_puts_a_picture_on_the_screen_and_takes_it_off(tmp_path):
     built = subprocess.run([cc, "-std=gnu11", "-O1", "-Wall", "-Werror", "-Wno-unused-function", "-Wno-misleading-indentation", "-DNDS_LOWER_PICTURE=1", "-DNDS_PLAYTEST_LINES=0",
                             f"-I{tmp_path}", f"-I{ROOT / 'include'}", str(tmp_path / "test.c"), "-o", str(program)], capture_output=True, text=True)
     assert built.returncode == 0, built.stderr
-    run = subprocess.run([str(program), str(tmp_path / "letters.bin"), str(tmp_path / "sky.bin"), str(tmp_path / "screen.bin")], capture_output=True, text=True)
+    names = every_name()
+    assert {"training_yellow", "results3", "p5_hyruletemple"} < set(names)
+    run = subprocess.run([str(program), str(tmp_path / "letters.bin"), str(tmp_path / "sky.bin"), str(tmp_path / "screen.bin"), *names], capture_output=True, text=True)
     assert run.returncode == 0 and run.stdout.strip() == "ok", run.stderr[-600:]
     # What the memory holds is the picture, by the map and the palettes as they lie there.
     screen = (tmp_path / "screen.bin").read_bytes()
