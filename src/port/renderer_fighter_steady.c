@@ -60,17 +60,24 @@ volatile u32 gNdsFtrSteadyCount[8];
  *
  * The room is the frame's own (2026-12-23). Until then the queue's was good enough,
  * which nearly always is: no look waited, and nearly half of the frames longer than a
- * refresh had a new list in them. */
+ * refresh had a new list in them.
+ *
+ * Another form does not wait (2026-12-24): Samus's ball, Kirby's stone, Crash's spin
+ * and the body after it. Nor does a look without a joint the old one shows, for the new
+ * pose says nothing of it: Link's hookshot stood out of his shield at its full length,
+ * and Mr. Game & Watch's tool hung in the air beside him. */
 #define NDS_FTR_HOLD_ROOM_HELD 55000u
 #define NDS_FTR_HOLD_ROOM_PICTURES 95000u
 #define NDS_FTR_HOLD_ROOM_NEW 130000u
 #define NDS_FTR_HOLD_DRAWS 3u
+#define NDS_FTR_HOLD_FORM 3u            /* joints more that show: another form */
 static u8 sNdsFtrHeld[GMCOMMON_PLAYERS_MAX];    /* held draws in a row */
 #if NDS_TICK_HUD
 volatile u32 gNdsFtrHoldMode;           /* lab: 1 never, 2 wherever it may */
-volatile u32 gNdsFtrHoldCount[7];       /* held draws, holds that ran out,
+volatile u32 gNdsFtrHoldCount[8];       /* held draws, holds that ran out,
                                            rehearsals put off; looks shown after
-                                           none, 1, 2 and 3 held draws */
+                                           none, 1, 2 and 3 held draws; forms that
+                                           would have waited */
 #define NDS_FTR_HOLD_COUNT(index) (gNdsFtrHoldCount[index]++)
 #else
 #define NDS_FTR_HOLD_COUNT(index) ((void)0)
@@ -108,6 +115,52 @@ static u32 ndsFtrLookTicks(u32 slot, const FTStruct *fp)
                                        NDS_FTR_HOLD_ROOM_NEW;
 }
 
+/* TRUE when the list on the screen, `slot`'s, cannot stand for `fp` as he is now: one of
+ * its joints shows nothing any more, or NDS_FTR_HOLD_FORM others do. */
+static u32 ndsFtrFormMoved(u32 slot, const FTStruct *fp)
+{
+    const NDSFtrDrawMemoSlot *const memo = &sNdsFtrDrawMemo[slot];
+    u32 gone = 0u;
+    u32 come = 0u;
+    u32 i;
+    u32 k;
+
+    for (i = 0u; i < memo->event_count; i++)
+    {
+        /* A joint with two lists has two events, one behind the other. */
+        if ((i == 0u) || (memo->events[i].dobj != memo->events[i - 1u].dobj))
+        {
+            gone++;
+        }
+    }
+    for (i = 0u; i < ARRAY_COUNT(fp->joints); i++)
+    {
+        const DObj *const joint = fp->joints[i];
+
+        /* ndsFighterDisplayWalk's tests. */
+        if ((joint == NULL) || (joint->dl == NULL) ||
+            ((joint->flags & (DOBJ_FLAG_HIDDEN | DOBJ_FLAG_NOTEXTURE)) != 0) ||
+            ((fp->nds_p4_content != 0u) &&
+             ((((const u32 *)joint->dl)[0] >> 24) == 0xdfu) &&
+             (((const u32 *)joint->dl)[1] == 0u)))
+        {
+            continue;
+        }
+        for (k = 0u; (k < memo->event_count) && (memo->events[k].dobj != joint); k++)
+        {
+        }
+        if (k < memo->event_count)
+        {
+            gone--;
+        }
+        else
+        {
+            come++;
+        }
+    }
+    return ((gone != 0u) || (come >= NDS_FTR_HOLD_FORM)) ? TRUE : FALSE;
+}
+
 /* TRUE when `slot`'s new list should wait. */
 static u32 __attribute__((noinline))
 ndsFtrHoldLook(u32 slot, const FTStruct *fp)
@@ -130,6 +183,11 @@ ndsFtrHoldLook(u32 slot, const FTStruct *fp)
 
         wait = ((ndsHostBattleOwnTicks() < ticks) ||
                 (ndsHostBattleSpareTicks() < ticks)) ? TRUE : FALSE;
+    }
+    if ((wait != FALSE) && (ndsFtrFormMoved(slot, fp) != FALSE))
+    {
+        NDS_FTR_HOLD_COUNT(7);
+        wait = FALSE;
     }
     if (wait == FALSE)
     {

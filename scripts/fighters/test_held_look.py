@@ -1,5 +1,5 @@
-"""A new look waits for a frame that has room of its own, three draws at the most, and shows other pictures on whichever
-list of the slot is its own but for them.
+"""A new look waits for a frame that has room of its own, three draws at the most and never where the old one has a joint
+too many, and shows other pictures on whichever list of the slot is its own but for them.
 
 Compiled from the sources: the frame's room (ndsHostBattleOwnTicks, taskman_seam_battle_host.c) against the sum it stands
 for, over the clock's end as well; the rule (ndsFtrHoldLook, renderer_fighter_steady.c) over fighters who change their look
@@ -33,8 +33,14 @@ static u32 clock_now, sNdsBattleDrawStart, gNdsBattleIterationStartTick, gNdsBat
 static struct { u32 draw; } sNdsBattlePace;
 static u32 cpuGetTiming(void) { return clock_now; }
 
-/* the fighter */
-typedef struct { u32 set; } FTStruct;
+/* the fighter: what his joints show now, and the memo of the list on the screen */
+#define ARRAY_COUNT(a) (sizeof(a) / sizeof((a)[0]))
+#define DOBJ_FLAG_NOTEXTURE (1 << 0)
+#define DOBJ_FLAG_HIDDEN (1 << 1)
+typedef struct { const void *dl; int flags; } DObj;
+typedef struct { u32 set, nds_p4_content; DObj *joints[37]; } FTStruct;
+typedef struct { struct { const DObj *dobj; } events[74]; u32 event_count; } NDSFtrDrawMemoSlot;
+static NDSFtrDrawMemoSlot sNdsFtrDrawMemo[4];
 static u32 has, own_ticks, spare_ticks;
 static u32 ndsFtrSetOf(const FTStruct *fp) { return fp->set; }
 static u32 own(void) { return own_ticks; }
@@ -84,8 +90,36 @@ static u32 frames(void)
     return bad + (ndsHostBattleOwnTicks() != 0u);
 }
 
+/* `fp` in random joints that show something, over a list that has nearly the same ones, some of them with a pair: TRUE when
+ * one of the list's shows nothing now, or three others do. */
+static u32 dress(u32 slot, FTStruct *fp)
+{
+    static const u32 something[2] = { 0xdf000000u, 0x5aa0u }, nothing[2] = { 0xdf000000u, 0u };
+    static DObj joint[4][37];
+    NDSFtrDrawMemoSlot *memo = &sNdsFtrDrawMemo[slot];
+    const u32 part = rnd(10u), moves = rnd(4u) ? 40u : 1u + rnd(3u);
+    u32 i, gone = 0u, come = 0u;
+
+    fp->nds_p4_content = rnd(2u) * 9u; memo->event_count = 0u;
+    for (i = 0u; i < 37u; i++) {
+        DObj *j = &joint[slot][i]; const u32 was = rnd(10u) < part, shows = rnd(moves) ? was : !was;
+
+        fp->joints[i] = j; j->flags = 0x10000; j->dl = (!shows || (!fp->nds_p4_content && rnd(3u) == 0u)) ? nothing : something;
+        if (!shows) switch (rnd(4u)) {      /* (An empty list is nothing in a content only.) */
+            case 0u: fp->joints[i] = NULL; break;
+            case 1u: j->dl = NULL; break;
+            case 2u: j->flags |= DOBJ_FLAG_HIDDEN; break;
+            default: if (!fp->nds_p4_content) j->flags |= DOBJ_FLAG_NOTEXTURE; break;
+        }
+        if (was) memo->events[memo->event_count++].dobj = j;
+        if (was && rnd(8u) == 0u) memo->events[memo->event_count++].dobj = j;
+        gone += was && !shows; come += shows && !was;
+    }
+    return gone != 0u || come > 2u;
+}
+
 /* Four fighters, 60,000 frames: what each of their looks waited. */
-static u32 looks(u32 *shown, u32 *longest)
+static u32 looks(u32 *shown, u32 *longest, u32 *forms)
 {
     static const u32 ticks[3] = { NDS_FTR_HOLD_ROOM_HELD, NDS_FTR_HOLD_ROOM_PICTURES, NDS_FTR_HOLD_ROOM_NEW };
     u32 bad = 0u, frame, slot;
@@ -93,12 +127,13 @@ static u32 looks(u32 *shown, u32 *longest)
     for (frame = 0u; frame < 60000u; frame++)
         for (slot = 0u; slot < 4u; slot++) {
             FTStruct fp; const u32 kind = rnd(3u), room = (own_ticks = rnd(330000u)) < (spare_ticks = rnd(3u) ? 900000u : rnd(330000u)) ? own_ticks : spare_ticks;
-            u32 wait;
+            u32 wait, form;
 
             if (rnd(3u) == 0u) { sNdsFtrHeld[slot] = 0u; continue; }     /* nothing new */
+            form = dress(slot, &fp);
             fp.set = 5u; has = kind == 0u ? nNDSFtrLeanSetHeld : kind == 1u ? nNDSFtrLeanSetShown : nNDSFtrLeanSetNone;
             wait = ndsFtrHoldLook(slot, &fp);
-            bad += wait != (sNdsFtrHeld[slot] < 3u && room < ticks[kind]);
+            bad += wait != (sNdsFtrHeld[slot] < 3u && room < ticks[kind] && !form); *forms += form && room < ticks[kind];
             if (wait) { if (++sNdsFtrHeld[slot] > *longest) *longest = sNdsFtrHeld[slot]; } else { sNdsFtrHeld[slot] = 0u; ++*shown; }
         }
     return bad;
@@ -147,10 +182,10 @@ static u32 lists(u32 *found)
 
 int main(void)
 {
-    u32 shown = 0u, longest = 0u, found = 0u;
-    const u32 a = frames(), b = looks(&shown, &longest), c = lists(&found);
+    u32 shown = 0u, longest = 0u, forms = 0u, found = 0u;
+    const u32 a = frames(), b = looks(&shown, &longest, &forms), c = lists(&found);
 
-    printf("%u %u %u %u %u %u", a, b, c, shown, longest, found);
+    printf("%u %u %u %u %u %u %u", a, b, c, shown, longest, forms, found);
     return 0;
 }
 '''
@@ -178,6 +213,7 @@ def test_looks_wait_for_a_frame_with_room(tmp_path):
         'static u32 seen(u32 slot, u32 set) { (void)slot; (void)set; return has; }',
         # (The rule asks the stand-ins; the real room and the real lists are tried beside it.)
         function(STEADY, 'ndsFtrLookTicks').replace('ndsFtrLeanPacketSet(', 'seen('),
+        function(STEADY, 'ndsFtrFormMoved'),
         function(STEADY, 'ndsFtrHoldLook').replace('ndsHostBattleOwnTicks(', 'own('),
         'static u32 ndsFtrLeanEntryMatch(u32 slot, u32 e, const u32 *key, u32 fence);',
         function(BLOCKS, 'ndsFtrLeanLooksEntry'),
@@ -186,9 +222,9 @@ def test_looks_wait_for_a_frame_with_room(tmp_path):
     source, program = tmp_path / 'held.c', tmp_path / 'held.exe'
     source.write_text(code, encoding='utf-8')
     subprocess.run(['gcc', '-std=gnu11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', '-o', str(program), str(source)], check=True)
-    room, rule, search, shown, longest, found = map(int, subprocess.run([str(program)], check=True, capture_output=True, text=True).stdout.split())
+    room, rule, search, shown, longest, forms, found = map(int, subprocess.run([str(program)], check=True, capture_output=True, text=True).stdout.split())
     assert (room, rule, search) == (0, 0, 0)
-    assert longest == 3 and shown > 50000 and found > 50000
+    assert longest == 3 and shown > 50000 and forms > 10000 and found > 50000
 
 
 def test_a_dearer_look_asks_for_more():
