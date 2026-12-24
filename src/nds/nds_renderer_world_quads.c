@@ -1143,11 +1143,15 @@ s32 ndsRendererSubmitAfterImage(const NDSRendererMatrix20p12 *composed,
  * image as black (or a team's colour) by its own strength times the primitive's alpha,
  * with the texels under 15 of 255 left out, over whatever is there: it asks no depth.
  * The DS keeps the strength as a five-bit alpha of its own (A5I3, 256 bytes) and does
- * compare: a shadow under a wall or behind a hill is hidden like everything else. It
- * lies in the floor, so its camera stands a little nearer, enough for the depth of the
- * farthest picture and less than a foot is high in the nearest. */
+ * compare: a shadow under a wall or behind a hill is hidden like everything else. */
 #define NDS_SHADOW_POLY_ID 2u
-#define NDS_SHADOW_NEARER 32                    /* world units */
+/* It lies in the floor, so its camera stands a little nearer. The DS moves a corner to
+ * a whole pixel and leaves its depth as it was: seen at a slant, a floor's depth is
+ * that of up to a row beside, and so is the shadow's. Two rows (Hyrule Castle: at less
+ * than one, half of it was gone), and in units whatever two rows are from here. */
+#define NDS_SHADOW_NEARER_ROWS 2u
+#define NDS_SHADOW_NEARER_MIN 32u
+#define NDS_SHADOW_NEARER_MAX 400u              /* a floor seen from its edge */
 #define NDS_SHADOW_SCALE_BITS 3u                /* from half units to a v16's 1/16 */
 #define NDS_SHADOW_DEEP 400                     /* 200 units to each side */
 #define NDS_SHADOW_TEXELS_ACROSS 496            /* 31 texels, in sixteenths */
@@ -1195,7 +1199,7 @@ NDS_RENDERER_COLD s32 ndsRendererHardwarePrepareShadowTexture(const u32 *image)
     ndsRendererHardwareBindTextureName(NULL, (u32)name);
     if (ndsRendererHardwareFencedGlTexImage2D(
             GL_TEXTURE_2D, 0, GL_RGB8_A5, TEXTURE_SIZE_16, TEXTURE_SIZE_16, 0,
-            TEXGEN_TEXCOORD | GL_TEXTURE_WRAP_S | GL_TEXTURE_WRAP_T |
+            TEXGEN_OFF | GL_TEXTURE_WRAP_S | GL_TEXTURE_WRAP_T |
                 GL_TEXTURE_FLIP_S | GL_TEXTURE_FLIP_T,
             texels) == 0)
     {
@@ -1211,6 +1215,38 @@ static void ndsRendererLoadHardwareMatrixPair(
     const NDSRendererMatrix20p12 *modelview,
     u32 mode, u32 generation, u32 scale_world);
 
+/* NDS_SHADOW_NEARER_ROWS rows of the picture at a shadow, in units of w, which is the
+ * distance. With a step dz on the floor its row moves by (y'w - w'y) dz / w^2 halves of
+ * the picture, 96 rows each, and w by w' dz. */
+static u32 ndsRendererShadowNearer(const NDSRendererMatrix20p12 *camera,
+                                   const NDSRendererShadow *shadow)
+{
+    const s32 x = shadow->x[0] / 2;
+    const s32 y = shadow->y[0] / 2;
+    const s32 w = (s32)((((s64)x * camera->m[0][3]) +
+                         ((s64)y * camera->m[1][3]) + camera->m[3][3]) >> 12);
+    const s32 up = (s32)((((s64)x * camera->m[0][1]) +
+                          ((s64)y * camera->m[1][1]) + camera->m[3][1]) >> 12);
+    const s32 along = (s32)(((s64)w * camera->m[2][3]) >> 12);
+    const s32 slant = (s32)((((s64)w * camera->m[2][1]) -
+                             ((s64)up * camera->m[2][3])) >> 12);
+    u32 units;
+
+    if ((w <= 0) || (w > 0xffff))
+    {
+        return NDS_SHADOW_NEARER_MIN;
+    }
+    if (slant == 0)
+    {
+        return NDS_SHADOW_NEARER_MAX;
+    }
+    units = (((u32)w * (u32)ndsRendererWhispyAbsS32(along)) /
+             (96u / NDS_SHADOW_NEARER_ROWS)) /
+            (u32)ndsRendererWhispyAbsS32(slant);
+    return (units < NDS_SHADOW_NEARER_MIN) ? NDS_SHADOW_NEARER_MIN :
+        ((units > NDS_SHADOW_NEARER_MAX) ? NDS_SHADOW_NEARER_MAX : units);
+}
+
 s32 ndsRendererSubmitShadows(const NDSRendererMatrix20p12 *camera,
                              const NDSRendererShadow *shadows, u32 count)
 {
@@ -1220,8 +1256,9 @@ s32 ndsRendererSubmitShadows(const NDSRendererMatrix20p12 *camera,
     u32 row;
     u32 col;
     u32 way = 0u;
+    s32 step;
 
-    if (sNdsRendererShadowName == 0)
+    if ((sNdsRendererShadowName == 0) || (count == 0u))
     {
         return FALSE;
     }
@@ -1243,6 +1280,7 @@ s32 ndsRendererSubmitShadows(const NDSRendererMatrix20p12 *camera,
     {
         return FALSE;
     }
+    step = (s32)ndsRendererShadowNearer(camera, shadows);
     for (col = 0u; col < 4u; col++)
     {
         s32 last = camera->m[3][col];
@@ -1253,12 +1291,12 @@ s32 ndsRendererSubmitShadows(const NDSRendererMatrix20p12 *camera,
         }
         if (col == 2u)
         {
-            last -= (NDS_SHADOW_NEARER * 16) *
+            last -= (step * 16) *
                     ((camera->m[way][2] * 256) / camera->m[way][3]);
         }
         else if (col == 3u)
         {
-            last -= NDS_SHADOW_NEARER << 12;
+            last -= step << 12;
         }
         nearer.m[3][col] = ndsRendererRoundShiftS32Signed(
             last, NDS_RENDERER_HW_WORLD_UNIT_SHIFT);
@@ -1285,7 +1323,7 @@ s32 ndsRendererSubmitShadows(const NDSRendererMatrix20p12 *camera,
             glTexCoord2t16(NDS_SHADOW_TEXELS_ACROSS, shadows->t[i]);
             glVertex3v16(shadows->x[i], shadows->y[i], -NDS_SHADOW_DEEP);
         }
-        ndsRendererHardwareEndBatch();
+        glEnd();
         gNdsRendererShadowDrawCount++;
     }
     sNdsRendererHardwareMatrixLoaded = FALSE;
