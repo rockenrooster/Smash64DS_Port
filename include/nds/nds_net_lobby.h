@@ -63,6 +63,14 @@ int ndsNetJoinRequest(const NdsNetRoom *room);
 /* 1 accepted, 0 waiting, -1 refused (full or closed), -2 no answer,
  * -3 refused because the room runs a different build. */
 int ndsNetJoinPoll(void);
+/* What a searching console hears while no room takes it in, the best news last:
+ * only rooms of another build, a full room, a room that chooses its stage or
+ * plays. Nothing: no room at all, or one that is being asked. */
+#define NDS_NET_SEES_NOTHING  0u
+#define NDS_NET_SEES_OTHER    1u
+#define NDS_NET_SEES_FULL     2u
+#define NDS_NET_SEES_MATCH    3u
+uint32_t ndsNetJoinSees(void);
 void ndsNetSessionClose(void);
 
 uint32_t ndsNetRole(void);

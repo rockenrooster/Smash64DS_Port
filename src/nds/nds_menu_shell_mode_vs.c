@@ -245,7 +245,7 @@ static u32 sMenuVsArrowsShown;
 #define NDS_MENU_VS_JOIN_ASKED 2u
 static u32 sMenuVsNet;
 static u32 sMenuVsJoin;
-/* Rooms that refused this search (full, another build, no answer). */
+/* Rooms of another build that refused this search. */
 static u32 sMenuVsJoinRefused[NDS_NET_MAX_ROOMS];
 static u32 sMenuVsJoinRefusedCount;
 static u32 sMenuVsJoinSession;
@@ -290,7 +290,8 @@ static NdsUiKitSurfaceId ndsMenuShellVsStartSurface(u32 lit, u32 selected)
 }
 
 /* The caption under VS Options that says what the wireless value means
- * (generate_mn_ui_kit.py NET_HINT_SURFACE_SPECS). */
+ * (generate_mn_ui_kit.py NET_HINT_SURFACE_SPECS), and why a search has not
+ * found its way into a room yet (NET_WAIT_SURFACE_SPECS). */
 static NdsUiKitSurfaceId ndsMenuShellVsHintSurface(void)
 {
     static const NdsUiKitSurfaceId kHint[NDS_MENU_VS_NET_VALUES] = {
@@ -299,6 +300,20 @@ static NdsUiKitSurfaceId ndsMenuShellVsHintSurface(void)
         NDS_MN_UI_KIT_SURFACE_VS_NET_HINT_JOIN,
     };
 
+    if (sMenuVsJoin == NDS_MENU_VS_JOIN_SEARCH)
+    {
+        switch (ndsNetJoinSees())
+        {
+        case NDS_NET_SEES_MATCH:
+            return NDS_MN_UI_KIT_SURFACE_VS_NET_HINT_MATCH;
+        case NDS_NET_SEES_FULL:
+            return NDS_MN_UI_KIT_SURFACE_VS_NET_HINT_FULL;
+        case NDS_NET_SEES_OTHER:
+            return NDS_MN_UI_KIT_SURFACE_VS_NET_HINT_OTHER;
+        default:
+            break;
+        }
+    }
     return kHint[sMenuVsNet];
 }
 
@@ -660,8 +675,9 @@ static void ndsMenuShellVsAdjust(s32 direction)
 }
 
 /* One frame of JOIN's search. The tab stays white (selected) the whole time;
- * the first open room running this console's build is asked, and a refusal
- * (full, another build, no answer) moves on to the next. B gives up. */
+ * the first open room running this console's build is asked. One that is full or
+ * plays is asked when it opens again, and the caption says so meanwhile. B
+ * gives up. */
 static void ndsMenuShellVsJoinStep(u32 taps)
 {
     NdsNetRoom rooms[NDS_NET_MAX_ROOMS];
@@ -706,16 +722,21 @@ static void ndsMenuShellVsJoinStep(u32 taps)
         }
         if (answer < 0)
         {
-            /* A refusal (full, another build) is final for this search; no
-             * answer at all (-2, after the request's resends) is asked
-             * again while the room still shows. */
-            if ((answer != -2) &&
+            /* Another build (-3) is final for this search. A room that has
+             * filled up or gone to its stage select while it was asked (-1)
+             * says so in its next snapshots and is asked when it opens
+             * again; so is one that gave no answer at all (-2, after the
+             * request's resends) while it still shows. */
+            if ((answer == -3) &&
                 (sMenuVsJoinRefusedCount < NDS_NET_MAX_ROOMS))
             {
                 sMenuVsJoinRefused[sMenuVsJoinRefusedCount++] =
                     sMenuVsJoinSession;
             }
-            ndsUiKitSfx(NDS_UI_KIT_SFX_BACK);
+            if (answer != -1)
+            {
+                ndsUiKitSfx(NDS_UI_KIT_SFX_BACK);
+            }
             sMenuVsJoin = NDS_MENU_VS_JOIN_SEARCH;
         }
         return;

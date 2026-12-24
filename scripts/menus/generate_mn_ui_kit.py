@@ -5100,9 +5100,18 @@ NET_HINT_SHADOW = 2
 NET_HINT_BOX = (26, 182, 172, 28)
 
 
-def net_hint(word: str) -> SurfaceSpec:
+# Why a search has not found its way into a room yet (nds_menu_shell_mode_vs.c,
+# ndsMenuShellVsHintSurface): the caption's own place, font and length.
+NET_WAIT_LINES = {
+    "MATCH": ("MATCH IS RUNNING", "YOU JOIN NEXT"),
+    "FULL": ("THE ROOM IS FULL", "PLEASE WAIT"),
+    "OTHER": ("ROOM HAS ANOTHER", "GAME VERSION"),
+}
+
+
+def net_hint(word: str, lines: tuple[str, str]) -> SurfaceSpec:
     parts = []
-    for row, text in enumerate(NET_HINT_LINES[word]):
+    for row, text in enumerate(lines):
         y = NET_HINT_Y + (row * NET_HINT_STEP)
         parts.append(Placement("MNCommonFonts", "", NET_HINT_X + NET_HINT_SHADOW,
                                y + NET_HINT_SHADOW, False, (0x00, 0x00, 0x00),
@@ -5113,7 +5122,10 @@ def net_hint(word: str) -> SurfaceSpec:
                        under=VS_BACKGROUND, box=NET_HINT_BOX)
 
 
-NET_HINT_SURFACE_SPECS = tuple(net_hint(_word) for _word in NET_START_WORDS)
+NET_HINT_SURFACE_SPECS = tuple(net_hint(_word, NET_HINT_LINES[_word])
+                               for _word in NET_START_WORDS)
+NET_WAIT_SURFACE_SPECS = tuple(net_hint(_word, _lines)
+                               for _word, _lines in NET_WAIT_LINES.items())
 
 
 # ---------------------------------------------------------------------------
@@ -6000,9 +6012,12 @@ def main(argv: list[str] | None = None) -> int:
     # Their captions are newer still.
     surfaces.extend(convert_surface(cache, offsets, repo_root, spec)
                     for spec in NET_HINT_SURFACE_SPECS)
-    # The VS Record screen's art (P7 U9) is newest of all.
+    # The VS Record screen's art (P7 U9) is newer still.
     surfaces.extend(convert_surface(cache, offsets, repo_root, spec)
                     for spec in VSREC_SURFACE_SPECS)
+    # The captions of a search that has to wait are newest of all.
+    surfaces.extend(convert_surface(cache, offsets, repo_root, spec)
+                    for spec in NET_WAIT_SURFACE_SPECS)
     check_title_anim_block(surfaces)
     check_bonus_css_shared_states(surfaces)
 

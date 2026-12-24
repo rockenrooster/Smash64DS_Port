@@ -149,6 +149,10 @@ static u32 sStartRound;
 static u32 sScanning;
 static NdsNetRoom sRooms[NDS_NET_MAX_ROOMS];
 static u32 sRoomSeen[NDS_NET_MAX_ROOMS];
+/* Frames the search still remembers a match of a room it does not know, and
+ * packets of another protocol (another build). */
+static u32 sMatchHold;
+static u32 sOtherHold;
 static u32 sJoinState;        /* 0 idle, 1 waiting, 2 in, 3 refused */
 static u32 sJoinSession;
 static u32 sJoinNonce;
@@ -364,6 +368,8 @@ static void ndsNetLobbyReset(void)
     memset(sMembers, 0, sizeof(sMembers));
     memset(sRooms, 0, sizeof(sRooms));
     memset(sRoomSeen, 0, sizeof(sRoomSeen));
+    sMatchHold = 0u;
+    sOtherHold = 0u;
     memset(sHostName, 0, sizeof(sHostName));
     sHostUnlockMask = 0u;
     memset(sHostP7, 0, sizeof(sHostP7));
@@ -419,6 +425,32 @@ uint32_t ndsNetJoinRooms(NdsNetRoom *rooms, uint32_t max)
             rooms[n++] = sRooms[i];
     }
     return n;
+}
+
+uint32_t ndsNetJoinSees(void)
+{
+    u32 best = (sMatchHold != 0u) ? NDS_NET_SEES_MATCH :
+               ((sOtherHold != 0u) ? NDS_NET_SEES_OTHER : NDS_NET_SEES_NOTHING);
+    u32 i;
+
+    for (i = 0u; i < NDS_NET_MAX_ROOMS; i++)
+    {
+        u32 sees;
+
+        if (sRooms[i].session == 0u)
+            continue;
+        if (sRooms[i].same_build == 0u)
+            sees = NDS_NET_SEES_OTHER;
+        else if (sRooms[i].phase != NDS_NET_PHASE_CSS)
+            sees = NDS_NET_SEES_MATCH;
+        else if (sRooms[i].humans >= NDS_NET_PORTS)
+            sees = NDS_NET_SEES_FULL;
+        else
+            return NDS_NET_SEES_NOTHING;
+        if (sees > best)
+            best = sees;
+    }
+    return best;
 }
 
 static void ndsNetJoinSend(void)
@@ -603,6 +635,25 @@ static void ndsNetRoomSeen(const u8 *src, u32 session, const u8 *body)
     sRoomSeen[slot] = sFrame;
 }
 
+/* A lockstep packet: its room plays, and sends no snapshot until the match is
+ * over. A room the search has listed stays listed; of any other it only knows
+ * that there is a match. */
+static void ndsNetRoomPlays(u32 session)
+{
+    u32 i;
+
+    for (i = 0u; i < NDS_NET_MAX_ROOMS; i++)
+    {
+        if (sRooms[i].session == session)
+        {
+            sRooms[i].phase = NDS_NET_PHASE_MATCH;
+            sRoomSeen[i] = sFrame;
+            return;
+        }
+    }
+    sMatchHold = NDS_NET_ROOM_EXPIRE;
+}
+
 /* Every port that plays has a fighter. The host's character select sees to it
  * (ndsMenuShellCssCheckReady); a match without one crashes all consoles while they
  * load it, so nobody offers or takes one. */
@@ -699,7 +750,17 @@ static void ndsNetLobbyReceive(void)
         const u32 blen = (len > NDS_NET_HDR_BYTES) ? len - NDS_NET_HDR_BYTES : 0u;
 
         if (ndsNetHeaderRead(buf, len, &kind, &session) == 0u)
+        {
+            /* The game's packets, but of another protocol. */
+            if (len >= NDS_NET_HDR_BYTES && buf[0] == 'S' && buf[1] == '6')
+                sOtherHold = NDS_NET_ROOM_EXPIRE;
             continue;
+        }
+        if (sScanning != 0u && kind == NDS_NET_KIND_INPUT)
+        {
+            ndsNetRoomPlays(session);
+            continue;
+        }
 
         /* Any snapshot long enough for the build identity lists the room
          * (another build's shows as such); only a full one updates a guest. */
@@ -943,6 +1004,10 @@ void ndsNetLobbyPump(void)
             if (sRooms[p].session != 0u && (sFrame - sRoomSeen[p]) > NDS_NET_ROOM_EXPIRE)
                 sRooms[p].session = 0u;
         }
+        if (sMatchHold != 0u)
+            sMatchHold--;
+        if (sOtherHold != 0u)
+            sOtherHold--;
     }
     if (sRole == NDS_NET_ROLE_HOST)
     {
