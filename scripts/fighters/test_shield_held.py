@@ -6,8 +6,9 @@
    (FTANIM_FLAG_ANIMJOINT in dFTKirbyMotionDescs): no script of it may show what was there.
    Each is played here as gcParseDObjAnimJoint and gcPlayDObjAnimJoint play it, from fresh
    AObjs and from AObjs full of leftovers.
-2. With the stick at rest the guard's blend gives the rest pose whatever the joint holds
-   (ftCommonGuardGetJointTransform).
+2. A track that no script sets goes towards the rest pose by the guard's blend
+   (ftCommonGuardGetJointTransform): it is there at once with the stick at rest, and stays
+   there with any.
 """
 import pathlib
 import random
@@ -128,7 +129,7 @@ class ShieldHeldTests(unittest.TestCase):
             found += reads_leftovers(clip, at + 1 + (2 * values if word >> 25 in (5, 6) else values), (0.0,))
         self.assertGreater(found, 10)
 
-    def test_a_stick_at_rest_gives_the_rest_pose(self):
+    def test_the_blend_ends_at_the_rest_pose(self):
         source = (ROOT / 'decomp/BattleShip-main/decomp/src/ft/ftcommon/ftcommonguard1.c').read_text(encoding='utf-8')
         self.assertIn('((joint->rotate.vec.f.x - dobjdesc->rotate.x) * range) + dobjdesc->rotate.x', source)
         single = lambda x: struct.unpack('<f', struct.pack('<f', x))[0]
@@ -137,6 +138,9 @@ class ShieldHeldTests(unittest.TestCase):
             joint, rest = single(rand.uniform(-900, 900)), single(rand.choice((0.0, rand.uniform(-300, 300))))
             blended = single(single(single(joint - rest) * 0.0) + rest)
             self.assertEqual(struct.pack('<f', blended), struct.pack('<f', rest))
+            out = single(rand.random())
+            stays = single(single(single(rest - rest) * out) + rest)
+            self.assertEqual(struct.pack('<f', stays), struct.pack('<f', rest))
 
 
 if __name__ == '__main__':
