@@ -125,9 +125,11 @@ foreach ($kind in @(6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17)) {
         throw "Particle XObj matrix case $kind is missing."
     }
 }
-if ($cameraHelper -notmatch
-    '(?s)if \(cobj->xobjs_num == 0\).*?guMtxIdentF\(projection_f\).*?right->x = 1\.0F.*?up->y = 1\.0F.*?\}\s*else\s*\{\s*f32 forward_x') {
-    throw 'Particle no-XObj camera no longer bypasses eye/at with screen axes.'
+# A camera without an XObj is the HUD's: its particles go through the flat pass (2026-12-24).
+if (($cameraHelper -notmatch
+        '(?s)if \(cobj->xobjs_num == 0\)\s*\{\s*return FALSE;[^}]*\}\s*else\s*\{\s*f32 forward_x') -or
+    ([regex]::Matches($runtime, 'ndsParticleBeginFlatPass\(').Count -lt 2)) {
+    throw 'Particle no-XObj camera no longer leaves its particles to the flat pass.'
 }
 if ($cameraHelper -notmatch
     '(?s)syMatrixPerspFastF\(projection_f.*?syMatrixLookAtF\(&look_at_f.*?for \(i = 0u;.*?switch \(kind\).*?case nGCMatrixKindPerspFastF:.*?case nGCMatrixKindPerspF:.*?case nGCMatrixKindOrtho:.*?case 6:.*?case 8:.*?case 10:.*?default:.*?syMatrixPerspFastF\(projection_f.*?syMatrixLookAtF\(&look_at_f.*?guMtxCatF\(look_at_f, projection_f, projection_f\)') {
@@ -136,7 +138,8 @@ if ($cameraHelper -notmatch
 if (([regex]::Matches($cameraHelper,
         'guMtxCatF\(look_at_f, projection_f, projection_f\)').Count -ne 1) -or
     ([regex]::Matches($runtime,
-        'ndsParticleSetCurrentCamera\(&(pass\.)?right, &(pass\.)?up\)').Count -ne 3)) {
+        # (the particles' pass and ndsParticleDrawOwnTextureParallelogram)
+        'ndsParticleSetCurrentCamera\(&').Count -ne 2)) {
     throw 'Particle camera is no longer composed once per draw callback.'
 }
 if ($cameraHelper.Contains('gGMCameraMatrix') -or
@@ -1142,7 +1145,7 @@ foreach ($token in @(
     'ndsRendererPrepareWhispyQuadState(',
     'ndsRendererWhispyFloatToFixed(',
     'NDS_RENDERER_WHISPY_PACKET_WORDS',
-    'ndsGxsCopy(packet->words, word_count);',
+    'ndsGxsCopy(packet->words, packet->waiting);',
     'ARM946E-S has no FPU.',
     'NDS_RENDERER_WHISPY_COORD_SHIFT',
     'sNdsRendererWhispyPacket.lean_counters = TRUE;',
