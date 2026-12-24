@@ -3123,6 +3123,10 @@ NDS_COLD static void ndsAnimWarmLoadOne(u32 asset_id)
         entry->prefetched = 0u;
         ndsAnimCacheIndexInsert(asset_id, sNdsAnimCacheCount - 1u);
         entry->size = (u32)loaded_size;
+        /* A slot has the last match's fields. With an image left in it the clip
+         * began below the block, was never dropped when the heap took its bytes
+         * back, and an entrance played what was written there. */
+        entry->image_units = 0u;
         entry->payload = payload;
         ndsAnimCacheSetExtent(sNdsAnimCacheCount - 1u);
         entry->header = header;
