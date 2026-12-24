@@ -78,9 +78,7 @@ Open:
 
 It would be decided by the SHA-256 of the file on the card or a try with another card, a
 photo of both screens at the crash, and the list of the fighters whose boards fail. All
-mends named here are in dev. For the released version those for the lists and for the card
-lie on `work/dsi-hotfix` and `work/dsi-hotfix-card`, not merged; they are no promise for
-Break the Targets.
+mends named here are in dev; they are no promise for Break the Targets.
 
 ## What DMA does not see (2026-12-24)
 

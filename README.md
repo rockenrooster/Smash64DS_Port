@@ -73,6 +73,8 @@ All 20 fighters this port adds, Metal Mario included, as the character select sh
 - **Wireless:** your buttons act sooner, and a lost packet no longer holds up the match. So far this is tested in the
   emulator only.
 - **Safer loading:** the files a match loads are checked, and read again if the card delivered one damaged.
+- **Palutena** (Version B) gets up from a ledge again. Her Explosive Flame is 10% bigger, and her second jump goes 10%
+  higher.
 
 ## Build the game
 
@@ -246,6 +248,9 @@ your save keeps them.
 - **Loading** between screens takes a little longer than on the N64, and longer still from a slow SD card.
 - **Known bugs:** menu sounds on the character and stage selects lag a little; hit sounds can crackle in busy
   matches. The full list is in [docs/BUGS.md](docs/BUGS.md).
+- **One report is still open:** on a DSi, the version before this one crashed in Break the Targets with some fighters.
+  We could not make it happen here. If you see a crash, please open an issue: say which console and card you use and
+  what you played, and add a photo of both screens.
 
 It is stable: before release, every mode was played with every fighter, including 30-minute four-player matches with
 every item and wireless sessions of two, three and four consoles, with no crash or freeze.
