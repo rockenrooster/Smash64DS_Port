@@ -28,6 +28,7 @@
 #endif
 
 #include <nds/nds_ft_pose.h>
+#include <nds/nds_renderer.h>
 #include <ef/effect.h>
 #include <ft/ftcomputer.h>
 #include <macros.h>
@@ -2164,8 +2165,13 @@ static void ndsP4PalutenaEntryCase(FTStruct *fp)
 
 static void ndsP4PalutenaEntryPrepare(FTStruct *fp)
 {
+    /* The wings' first bone: behind the root, the torso and the pair. */
+    const DObjDesc *const wings =
+        (const DObjDesc *)((const u8 *)gNdsP4PalutenaSpecial2 + PAL_WINGS_TREE);
+
     (void)fp;
     ndsEFManagerPrepareEffect(&sNdsP4PalutenaGateDesc);
+    ndsRendererEntryStillTreeLend(wings[3].dl);
 }
 
 const NDSP4Overrides gNdsP4PalutenaOverrides = {

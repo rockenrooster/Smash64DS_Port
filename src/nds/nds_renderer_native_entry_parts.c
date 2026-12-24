@@ -25,10 +25,11 @@
 #define NDS_ENTRY_PART_GROUPS 112u
 #define NDS_ENTRY_PART_NONE 0xffu       /* a list with no short way */
 
-/* The stack level a part of a joint keeps its matrix at: the two a joint has
- * are neighbours in the packet. The fighters' levels end up here as well, but
- * each of them stores what it restores. */
-#define NDS_ENTRY_PART_JOINT_LEVEL(root_index) (29u + ((root_index) & 1u))
+/* The stack level a part of a joint keeps its matrix at. The two a joint has are
+ * neighbours in the packet; a still tree (below) has all of its eight there at
+ * once. The fighters' levels end up here as well, but each of them stores what it
+ * restores. */
+#define NDS_ENTRY_PART_JOINT_LEVEL(root_index) (23u + ((root_index) & 7u))
 
 /* Where a group's live words come from. */
 #define NDS_PART_PRIM_OWN 0x0001u       /* the list sets the colour itself */
@@ -899,9 +900,11 @@ void ndsRendererEntryPartsBegin(void)
 
 /* nds_renderer_native_fighter_packet.c */
 static void ndsRendererForgetLibndsTexture(void);
+static void ndsRendererEntryStillTreeEnd(void);
 
 void ndsRendererEntryPartsEnd(void)
 {
+    ndsRendererEntryStillTreeEnd();
     /* What the executor's batches leave outside the FIFO, and every tracker
      * the words went past. */
     glEnable(GL_TEXTURE_2D);
@@ -1261,46 +1264,103 @@ ndsRendererEntryPartGroupsDraw(const NDSEntryPart *part, const NDSEntryPartDraw 
     }
 }
 
-/* THE STILL LIST. The Arwing's body is 20 lit groups, 300 corners, and nothing
+/* THE STILL LISTS. The Arwing's body is 20 lit groups, 300 corners, and nothing
  * of them is the draw's but the matrix and the light in front: 28K ticks a
- * frame for the same words. Sector Z lends memory for them, the stream is
- * pointed there while they are drawn once, and from then on they are named. */
+ * frame for the same words. The battle lends memory for them, the stream is
+ * pointed there while they are drawn once, and from then on they are named.
+ *
+ * A TREE of eight roots goes the same way (2026-12-24): Palutena's wings, 288
+ * corners whose quads reach from bone to bone, with a matrix fetched for every few
+ * of them, 29K ticks a frame. Its parts only leave their matrices on the engine's
+ * stack, each at a level of its own, and the words of all eight follow the last. */
 #define NDS_ENTRY_STILL_GROUP_WORDS 10u     /* five commands of one parameter */
-#define NDS_ENTRY_STILL_CORNER_WORDS 5u
-static struct
+#define NDS_ENTRY_STILL_CORNER_WORDS 5u     /* one fewer in a tree: it is not lit */
+#define NDS_ENTRY_STILL_MATRIX_WORDS 2u
+/* What stays free of the battle's heap at the load, as Sector Z has it. */
+#define NDS_ENTRY_STILL_KEEP_FREE 0x18000u
+typedef struct NDSEntryStill
 {
     u32 *words;
     u32 heap;                   /* gNdsTaskmanHeapGeneration + 1, 0: none lent */
     u32 count;
     u32 stamp;                  /* what they were drawn from, 0: not drawn */
-    u32 root_index;
-} sNdsEntryStill;
+    u32 root_index;             /* the first */
+    u32 root_count;
+} NDSEntryStill;
+static NDSEntryStill sNdsEntryStills[NDS_ENTRY_STILL_COUNT];
+/* The tree that is on its way: its parts only place their matrices. */
+static const NDSEntryStill *sNdsEntryStillTree;
 
-NDS_RENDERER_COLD u32 ndsRendererEntryStillWords(u32 owner_asset_id, u32 root_offset)
+NDS_RENDERER_COLD u32 ndsRendererEntryStillWords(u32 owner_asset_id, u32 root_offset,
+                                                 u32 root_count)
 {
     const NDSEntryEffectRoot *const root =
         ndsRendererEntryEffectRoot(owner_asset_id, root_offset);
+    const u32 tree = (root_count != 1u) ? 1u : 0u;
     u32 words = 0u;
+    u32 r;
     u32 g;
 
-    for (g = 0u; (root != NULL) && (g < (u32)root->group_count); g++)
+    for (r = 0u; (root != NULL) && (r < root_count); r++)
     {
-        words += NDS_ENTRY_STILL_GROUP_WORDS + (NDS_ENTRY_STILL_CORNER_WORDS * 3u *
-            sNdsEntryEffectGroups[(u32)root->first_group + g].triangle_count);
+        for (g = 0u; g < (u32)root[r].group_count; g++)
+        {
+            const NDSEntryEffectGroup *const group =
+                &sNdsEntryEffectGroups[(u32)root[r].first_group + g];
+
+            words += NDS_ENTRY_STILL_GROUP_WORDS +
+                ((NDS_ENTRY_STILL_CORNER_WORDS - tree) * 3u * group->triangle_count);
+            if (tree != 0u)
+            {
+                /* In front, at each change of matrix, and behind. */
+                words += NDS_ENTRY_STILL_MATRIX_WORDS *
+                    ((2u * group->matrix_override_count) + 3u);
+            }
+        }
     }
     return words;
 }
 
-NDS_RENDERER_COLD void ndsRendererEntryStillLend(u32 owner_asset_id, u32 root_offset,
+NDS_RENDERER_COLD void ndsRendererEntryStillLend(u32 still, u32 owner_asset_id,
+                                                 u32 root_offset, u32 root_count,
                                                  u32 *words)
 {
-    memset(&sNdsEntryStill, 0, sizeof(sNdsEntryStill));
-    sNdsEntryStill.words = words;
-    sNdsEntryStill.heap = gNdsTaskmanHeapGeneration + 1u;
-    sNdsEntryStill.root_index = (u32)(
+    NDSEntryStill *const lent = &sNdsEntryStills[still];
+
+    memset(lent, 0, sizeof(*lent));
+    lent->words = words;
+    lent->heap = gNdsTaskmanHeapGeneration + 1u;
+    lent->root_index = (u32)(
         ndsRendererEntryEffectRoot(owner_asset_id, root_offset) -
         &sNdsEntryEffectRoots[0]);
+    lent->root_count = root_count;
 }
+
+#ifdef NDS_ENTRY_EFFECT_P4_ROOT_COUNT
+NDS_RENDERER_COLD void ndsRendererEntryStillTreeLend(const void *dl)
+{
+    u32 owner_asset_id;
+    u32 root_offset;
+    u32 variants;
+    u32 bytes;
+
+    if ((sNdsEntryStills[NDS_ENTRY_STILL_TREE].heap == gNdsTaskmanHeapGeneration + 1u) ||
+        (ndsRendererEntryEffectP4Admit(dl, &owner_asset_id, &root_offset,
+                                       &variants) == FALSE))
+    {
+        return;
+    }
+    bytes = ndsRendererEntryStillWords(owner_asset_id, root_offset,
+                                       NDS_ENTRY_STILL_ROOTS) * sizeof(u32);
+    if ((bytes != 0u) &&
+        (ndsSyMallocWouldFit(&gSYTaskmanGeneralHeap,
+                             bytes + NDS_ENTRY_STILL_KEEP_FREE, 32u) != FALSE))
+    {
+        ndsRendererEntryStillLend(NDS_ENTRY_STILL_TREE, owner_asset_id, root_offset,
+                                  NDS_ENTRY_STILL_ROOTS, syTaskmanMalloc(bytes, 32u));
+    }
+}
+#endif
 
 /* What the words come from: 0 when something in them is the draw's. */
 static u32 ndsRendererEntryStillStamp(const NDSEntryPart *part)
@@ -1329,36 +1389,99 @@ static u32 ndsRendererEntryStillStamp(const NDSEntryPart *part)
     return stamp | 1u;
 }
 
+/* The words of `parts` where they have moved since the last ones. */
+static void ndsRendererEntryStillWrite(NDSEntryStill *still,
+                                       const NDSEntryPart *const *parts,
+                                       const NDSEntryPartDraw *draw, u32 stamp)
+{
+    NDSGxStream stream;
+    u32 i;
+
+    if (stamp == still->stamp)
+    {
+        return;
+    }
+    ndsGxsKeep(still->words, still->count);
+    stream = gNdsGxs;
+    gNdsGxs.at = still->words;
+    gNdsGxs.step = sizeof(u32);
+    gNdsGxs.limit = (volatile u32 *)(uintptr_t)0xfffffffcu;
+    for (i = 0u; i < still->root_count; i++)
+    {
+        if (still->root_count != 1u)
+        {
+            MATRIX_RESTORE = NDS_ENTRY_PART_JOINT_LEVEL(parts[i]->root_index);
+        }
+        ndsRendererEntryPartGroupsDraw(parts[i], draw, NULL);
+    }
+    still->count = (u32)(gNdsGxs.at - (volatile u32 *)still->words);
+    gNdsGxs = stream;
+    DC_FlushRange(still->words, still->count * sizeof(u32));
+    still->stamp = stamp;
+}
+
+static void ndsRendererEntryStillName(const NDSEntryStill *still)
+{
+    ndsGxsCall(still->words, still->count);
+    sNdsFighterPacketDmaPending = 1u;
+    NDS_FIGHTER_PACKET_DMA_WAIT();
+}
+
 /* TRUE: the groups went out as the list. */
 static s32 __attribute__((noinline))
 ndsRendererEntryStillDraw(const NDSEntryPart *part, const NDSEntryPartDraw *draw)
 {
-    const u32 stamp = (sNdsEntryStill.heap == gNdsTaskmanHeapGeneration + 1u) ?
+    NDSEntryStill *const still = &sNdsEntryStills[NDS_ENTRY_STILL_ARWING];
+    const u32 stamp = (still->heap == gNdsTaskmanHeapGeneration + 1u) ?
         ndsRendererEntryStillStamp(part) : 0u;
 
     if (stamp == 0u)
     {
         return FALSE;
     }
-    if (stamp != sNdsEntryStill.stamp)
-    {
-        NDSGxStream stream;
-
-        ndsGxsKeep(sNdsEntryStill.words, sNdsEntryStill.count);
-        stream = gNdsGxs;
-        gNdsGxs.at = sNdsEntryStill.words;
-        gNdsGxs.step = sizeof(u32);
-        gNdsGxs.limit = (volatile u32 *)(uintptr_t)0xfffffffcu;
-        ndsRendererEntryPartGroupsDraw(part, draw, NULL);
-        sNdsEntryStill.count = (u32)(gNdsGxs.at - (volatile u32 *)sNdsEntryStill.words);
-        gNdsGxs = stream;
-        DC_FlushRange(sNdsEntryStill.words, sNdsEntryStill.count * sizeof(u32));
-        sNdsEntryStill.stamp = stamp;
-    }
-    ndsGxsCall(sNdsEntryStill.words, sNdsEntryStill.count);
-    sNdsFighterPacketDmaPending = 1u;
-    NDS_FIGHTER_PACKET_DMA_WAIT();
+    ndsRendererEntryStillWrite(still, &part, draw, stamp);
+    ndsRendererEntryStillName(still);
     return TRUE;
+}
+
+/* What goes out until ndsRendererEntryPartsEnd is `parts` and nothing else. Where they
+ * are the tree that has its words, in its order, they go out as those. */
+void ndsRendererEntryStillTree(const NDSEntryPart *const *parts,
+                               const NDSEntryPartDraw *draw)
+{
+    NDSEntryStill *const still = &sNdsEntryStills[NDS_ENTRY_STILL_TREE];
+    u32 stamp = 0u;
+    u32 i;
+
+    if (still->heap != gNdsTaskmanHeapGeneration + 1u)
+    {
+        return;
+    }
+    for (i = 0u; i < still->root_count; i++)
+    {
+        const NDSEntryPart *const part = parts[i];
+        const u32 own = ((part != NULL) && (part->root_index == still->root_index + i) &&
+                         (part->joint != 0u) && (part->flags == 0u)) ?
+            ndsRendererEntryStillStamp(part) : 0u;
+
+        if (own == 0u)
+        {
+            return;
+        }
+        stamp = (stamp ^ own) * 0x01000193u;
+    }
+    ndsRendererEntryStillWrite(still, parts, draw, stamp | 1u);
+    sNdsEntryStillTree = still;
+}
+
+static void ndsRendererEntryStillTreeEnd(void)
+{
+    if (sNdsEntryStillTree != NULL)
+    {
+        ndsRendererEntryStillName(sNdsEntryStillTree);
+        sNdsEntryStillTree = NULL;
+        ndsRendererHardwareEnterProjectedForeground();
+    }
 }
 
 /* A part's GX words. */
@@ -1379,6 +1502,10 @@ ndsRendererEntryPartDraw(const NDSEntryPart *part, const NDSEntryPartDraw *draw)
         if (part->joint != 0u)
         {
             MATRIX_STORE = NDS_ENTRY_PART_JOINT_LEVEL(part->root_index);
+            if (sNdsEntryStillTree != NULL)
+            {
+                return;
+            }
         }
         else if ((part->fixed == 0u) &&
                  (ndsRendererEntryPartGroups(part)->halved != 0u))
@@ -1407,7 +1534,7 @@ ndsRendererEntryPartDraw(const NDSEntryPart *part, const NDSEntryPartDraw *draw)
         ndsRendererRebirthHaloDraw(part->fixed, &direction);
         return;
     }
-    if ((part->root_index != sNdsEntryStill.root_index) ||
+    if ((part->root_index != sNdsEntryStills[NDS_ENTRY_STILL_ARWING].root_index) ||
         (ndsRendererEntryStillDraw(part, draw) == FALSE))
     {
         ndsRendererEntryPartGroupsDraw(part, draw, &painter);

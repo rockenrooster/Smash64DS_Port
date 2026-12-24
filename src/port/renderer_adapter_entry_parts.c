@@ -366,6 +366,20 @@ static inline void ndsFxDrawItem(const NDSFxItem *item,
     ndsRendererEntryPartDraw(item->part, draw);
 }
 
+/* A tree whose parts may have words that stay (Palutena's wings). */
+static void __attribute__((noinline))
+ndsFxStillTree(const NDSFxItem *items, const NDSEntryPartDraw *draw)
+{
+    const NDSEntryPart *parts[NDS_ENTRY_STILL_ROOTS];
+    u32 i;
+
+    for (i = 0u; i < NDS_ENTRY_STILL_ROOTS; i++)
+    {
+        parts[i] = items[i].part;
+    }
+    ndsRendererEntryStillTree(parts, draw);
+}
+
 static unsigned int __attribute__((target("arm")))
 ndsRendererAdapterFxTreeOnHotStack(void *arg)
 {
@@ -567,6 +581,11 @@ ndsRendererAdapterFxTreeOnHotStack(void *arg)
     }
 
     ndsRendererEntryPartsBegin();
+    if ((item_count == NDS_ENTRY_STILL_ROOTS) && (items[0].part != NULL) &&
+        (items[0].part->joint != 0u))
+    {
+        ndsFxStillTree(items, &draw);
+    }
     for (i = 0u; i < node_count; i++)
     {
         const NDSRendererMatrix20p12 *parent;

@@ -1056,10 +1056,21 @@ s32 ndsRendererEntryPartReady(const NDSEntryPart *part, const NDSEntryPartDraw *
 void ndsRendererEntryPartsBegin(void);
 void ndsRendererEntryPartDraw(const NDSEntryPart *part, const NDSEntryPartDraw *draw);
 void ndsRendererEntryPartsEnd(void);
-/* A root drawn from words that stay (the Arwing's body): how many it takes,
- * and the scene's memory for them. */
-u32 ndsRendererEntryStillWords(u32 owner_asset_id, u32 root_offset);
-void ndsRendererEntryStillLend(u32 owner_asset_id, u32 root_offset, u32 *words);
+/* A root drawn from words that stay (the Arwing's body), or a tree of roots one behind
+ * the other in the packet (Palutena's wings): how many they take, and the battle's
+ * memory for them. */
+#define NDS_ENTRY_STILL_ARWING 0u
+#define NDS_ENTRY_STILL_TREE 1u
+#define NDS_ENTRY_STILL_COUNT 2u
+#define NDS_ENTRY_STILL_ROOTS 8u        /* a tree has just as many */
+u32 ndsRendererEntryStillWords(u32 owner_asset_id, u32 root_offset, u32 root_count);
+void ndsRendererEntryStillLend(u32 still, u32 owner_asset_id, u32 root_offset,
+                               u32 root_count, u32 *words);
+/* A content's tree by its first list, at the match's load. */
+void ndsRendererEntryStillTreeLend(const void *dl);
+/* Behind ndsRendererEntryPartsBegin: the NDS_ENTRY_STILL_ROOTS parts to come. */
+void ndsRendererEntryStillTree(const NDSEntryPart *const *parts,
+                               const NDSEntryPartDraw *draw);
 /* Mushroom Kingdom's source Pakkun item: file 155 root 0x0B40 is a fixed
  * two-triangle quad whose segment-E hook selects the live ALPHA-only MObj
  * sprite frame.  Palette and geometry remain source-derived AOT state. */
