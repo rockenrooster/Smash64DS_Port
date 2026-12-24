@@ -12,6 +12,13 @@
  *                  (nds_ft_pose.c); the tracks want it at a multiple of 256
  *   OBJ_BASE ..    one GObj + one DObj per battle fighter
  *                  (ndsGcDonateFighterObjs)
+ *
+ * Tried and not taken, 2026-12-24 (work/wram-code): 18 KB of battle code in the
+ * pose slots' place, the 60 functions fetched most often of those ITCM has no room
+ * for. It runs, the state is the same, and it gains nothing: 700 code lines a frame
+ * from here (7.6 ticks each) and not from main RAM (20.1), but the slots' joints
+ * and tracks, written as much as read, on the heap: -1.0K ticks a frame at the
+ * median and +8.6K at P95 (mixE:1, 1,300 frames, two ticks a frame).
  */
 #define NDS_ARM9_WRAM_BASE 0x03000000u
 #define NDS_ARM9_WRAM_SIZE 0x8000u
