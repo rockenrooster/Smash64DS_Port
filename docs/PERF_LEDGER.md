@@ -10,7 +10,8 @@ unchanged, with its own experiment index. Since 2026-10, measurements live
 with the phase that made them: P7's gate work in
 [P7/P7_STATUS.md](P7/P7_STATUS.md), P8's RAM and CPU levers in
 [P8/P8_STATUS.md](P8/P8_STATUS.md) (one log line a batch: commit, proof,
-numbers).
+numbers), December's way to 60 pictures a second in
+[P8/SIXTY_FPS.md](P8/SIXTY_FPS.md).
 
 **Emulator, since 2026-07-22.** Tick counts come from the owner's
 cache-modelling melonDS fork, which reports roughly 40% more ticks than stock

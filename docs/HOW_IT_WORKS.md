@@ -86,6 +86,7 @@ frame 1.12 million. On the accurate emulator, eight matches of four CPU players 
 picture on, and 8 of them stand longer than a refresh: the first of each match, under its opening. A match of large
 fighters on Sector Z with as many items as there can be has 1 of 3,422 (2026-12-24; three evenings before, four players
 on Dream Land made 36 FPS). On the owner's DS, from a flashcart, the game's own count reads 59.9 FPS and no late frame.
+What brought the most, what did not help and the rules that came out of it: [P8/SIXTY_FPS.md](P8/SIXTY_FPS.md).
 
 The goal in [PROJECT_GOAL.md](../PROJECT_GOAL.md) is that, in representative play, 95% of frames fit in 1.12 million, and
 that a stress match (four CPU players with the most demanding fighters on the heaviest stage, every item on) still feels

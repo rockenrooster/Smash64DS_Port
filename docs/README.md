@@ -41,7 +41,7 @@ notes where they apply.
 | P5 | The Smash Remix stages | [P5/](P5/P5_STATUS.md) |
 | P6 | Ike and Palutena (Version B) | [P6/](P6/P6_STATUS.md) |
 | P7 | Unlocks, saves, cheats and balance | [P7/](P7/P7_STATUS.md) |
-| P8 | Stability, memory, speed and code readability | [P8/](P8/P8_STATUS.md) |
+| P8 | Stability, memory, speed and code readability | [P8/](P8/P8_STATUS.md), and how it got to 60 pictures a second: [P8/SIXTY_FPS.md](P8/SIXTY_FPS.md) |
 | Release | The one-script build and the two versions | [RELEASE/](RELEASE/RELEASE_STATUS.md) |
 
 ## History
