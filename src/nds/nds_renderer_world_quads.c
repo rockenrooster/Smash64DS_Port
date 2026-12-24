@@ -1062,14 +1062,14 @@ s32 ndsRendererSubmitFoxGun(const NDSRendererMatrix20p12 *composed)
  * (dFTDisplayMainAfterImageVertexDL). The DS keeps the shade colour per
  * vertex but has one alpha per polygon, so each quad is its own group at the
  * mean of its two edges' alpha; a quad whose alpha rounds to 0 is skipped
- * (DS alpha 0 draws wireframe). One polygon ID for the whole trail: where
- * the strip folds over itself the DS blends it once, the N64 twice. */
+ * (DS alpha 0 draws wireframe). One polygon number for the whole trail: where
+ * the strip folds over itself the DS blends it once, the N64 twice, but with
+ * one a quad the edges where two meet would be drawn twice. */
 volatile u32 gNdsRendererAfterImageDrawCount;
 volatile u32 gNdsRendererAfterImageRejectCount;
 static void ndsRendererLoadHardwareRawComposedMatrix(
     const NDSRendererMatrix20p12 *composed, u32 generation);
 
-#define NDS_AFTERIMAGE_POLY_ID 3u
 #define NDS_AFTERIMAGE_VERTEX_SCALE (1 << (12u - NDS_RENDERER_HW_WORLD_UNIT_SHIFT))
 _Static_assert(NDS_RENDERER_AFTERIMAGE_VERTEX_LIMIT * NDS_AFTERIMAGE_VERTEX_SCALE <= 32767,
                "afterimage vertices must fit a v16");
@@ -1080,6 +1080,7 @@ s32 ndsRendererSubmitAfterImage(const NDSRendererMatrix20p12 *composed,
                                 u32 count)
 {
     NDS_FIGHTER_PACKET_DMA_WAIT();
+    const u32 number = POLY_ID(ndsRendererNextPolyId());
     u32 i;
 
     if ((composed == NULL) || (xyz == NULL) || (rgba == NULL) || (count < 4u))
@@ -1118,8 +1119,7 @@ s32 ndsRendererSubmitAfterImage(const NDSRendererMatrix20p12 *composed,
         {
             continue;
         }
-        ndsRendererHardwareSetPolyFmt(POLY_ALPHA(alpha) | POLY_CULL_NONE |
-                                      POLY_ID(NDS_AFTERIMAGE_POLY_ID));
+        ndsRendererHardwareSetPolyFmt(POLY_ALPHA(alpha) | POLY_CULL_NONE | number);
         glBegin(GL_TRIANGLES);
         for (corner = 0u; corner < 6u; corner++)
         {

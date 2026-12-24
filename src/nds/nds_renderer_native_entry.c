@@ -1448,6 +1448,7 @@ s32 ndsRendererSubmitNativeEntryEffect(
         light_direction_by_slot[NDS_ENTRY_EFFECT_MATRIX_SLOTS];
     u32 light_direction_valid_slots = 0u;
     u32 root_slot;
+    u32 number;                 /* ndsRendererEntryPartGroupsDraw's */
     u32 initial_prim_color;
     u32 initial_env_color;
     u32 initial_othermode_h;
@@ -1487,6 +1488,7 @@ s32 ndsRendererSubmitNativeEntryEffect(
     {
         NDS_ENTRY_EFFECT_REJECT();
     }
+    number = POLY_ID(ndsRendererNextPolyId());
     root_slot = ndsRendererEntryEffectMatrixSlot(root_index);
     if (root_slot >= NDS_ENTRY_EFFECT_MATRIX_SLOTS)
     {
@@ -2099,11 +2101,7 @@ s32 ndsRendererSubmitNativeEntryEffect(
         use_material_color = ndsRendererHardwareUseMaterialColor(stats);
         use_vertex_color = ndsRendererHardwareUseVertexColor(stats);
         poly_fmt = ndsRendererHardwarePolyFmt(stats, polygon_alpha);
-        if ((root->flags & NDS_ENTRY_ROOT_OWN_POLY_ID) != 0u)
-        {
-            poly_fmt = (poly_fmt & ~(u32)POLY_ID(NDS_RENDERER_POLY_ID_MASK)) |
-                       POLY_ID(NDS_ENTRY_ROOT_OWN_POLY_ID_VALUE);
-        }
+        poly_fmt = (poly_fmt & ~(u32)POLY_ID(NDS_RENDERER_POLY_ID_MASK)) | number;
         /* Lit groups are shaded on the CPU below unless the engine lights
          * them (hw_lit_group); otherwise
          * POLY_FORMAT_LIGHT0 must stay absent even if a previous hardware-lit

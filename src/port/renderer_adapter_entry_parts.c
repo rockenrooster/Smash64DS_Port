@@ -716,7 +716,11 @@ static sb32 ndsFxTreeDraw(NDSFxTree *tree)
 static sb32 ndsRendererAdapterFxTree(DObj *root, u32 kind, GObj *camera_gobj,
                                      u32 initial_geometry_mode)
 {
+    /* The records' polygon numbers count on from tree to tree: the DS draws no
+     * translucent pixel over one of the same number. */
+    static u32 combines;
     NDSFxTree tree;
+    sb32 drew;
 
     tree.variant = 0u;
     if (sNdsRendererAdapterEffectSubmitActive != FALSE)
@@ -725,13 +729,15 @@ static sb32 ndsRendererAdapterFxTree(DObj *root, u32 kind, GObj *camera_gobj,
     }
     tree.base = NULL;
     tree.base_scale_x = 1.0F;
-    tree.combines = 0u;
+    tree.combines = combines;
     tree.root = root;
     tree.cobj = (camera_gobj != NULL) ? CObjGetStruct(camera_gobj) :
         ((gGCCurrentCamera != NULL) ? CObjGetStruct(gGCCurrentCamera) : NULL);
     tree.kind = kind;
     tree.geometry_mode = initial_geometry_mode;
-    return ndsFxTreeDraw(&tree);
+    drew = ndsFxTreeDraw(&tree);
+    combines = tree.combines;
+    return drew;
 }
 
 #if NDS_1P_GAME
