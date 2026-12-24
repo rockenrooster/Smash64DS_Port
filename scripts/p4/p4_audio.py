@@ -14,21 +14,24 @@ the channel rate from the articulation pitch and the note, the channel
 volume from the UCD and articulation volumes, the pause bit from the UCD,
 and the same IMA-ADPCM encoder.
 
-A cue FGM.asm adds with ``add_fgm`` and its own articulation over a vanilla
-sample (PROGRAM_SOUNDS: Roy's down-special charge) is baked by the vanilla
-pack's program renderer instead, root and forks mixed.
+A cue FGM.asm adds with ``add_fgm`` replays the sample of one it added before
+at another note (Lanky's grunts), or runs its own program over a vanilla
+sample or articulation (Roy's down-special charge, Marth's tipper): that one
+is baked by the vanilla pack's program renderer, root and forks mixed.
 
 One choice is the DS's own: Remix's automatic note length (the file size /
 177) is shorter than most of its voice samples; on the N64 the voice rings
 out through its envelope's release after the note ends. The DS cue plays the
 whole sample (its duration is at least the sample's).
 
-Every sound id an enabled content plays (its motion scripts' sound
-commands, its hitbox and taunt-voice overrides, its ported code's FGM
-constants) that neither the vanilla pack nor these rows carry is added too
-(owner 2026-10-18, Crash's up special landing was silent): a Remix id from
-its FGM.asm row, whatever folder declares it; a vanilla id rendered from the
-vanilla tables by the vanilla pack's full-program renderer.
+Every sound id a build can ask for that neither the vanilla pack nor these
+rows carry is added too (played_sound_ids: the original's scripts, attributes
+and C, each enabled content's scripts, attributes, tables and ported code, and
+Kirby's scripts for its power): a Remix id from its FGM.asm row,
+whatever folder declares it; a vanilla id rendered from the vanilla tables by
+the vanilla pack's full-program renderer, or, when its program only forks
+another cue, an alias row. A sound without a cue is silent in the game and
+nothing there says so, so one that is left stops the build.
 
 Output (ROM-derived, so under the ignored build tree only): ``fgm_p4.bin``
 in the vanilla pack's layout with magic ``FGP4`` -- header, 32-byte entries,
@@ -115,74 +118,75 @@ def fgm_ids(bass_out: str) -> dict[str, list[int]]:
     return ids
 
 
-# Sounds a content's ported code plays that FGM.asm adds outside its folder:
-# Peach's Mr. Saturn (items/MrSaturn.asm plays 0x5FD plus 0 to 2) -- his
-# voice (add_sound) and two add_fgm cues whose microcode files replay that
-# sample at other notes (FGM.asm: their sound id and length are hard-coded
-# to mr_saturn_1's). A row is an add_sound name, or (add_fgm name, its
-# microcode file) after the add_sound row whose sample it plays.
-EXTRA_SOUNDS = {
-    "PEACH": ("sounds/misc/mr_saturn_1",
-              ("mr_saturn_2", "sounds/misc/mr_saturn_2"),
-              ("mr_saturn_3", "sounds/misc/mr_saturn_3")),
-}
+# Sounds a content's ported code plays that FGM.asm adds outside its folder,
+# where the code names the first: Peach's Mr. Saturn (items/MrSaturn.asm plays
+# 0x5FD plus 0 to 2), his voice and two add_fgm cues of it at other notes.
+EXTRA_SOUNDS = {"PEACH": ("sounds/misc/mr_saturn_1", "mr_saturn_2", "mr_saturn_3")}
+
+# FGM.asm's first new FGM id and its first new articulation.
+ORIGINAL_FGM_COUNT = 0x2B7
+ORIGINAL_SFX_FGM_COUNT = 0x1D0
+PROGRAM_TYPE = "FGM_TYPE_PROGRAM"
+SOUND_CALL_RE = re.compile(
+    r"^[ \t]*(add_sound|add_sound_advanced|add_fgm|reserve_fgm)\(([^\n]*?)\)[ \t]*(?://[^\n]*)?$", re.M)
 
 
-def extra_sound_rows(fgm_asm: str, content: str) -> list[dict]:
-    """EXTRA_SOUNDS rows for one content: add_sound rows as add_sound_rows
-    reads them; an add_fgm row takes its sample's row with its own name and
-    microcode file."""
-    rows = []
-    sample = None
-    for item in EXTRA_SOUNDS.get(content, ()):
-        if isinstance(item, str):
-            found = [r for r in add_sound_rows(fgm_asm, item.rsplit("/", 1)[0])
-                     if r["name"] == item]
-            if len(found) != 1:
-                raise ValueError(f"{item}: no single add_sound row in FGM.asm")
-            sample = found[0]
-            rows.append(sample)
+def sound_table(fgm_asm: str, ids: dict[str, list[int]]) -> dict[int, dict]:
+    """FGM.asm's sounds by FGM id.
+
+    Its calls are counted as bass counts them: each takes the next FGM id, and
+    each brings an articulation of its own, the next of those -- but an
+    add_fgm that names one (its sfx_id): a vanilla one, or by its number that
+    of a sound added before, whose sample it then plays. `ids` (fgm_ids) is
+    what bass printed: a sound that is not where it says stops the build."""
+    table: dict[int, dict] = {}
+    articulations: dict[int, dict] = {}
+    seen: dict[str, int] = {}
+    fgm_id = ORIGINAL_FGM_COUNT - 1
+    for match in SOUND_CALL_RE.finditer(fgm_asm):
+        call, args = match.group(1), [a.strip() for a in match.group(2).split(",")]
+        fgm_id += 1
+        if call == "reserve_fgm":
             continue
-        name, ucd = item
-        if sample is None or not re.search(
-                r"^\s*add_fgm\(\s*" + re.escape(name) + r"\s*,\s*" + re.escape(ucd) + r"\s*,",
-                fgm_asm, re.M):
-            raise ValueError(f"{name}: no add_fgm row for {ucd} after its sample")
-        rows.append(dict(sample, name=name, ucd_file=ucd, sample=sample["name"]))
-    return rows
+        named = None
+        if call == "add_sound":
+            name, rate, kind, reverb, length = args
+            if kind not in FGM_TYPES:
+                raise ValueError(f"{name}: unknown FGM type {kind}")
+            rate_byte = {"SAMPLE_RATE_16000": 0x20, "SAMPLE_RATE_32000": 0x60}.get(rate)
+            if rate_byte is None:
+                raise ValueError(f"{name}: unknown sample rate {rate}")
+            row = {"name": name, "rate_byte": rate_byte, "type": kind,
+                   "reverb": int(reverb, 0), "length": int(length, 0)}
+        elif call == "add_sound_advanced":
+            name = args[1]
+            row = {"name": name, "type": call}
+        else:
+            name, ucd_file, _size, sfx_id, art_file, _size, sound = args
+            named = int(sfx_id, 0)
+            if named == -1:
+                named = None
+                row = {"name": name, "type": PROGRAM_TYPE, "ucd_file": ucd_file,
+                       "art_file": art_file, "sound": int(sound, 0)}
+            elif named < ORIGINAL_SFX_FGM_COUNT:
+                row = {"name": name, "type": PROGRAM_TYPE, "ucd_file": ucd_file, "articulation": named}
+            else:
+                source = articulations[named]
+                row = dict(source, name=name, ucd_file=ucd_file,
+                           sample=source.get("sample", source["name"]))
+        if named is None:
+            articulations[ORIGINAL_SFX_FGM_COUNT + len(articulations)] = row
+        k = seen.get(name, 0)
+        seen[name] = k + 1
+        if ids.get(name, [])[k:k + 1] != [fgm_id]:
+            raise ValueError(f"{name}: FGM.asm's sound {fgm_id:#x}, but bass.out has {ids.get(name)}")
+        table[fgm_id] = row
+    return table
 
 
 VANILLA_AUDIO = ROOT / "decomp" / "BattleShip-main" / "BattleShip_o2r" / "audio"
 DECODE_CTL = ROOT / "decomp" / "BattleShip-main" / "decomp" / "tools" / "decode_ctl.py"
 SINE_TABLE = ROOT / "decomp" / "BattleShip-main" / "decomp" / "src" / "sys" / "sintable.c"
-
-# Sounds FGM.asm adds with add_fgm(name, ucd, size, -1, sfx, size, sound): a
-# content's own UCD and articulation microcode over a VANILLA sample, so no
-# add_sound row. Roy's down-special charge (Roy.asm DSP_WAIT plays 0x5C0) is
-# Samus's charge shape: it forks vanilla program 673 and climbs sample 0x12B
-# through notes 10-13 under a pitch-sweeping articulation, then loops its
-# last note. The vanilla pack's program renderer bakes it as it bakes the
-# vanilla full-program cues, root and fork mixed (the fork's 90 ticks then
-# pause with the root; BattleShip leaves 673 running through a pause). Its
-# one pass, 600 ticks, outlasts the charge (RoySpecial.asm: one level per
-# 9 frames, forced end at level 21, ~550 ticks), so the loop never sounds.
-PROGRAM_SOUNDS = {"ROY": ("RoyCharge1",)}
-
-
-def program_sound_rows(fgm_asm: str, content: str) -> list[dict]:
-    """PROGRAM_SOUNDS rows: each name's add_fgm call with its own
-    articulation microcode (sfx_id -1) and the vanilla sound it triggers."""
-    rows = []
-    for name in PROGRAM_SOUNDS.get(content, ()):
-        found = re.findall(
-            r"^\s*add_fgm\(\s*" + re.escape(name) + r"\s*,\s*([^,\s]+)\s*,\s*\w+\s*,"
-            r"\s*(-?\w+)\s*,\s*([^,\s]+)\s*,\s*\w+\s*,\s*(\w+)\s*\)", fgm_asm, re.M)
-        if len(found) != 1 or int(found[0][1], 0) != -1:
-            raise ValueError(f"{name}: no single add_fgm row with its own articulation")
-        ucd_file, _sfx_id, art_file, sound = found[0]
-        rows.append({"name": name, "type": "FGM_TYPE_PROGRAM", "ucd_file": ucd_file,
-                     "art_file": art_file, "sound": int(sound, 0)})
-    return rows
 
 
 def vanilla_audio(renderer, extract) -> dict:
@@ -209,19 +213,31 @@ def vanilla_audio(renderer, extract) -> dict:
 
 def program_record(row: dict, fgm_id: int, staging: Path, renderer, extract, codec,
                    vanilla: dict) -> dict:
-    """One PROGRAM_SOUNDS cue: its programs join copies of the vanilla
-    tables (the articulation at the table's end, its trigger on the row's
-    sound -- add_sfx_fgm patches bytes 1-2 so) and the composite renderer
-    bakes the root with its forks at the 32 kHz mixer rate."""
+    """One add_fgm cue that runs its own program: over a vanilla articulation,
+    or over its own, whose trigger plays the row's vanilla sound (add_sfx_fgm
+    patches bytes 1-2 so). Its programs join copies of the vanilla tables, and
+    the composite renderer bakes the root with its forks at the 32 kHz mixer
+    rate. Roy's charge (0x5C0, RoySpecial.asm) is Samus's charge shape: it
+    forks vanilla program 673 (whose 90 ticks then pause with the root;
+    BattleShip leaves 673 running through a pause) and climbs sample 0x12B
+    through notes 10-13, then loops its last note. Its one pass, 600 ticks,
+    outlasts the charge (one level per 9 frames, forced end at level 21, ~550
+    ticks), so the loop never sounds."""
     ucd = extract._disassemble_ucd_entry((staging / "src" / f"{row['ucd_file']}.bin").read_bytes())
-    art = extract._disassemble_entry((staging / "src" / f"{row['art_file']}.bin").read_bytes())
     ucd_table = dict(vanilla["ucd"], entries=list(vanilla["ucd"]["entries"]))
     art_table = dict(vanilla["articulations"], entries=list(vanilla["articulations"]["entries"]))
-    art_id = len(art_table["entries"])
     program_id = len(ucd_table["entries"])
+    if "articulation" in row:
+        art_id = row["articulation"]
+        art = art_table["entries"][art_id]["program"]
+        sound = last(art, "trigger")
+    else:
+        art_id = len(art_table["entries"])
+        sound = row["sound"]
+        art = extract._disassemble_entry((staging / "src" / f"{row['art_file']}.bin").read_bytes())
+        art = [["trigger", sound] + list(r[2:]) if r[0] == "trigger" else r for r in art]
+        art_table["entries"].append({"idx": art_id, "program": art})
     ucd = [["set_articulation", art_id] if r[0] == "set_articulation" else r for r in ucd]
-    art = [["trigger", row["sound"]] + list(r[2:]) if r[0] == "trigger" else r for r in art]
-    art_table["entries"].append({"idx": art_id, "program": art})
     ucd_table["entries"].append({"idx": program_id, "name": row["name"], "program": ucd})
     pcm, meta = renderer.render_fgm_composite_aot(
         program_id, ucd_table, art_table, vanilla["modulators"], vanilla["instrument"],
@@ -252,7 +268,7 @@ def program_record(row: dict, fgm_id: int, staging: Path, renderer, extract, cod
         "ima": ima,
         "ucd_program": ucd,
         "articulation_program": art,
-        "source_sound": row["sound"],
+        "source_sound": sound,
         "voice_programs": meta["voice_program_ids"],
         "ima_snr_db": metrics["ima_snr_db"],
     }
@@ -260,10 +276,13 @@ def program_record(row: dict, fgm_id: int, staging: Path, renderer, extract, cod
 
 BASE_PACK = ROOT / "assets" / "audio" / "fgm_phase_pack_ima.bin"
 PORT_SRC = ROOT / "src" / "port"
-# Motion-script sound commands (remix_export.py EVENTS / REMIX_CUSTOM) and
-# how each carries its id.
+# The motion-script commands (remix_export.py EVENTS / REMIX_CUSTOM) whose low
+# 26 bits are a sound's id, and those of a sound's name that ask for none: the
+# loop to stop, a level, and the smash voice (one of the attributes' three).
 SOUND_OPS_26 = ("PlayFGM", "PlayFGMStoreInfo", "PlayVoiceStoreInfo",
                 "PlayLoopSFXStoreInfo", "PlayLoopVoiceStoreInfo")
+SOUND_OPS_NONE = ("StopLoopSFX", "SetAttackCollSoundLevel", "PlaySmashVoice")
+NO_SOUND = 0x2B7                  # nSYAudioFGMVoiceEnd: an attribute without a sound
 VANILLA_FGM_IDS = 688             # the vanilla pack's id space (nds_audio_fgm.c)
 
 
@@ -277,35 +296,94 @@ def base_pack_ids() -> set[int]:
     return {struct.unpack_from("<H", data, 16 + 32 * i)[0] for i in range(count)}
 
 
-def played_sound_ids(export_root: Path, contents: list[str]) -> dict[int, list[str]]:
-    """Every sound id the listed contents play: their exports' motion
-    scripts and their ported code's FGM constants (src/port/nds_p4_<name>.c)."""
-    played: dict[int, list[str]] = {}
+def script_sound_ids(blocks, image) -> list[tuple[int, str]]:
+    """(id, where) of every sound the blocks of an export (remix_export.py) ask
+    for. `image` (remix_rom.Rom) holds what a command only points at."""
 
-    def note(fgm_id: int, where: str) -> None:
-        if 0 <= fgm_id < 0xFFFF:
-            played.setdefault(fgm_id, []).append(where)
+    def halfwords(at: str, offset: int, count: int) -> tuple[int, ...]:
+        space, *where = at.split(":")
+        where = [int(v, 0) for v in where]
+        data = (image.read_ram(where[0] + offset, 2 * count) if space == "ram" else
+                image.file_bytes(where[0])[where[1] + offset:where[1] + offset + 2 * count])
+        return struct.unpack(f">{count}H", data)
 
-    for name in dict.fromkeys(EXPORT_DIRS[c] for c in contents):
-        events = export_root / name / "events.json"
-        if events.exists():
-            for block in json.loads(events.read_text(encoding="utf-8"))["blocks"].values():
-                for cmd in block["commands"]:
-                    op, words = cmd["op"], cmd["words"]
-                    where = f"{name} {block.get('label') or block['start']} {op}"
-                    if op in SOUND_OPS_26:
-                        note(words[0] & 0x3FFFFFF, where)
-                    elif op == "RemixSetHitboxFGM" and (words[0] & 0xFFFF) != 0xFFFF:
-                        note(words[0] & 0x7FFF, where)
-                    elif op == "RemixLVoiceSFX":
-                        note(words[0] & 0xFFFF, where)
-                        if len(words) > 1:
-                            note(words[1] & 0xFFFF, where)
+    found = []
+    for block in blocks:
+        for cmd in block["commands"]:
+            op, word = cmd["op"], cmd["words"][0]
+            if op in SOUND_OPS_26:
+                played = (word & 0x3FFFFFF,)
+            elif op == "RemixSetHitboxFGM":
+                played = (word & 0x7FFF,) if (word & 0xFFFF) != 0xFFFF else ()
+            elif op == "RemixLVoiceSFX":
+                # The voice, and the one while the taunt button is held.
+                played = (word & 0xFFFF, *halfwords(cmd["at"], 6, 1))
+            elif op == "RemixRandomSFX":
+                played = halfwords(cmd["data"], 0, word & 0xFF)
+            elif re.search("Play|FGM|Voice|SFX|Sound", op) and op not in SOUND_OPS_NONE:
+                raise ValueError(f"{cmd['at']}: {op}: a sound command this census does not know")
+            else:
+                continue
+            where = f"{block.get('label') or block['start']} {op}"
+            found += [(fgm_id, where) for fgm_id in played]
+    return found
+
+
+def played_sound_ids(staging: Path, export_root: Path, contents: list[str]) -> dict[int, list[str]]:
+    """Every sound id a build with the listed contents can ask for, and where, but
+    for those that only the port's own C names (check-fgm-pack-coverage.py)."""
+    sys.path.insert(0, str(ROOT / "scripts" / "sfx"))
+    import data_sound_ids  # noqa: E402
+    import ft_layout  # noqa: E402
+    import p4_kirby  # noqa: E402
+    import remix_rom  # noqa: E402
+
+    played = data_sound_ids.original_sound_ids()
+
+    def note(name: str, rows) -> None:
+        for fgm_id, where in rows:
+            played.setdefault(fgm_id, []).append(f"{name} {where}")
+
+    def export(name: str, part: str) -> dict:
+        return json.loads((export_root / name / f"{part}.json").read_text(encoding="utf-8"))
+
+    image = remix_rom.Rom(staging / "ssb64asm.z64")
+    layout = ft_layout.layout()
+    generator = p4_kirby.G
+    names = list(dict.fromkeys(EXPORT_DIRS[c] for c in contents))
+    for name in names:
+        resolved = export(name, "resolved")
+        # An authored content (P6): its own main file, and its base's sounds
+        # sent to its own cues.
+        own = p4_kirby.content_rom(image, export_root / name)
+        cues = {int(k): v for k, v in ((resolved.get("authored") or {}).get("fgm_map") or {}).items()}
+        rows = script_sound_ids(export(name, "events")["blocks"].values(), own)
+        main, at = resolved["descriptor"]["file_ids"][0], resolved["descriptor"]["o_attributes"]
+        for field, count in generator.ATTRIBUTE_SOUNDS:
+            values = struct.unpack_from(f">{count}H", own.file_bytes(main), at + layout[f"FTAttributes.{field}"])
+            rows += [(v, f"attribute {field}") for v in values if v != NO_SOUND]
+        present = generator.present_rows(image, resolved["kind_tables"])
+        rows += [(present[key], key) for key in ("announce_fgm", "crowd_chant_fgm")]
+        note(name, [(cues.get(fgm_id, fgm_id), where) for fgm_id, where in rows])
         code = PORT_SRC / f"nds_p4_{name}.c"
         if code.exists():
-            for m in re.finditer(r"^#define\s+(\w*FGM\w*)\s+(0x[0-9A-Fa-f]+|\d+)u?\s",
-                                 code.read_text(encoding="utf-8", errors="replace"), re.M):
-                note(int(m.group(2), 0), f"{name} {m.group(1)}")
+            text = code.read_text(encoding="utf-8", errors="replace")
+            note(name, [(int(m.group(2), 0), m.group(1)) for m in re.finditer(
+                r"^#define\s+(\w*FGM\w*)\s+(0x[0-9A-Fa-f]+|\d+)u?\s", text, re.M)])
+            note(name, [(int(m.group(2), 0), m.group(1)) for m in re.finditer(
+                r"\(\s*(nFTMotionEventPlay\w+)\s*,\s*(0x[0-9A-Fa-f]+|\d+)u?\s*\)", text)])
+    # Kirby's scripts for the powers of these contents.
+    kirby, blocks = export("kirby", "resolved"), export("kirby", "events")["blocks"]
+    scripts = {m["index"]: m["script"] for m in kirby["motions"]}
+    for status, _power in p4_kirby.power_statuses(kirby, names):
+        script = scripts.get(status["motion_id"], generator.NO_SCRIPT)
+        reached, pending = {}, [f"ram:{script:#010x}"] if script != generator.NO_SCRIPT else []
+        while pending:
+            key = pending.pop()
+            if key not in reached:
+                reached[key] = blocks[key]
+                pending += [edge["to"] for edge in blocks[key]["edges"]]
+        note(f"kirby {status['name']}", script_sound_ids(reached.values(), image))
     return played
 
 
@@ -322,14 +400,19 @@ def vanilla_alias(fgm_id: int, vanilla: dict) -> int | None:
 
 def vanilla_record(fgm_id: int, renderer, codec, vanilla: dict) -> dict:
     """A vanilla cue the vanilla pack does not carry, rendered whole from
-    the vanilla tables (as its full-program cues are)."""
+    the vanilla tables (as its full-program cues are): at the mixer's 32 kHz,
+    or at half that when its body would be larger than any cue of that pack
+    (the snores of dizzy fighters, whose samples play at 16 kHz)."""
     ucd = vanilla["ucd"]["entries"][fgm_id]["program"]
-    pcm, meta = renderer.render_fgm_composite_aot(
-        fgm_id, vanilla["ucd"], vanilla["articulations"], vanilla["modulators"],
-        vanilla["instrument"], vanilla["ctl_by_offset"], vanilla["tbl"], codec,
-        vanilla["sine"], output_rate=renderer.FGM_OUTPUT_RATE)
-    while len(pcm) > 1 and pcm[-1] == 0:
-        pcm.pop()
+    for rate in (renderer.FGM_OUTPUT_RATE, renderer.FGM_OUTPUT_RATE // 2):
+        pcm, meta = renderer.render_fgm_composite_aot(
+            fgm_id, vanilla["ucd"], vanilla["articulations"], vanilla["modulators"],
+            vanilla["instrument"], vanilla["ctl_by_offset"], vanilla["tbl"], codec,
+            vanilla["sine"], output_rate=rate)
+        while len(pcm) > 1 and pcm[-1] == 0:
+            pcm.pop()
+        if len(pcm) // 2 + 4 <= renderer.MAX_CUE_IMA_BYTES:
+            break
     ima = renderer.ima_encode(pcm)
     metrics = renderer.audio_metrics(pcm, renderer.ima_decode(ima, len(pcm)))
     if metrics["ima_snr_db"] < 14.0:
@@ -354,35 +437,6 @@ def vanilla_record(fgm_id: int, renderer, codec, vanilla: dict) -> dict:
         "voice_programs": meta["voice_program_ids"],
         "ima_snr_db": metrics["ima_snr_db"],
     }
-
-
-def add_sound_rows(fgm_asm: str, content_dir: str | None) -> list[dict]:
-    """FGM.asm's add_sound calls for one content (every call when
-    `content_dir` is None), in declaration order."""
-    rows = []
-    pattern = re.compile(
-        r"^\s*add_sound\(\s*([^,\n]+?)\s*,\s*(\w+)\s*,\s*(\w+)\s*,\s*(-?\w+)\s*,\s*(-?\w+)\s*\)",
-        re.M)
-    for match in pattern.finditer(fgm_asm):
-        name, rate, kind, reverb, length = match.groups()
-        if (content_dir is not None) and not name.startswith(content_dir + "/"):
-            continue
-        if kind not in FGM_TYPES:
-            raise ValueError(f"{name}: unknown FGM type {kind}")
-        rate_byte = {"SAMPLE_RATE_16000": 0x20, "SAMPLE_RATE_32000": 0x60}.get(rate)
-        if rate_byte is None:
-            raise ValueError(f"{name}: unknown sample rate {rate}")
-        rows.append({
-            "name": name,
-            "rate_byte": rate_byte,
-            "type": kind,
-            "reverb": int(reverb, 0),
-            "length": int(length, 0),
-        })
-    for match in re.finditer(r"^\s*add_sound_advanced\(\s*([^,\s]+)", fgm_asm, re.M):
-        if (content_dir is not None) and match.group(1).startswith(content_dir + "/"):
-            raise ValueError(f"{match.group(1)}: add_sound_advanced is not ported")
-    return rows
 
 
 def read_aifc(path: Path) -> dict:
@@ -451,171 +505,146 @@ def last(program: list[list], op: str, default=None):
     return value
 
 
-def build(staging: Path, contents: list[str], out_dir: Path,
-          export_root: Path | None = None) -> dict:
-    """One pack with every listed content's cues (each FGM id once), and
-    every id they play that no pack carries (played_sound_ids)."""
+def sample_record(row: dict, fgm_id: int, staging: Path, renderer, extract, codec) -> dict:
+    """A cue of a Remix sample (add_sound), or an add_fgm cue that replays one."""
+    aifc = read_aifc(staging / "src" / f"{row.get('sample', row['name'])}.aifc")
+    # FGM.asm: an explicit length, else the file's FORM size / 177.
+    length = row["length"] if row["length"] != -1 else aifc["form_size"] // 177
+    ucd_bytes, art_bytes = templates(row["rate_byte"], row["type"], row["reverb"],
+                                     length, 0x1F0, fgm_id)
+    if "ucd_file" in row:
+        # An add_fgm cue: its own microcode over its sample's articulation.
+        ucd_bytes = (staging / "src" / f"{row['ucd_file']}.bin").read_bytes()
+    ucd = extract._disassemble_ucd_entry(ucd_bytes)
+    art = extract._disassemble_entry(art_bytes)
+    notes = [r for r in ucd if r[0] == "note"]
+    pitch = last(art, "pitch", 0)
+    art_volume = last(art, "vol", 127)
+    ucd_volume = last(ucd, "set_volume", 255)
+    unk1f = last(ucd, "set_unk1F", 0)
+    if not notes or any(n[1] != notes[0][1] for n in notes):
+        raise ValueError(f"{row['name']}: notes {notes} change pitch")
+    tick_us = renderer.FGM_TIMER_MICROSECONDS
+    frequency = renderer.note_frequency_hz(pitch, notes[0][1])
+    volume = renderer.ds_volume(ucd_volume, art_volume)
+    pcm = codec.adpcm_decode(aifc["vadpcm"], aifc["book"]["entries"],
+                             aifc["book"]["order"], aifc["book"]["npredictors"])
+    note_samples = [round(n[3] * tick_us * frequency / 1_000_000) for n in notes]
+    if len(notes) == 1:
+        runtime_pcm = list(pcm)
+    else:
+        # Each note restarts the sample (a new voice per note): lay the
+        # sample at each note's start, silence between.
+        runtime_pcm = []
+        for count in note_samples:
+            part = list(pcm[:count])
+            runtime_pcm.extend(part + [0] * (count - len(part)))
+    while len(runtime_pcm) > 1 and runtime_pcm[-1] == 0:
+        runtime_pcm.pop()
+    sample_ticks = math.ceil(len(runtime_pcm) * 1_000_000 / (frequency * tick_us))
+    duration = max(sum(n[3] for n in notes), sample_ticks)
+    ima = renderer.ima_encode(runtime_pcm)
+    decoded = renderer.ima_decode(ima, len(runtime_pcm))
+    metrics = renderer.audio_metrics(runtime_pcm, decoded)
+    if metrics["ima_snr_db"] < 14.0:
+        ima = renderer.ima_encode_lookahead(runtime_pcm)
+        decoded = renderer.ima_decode(ima, len(runtime_pcm))
+        metrics = renderer.audio_metrics(runtime_pcm, decoded)
+    if len(ima) > P4_MAX_CUE_IMA_BYTES:
+        raise ValueError(f"{row['name']}: {len(ima)} B IMA exceeds the P4 cue bound")
+    return {
+        "id": fgm_id,
+        "name": row["name"],
+        "type": row["type"],
+        "flags": FLAG_PAUSE_WITH_GAME if (unk1f & 0x80) else 0,
+        "frequency": frequency,
+        "volume": volume,
+        "pan": 64,
+        "duration_ticks": duration,
+        "note_ticks": [n[3] for n in notes],
+        "sample_count": len(runtime_pcm),
+        "ima": ima,
+        "ucd_program": ucd,
+        "articulation_program": art,
+        "source_frames": aifc["comm"]["frames"],
+        "ima_snr_db": metrics["ima_snr_db"],
+    }
+
+
+def plan(staging: Path, contents: list[str], export_root: Path, vanilla: dict) -> dict:
+    """What the pack holds, before anything is rendered: `sounds`, the FGM.asm
+    row of each Remix id; `vanilla`, the vanilla ids; `aliases`, (id, the cue it
+    only forks); `authored`, the contents with cues of their own (P6) and
+    `authored_ids`, theirs. `played` is played_sound_ids. The contents' own
+    sounds are all in it (their folder's), and every other id that is played and
+    that the vanilla pack does not carry. One without any stops the build."""
+    sys.path.insert(0, str(ROOT / "scripts" / "p6"))
+    import p6_audio  # noqa: E402
+
+    names = [EXPORT_DIRS[c] for c in contents]
+    authored = [name for name in names if "base" in p4_contents.row_of(name, _REGISTRY)]
+    authored_ids = {i for name in authored for i in p6_audio.cue_ids(name).values()}
+    named = fgm_ids((staging / "bass.out").read_text(encoding="utf-8", errors="replace"))
+    table = sound_table((staging / "src" / "FGM.asm").read_text(encoding="utf-8"), named)
+    sounds: set[int] = set()
+    sources = list(dict.fromkeys(SOURCES[c] for c in contents))
+    for source in sources:
+        own = {i for i, row in table.items() if row["name"].startswith(CONTENT_DIRS[source] + "/")}
+        if not own:
+            raise ValueError(f"{source}: no add_sound rows in FGM.asm")
+        sounds |= own
+        for name in EXTRA_SOUNDS.get(source, ()):
+            if len(named.get(name, ())) != 1:
+                raise ValueError(f"{name}: no single FGM_ID in bass.out")
+            sounds |= set(named[name])
+    base_ids = base_pack_ids()
+    played = played_sound_ids(staging, export_root, contents)
+    vanilla_ids: set[int] = set()
+    aliases = []
+    lost = []
+    for fgm_id in sorted(played.keys() - base_ids - sounds - authored_ids):
+        if fgm_id in table:
+            sounds.add(fgm_id)
+        elif fgm_id < VANILLA_FGM_IDS:
+            target = vanilla_alias(fgm_id, vanilla)
+            if target is not None:
+                aliases.append((fgm_id, target))
+            if target not in base_ids:
+                vanilla_ids.add(fgm_id if target is None else target)
+        else:
+            lost.append(f"{fgm_id:#x} ({played[fgm_id][0]})")
+    lost += [f"{i:#x} ({table[i]['name']}: add_sound_advanced is not ported)"
+             for i in sorted(sounds) if table[i]["type"] == "add_sound_advanced"]
+    if lost:
+        raise ValueError("no cue for " + ", ".join(lost))
+    return {"sources": sources, "authored": authored, "authored_ids": authored_ids,
+            "sounds": {i: table[i] for i in sorted(sounds)}, "vanilla": sorted(vanilla_ids),
+            "aliases": aliases, "played": played}
+
+
+def build(staging: Path, contents: list[str], out_dir: Path, export_root: Path) -> dict:
+    """One pack with the cues of `plan`, each FGM id once."""
     renderer = load_module(RENDERER, "fgm_phase_pack_renderer")
     extract = load_module(EXTRACT_FGM, "extract_fgm")
     sys.path.insert(0, str(ROOT / "scripts" / "sfx"))
     import vadpcm_decode  # noqa: E402
 
-    ids = fgm_ids((staging / "bass.out").read_text(encoding="utf-8", errors="replace"))
-    fgm_asm = (staging / "src" / "FGM.asm").read_text(encoding="utf-8")
-    rows = []
-    programs = []
-    authored = [EXPORT_DIRS[c] for c in contents
-                if "base" in p4_contents.row_of(EXPORT_DIRS[c], _REGISTRY)]
-    tokens = list(contents)
-    contents = list(dict.fromkeys(SOURCES[c] for c in contents))
-    for content in contents:
-        content_rows = add_sound_rows(fgm_asm, CONTENT_DIRS[content])
-        if not content_rows:
-            raise ValueError(f"{content}: no add_sound rows in FGM.asm")
-        rows += content_rows + extra_sound_rows(fgm_asm, content)
-        programs += program_sound_rows(fgm_asm, content)
-    # Played ids no pack carries (played_sound_ids): a Remix id's add_sound
-    # row by its FGM_ID (any folder), a vanilla id rendered below.
-    vanilla_missing = []
-    added = {}
-    unresolved = []
-    if export_root is not None:
-        planned = set()
-        uses_by_name: dict[str, int] = {}
-        for row in rows:
-            k = uses_by_name.get(row["name"], 0)
-            uses_by_name[row["name"]] = k + 1
-            named = ids.get(row["name"], [])
-            if k < len(named):
-                planned.add(named[k])
-        planned |= {ids[r["name"]][0] for r in programs if ids.get(r["name"])}
-        have = base_pack_ids() | planned
-        id_rows = {}
-        all_rows = add_sound_rows(fgm_asm, None)
-        seen: dict[str, int] = {}
-        for row in all_rows:
-            k = seen.get(row["name"], 0)
-            seen[row["name"]] = k + 1
-            named = ids.get(row["name"], [])
-            if k < len(named):
-                id_rows[named[k]] = row
-        for fgm_id, where in sorted(played_sound_ids(export_root, tokens).items()):
-            if fgm_id in have:
-                continue
-            if fgm_id < VANILLA_FGM_IDS:
-                vanilla_missing.append(fgm_id)
-                added[fgm_id] = where
-            elif fgm_id in id_rows:
-                rows.append(dict(id_rows[fgm_id], fgm_id=fgm_id))
-                added[fgm_id] = where
-            else:
-                unresolved.append((fgm_id, where))
-    tick_us = renderer.FGM_TIMER_MICROSECONDS
+    vanilla = vanilla_audio(renderer, extract)
+    planned = plan(staging, contents, export_root, vanilla)
     records = []
-    uses: dict[str, int] = {}
-    for row in rows:
-        use = uses.get(row["name"], 0)
-        uses[row["name"]] = use + 1
-        named = ids.get(row["name"], [])
-        if "fgm_id" in row:
-            fgm_id = row["fgm_id"]
-        elif use >= len(named):
-            raise ValueError(f"{row['name']}: no FGM_ID in bass.out")
-        else:
-            fgm_id = named[use]
-        aifc = read_aifc(staging / "src" / f"{row.get('sample', row['name'])}.aifc")
-        # FGM.asm: an explicit length, else the file's FORM size / 177.
-        length = row["length"] if row["length"] != -1 else aifc["form_size"] // 177
-        ucd_bytes, art_bytes = templates(row["rate_byte"], row["type"], row["reverb"],
-                                         length, 0x1F0, fgm_id)
-        if "ucd_file" in row:
-            # An add_fgm cue: its own microcode over its sample's articulation.
-            ucd_bytes = (staging / "src" / f"{row['ucd_file']}.bin").read_bytes()
-        ucd = extract._disassemble_ucd_entry(ucd_bytes)
-        art = extract._disassemble_entry(art_bytes)
-        notes = [r for r in ucd if r[0] == "note"]
-        pitch = last(art, "pitch", 0)
-        art_volume = last(art, "vol", 127)
-        ucd_volume = last(ucd, "set_volume", 255)
-        unk1f = last(ucd, "set_unk1F", 0)
-        if not notes or any(n[1] != notes[0][1] for n in notes):
-            raise ValueError(f"{row['name']}: notes {notes} change pitch")
-        frequency = renderer.note_frequency_hz(pitch, notes[0][1])
-        volume = renderer.ds_volume(ucd_volume, art_volume)
-        pcm = vadpcm_decode.adpcm_decode(aifc["vadpcm"], aifc["book"]["entries"],
-                                         aifc["book"]["order"], aifc["book"]["npredictors"])
-        note_samples = [round(n[3] * tick_us * frequency / 1_000_000) for n in notes]
-        if len(notes) == 1:
-            runtime_pcm = list(pcm)
-        else:
-            # Each note restarts the sample (a new voice per note): lay the
-            # sample at each note's start, silence between.
-            runtime_pcm = []
-            for count in note_samples:
-                part = list(pcm[:count])
-                runtime_pcm.extend(part + [0] * (count - len(part)))
-        while len(runtime_pcm) > 1 and runtime_pcm[-1] == 0:
-            runtime_pcm.pop()
-        sample_ticks = math.ceil(len(runtime_pcm) * 1_000_000 / (frequency * tick_us))
-        duration = max(sum(n[3] for n in notes), sample_ticks)
-        ima = renderer.ima_encode(runtime_pcm)
-        decoded = renderer.ima_decode(ima, len(runtime_pcm))
-        metrics = renderer.audio_metrics(runtime_pcm, decoded)
-        if metrics["ima_snr_db"] < 14.0:
-            ima = renderer.ima_encode_lookahead(runtime_pcm)
-            decoded = renderer.ima_decode(ima, len(runtime_pcm))
-            metrics = renderer.audio_metrics(runtime_pcm, decoded)
-        if len(ima) > P4_MAX_CUE_IMA_BYTES:
-            raise ValueError(f"{row['name']}: {len(ima)} B IMA exceeds the P4 cue bound")
-        records.append({
-            "id": fgm_id,
-            "name": row["name"],
-            "type": row["type"],
-            "flags": FLAG_PAUSE_WITH_GAME if (unk1f & 0x80) else 0,
-            "frequency": frequency,
-            "volume": volume,
-            "pan": 64,
-            "duration_ticks": duration,
-            "note_ticks": [n[3] for n in notes],
-            "sample_count": len(runtime_pcm),
-            "ima": ima,
-            "ucd_program": ucd,
-            "articulation_program": art,
-            "source_frames": aifc["comm"]["frames"],
-            "ima_snr_db": metrics["ima_snr_db"],
-        })
-    vanilla = vanilla_audio(renderer, extract) if (programs or vanilla_missing) else None
-    aliases = []
-    base_ids = base_pack_ids() if vanilla_missing else set()
-    for fgm_id in vanilla_missing:
-        target = vanilla_alias(fgm_id, vanilla)
-        if target is not None:
-            if (target not in base_ids) and (target not in {r["id"] for r in records}):
-                records.append(vanilla_record(target, renderer, vadpcm_decode, vanilla))
-            aliases.append((fgm_id, target))
-            continue
-        try:
-            records.append(vanilla_record(fgm_id, renderer, vadpcm_decode, vanilla))
-        except (ValueError, KeyError, IndexError) as error:
-            print(f"p4 audio: vanilla FGM {fgm_id:#x} not rendered: {error}", file=sys.stderr)
-    for row in programs:
-        named = ids.get(row["name"], [])
-        if len(named) != 1:
-            raise ValueError(f"{row['name']}: no single FGM_ID in bass.out")
-        records.append(program_record(row, named[0], staging, renderer, extract,
-                                      vadpcm_decode, vanilla))
-
+    for fgm_id, row in planned["sounds"].items():
+        records.append(
+            program_record(row, fgm_id, staging, renderer, extract, vadpcm_decode, vanilla)
+            if row["type"] == PROGRAM_TYPE else
+            sample_record(row, fgm_id, staging, renderer, extract, vadpcm_decode))
+    for fgm_id in planned["vanilla"]:
+        records.append(vanilla_record(fgm_id, renderer, vadpcm_decode, vanilla))
     # P6 authored contents' own cues (scripts/p6/p6_audio.py: local
     # recordings, ids in each content's window).
-    sys.path.insert(0, str(ROOT / "scripts" / "p6"))
     import p6_audio  # noqa: E402
-    for name in authored:
+    for name in planned["authored"]:
         records += p6_audio.records(name, renderer)
-
-    for fgm_id, where in unresolved:
-        if all(r["id"] != fgm_id for r in records):
-            print(f"p4 audio: {fgm_id:#x} played ({where[0]}) has no FGM.asm row",
-                  file=sys.stderr)
+    aliases, played = planned["aliases"], planned["played"]
     records.sort(key=lambda r: r["id"])
     if len({r["id"] for r in records}) != len(records):
         raise ValueError("two contents add the same FGM id")
@@ -652,8 +681,8 @@ def build(staging: Path, contents: list[str], out_dir: Path,
         + "".join(f"    X({a:#x}u, {t:#x}u) \\\n" for a, t in aliases) + "\n",
         encoding="utf-8", newline="\n")
     manifest = {
-        "format": "FGP4", "version": PACK_VERSION, "contents": contents,
-        "added_played_ids": {f"{k:#x}": v[:4] for k, v in sorted(added.items())},
+        "format": "FGP4", "version": PACK_VERSION, "contents": planned["sources"],
+        "played_ids": {f"{r['id']:#x}": played[r["id"]][:4] for r in records if r["id"] in played},
         "aliases": {f"{a:#x}": f"{t:#x}" for a, t in aliases},
         "pack_bytes": len(pack), "pack_sha256": hashlib.sha256(pack).hexdigest(),
         "entries": [{k: v for k, v in r.items() if k != "ima"} for r in records],
