@@ -336,7 +336,6 @@ SECTIONS {
 		*(.text.ndsGxsSendTicks)
 		*(.text.ndsPlatformTicksUntilVBlank)
 		*(.text.ndsRendererSetParticleCamera)
-		*(.text.ndsRendererHardwareFoxBlasterGlowName)
 		*(.text.ndsRendererHardwareParticleAtlasName)
 		*(.text.ndsRendererHardwareWhispyNativeName)
 		*(.text.ndsRendererSetParticleNoDepth)
