@@ -3036,6 +3036,10 @@ static void ndsParticleDrawFoxBlasterGlowAOT(
     u32 live = 0u;
     u32 index;
 
+    if (sNdsFoxBlasterGlowAOTCount != 0u)
+    {
+        ndsRendererSetWhispyNativeBasis(right, up);
+    }
     for (index = 0u; index < sNdsFoxBlasterGlowAOTCount; index++)
     {
         NDSFoxBlasterGlowAOT glow = sNdsFoxBlasterGlowAOT[index];
@@ -3343,11 +3347,7 @@ static sb32 ndsParticleSetCurrentCamera(Vec3f *right, Vec3f *up)
      * BIT-EXACT BY CONSTRUCTION: the same float arithmetic produces the cached
      * value; a hit replays it rather than approximating it. The A/B for this
      * change therefore predicts ZERO differing pixels, which is a falsifiable
-     * claim rather than a fidelity budget.
-     *
-     * The xobjs_num == 0 branch is deliberately NOT cached. It has no sqrtf and
-     * no concat, it keys on viewport fields this key does not carry, and
-     * caching it would buy nothing while widening what the key has to prove. */
+     * claim rather than a fidelity budget. */
     key.cobj = cobj;
     key.xobjs_num = cobj->xobjs_num;
     key.kind_fold = ndsParticleCameraKindFold(cobj);
@@ -3441,18 +3441,7 @@ static sb32 ndsParticleSetCurrentCamera(Vec3f *right, Vec3f *up)
     }
     if (cobj->xobjs_num == 0)
     {
-        if (ndsParticleFlatCamera(cobj, &projection, &modelview) == FALSE)
-        {
-            return FALSE;
-        }
-        ndsRendererSetParticleCamera(&projection, &modelview);
-        right->x = 1.0F;
-        right->y = 0.0F;
-        right->z = 0.0F;
-        up->x = 0.0F;
-        up->y = -1.0F;
-        up->z = 0.0F;
-        return TRUE;
+        return FALSE;           /* the HUD's: ndsParticleBeginFlatPass */
     }
     else
     {
@@ -4405,6 +4394,8 @@ typedef struct NDSParticlePass
     u32 atlas_name;
     u32 link;
     sb32 view_space;
+    /* The axes are set for ndsRendererSubmitWhispyNativeQuad. */
+    sb32 whispy_axes;
     u32 whispy_native_names[3];
     u32 whispy_lean_source_frames;
     u32 whispy_lean_use_mask;
@@ -4711,6 +4702,11 @@ ndsParticleDrawOne(NDSParticlePass *pass, LBParticle *pc)
                 pc, &world_pos, &mirror_mask);
             if (transform_ok != FALSE)
             {
+                if (pass->whispy_axes == FALSE)
+                {
+                    ndsRendererSetWhispyNativeBasis(&pass->right, &pass->up);
+                    pass->whispy_axes = TRUE;
+                }
                 pass->whispy_lean_fixed_transforms++;
                 submit_result = ndsRendererSubmitWhispyNativeQuad(
                     texture_name, (u32)pc->texture_id,
@@ -5045,6 +5041,19 @@ ndsParticleDrawLink(NDSParticlePass *pass, LBParticle *pc)
     }
 }
 
+/* The HUD's pass, for which the viewport is the camera: a view pass as the battle's. */
+static sb32 ndsParticleBeginFlatPass(void)
+{
+    const CObj *const cobj = (gGCCurrentCamera != NULL) ?
+        CObjGetStruct(gGCCurrentCamera) : NULL;
+    NDSRendererMatrix20p12 projection;
+    NDSRendererMatrix20p12 view;
+
+    return ((cobj != NULL) && (cobj->xobjs_num == 0) &&
+            (ndsParticleFlatCamera(cobj, &projection, &view) != FALSE)) ?
+        ndsRendererBeginParticleViewPass(&projection, &view) : FALSE;
+}
+
 static void ndsLbParticleDrawTexturesBody(GObj *gobj)
 {
     NDSParticlePass pass = { .atlas_name = 0u };
@@ -5117,7 +5126,8 @@ static void ndsLbParticleDrawTexturesBody(GObj *gobj)
     ndsParticleHeavyLodDecide();
     pass.atlas_name = ndsRendererHardwareParticleAtlasName();
     if ((pass.atlas_name != 0u) &&
-        (ndsRendererAdapterBeginParticleViewPass(gGCCurrentCamera) != FALSE))
+        ((ndsRendererAdapterBeginParticleViewPass(gGCCurrentCamera) != FALSE) ||
+         (ndsParticleBeginFlatPass() != FALSE)))
     {
         /* LBTransform still supplies source world centres and signed X/Y
          * magnitudes. In the view-space pass those magnitudes scale two axes,
@@ -5136,7 +5146,6 @@ static void ndsLbParticleDrawTexturesBody(GObj *gobj)
     {
         u32 texture;
 
-        ndsRendererSetWhispyNativeBasis(&pass.right, &pass.up);
         for (texture = 0u; texture < ARRAY_COUNT(pass.whispy_native_names);
              texture++)
         {

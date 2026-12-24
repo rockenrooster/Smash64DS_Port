@@ -92,6 +92,7 @@ static const NDSParticleQuadFrame *ndsParticleQuadFrameFor(u32 id, u32 frame) { 
 static u32 ndsRendererHardwareParticleAtlasNameForSheet(u32 sheet) { return 100u + sheet; }
 static u32 ndsRendererHardwareWhispyNativeName(u32 t) { return 200u + t; }
 static s32 ndsRendererSubmitWhispyNativeQuad() { return 1; }
+static void ndsRendererSetWhispyNativeBasis(const Vec3f *r, const Vec3f *u) { (void)r; (void)u; }
 static sb32 ndsBattleHudSubmitScoreParticle(u32 f, f32 x, f32 y, f32 s) { (void)f; (void)x; (void)y; (void)s; return 1; }
 static u32 gNdsParticleSubmitFailCount, gNdsParticleQuadStrideCount, gNdsWhispyNativeTextureMissCount,
     gNdsParticleQuadMissCount, gNdsParticleQuadMissMask[2], gNdsParticleQuadMissFrameMask, gNdsParticleQuadSheetBreaks,
@@ -123,12 +124,9 @@ typedef struct { u32 words[NDS_RENDERER_WHISPY_PACKET_WORDS + NDS_RENDERER_PACKE
 static NDSRendererWhispyPacket sNdsRendererWhispyPacket;
 static u32 sNdsRendererParticleQuadTexture, sNdsRendererParticleQuadPalette, sNdsRendererParticleQuadAlpha,
     sNdsRendererParticlePacketStateDirty, sNdsRendererParticleQuadOpen, sNdsRendererParticleScaleShift,
-    sNdsRendererParticleViewSpace = TRUE, sNdsParticleMaterialGen = 1, sNdsParticleEnvMemoGen, sNdsParticleEnvMemoAtlas,
-    sNdsParticleEnvMemoPrim, sNdsParticleEnvMemoEnv, sNdsParticleEnvMemoName, sNdsParticleBasisValid, sNdsParticleBasisBits[2];
+    sNdsRendererParticleViewSpace = TRUE, sNdsParticleBasisValid, sNdsParticleBasisBits[2];
 static s32 sNdsParticleBasisQ13[2];
 static NDSRendererMatrix20p12 sNdsRendererParticleModelview;
-static sb32 ndsRendererParticlePacketBindingFor(u32 t, u32 e, NDSRendererWhispyNativeBinding *o)
-{ o->texture_name = t; o->texture_format = t * 3u; o->palette_format = e + 7u; o->palette_name = (s32)e; o->valid = 1; return TRUE; }
 static void ndsRendererPrepareWhispyQuadState(u32 t, u32 a, u32 s, u32 r) { (void)s; (void)r; sNdsRendererParticleQuadOpen = 1;
     sNdsRendererParticleQuadTexture = t; sNdsRendererParticleQuadPalette = 0; sNdsRendererParticleQuadAlpha = a; }
 static void ndsRendererFlushWhispyNativePacket(void) { sNdsRendererWhispyPacket.word_count = sNdsRendererWhispyPacket.waiting = 0; }
@@ -137,24 +135,24 @@ static struct { volatile u32 *at; u32 step; volatile u32 *limit; } gNdsGxs;
 static void ndsGxsSpill(void) {}
 static void ndsRendererPacketBurst(u32 *to, const u32 *from, u32 words) { memcpy(to, from, ((words + 7u) & ~7u) * 4u); }
 '''
-# A baked palette stands for its name: one colour pair, one name; a pair in 256 bakes none.
+# What the kept palettes stand on: the sheets' own ones, and a block of palette memory.
+KEPT = r'''
+#define NDS_PARTICLE_QUAD_PALETTE_ENTRIES 32u
+#define NDS_PARTICLE_QUAD_ATLAS_SHEETS 3u
+static u16 sNdsRendererParticleAtlasPalette[3 * 32];
+static u32 gNdsRendererSceneTextureVramResetCount, sNdsRendererFramesBehind = 2u, sNdsPool[2][64 * 16];
+static u32 ndsRendererPaletteBanksFor(const void *lcd, u32 bytes) { (void)lcd; (void)bytes; return 1u; }
+'''
+# (One pair in 256 finds no entry.)
 VARIANTS = r'''
 static NDSRendererWhispyNativeBinding sNdsRendererParticleAtlasBinding[3] = {
     { 100u, 300u, 7u, 0, 1u }, { 101u, 303u, 7u, 0, 1u }, { 102u, 306u, 7u, 0, 1u } };
-static u32 ndsRendererParticleEnvVariant(u32 atlas, u32 prim, u32 env)
-{
-    static u32 next;
-    const u32 slot = next++ % NDS_PARTICLE_ENV_VARIANT_COUNT;
-    const u32 name = 1000u + ((atlas * 31u) ^ ((prim & 0x7fffu) * 2654435761u) ^ (env >> 8));
-
-    if (((prim ^ (env >> 8)) & 0xffu) == 0u) { return 0u; }
-    sNdsParticleEnvVariants[slot].name = (int)name; sNdsParticleEnvVariants[slot].palette_format = name + 7u;
-    sNdsParticleEnvVariants[slot].palette_name = (s32)name;
-    sNdsParticleEnvKeys[slot].prim = NDS_PARTICLE_ENV_KEY(atlas - 100u, prim & 0x7fffu);
-    sNdsParticleEnvKeys[slot].env = env & 0xFFFFFF00u;
-    sNdsParticleEnvLastSlot = slot;
-    return name;
-}
+static u32 ndsRendererParticleSheetForName(u32 atlas) { return atlas - 100u; }
+static sb32 ndsRendererParticlePacketBindingFor(u32 t, u32 e, NDSRendererWhispyNativeBinding *o)
+{ *o = sNdsRendererParticleAtlasBinding[t - 100u];
+  if (e != 0u) { o->palette_format = NDS_PARTICLE_ENV_FORMAT(e); o->palette_name = sNdsParticleEnvPoolPalette; } return TRUE; }
+static u32 ndsRendererParticleEnvMiss(u32 set, u32 prim, u32 env)
+{ return (((prim ^ (env >> 8)) & 0xffu) == 0u) ? NDS_PARTICLE_ENV_VARIANT_COUNT : ndsRendererParticleEnvTake(set, prim, env); }
 '''
 MAIN = r'''
 static u32 first = NDS_PARTICLE_POLY_ID_FIRST;      /* the first number of the pass */
@@ -197,6 +195,8 @@ int main(void)
             p[i].xf = (k[3] & 4u) ? NULL : &x[i];
         }
         if (dLBParticleCurrentTransformID > 250) dLBParticleCurrentTransformID = 0;
+        sNdsParticleEnvPoolVram = sNdsPool[0]; sNdsParticleEnvPoolFormat = 1000u; sNdsParticleEnvPoolPalette = 77;
+        sNdsParticleEnvVariantEpoch += 3u;      /* the frames before it have been shown */
         first = NDS_PARTICLE_POLY_ID_FIRST + (view[0] % (NDS_PARTICLE_POLY_ID_LAST - NDS_PARTICLE_POLY_ID_FIRST + 1u));
         for (int i = 0; i < 4; i++) x[i].transform_id = (u8)(dLBParticleCurrentTransformID - 5);
         /* A set transform draws from the affine its first draw left; every other pass is that first draw. */
@@ -246,6 +246,11 @@ def between(text, a, b):
     return text[i:text.index(b, i)]
 
 
+def kept_palettes(draw):
+    """The cache's tables, and its bake."""
+    return between(draw, '#define NDS_PARTICLE_ENV_SETS', '/* ENVCOLOR was set') + function(draw, 'ndsRendererParticleEnvBake')
+
+
 def build(tmp_path):
     game, draw = GAME.read_text(encoding='utf-8'), DRAW.read_text(encoding='utf-8')
     renderer = (ROOT / 'include/nds/nds_renderer.h').read_text(encoding='utf-8')
@@ -255,10 +260,9 @@ def build(tmp_path):
     parts = [STUB, f'static const u16 gSYSinTable[0x800] = {{{",".join(sine)}}};',
              'const u16 *ndsFtrLeanSinTable(void) { return gSYSinTable; }', fixed, view]
     parts += re.findall(r'^#define NDS_RENDERER_PARTICLE_(?:COORD_SHIFT|BASIS_SHIFT|EXTENT_GUARD_Q8|MAX_SCALE_SHIFT) .*$', draw, re.M)
-    parts += ['#define NDS_RENDERER_PARTICLE_CENTER_SHIFT 8u', '#define NDS_PARTICLE_ENV_VARIANT_WHITE 0x7FFFu',
+    parts += ['#define NDS_RENDERER_PARTICLE_CENTER_SHIFT 8u',
               between(renderer, 'typedef struct NDSParticleViewQuad', 's32 ndsRendererSubmitParticleViewQuad(')]
-    parts += ['#define NDS_PARTICLE_ENV_VARIANT_COUNT 16u', 'static u32 sNdsParticleEnvVariantEpoch;',
-              between(draw, 'typedef struct NDSParticleEnvVariant', '/* One epoch per presented frame'), VARIANTS]
+    parts += [KEPT, kept_palettes(draw), function(draw, 'ndsRendererParticleEnvMiss').replace('EnvMiss(', 'EnvTake('), VARIANTS]
     parts += [between(draw, '#define NDS_PARTICLE_POLY_ID_FIRST', "/* What a particle's quads begin with"),
               function(draw, 'ndsRendererParticleHead'),
               between(draw, '#define NDS_RENDERER_PARTICLE_HEAD_WORDS', 'static inline __attribute__((always_inline)) void\nndsRendererParticleQuadWords('),
@@ -268,8 +272,8 @@ def build(tmp_path):
         'ndsRendererParticleScaleBasisQ8', 'ndsRendererParticleQ8ToV16', 'ndsRendererParticleScaleShiftForQ8',
         'ndsRendererParticleTransformCenter', 'ndsRendererWhispyPacketReserve', 'ndsRendererParticlePacketSetFinalBinding',
         'ndsRendererAppendParticlePacketStateRaw', 'ndsRendererAppendWhispyPacketScale', 'ndsRendererAppendParticlePacketQuad',
-        'ndsRendererSubmitParticleQuadPacket', 'ndsRendererParticleEnvPalette', 'ndsRendererSubmitParticleQuadQ8',
-        'ndsRendererSubmitParticleQuad', 'ndsRendererParticleEnvFind', 'ndsRendererParticleViewMaterial', 'ndsRendererParticleViewGrow',
+        'ndsRendererSubmitParticleQuadPacket', 'ndsRendererParticleEnvFind', 'ndsRendererSubmitParticleQuadQ8',
+        'ndsRendererSubmitParticleQuad', 'ndsRendererParticleViewMaterial', 'ndsRendererParticleViewGrow',
         'ndsRendererSubmitParticleViewQuad')]
     parts += [between(game, '#define NDS_PARTICLE_XF_SCALE_SLOTS', '/* |row| of the transform')]
     parts += [function(game, n) for n in (
@@ -392,6 +396,110 @@ int main(void)
     exe = tmp_path / 'bake.exe'
     subprocess.run(['gcc', '-O1', '-std=gnu11', '-Wall', '-Werror', str(c), '-o', str(exe)], check=True)
     assert subprocess.run([str(exe)], check=True, capture_output=True, text=True).stdout == '0'
+
+
+SHOWN = r'''
+typedef struct { NDSDeferredPalettes sealed; u32 n; struct { u32 sheet, prim, env, entry; } use[64]; } Frame;
+static Frame frames[3];         /* on the screen, waiting, being built */
+static u32 waits, built, asked, refused, wrong, landed, place;
+
+static u32 next_random(void) { static u32 x = 20261224u; x ^= x << 13; x ^= x >> 17; x ^= x << 5; return x; }
+static void ndsRendererParticleEnvPoolPrepare(void)
+{
+    /* Palette memory anywhere: what an entry is drawn with is found through PLTT_BASE alone. */
+    place ^= 1u; memset(sNdsPool[place], 0x5a, sizeof(sNdsPool[place]));
+    sNdsParticleEnvPoolVram = sNdsPool[place]; sNdsParticleEnvPoolFormat = 512u + 64u * (next_random() % 8u); sNdsParticleEnvPoolName = 9;
+}
+/* The picture on the screen has the colours it was drawn with. */
+static void look(void)
+{
+    for (u32 i = 0; i < frames[0].n; i++) {
+        u16 want[32]; const u32 at = (NDS_PARTICLE_ENV_FORMAT(frames[0].use[i].entry) - sNdsParticleEnvPoolFormat) * 16u;
+        ndsRendererParticleEnvBake(want, &sNdsRendererParticleAtlasPalette[frames[0].use[i].sheet * 32u], frames[0].use[i].prim, frames[0].use[i].env);
+        wrong += (at + sizeof(want) > sizeof(sNdsPool[0])) || memcmp((u8 *)sNdsPool[place] + at, want, sizeof(want));
+    }
+}
+static void retrace(void)
+{
+    if (waits == 0u) { look(); return; }
+    ndsRendererParticleEnvVariantCommit(&frames[1].sealed); frames[0] = frames[1]; waits = 0u; landed++; look();
+}
+int main(int argc, char **argv)
+{
+    const u32 most = (u32)atoi(argv[1]), pictures = 40000u; u32 around = 0u;
+    for (u32 i = 0; i < 96u; i++) sNdsRendererParticleAtlasPalette[i] = (u16)next_random();
+    ndsRendererParticleEnvPoolPrepare();
+    for (u32 f = 0; f < pictures; f++) {
+        Frame *const now = &frames[2]; const u32 burst = (next_random() % 40u) == 0u;
+        const u32 n = burst ? most : next_random() % (most / 2u + 1u);
+        now->n = 0u; around += burst ? 40u : (next_random() % 8u) == 0u;
+        for (u32 i = 0; i < n; i++) {
+            /* The ramps of a few effects at a time, which come back. */
+            const u32 k = (around + next_random() % (burst ? 3u * most : 12u)) % 150u;
+            const u32 sheet = k % 3u, prim = (k * 40503u) & 0x7fffu, env = k * 2654435761u;
+            const u32 entry = ndsRendererParticleEnvFind(sheet, prim | 0x8000u, env);
+            asked++;
+            if (entry == 0u) refused++;
+            else { now->use[now->n].sheet = sheet; now->use[now->n].prim = prim; now->use[now->n].env = env; now->use[now->n++].entry = entry; }
+            if ((next_random() % 32u) == 0u) retrace();
+        }
+        ndsRendererParticleEnvVariantSeal(&now->sealed);
+        if (waits) retrace();                       /* there is room for one that waits */
+        frames[1] = *now; waits = 1u; built++;
+        if ((next_random() % 3u) == 0u) retrace();
+        if ((next_random() % 500u) == 0u) {         /* a pause: each frame is shown before the next begins, for a while */
+            retrace(); sNdsRendererFramesBehind ^= 2u;
+        }
+        if (sNdsRendererFramesBehind == 0u) retrace();
+        if ((next_random() % 2000u) == 0u) {        /* a new scene's textures, with a frame still waiting or not */
+            if (next_random() & 1u) {               /* (then the block is another's before that frame is shown) */
+                gNdsRendererSceneTextureVramResetCount++; frames[0].n = frames[1].n = 0u;
+                memset(sNdsPool[place], 0x33, sizeof(sNdsPool[place])); retrace();
+                for (u32 i = 0; i < 1024u; i++) wrong += sNdsPool[place][i] != 0x33333333u;
+            } else retrace();
+            (void)ndsRendererParticleEnvFind(0u, next_random(), next_random());
+            ndsRendererParticleEnvVariantDiscard();
+            if (ndsRendererParticleEnvFind(0u, next_random(), next_random()) != 0u) wrong++;    /* none without its memory */
+            frames[0].n = frames[1].n = 0u;
+            ndsRendererParticleEnvPoolPrepare();
+        }
+        if (ndsRendererParticleEnvFind(3u, next_random(), next_random()) != 0u) wrong++;        /* a sheet without a palette here */
+    }
+    printf("%u %u %u %u %u", built, asked, gNdsParticleEnvVariantBakeCount, refused, wrong);
+    return 0;
+}
+'''
+
+
+def test_a_picture_keeps_the_palettes_it_was_drawn_with(tmp_path):
+    """The kept palettes over 40,000 pictures: from the retrace that shows a picture until the next one's, each ramp it was
+    drawn with stands where PLTT_BASE says, whatever the pictures being built behind it ask for."""
+    draw = DRAW.read_text(encoding='utf-8')
+    renderer = (ROOT / 'include/nds/nds_renderer.h').read_text(encoding='utf-8')
+    c = tmp_path / 'kept.c'
+    c.write_text('\n'.join([
+        '''#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32; typedef int32_t s32;
+#define TRUE 1
+#define NDS_DIAG(x) ((void)0)''', between(renderer, 'typedef struct NDSDeferredPalettes', 'void ndsRendererSealDeferredPalettes('), KEPT, '''
+static u32 sNdsRendererHardwareBoundTextureName, sNdsParticleMaterialGen;
+static u32 ndsRendererPaletteBanksToLcd(u32 banks) { return banks; }
+static void ndsRendererPaletteBanksRestore(u32 banks, u32 saved) { (void)banks; (void)saved; }
+static void ndsRendererHardwareFencedGlDeleteTextures(int n, int *names) { (void)n; (void)names; }
+static u32 gNdsParticleEnvVariantFallbackCount;''', kept_palettes(draw)] + [function(draw, n) for n in (
+            'ndsRendererParticleEnvMiss', 'ndsRendererParticleEnvFind', 'ndsRendererParticleEnvVariantSeal',
+            'ndsRendererParticleEnvVariantCommit', 'ndsRendererParticleEnvVariantDiscard')] + [SHOWN]).replace('NDS_RENDERER_COLD ', ''), encoding='utf-8')
+    exe = tmp_path / 'kept.exe'
+    subprocess.run(['gcc', '-O1', '-fwrapv', '-std=gnu11', '-Wall', '-Wno-unused-function', '-Wno-unused-variable', '-Werror',
+                    str(c), '-o', str(exe)], check=True)
+    for most, enough in ((8, True), (60, False)):       # new ramps in a picture's worst case: what a KO asks, and past all reason
+        built, asked, bakes, refused, wrong = map(int, subprocess.run([str(exe), str(most)], check=True, capture_output=True, text=True).stdout.split())
+        print(f'at most {most} ramps a picture: {built} pictures, {asked} asked, {bakes} baked, {refused} refused')
+        assert wrong == 0
+        assert (refused == 0) == enough
 
 
 FLAT = r'''

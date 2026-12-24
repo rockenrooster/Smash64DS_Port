@@ -212,7 +212,7 @@ ndsRendererSubmitEffectQuads(const NDSEffectQuad *quad, u32 count)
              (sNdsRendererParticleQuadTexture != binding->texture_name) ||
              (sNdsRendererParticleQuadPalette != 0u) ||
              (sNdsRendererParticleQuadAlpha != 31u)) &&
-            (ndsRendererParticleViewMaterial(binding, NULL, 31u) == FALSE))
+            (ndsRendererParticleViewMaterial(binding, 0u, 31u) == FALSE))
         {
             continue;
         }

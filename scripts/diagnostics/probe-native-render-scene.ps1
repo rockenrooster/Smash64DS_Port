@@ -577,7 +577,7 @@ try {
         # streaks -- the owner's exact reported symptom. A bake means the lerp
         # reached a palette, a fallback means it did not. Nobody has ever read
         # these live, so the pillar has never been measured, only reasoned about.
-        'printf "DIAG_PARTICLE_ENV=%u,%u,%u\n", gNdsParticleEnvVariantBakeCount, gNdsParticleEnvVariantHitCount, gNdsParticleEnvVariantFallbackCount',
+        'printf "DIAG_PARTICLE_ENV=%u,%u\n", gNdsParticleEnvVariantBakeCount, gNdsParticleEnvVariantFallbackCount',
         'printf "DIAG_YOSTER_CLOUD_MASKED=%u\n", gNdsRendererPrimEnvMaskedBakeCount',
         'printf "DIAG_HEAL_SPARKLE_SUBMIT=%u\n", gNdsRendererHealSparkleCoverageSubmitCount',
         # GROUND Thunder Jolt reconnaissance: the OR of every material effects

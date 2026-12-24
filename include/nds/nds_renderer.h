@@ -1871,7 +1871,7 @@ void ndsRendererCommitDeferredPalettes(void);
  * land at its own swap. */
 typedef struct NDSDeferredPalettes
 {
-    u32 env;                    /* the KO pillar variants, a bit a slot */
+    u32 env;                    /* the particles' ramps, a bit a stage */
     u32 env_banks;
     u32 env_reset;
     u32 ramp;                   /* the entry ramps */
