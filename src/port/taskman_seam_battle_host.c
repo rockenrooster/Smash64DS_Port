@@ -2244,7 +2244,21 @@ const NdsAudioStorageHealth *ndsAudioStorageHealth(void);
  *                              3DS in DSi mode runs its CPU at full speed
  *   LOWER PICTURE OFF          the picture behind these rows is off: SELECT with L held
  *                              switches it while the game is paused, and LOW and AVG
- *                              start again */
+ *                              start again. It stays off in the next matches */
+#if NDS_LOWER_PICTURE
+static void ndsBattlePlaytestPictureLine(u32 turn)
+{
+    const u32 off = ndsLowerScreenPlaytestTurn(turn);
+
+    if ((turn | off) != 0u)
+    {
+        ndsNetUiLine(11u, (off != 0u) ? "LOWER PICTURE OFF" : "");
+    }
+}
+#else
+#define ndsBattlePlaytestPictureLine(turn_) ((void)0)
+#endif
+
 static void ndsBattlePlaytestQueueLine(u32 live)
 {
     extern volatile u32 gNdsQueueOff;
@@ -2274,8 +2288,7 @@ static u32 ndsBattlePlaytestQueueSwitch(u32 paused)
     /* KEYINPUT, bit 9: L. */
     if ((pressed != 0u) && ((*(volatile u16 *)0x04000130u & (1u << 9)) == 0u))
     {
-        ndsNetUiLine(11u, (ndsLowerScreenPlaytestTurn() != 0u) ?
-                              "LOWER PICTURE OFF" : "");
+        ndsBattlePlaytestPictureLine(1u);
         return pressed;
     }
 #endif
@@ -2474,6 +2487,7 @@ static void ndsBattlePlaytestLines(void)
     ndsNetUiLine(1u, "LOW %lu  AVG %lu.%lu", (unsigned long)s.low,
                  (unsigned long)(average / 10u), (unsigned long)(average % 10u));
     ndsBattlePlaytestQueueLine(sNdsBattleQueueLive);
+    ndsBattlePlaytestPictureLine(0u);
     /* (Eighths of a tick of 1.91 us.) */
     card = ndsAudioStorageHealth();
     ndsNetUiLine(5u, "SD %lu+%luus %s",

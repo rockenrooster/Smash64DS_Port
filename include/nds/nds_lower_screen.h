@@ -34,8 +34,9 @@ void ndsLowerScreenInk(uint32_t row, uint32_t column, uint32_t count, uint32_t i
 /* Black, and the letters that the program brings along where they were: for a
  * report, whatever has happened before. The next picture ends it. */
 void ndsLowerScreenPlain(void);
-/* A playtest ROM's: the picture off, or on again, to compare. TRUE: it is off. */
-uint32_t ndsLowerScreenPlaytestTurn(void);
+/* A playtest ROM's, to compare: with `turn` the picture goes off, or on again. TRUE: it
+ * is off. */
+uint32_t ndsLowerScreenPlaytestTurn(uint32_t turn);
 
 #else
 
