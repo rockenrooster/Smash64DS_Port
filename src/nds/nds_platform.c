@@ -81,7 +81,9 @@ extern volatile u32 gNdsFrameCounter;
  * instrument cost in a scripted measurement: the GDB sampler reads the pacing
  * counters and the tick ring, never the console. NDS_BATTLE_FPS_HUD_DRAW=0
  * (the four-CPU gate target) keeps the sampling, the published FPS group and
- * the one clear at match start, and skips the periodic console writes. */
+ * the one clear at match start, and skips the periodic console writes. So does
+ * the release (build.ps1, 2026-12-24): its lower screen shows the game, the
+ * menus' two rows are off with it. */
 #if NDS_BATTLE_FPS_HUD_DRAW
 #define NDS_BATTLE_FPS_HUD_PRINT(...) ndsPlatformPrintDebugLine(__VA_ARGS__)
 #else
@@ -2618,7 +2620,8 @@ void ndsPlatformCommitOriginalDLPreview(void)
  * See the comment in nds_reloc_assets.c: it costs 31,555 bytes of image, which
  * is seven taskman arena steps on a target where eight decide whether the
  * battle boots at all. */
-static void ndsPlatformPrintDebugLine(u32 row, const char *format, ...)
+static void __attribute__((unused))
+ndsPlatformPrintDebugLine(u32 row, const char *format, ...)
 {
     char line[32];
     va_list args;
@@ -2855,12 +2858,11 @@ static void ndsPlatformRenderMenuFpsHud(void)
         DC_FlushRange((const void *)&gNdsMenuFpsHudRefreshCount,
                       sizeof(gNdsMenuFpsHudRefreshCount));
 
-        ndsPlatformPrintDebugLine(0u, "%s FPS --.-",
-                                  sMenuFpsHudNames[screen]);
-        ndsPlatformPrintDebugLine(1u, "2VB %lu%% 3+ %lu MAX %lu",
-                                  (unsigned long)two_vblank_pct,
-                                  (unsigned long)three_plus,
-                                  (unsigned long)max_interval);
+        NDS_BATTLE_FPS_HUD_PRINT(0u, "%s FPS --.-", sMenuFpsHudNames[screen]);
+        NDS_BATTLE_FPS_HUD_PRINT(1u, "2VB %lu%% 3+ %lu MAX %lu",
+                                 (unsigned long)two_vblank_pct,
+                                 (unsigned long)three_plus,
+                                 (unsigned long)max_interval);
         return;
     }
 
@@ -2897,10 +2899,10 @@ static void ndsPlatformRenderMenuFpsHud(void)
     if (fps_x10 != sMenuFpsHudPrintedFpsX10)
     {
         sMenuFpsHudPrintedFpsX10 = fps_x10;
-        ndsPlatformPrintDebugLine(0u, "%s FPS %lu.%lu",
-                                  sMenuFpsHudNames[screen],
-                                  (unsigned long)(fps_x10 / 10u),
-                                  (unsigned long)(fps_x10 % 10u));
+        NDS_BATTLE_FPS_HUD_PRINT(0u, "%s FPS %lu.%lu",
+                                 sMenuFpsHudNames[screen],
+                                 (unsigned long)(fps_x10 / 10u),
+                                 (unsigned long)(fps_x10 % 10u));
     }
     if ((two_vblank_pct != sMenuFpsHudPrintedTwoVBlankPct) ||
         (three_plus != sMenuFpsHudPrintedThreePlus) ||
@@ -2909,10 +2911,10 @@ static void ndsPlatformRenderMenuFpsHud(void)
         sMenuFpsHudPrintedTwoVBlankPct = two_vblank_pct;
         sMenuFpsHudPrintedThreePlus = three_plus;
         sMenuFpsHudPrintedMax = max_interval;
-        ndsPlatformPrintDebugLine(1u, "2VB %lu%% 3+ %lu MAX %lu",
-                                  (unsigned long)two_vblank_pct,
-                                  (unsigned long)three_plus,
-                                  (unsigned long)max_interval);
+        NDS_BATTLE_FPS_HUD_PRINT(1u, "2VB %lu%% 3+ %lu MAX %lu",
+                                 (unsigned long)two_vblank_pct,
+                                 (unsigned long)three_plus,
+                                 (unsigned long)max_interval);
     }
 }
 #endif

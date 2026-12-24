@@ -496,7 +496,8 @@ if ($Version -eq 'B') {
     $ContentIds += @(19, 20)
     $ContentNames += @('IKE', 'PALUTENA')
 }
-$Flags = @($ContentNames | ForEach-Object { "NDS_P4_$_=1" }) + @('NDS_P5=1')
+# No frame rate on a player's lower screen (NDS_BATTLE_FPS_HUD_DRAW).
+$Flags = @($ContentNames | ForEach-Object { "NDS_P4_$_=1" }) + @('NDS_P5=1', 'NDS_BATTLE_FPS_HUD_DRAW=0')
 
 # -- 1. the tools ----------------------------------------------------------------
 Write-Step '1/8 Installing the tools'
