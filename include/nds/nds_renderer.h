@@ -1532,8 +1532,9 @@ s32 ndsRendererHardwarePrepareParticleAtlas(void);
  * exists for the callers that predate the split. */
 u32 ndsRendererHardwareParticleAtlasNameForSheet(u32 sheet);
 u32 ndsRendererHardwareParticleAtlasName(void);
-/* P8 loop V: the sheets the lookup may use (the base ones from battle
- * prepare, then each animation sheet as it lands; 0 without an atlas), and
+/* P8 loop V: the sheets the lookup may use, a bit each (the base ones from
+ * battle prepare, then each animation sheet as it lands, then the soft ones
+ * until texture memory runs out; 0 without an atlas), and
  * the frame-end upload of the animation sheets the countdown's release
  * starts (battleship_ifcommon.c). */
 extern volatile u32 gNdsParticleQuadResidentSheets;

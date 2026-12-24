@@ -3001,7 +3001,7 @@ static const NDSParticleQuadFrame *ndsParticleQuadFrameFor(u32 texture_id,
 
         if (row->texture_id == texture_key)
         {
-            if (row->sheet >= resident)
+            if (((resident >> row->sheet) & 1u) == 0u)
             {
                 continue;
             }

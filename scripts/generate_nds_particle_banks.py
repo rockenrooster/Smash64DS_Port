@@ -26,6 +26,7 @@ import argparse
 import colorsys
 import hashlib
 import json
+import math
 import os
 import re
 import struct
@@ -817,6 +818,29 @@ QUAD_ANIMATION_SHEETS_MAX = 8
 # (DustDash 17, DustHeavy 16) at 0.5x (QUAD_ANIMATED_SCALE_BY_TEXTURE).
 QUAD_ANIMATION_PRIORITY = (33, 34, 35, 36, 28, 41, 30, 2, 15, 40, 25, 17, 5,
                            38, 44, 42, 16, 12, 46)
+
+
+# THE SOFT SHEETS (2026-12-24). The N64 filters a particle (the game's RDP
+# default is G_TF_BILERP and lbParticleDrawTextures leaves it on), the DS
+# shows the nearest texel: a puff of dust, 16x16 in the source and 12x12 in
+# its cell above, stands on 20 to 75 pixels of the screen and was a heap of
+# squares. The images that stand there large and soft have a second cell at
+# twice the source's size, each texel what the N64's filter shows at that
+# place, in A5I3: A3I5's eight alphas make rings of a soft edge, and eight
+# greys are enough for them. The N64 samples a rectangle from the texel's
+# corner, so its image stands half a texel of the source further up and left
+# than the cell above, and this one with it.
+#
+# A line a sheet, a cell all (texture, frame) that show the same image of the
+# source. They upload last, behind the animation sheets, and only where
+# texture memory has room for them (NDS_PARTICLE_SOFT_RESERVE, the renderer);
+# the cells above draw where it has none.
+QUAD_SOFT_SHEETS = (
+    # The puff: a third of what one sees of particles at more than 1.5 pixels
+    # a texel (nine matches, 101 pixels a picture of 332).
+    tuple(((15, frame),) for frame in range(8)),
+)
+QUAD_SOFT_PALETTE_ENTRIES = 8
 
 
 def script_frames(script: dict) -> set[int]:
@@ -2765,6 +2789,100 @@ def build_animation_sheets(quads: dict, shown_frames: dict[int, list[int]],
             "texels": sum(cell["w"] * cell["h"] for cell in cells)}
 
 
+def three_point(pixels: list[tuple[int, int, int, int]], width: int,
+                height: int, s: float, t: float) -> tuple[float, ...]:
+    """The RDP's filter (G_TF_BILERP) at texel coordinates (s, t), clamped at
+    the image's edges: from the three nearest of the four texels around."""
+    column, line = math.floor(s), math.floor(t)
+    ds, dt = s - column, t - line
+
+    def at(x: int, y: int):
+        return pixels[min(max(y, 0), height - 1) * width +
+                      min(max(x, 0), width - 1)]
+
+    if ds + dt < 1.0:
+        near, along, down = at(column, line), at(column + 1, line), at(column, line + 1)
+    else:
+        near = at(column + 1, line + 1)
+        along, down = at(column, line + 1), at(column + 1, line)
+        ds, dt = 1.0 - ds, 1.0 - dt
+    return tuple(near[n] + ds * (along[n] - near[n]) + dt * (down[n] - near[n])
+                 for n in range(4))
+
+
+def soft_cell(pixels: list[tuple[int, int, int, int]], width: int,
+              height: int) -> list[tuple[int, int, int, int]]:
+    """A frame of the source at twice its size (QUAD_SOFT_SHEETS)."""
+    return [tuple(int(value + 0.5) for value in three_point(
+                pixels, width, height, (x + 0.5) / 2, (y + 0.5) / 2))
+            for y in range(2 * height) for x in range(2 * width)]
+
+
+def add_soft_sheets(quads: dict,
+                    frames_by_texture: dict[int, list[list]]) -> dict:
+    """QUAD_SOFT_SHEETS behind the atlas's sheets. A soft cell's row stands
+    before the other cell's of its frame: ndsParticleQuadFrameFor takes the
+    first whose sheet is resident."""
+    sizes = {row["texture"]: (row.get("source_width", row["width"]),
+                              row.get("source_height", row["height"]))
+             for row in quads["admitted"]}
+    has = {(row["texture"], row["frame"]) for row in quads["frames"]}
+    atlas = bytearray(quads["payload"][:quads["atlas_bytes"]])
+    tables = bytearray(quads["payload"][quads["atlas_bytes"]:])
+    entries = list(quads["palette_sheet_entries"])
+    soft_rows = []
+    for sheet, line in enumerate(QUAD_SOFT_SHEETS, quads["sheets"]):
+        cells = []
+        for users in line:
+            key, frame = users[0]
+            image = frames_by_texture[key][frame]
+            if any(frames_by_texture[k][f] != image for k, f in users):
+                raise SystemExit(f"soft particle cell {users}: not one image")
+            if not all((k, 0) in has for k, _ in users):
+                raise SystemExit(f"soft particle cell {users}: no cell to "
+                                 "draw where its sheet has no room")
+            width, height = sizes[key]
+            cells.append({"w": 2 * width, "h": 2 * height, "users": users,
+                          "pixels": soft_cell(image, width, height)})
+        placement = shelf_pack(cells, QUAD_ATLAS_WIDTH, QUAD_ATLAS_HEIGHT)
+        if placement is None:
+            raise SystemExit(f"soft particle sheet {sheet} does not fit")
+        colours = Counter()
+        for cell in cells:
+            for texel in cell["pixels"]:
+                if texel[3] > 0:
+                    colours[tuple(quantise_channel_5bit(value)
+                                  for value in texel[:3])] += 1
+        palette = build_palette(colours, QUAD_SOFT_PALETTE_ENTRIES)
+        texels = bytearray(quads["sheet_bytes"])
+        for index, cell in enumerate(cells):
+            _, left, top = placement[index]
+            encoded = encode_frame(cell["pixels"], DS_A5I3, palette, cell["w"])
+            for row in range(cell["h"]):
+                start = (top + row) * QUAD_ATLAS_WIDTH + left
+                texels[start:start + cell["w"]] = \
+                    encoded[row * cell["w"]:(row + 1) * cell["w"]]
+            soft_rows += [{"texture": key, "frame": frame, "sheet": sheet,
+                           "x": left, "y": top, "w": cell["w"], "h": cell["h"]}
+                          for key, frame in cell["users"]]
+        atlas += texels
+        tables += b"".join(struct.pack("<H", to_bgr555(colour))
+                           for colour in palette).ljust(
+                               quads["palette_stride_bytes"], b"\0")
+        entries.append(len(palette))
+    merged = dict(quads)
+    merged["frames"] = sorted(soft_rows + quads["frames"],
+                              key=lambda row: (row["texture"], row["frame"]))
+    merged["soft_sheets"] = len(QUAD_SOFT_SHEETS)
+    merged["sheets"] = quads["sheets"] + merged["soft_sheets"]
+    merged["payload"] = bytes(atlas + tables)
+    merged["atlas_bytes"] = merged["palette_offset"] = len(atlas)
+    merged["palette_bytes"] = len(tables)
+    merged["palette_sheet_entries"] = entries
+    merged["budget_bytes"] = quads["sheet_bytes"] * merged["sheets"]
+    return merged
+
+
 def merge_animation_sheets(quads: dict, animation: dict) -> dict:
     """The base sheets, then the animation sheets, as one atlas: texels of
     every sheet in order, then every sheet's palette in the same order."""
@@ -3874,6 +3992,7 @@ def build_pack(repo_root: Path) -> dict:
             holds.update(scripted_frame_holds(bank["scripts"], stride))
     quads = merge_animation_sheets(
         quads, build_animation_sheets(quads, shown, holds, frames_by_texture))
+    quads = add_soft_sheets(quads, frames_by_texture)
     shield_texels, shield_w, shield_h = build_shield_a5i3(repo_root)
     fireball_texels, fireball_w, fireball_h = build_fireball_pal16(repo_root)
     return {
@@ -4053,6 +4172,10 @@ def render_header(pack: dict) -> str:
  * hold animation frames and upload once the countdown's atlases are released
  * (P8 loop V). A row in a sheet not yet resident is skipped by the lookup. */
 #define NDS_PARTICLE_QUAD_BASE_SHEETS {pack["quads"]["base_sheets"]}u
+/* The last of them, from this one on, are the soft ones: A5I3, images at twice
+ * the source's size made with the N64's filter (QUAD_SOFT_SHEETS in the
+ * generator). Each has a second row behind its own, in a sheet before these. */
+#define NDS_PARTICLE_QUAD_SOFT_FIRST {pack["quads"]["sheets"] - pack["quads"]["soft_sheets"]}u
 #define NDS_PARTICLE_QUAD_SHEET_BYTES {pack["quads"]["sheet_bytes"]}u
 #define NDS_PARTICLE_QUAD_CELL_CAP {pack["quads"]["cell_cap"]}u
 #define NDS_PARTICLE_HEAL_SPARKLE_COVERAGE_REDUCTION 1u
@@ -4749,6 +4872,7 @@ def render_report(pack: dict) -> dict:
             # lack (uploaded after the countdown).
             "base_sheets": pack["quads"]["base_sheets"],
             "animation_sheets": pack["quads"]["animation_sheets"],
+            "soft_sheets": pack["quads"]["soft_sheets"],
             "animation_frames": pack["quads"]["animation_frames"],
             "animation_texels": pack["quads"]["animation_texels"],
             "sheet_bytes": pack["quads"]["sheet_bytes"],

@@ -100,6 +100,7 @@ static u32 gNdsParticleSubmitFailCount, gNdsParticleQuadStrideCount, gNdsWhispyN
     gNdsParticleScaleShiftMax;
 static u8 gNdsParticleTextureFrameMax[64];
 static void ndsRendererProfileRecordTextureBind(void) {}
+static void ndsRendererParticleSoftStamp(u32 t) { (void)t; }
 static sb32 ndsWhispyAOTTier2TransformForDraw(LBParticle *p, Vec3f *w, u32 *m) { (void)p; (void)w; (void)m; return FALSE; }
 static void ndsParticleBiasTowardEye(const Vec3f *p, f32 b, Vec3f *o) { (void)b; *o = *p; }
 static void ndsParticleBiasTowardEyeQ8(s32 c[3], f32 b) { (void)b; c[2] += 150 << 8; }

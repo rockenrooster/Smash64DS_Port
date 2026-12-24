@@ -941,6 +941,14 @@ void ndsFtrLeanAdmitLockRegions(void)
  * lock word restored after; what lands there is an ordinary entry, evicted
  * and freed as any other. FALSE when A+B were not locked by this battle. */
 static int sNdsFtrAdmitHolesSavedLock;
+static u32 sNdsFtrAdmitHolesOpen;
+
+/* TRUE while an upload finds no place in A+B, whatever is free there. */
+static u32 ndsFtrLeanAdmitHolesClosed(void)
+{
+    return ((sNdsFtrAdmitLocked != 0u) && (sNdsFtrAdmitHolesOpen == 0u)) ?
+        TRUE : FALSE;
+}
 
 s32 ndsFtrLeanAdmitOpenHoles(void)
 {
@@ -951,6 +959,7 @@ s32 ndsFtrLeanAdmitOpenHoles(void)
     sNdsFtrAdmitHolesSavedLock = glGlobalData.vramLock[0];
     glUnlockVRAMBank((u16 *)VRAM_A);
     glUnlockVRAMBank((u16 *)VRAM_B);
+    sNdsFtrAdmitHolesOpen = 1u;
     gNdsFtrAdmitHoleUploads++;
     return TRUE;
 }
@@ -958,6 +967,7 @@ s32 ndsFtrLeanAdmitOpenHoles(void)
 void ndsFtrLeanAdmitCloseHoles(void)
 {
     glGlobalData.vramLock[0] = sNdsFtrAdmitHolesSavedLock;
+    sNdsFtrAdmitHolesOpen = 0u;
 }
 
 #if NDS_VRAM_CENSUS_LIVE

@@ -985,10 +985,14 @@ static NDS_RENDERER_COLD s32 ndsRendererParticleAtlasUploadSheet(
      * effect's greys, and the owner filed it as the wrong asset. Colour has
      * no other source here; alpha resolution does -- 8 levels is four times
      * what the RGB555+A1 failure had, spread over cells that are now at
-     * their source size instead of halved. */
+     * their source size instead of halved.
+     *
+     * The soft sheets (NDS_PARTICLE_QUAD_SOFT_FIRST) are A5I3: grey images
+     * whose soft edge is all there is to them, and eight alphas drew rings. */
     if (ndsRendererHardwareFencedGlTexImage2D(
-            GL_TEXTURE_2D, 0, GL_RGB32_A3, size_x, size_y, 0,
-            TEXGEN_TEXCOORD, texels) == 0)
+            GL_TEXTURE_2D, 0,
+            (sheet >= NDS_PARTICLE_QUAD_SOFT_FIRST) ? GL_RGB8_A5 : GL_RGB32_A3,
+            size_x, size_y, 0, TEXGEN_TEXCOORD, texels) == 0)
     {
         return FALSE;
     }
@@ -1150,7 +1154,7 @@ NDS_RENDERER_COLD s32 ndsRendererHardwarePrepareParticleAtlas(void)
 #endif
     }
     sNdsRendererParticleAtlasPrepared = TRUE;
-    gNdsParticleQuadResidentSheets = NDS_PARTICLE_QUAD_BASE_SHEETS;
+    gNdsParticleQuadResidentSheets = NDS_PARTICLE_BASE_SHEET_BITS;
     gNdsRendererParticleAtlasBytes = NDS_PARTICLE_QUAD_ASSET_BYTES;
     sNdsRendererHardwareActiveTextureEntry = NULL;
     return TRUE;
@@ -1189,6 +1193,33 @@ volatile u32 gNdsParticleAnimSheetFailCount;
 static u32 sNdsParticleAnimNextSheet;
 static FILE *sNdsParticleAnimFile;
 
+/* THE SOFT SHEETS come last and only where texture memory keeps this much
+ * behind them: a long match with items goes on filling it (Hyrule Castle with
+ * four contents had 60 KB left after half a minute and 29 KB after three
+ * minutes). When it runs out all the same they are the first to go, for the
+ * rest of the match (ndsRendererParticleSoftRelease): their images have a
+ * coarser cell in the sheets before them. */
+#define NDS_PARTICLE_SOFT_RESERVE 40960u
+#define NDS_PARTICLE_SOFT_SHEETS \
+    (NDS_PARTICLE_QUAD_ATLAS_SHEETS - NDS_PARTICLE_QUAD_SOFT_FIRST)
+volatile u32 gNdsParticleSoftReleaseCount;
+/* sNdsRendererHardwareFrameSerial + 1 at each one's last use, as the texture
+ * cache keeps it. */
+static u32 sNdsParticleSoftUsed[NDS_PARTICLE_SOFT_SHEETS];
+
+/* The bytes libnds's texture allocator has free, in all its holes. */
+NDS_RENDERER_COLD static u32 ndsRendererTextureVramFree(void)
+{
+    const s_SingleBlock *hole = glGlobalData.vramBlocks[0]->firstEmpty;
+    u32 bytes = 0u;
+
+    for (; hole != NULL; hole = hole->node[3])
+    {
+        bytes += hole->blockSize;
+    }
+    return bytes;
+}
+
 NDS_RENDERER_COLD static void ndsRendererParticleAnimationStop(void)
 {
     if (sNdsParticleAnimFile != NULL)
@@ -1199,11 +1230,72 @@ NDS_RENDERER_COLD static void ndsRendererParticleAnimationStop(void)
     sNdsParticleAnimNextSheet = 0u;
 }
 
+/* A sheet's name and binding given back; the lookup has let go of it. */
+NDS_RENDERER_COLD static void ndsRendererParticleSheetForget(u32 sheet)
+{
+    if (sNdsRendererParticleAtlasName[sheet] != 0)
+    {
+        if (sNdsRendererHardwareBoundTextureName ==
+            (u32)sNdsRendererParticleAtlasName[sheet])
+        {
+            sNdsRendererHardwareBoundTextureName = 0u;
+        }
+        ndsRendererHardwareFencedGlDeleteTextures(
+            1, &sNdsRendererParticleAtlasName[sheet]);
+        sNdsRendererParticleAtlasName[sheet] = 0;
+    }
+    memset(&sNdsRendererParticleAtlasBinding[sheet], 0,
+           sizeof(sNdsRendererParticleAtlasBinding[sheet]));
+}
+
+/* A batch goes on with this texture. */
+static inline void ndsRendererParticleSoftStamp(u32 texture_name)
+{
+    u32 sheet;
+
+    for (sheet = 0u; sheet < NDS_PARTICLE_SOFT_SHEETS; sheet++)
+    {
+        if (texture_name == (u32)sNdsRendererParticleAtlasName[
+                NDS_PARTICLE_QUAD_SOFT_FIRST + sheet])
+        {
+            sNdsParticleSoftUsed[sheet] = sNdsRendererHardwareFrameSerial + 1u;
+        }
+    }
+}
+
+/* The texture cache needs room: one soft sheet that neither this frame nor one
+ * still to be shown has used. One in A+B stays while these are locked: its room
+ * would be none to the upload that asks. TRUE: it is gone. */
+NDS_RENDERER_COLD static s32 ndsRendererParticleSoftRelease(void)
+{
+    const u32 first = (ndsFtrLeanAdmitHolesClosed() != FALSE) ?
+        (((u32)VRAM_C - (u32)VRAM_A) >> 3) : 0u;
+    u32 sheet = NDS_PARTICLE_QUAD_ATLAS_SHEETS;
+
+    while (sheet-- > NDS_PARTICLE_QUAD_SOFT_FIRST)
+    {
+        if ((((gNdsParticleQuadResidentSheets >> sheet) & 1u) != 0u) &&
+            ((sNdsRendererParticleAtlasBinding[sheet].texture_format &
+              0xffffu) >= first) &&
+            (((sNdsRendererHardwareFrameSerial + 1u) -
+              sNdsParticleSoftUsed[sheet - NDS_PARTICLE_QUAD_SOFT_FIRST]) >
+             sNdsRendererFramesBehind))
+        {
+            gNdsParticleQuadResidentSheets &= ~(1u << sheet);
+            ndsRendererParticleSheetForget(sheet);
+            sNdsParticleMaterialGen++;
+            gNdsParticleSoftReleaseCount++;
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
 void ndsRendererParticleAnimationStart(void)
 {
     if ((sNdsRendererParticleAtlasPrepared != 0u) &&
         (sNdsParticleAnimNextSheet == 0u) &&
-        (gNdsParticleQuadResidentSheets == NDS_PARTICLE_QUAD_BASE_SHEETS) &&
+        (gNdsParticleQuadResidentSheets == NDS_PARTICLE_BASE_SHEET_BITS) &&
         (NDS_PARTICLE_QUAD_ATLAS_SHEETS > NDS_PARTICLE_QUAD_BASE_SHEETS))
     {
         sNdsParticleAnimNextSheet = NDS_PARTICLE_QUAD_BASE_SHEETS;
@@ -1223,6 +1315,13 @@ static NDS_RENDERER_COLD void ndsRendererParticleAnimationPumpSheet(void)
              NDS_PARTICLE_QUAD_ATLAS_WIDTH, &size_x) == FALSE) ||
         (ndsRendererHardwareTextureSizeEnum(
              NDS_PARTICLE_QUAD_ATLAS_HEIGHT, &size_y) == FALSE))
+    {
+        ndsRendererParticleAnimationStop();
+        return;
+    }
+    if ((sheet >= NDS_PARTICLE_QUAD_SOFT_FIRST) &&
+        (ndsRendererTextureVramFree() <
+         NDS_PARTICLE_QUAD_SHEET_BYTES + NDS_PARTICLE_SOFT_RESERVE))
     {
         ndsRendererParticleAnimationStop();
         return;
@@ -1252,24 +1351,12 @@ static NDS_RENDERER_COLD void ndsRendererParticleAnimationPumpSheet(void)
     {
         /* The refused name goes now, not with the atlas: nothing reads a
          * sheet the lookup never admitted. */
-        if (sNdsRendererParticleAtlasName[sheet] != 0)
-        {
-            if (sNdsRendererHardwareBoundTextureName ==
-                (u32)sNdsRendererParticleAtlasName[sheet])
-            {
-                sNdsRendererHardwareBoundTextureName = 0u;
-            }
-            ndsRendererHardwareFencedGlDeleteTextures(
-                1, &sNdsRendererParticleAtlasName[sheet]);
-            sNdsRendererParticleAtlasName[sheet] = 0;
-        }
-        memset(&sNdsRendererParticleAtlasBinding[sheet], 0,
-               sizeof(sNdsRendererParticleAtlasBinding[sheet]));
+        ndsRendererParticleSheetForget(sheet);
         gNdsParticleAnimSheetFailCount++;
         ndsRendererParticleAnimationStop();
         return;
     }
-    gNdsParticleQuadResidentSheets = sheet + 1u;
+    gNdsParticleQuadResidentSheets |= 1u << sheet;
     sNdsParticleMaterialGen++;
     sNdsRendererParticlePacketStateDirty = TRUE;
     if ((sheet + 1u) < NDS_PARTICLE_QUAD_ATLAS_SHEETS)
@@ -2431,6 +2518,7 @@ ndsRendererAppendParticlePacketStateRaw(
         out[2] = GL_QUAD;
     }
 
+    ndsRendererParticleSoftStamp(texture_name);
     if (logical_texture_changed != FALSE)
     {
         sNdsRendererParticleQuadTexture = texture_name;
