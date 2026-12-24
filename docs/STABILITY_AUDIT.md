@@ -32,6 +32,56 @@ ends inside a command, no processor write into a running transfer and no matrix 
 over- or underflow. (On the released Dream Land the stage's lists also set the matrix mode
 between the corners of a triangle, about 40 times a picture; dev does so nowhere.)
 
+## Crashes reported from a DSi (released `344a07131f0`, closed 2026-12-24)
+
+Reported: Break the Targets crashes with some fighters, the same ones each time; some VS
+matches run at 1 to 3 pictures a second; wrong textures in the match after such a one. We
+have no DSi. What follows comes from the released code, built to the released ROM's hash,
+in an emulator. The three do not have one cause that we know of.
+
+Proven:
+
+- **Slow matches.** One unreadable sector in the picture behind a stage is enough: the game
+  asks for the picture again at every frame, three tries each, 1.4 pictures a second for the
+  whole match (`nds_native_wallpaper.c` 365 and 648, `nds_audio_storage.c` 251). Unreadable
+  motions: 8 a second (`reloc_backend_motion_cache.c` 2385, 2546). Now 59 and 44 of 60
+  (`e2e3ffd103a`, `b5fbe7f1931`), and the lower screen says that the card fails.
+- **A crash in a load.** A map that cannot be read, or is wrong, is a data abort
+  (`reloc_backend_shims_map_collision.c` 332), and its report stood on a black lower screen.
+  Now the load waits for the card, and the report can be read (`6fe65c9cdba`).
+- **Texture registers written while a list is on its way to the 3D engine**
+  (`177c725c3e4`). If the chip takes such a word as the list's own and stops at an unfinished
+  shape, 53 pictures a second become 13 to 15, then the game freezes. A fault, but not the
+  report, where the match went on and others followed it.
+
+Excluded, as far as an emulator can:
+
+- For the boards: unfinished shapes, a second DMA beside a list, a full queue, too little
+  memory (119 KB free at least), the main stack, a slow card, memory full of another
+  program's data, a slow 3D engine. Packed words without a parameter (above) do not set the
+  boards apart: VS sends more of them.
+- For VS: memory lost over nine battles, the heaviest fighters, a very slow card (24 pictures
+  a second at least).
+- Refused reads as the reason of a crash with the board in view: from its first picture on
+  Kirby's reads only music and sounds. A bad stretch with the guard poses would stop just
+  the fighters named, but in the load, before anything is seen.
+
+Open:
+
+- **Why Break the Targets crashes.** Four boards of the released version, the reported ones
+  among them, ran to 11 seconds behind GO every time, with nobody at the buttons.
+- Whether the card, or the copy on it, is bad. It would explain the slow matches; it is an
+  inference.
+- The wrong textures of the match after: not reproduced.
+- What a real chip does with the boards' lists. A test ROM without game data sends them
+  (`3d-chip-test-3`); no console has run it for us yet.
+
+It would be decided by the SHA-256 of the file on the card or a try with another card, a
+photo of both screens at the crash, and the list of the fighters whose boards fail. All
+mends named here are in dev. For the released version those for the lists and for the card
+lie on `work/dsi-hotfix` and `work/dsi-hotfix-card`, not merged; they are no promise for
+Break the Targets.
+
 ## What DMA does not see (2026-12-24)
 
 DMA reads main memory and video memory, never the ARM9's own data memory (DTCM, 16 KB at
