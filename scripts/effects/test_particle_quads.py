@@ -156,7 +156,7 @@ static u32 draw(LBParticle *pc, int compact, u32 *out)
 {
     NDSParticlePass pass = { .atlas_name = 1u, .view_space = TRUE, .link = 0u };
     sNdsRendererWhispyPacket.word_count = 0; sNdsRendererParticleQuadOpen = 0; sNdsRendererParticleScaleShift = 0;
-    sNdsRendererParticlePacketStateDirty = 0; sNdsRendererParticlePolyId = first;
+    sNdsRendererParticlePacketStateDirty = 0; sNdsRendererPolyId = first;
     pass.right.x = 1.0f; pass.up.y = 1.0f;
     ndsParticleBankStridesRefresh(); dLBParticleCurrentTransformID++; sNdsParticleDrawPass++;
     if (compact) ndsParticleDrawLink(&pass, pc);

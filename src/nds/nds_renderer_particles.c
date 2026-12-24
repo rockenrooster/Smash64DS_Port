@@ -2262,19 +2262,29 @@ ndsRendererFlushWhispyNativePacket(void)
 
 static u32 *ndsRendererWhispyPacketReserve(u32 words);
 
-/* A POLYGON NUMBER FOR EACH PARTICLE (2026-12-24). The DS draws no translucent
+/* A POLYGON NUMBER FOR EACH PARTICLE, and for each part of an effect
+ * (2026-12-24). The DS draws no translucent
  * pixel over a translucent one of the same number, only opaque ones. With all
  * particles on number 0 the soft edge of a puff was left out wherever smoke
  * already lay, and its opaque core stood there alone: the hard white squares in
  * heavy hits. In ten matches it was a quarter of all soft pixels.
  *
  * The numbers no other has, in turn: 0 to 7 are the wallpaper's and the world
- * quads', the dust's and the slash's, the after-image's and the shadows', 59 to
- * 63 the backdrops', the entry roots', the magnifying glass's and the
- * countdown's clouds'. */
+ * quads', the slash's and the shadows', 59 to 63 the backdrops', the magnifying
+ * glass's and the countdown's clouds'. */
 #define NDS_PARTICLE_POLY_ID_FIRST 8u
 #define NDS_PARTICLE_POLY_ID_LAST 58u
-static u32 sNdsRendererParticlePolyId = NDS_PARTICLE_POLY_ID_FIRST;
+static u32 sNdsRendererPolyId = NDS_PARTICLE_POLY_ID_FIRST;
+
+static inline __attribute__((always_inline)) u32 ndsRendererNextPolyId(void)
+{
+    const u32 number = sNdsRendererPolyId;
+
+    sNdsRendererPolyId = (number == NDS_PARTICLE_POLY_ID_LAST) ?
+        NDS_PARTICLE_POLY_ID_FIRST : number + 1u;
+    return number;
+}
+
 /* As a poly_alpha: the quad that follows brings its own POLYGON_ATTR and BEGIN
  * (ndsRendererParticleHead). As the batch's: it stands on such a quad's. */
 #define NDS_RENDERER_PARTICLE_POLY_OWN 0xffu
@@ -2285,12 +2295,9 @@ static u32 sNdsRendererParticlePolyId = NDS_PARTICLE_POLY_ID_FIRST;
 static inline __attribute__((always_inline)) u32 *
 ndsRendererParticleHead(u32 *out, u32 color, u32 poly_alpha)
 {
-    const u32 number = sNdsRendererParticlePolyId;
     const u32 poly_fmt = POLY_ALPHA(poly_alpha) | POLY_CULL_NONE |
-                         POLY_ID(number);
+                         POLY_ID(ndsRendererNextPolyId());
 
-    sNdsRendererParticlePolyId = (number == NDS_PARTICLE_POLY_ID_LAST) ?
-        NDS_PARTICLE_POLY_ID_FIRST : number + 1u;
     out[0] = FIFO_COMMAND_PACK(FIFO_POLY_FORMAT, FIFO_BEGIN, FIFO_COLOR,
                                FIFO_NOP);
     out[1] = poly_fmt;

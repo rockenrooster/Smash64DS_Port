@@ -288,7 +288,6 @@ NDS_RENDERER_COLD static s32 ndsRendererEntryPartGroup(
     const u32 prim = 0x2a4c86ffu;
     const u32 env = 0xd3b579ffu;
     const NDSEntryEffectGroup *group = &sNdsEntryEffectGroups[index];
-    const NDSEntryEffectRoot *root = &sNdsEntryEffectRoots[part->root_index];
     const NDSEntryEffectPairState *geometry =
         &sNdsEntryEffectGeometryStates[group->geometry_state];
     const NDSEntryEffectPairState *combine =
@@ -360,12 +359,8 @@ NDS_RENDERER_COLD static s32 ndsRendererEntryPartGroup(
     }
     out->poly_fmt = ndsRendererHardwarePolyFmt(
         stats, ((flags & (NDS_PART_ALPHA_PRIM | NDS_PART_ALPHA_ENV)) != 0u) ?
-            0u : probe.alpha) & ~((u32)POLY_FORMAT_LIGHT0);
-    if ((root->flags & NDS_ENTRY_ROOT_OWN_POLY_ID) != 0u)
-    {
-        out->poly_fmt = (out->poly_fmt & ~(u32)POLY_ID(NDS_RENDERER_POLY_ID_MASK)) |
-                        POLY_ID(NDS_ENTRY_ROOT_OWN_POLY_ID_VALUE);
-    }
+            0u : probe.alpha) &
+        ~((u32)POLY_FORMAT_LIGHT0 | POLY_ID(NDS_RENDERER_POLY_ID_MASK));
 
     if (group->texture_slot != NDS_ENTRY_EFFECT_TEXTURE_NONE)
     {
@@ -1143,7 +1138,15 @@ ndsRendererEntryPartGroupsDraw(const NDSEntryPart *part, const NDSEntryPartDraw 
 {
     const NDSEntryPartGroup *group = ndsRendererEntryPartGroups(part);
     const NDSEntryPartGroup *const end = group + part->group_count;
+    /* One polygon number for the part, the next for the one drawn over it, as
+     * the particles have it. (One a group would show its seams: the DS fills
+     * both edges where two polygons meet.) */
+    static u32 number;
 
+    if ((part->joint & NDS_ENTRY_PART_JOINT_TAKES) == 0u)
+    {
+        number = POLY_ID(ndsRendererNextPolyId());  /* (or on with the last) */
+    }
     (void)ndsRendererEntryEffectCornersSelect(part->root_index);
 
     for (; group != end; group++)
@@ -1154,7 +1157,7 @@ ndsRendererEntryPartGroupsDraw(const NDSEntryPart *part, const NDSEntryPartDraw 
                 &draw->materials[group->material_slot] : NULL;
         u32 prim = group->prim_color;
         u32 env = group->env_color;
-        u32 poly = group->poly_fmt;
+        u32 poly = group->poly_fmt | number;
         u32 color = group->color;
 
         if ((flags & NDS_PART_CLEAR) != 0u)
