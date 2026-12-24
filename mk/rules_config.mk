@@ -52,6 +52,7 @@ $(NDS_BUILD_CONFIG): FORCE
 		$(if $(strip $(NDS_LAB_FOURCPU_TWO)),echo '#define NDS_LAB_FOURCPU_TWO 1';) \
 		$(if $(strip $(NDS_LAB_FOURCPU_SWEEP)),echo '#define NDS_LAB_FOURCPU_SWEEP 1';) \
 		$(if $(strip $(NDS_LAB_FOURCPU_SWEEP)$(NDS_LAB_FOURCPU_WORDS)),echo '#define NDS_LAB_FOURCPU_WORDS 1';) \
+		$(if $(strip $(NDS_LAB_SHIELD_VERIFY)),echo '#define NDS_LAB_SHIELD_VERIFY 1';) \
 		$(if $(strip $(NDS_LAB_FOURCPU_SWEEP_GKIND)),echo '#define NDS_LAB_FOURCPU_SWEEP_GKIND $(NDS_LAB_FOURCPU_SWEEP_GKIND)u';) \
 		$(if $(strip $(NDS_LAB_FOURCPU_SWEEP_KINDS)),echo '#define NDS_LAB_FOURCPU_SWEEP_KINDS $(NDS_LAB_FOURCPU_SWEEP_KINDS)u';) \
 		$(if $(strip $(NDS_LAB_FOURCPU_SWEEP_P4)),echo '#define NDS_LAB_FOURCPU_SWEEP_P4 $(NDS_LAB_FOURCPU_SWEEP_P4)u';) \

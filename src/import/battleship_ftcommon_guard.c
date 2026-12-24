@@ -235,7 +235,7 @@ static void ndsP4GuardRun(GObj *fighter_gobj, void (*body)(GObj *))
     }
 }
 
-#if defined(NDS_LAB_FOURCPU_SWEEP) && NDS_LAB_FOURCPU_SWEEP
+#if defined(NDS_LAB_SHIELD_VERIFY) && NDS_LAB_SHIELD_VERIFY
 s32 ndsLabShieldHeldBoth(GObj *fighter_gobj, FTStruct *fp,
                          s32 (*shortened)(GObj *, FTStruct *), void (*whole)(GObj *));
 

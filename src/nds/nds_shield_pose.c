@@ -2275,7 +2275,7 @@ s32 ndsShieldPoseTryPlayBatch(GObj *fighter_gobj)
     return 1;
 }
 
-#if defined(NDS_LAB_FOURCPU_SWEEP) && NDS_LAB_FOURCPU_SWEEP
+#if defined(NDS_LAB_SHIELD_VERIFY) && NDS_LAB_SHIELD_VERIFY
 /* LAB (poke gNdsLabShieldHeldVerify = 1): each tick that ndsShieldHeldTick or Rise takes
  * is made the source's way as well, from the fighter as he was, and the two are compared. */
 __attribute__((used, section(".data"))) volatile u32 gNdsLabShieldHeldVerify = 0u;

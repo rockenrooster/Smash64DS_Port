@@ -275,6 +275,9 @@ NDS_LAB_FOURCPU_TWO ?=
 # configuration.
 NDS_LAB_FOURCPU_SWEEP ?=
 NDS_LAB_FOURCPU_WORDS ?=
+# `NDS_LAB_SHIELD_VERIFY=1` compiles the held shield's check in (nds_shield_pose.c): with
+# gNdsLabShieldHeldVerify poked to 1 every short tick is made the source's way as well.
+NDS_LAB_SHIELD_VERIFY ?=
 # P3 lab: two consoles agree a fixed two-human match at boot and play it in
 # lockstep; NDS_NET_LAB_INPUT scripts each console's pad.
 NDS_NET_LAB_INPUT ?= 0
