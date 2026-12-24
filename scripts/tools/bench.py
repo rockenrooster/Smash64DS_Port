@@ -425,6 +425,11 @@ def main():
     if args.runs != '-':
         d = build_dir(args.build)
         rom, elf = f'{d}/{TARGET}.nds', f'{d}/{TARGET}.elf'
+        for path in (rom, elf):
+            # melonDS runs in a folder of its own, and shows a message box for a
+            # ROM it does not find.
+            if not (os.path.isabs(path) and os.path.isfile(path)):
+                sys.exit(f'bench.py: {path} is not there (BUILD: a name under builds/, or a whole path)')
         queue = [r.split(':') for r in args.runs.split(',')]
         lock = threading.Lock()
 
