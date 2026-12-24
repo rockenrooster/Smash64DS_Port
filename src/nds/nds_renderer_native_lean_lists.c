@@ -3797,7 +3797,8 @@ ndsFtrLeanMaterialize(u32 battle_slot, u32 entry, const u32 *key,
     es->variant_cur = 0u;
     es->variant_next = 1u;
     es->vtx10 = m.vtx10;
-    es->plan_any = sNdsFtrLeanPlan.any;
+    es->plan_any = (u16)sNdsFtrLeanPlan.any;
+    es->set = 0u;
     es->fence_needed = ((packet->needs_fence != 0u) &&
                         ((packet->fence_other != 0u) ||
                          (packet->tint_bind_overflow != 0u))) ? 1u : 0u;

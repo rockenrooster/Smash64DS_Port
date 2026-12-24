@@ -2551,7 +2551,8 @@ void ndsFtrLeanPacketAgain(u32 battle_slot)
     }
 }
 
-u32 ndsFtrLeanPacketSteadyArm(u32 battle_slot, NDSFtrLeanSteadyList *list)
+u32 ndsFtrLeanPacketSteadyArm(u32 battle_slot, u32 set,
+                              NDSFtrLeanSteadyList *list)
 {
     NDSFtrLeanEntryState *state;
     NDSFighterPacket *packet = ndsFtrLeanActive(battle_slot, &state);
@@ -2562,11 +2563,35 @@ u32 ndsFtrLeanPacketSteadyArm(u32 battle_slot, NDSFtrLeanSteadyList *list)
     {
         return FALSE;
     }
+    state->set = (u16)set;
     list->packet = packet;
     list->projection = &packet->words[packet->projection_index];
     list->row3_shift = NDS_RENDERER_HW_WORLD_UNIT_SHIFT -
         ((state->vtx10 == 1u) ? 2u : ((state->vtx10 == 2u) ? 1u : 0u));
     return TRUE;
+}
+
+u32 ndsFtrLeanPacketSet(u32 battle_slot, u32 set)
+{
+    const NDSFtrLeanSlotState *const s = &sNdsFtrLeanSlots[battle_slot];
+    u32 has = nNDSFtrLeanSetNone;
+    u32 e;
+
+    for (e = 0u; e <= NDS_FTR_LEAN_SPARE; e++)
+    {
+        if ((s->entry[e].valid != 0u) && (s->entry[e].set == set) &&
+            ((e < NDS_FTR_LEAN_ENTRIES) ||
+             ((s->spare_buf != NULL) &&
+              (s->spare_gen == gNdsTaskmanHeapGeneration))))
+        {
+            if (e != s->active)
+            {
+                return nNDSFtrLeanSetHeld;
+            }
+            has = nNDSFtrLeanSetShown;
+        }
+    }
+    return has;
 }
 
 u32 ndsFtrLeanPacketSteady(u32 battle_slot, const NDSFtrLeanSteadyList *list)

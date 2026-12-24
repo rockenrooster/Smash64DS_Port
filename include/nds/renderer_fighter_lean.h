@@ -681,7 +681,18 @@ typedef struct NDSFtrLeanSteadyList
     u32 *projection;
     u32 row3_shift;
 } NDSFtrLeanSteadyList;
-u32 ndsFtrLeanPacketSteadyArm(u32 battle_slot, NDSFtrLeanSteadyList *list);
+u32 ndsFtrLeanPacketSteadyArm(u32 battle_slot, u32 set,
+                              NDSFtrLeanSteadyList *list);
+/* Which of the slot's lists was armed for `set`, the display lists a draw names
+ * (ndsFtrSetOf): another than the one on the screen (it may be both: an eye that shuts
+ * can be a list of its own), that one alone, none. */
+enum
+{
+    nNDSFtrLeanSetNone = 0,
+    nNDSFtrLeanSetShown,
+    nNDSFtrLeanSetHeld
+};
+u32 ndsFtrLeanPacketSet(u32 battle_slot, u32 set);
 u32 ndsFtrLeanPacketSteady(u32 battle_slot, const NDSFtrLeanSteadyList *list);
 /* The active list shows the pictures its materials fold to (`material_key`, an entry
  * key's first word): TRUE when it holds them as one of its records. */
