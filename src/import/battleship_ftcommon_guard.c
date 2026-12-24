@@ -235,27 +235,40 @@ static void ndsP4GuardRun(GObj *fighter_gobj, void (*body)(GObj *))
     }
 }
 
-static void ndsP4GuardUpdateJoints(GObj *fighter_gobj)
+#if defined(NDS_LAB_FOURCPU_SWEEP) && NDS_LAB_FOURCPU_SWEEP
+s32 ndsLabShieldHeldBoth(GObj *fighter_gobj, FTStruct *fp,
+                         s32 (*shortened)(GObj *, FTStruct *), void (*whole)(GObj *));
+
+static void ndsLabGuardUpdateJointsWhole(GObj *fighter_gobj)
 {
     ndsP4GuardRun(fighter_gobj, ndsBaseFTCommonGuardUpdateJoints);
 }
-
-#if defined(NDS_LAB_FOURCPU_SWEEP) && NDS_LAB_FOURCPU_SWEEP
-s32 ndsLabShieldHeldTick(GObj *fighter_gobj, FTStruct *fp, void (*whole)(GObj *));
 
 static void ndsLabGuardInitJointsWhole(GObj *fighter_gobj)
 {
     ndsP4GuardRun(fighter_gobj, ndsBaseFTCommonGuardInitJoints);
 }
-#define ndsShieldHeldTick(gobj_, fp_) \
-    ndsLabShieldHeldTick((gobj_), (fp_), ndsLabGuardInitJointsWhole)
+#define NDS_GUARD_SHORTENED(name_, whole_) \
+    ndsLabShieldHeldBoth(fighter_gobj, fp, (name_), (whole_))
+#else
+#define NDS_GUARD_SHORTENED(name_, whole_) (name_)(fighter_gobj, fp)
 #endif
+
+static void ndsP4GuardUpdateJoints(GObj *fighter_gobj)
+{
+    FTStruct *fp = ftGetStruct(fighter_gobj);
+
+    if (NDS_GUARD_SHORTENED(ndsShieldHeldRise, ndsLabGuardUpdateJointsWhole) == FALSE)
+    {
+        ndsP4GuardRun(fighter_gobj, ndsBaseFTCommonGuardUpdateJoints);
+    }
+}
 
 static void ndsP4GuardInitJoints(GObj *fighter_gobj)
 {
     FTStruct *fp = ftGetStruct(fighter_gobj);
 
-    if (ndsShieldHeldTick(fighter_gobj, fp) == FALSE)
+    if (NDS_GUARD_SHORTENED(ndsShieldHeldTick, ndsLabGuardInitJointsWhole) == FALSE)
     {
         ndsP4GuardRun(fighter_gobj, ndsBaseFTCommonGuardInitJoints);
         ndsShieldHeldKeep(fighter_gobj, fp);
