@@ -65,7 +65,8 @@ extern volatile u32 gNdsParticleDrawSeamCount;    /* draw path still gated off *
  * a per-id frame high-water, because a ten-frame animation costs ten times a
  * still and the frame count is the first thing worth trimming. Read after a
  * full match; the answer is the upload set. */
-#define NDS_PARTICLE_TEXTURE_USE_IDS 47u
+/* (And behind them the three of Remix's own effects.) */
+#define NDS_PARTICLE_TEXTURE_USE_IDS 50u
 extern volatile u32 gNdsParticleTextureUseMask[2];
 extern volatile u8 gNdsParticleTextureFrameMax[NDS_PARTICLE_TEXTURE_USE_IDS];
 extern volatile u32 gNdsParticleDrawVisibleCount;  /* particles past the clip  */

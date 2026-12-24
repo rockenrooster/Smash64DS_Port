@@ -565,6 +565,27 @@ static sb32 __attribute__((noinline)) ndsRendererAdapterEntryEffectAdmit(
             }
         }
     }
+    /* The pieces of a broken crate or barrel (itbox.c) and of the Race's
+     * barrel bomb (ittarubomb.c): seven DObjs of an effect with the bare list.
+     * As lists of the items' table each had a record of its own, by the state
+     * the piece before it left, and until all seven were there a crate cost
+     * three pictures 190K, 160K and 140K ticks. */
+    if ((candidate == FALSE) && (dobj->parent_gobj != NULL) &&
+        (dobj->parent_gobj->id == nGCCommonKindEffect) && (dobj->mobj == NULL))
+    {
+        const NDSRelocLoadedFile *const file =
+            ndsRelocFindLoadedFileContaining(dl, sizeof(*dl));
+
+        if ((file != NULL) && ((file->asset_id == 86u) || (file->asset_id == 162u)))
+        {
+            root_offset = ndsRelocNativeRootOffset(file, dl);
+            if (root_offset == ((file->asset_id == 86u) ? 0x68f0u : 0x08a0u))
+            {
+                owner_asset_id = file->asset_id;
+                candidate = TRUE;
+            }
+        }
+    }
     *owner = owner_asset_id;
     *offset = root_offset;
     return candidate;

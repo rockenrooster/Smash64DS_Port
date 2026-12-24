@@ -228,8 +228,6 @@ ENTRIES = (
      "ITCommonData 0xc74 PippiItemAttributes (Clefairy)"),
     ("PippiSwarm", "MiscData086", 0x134B0, GOBJ_WEAPON,
      "ITCommonData 0xcbc PippiSwarmWeaponAttributes (the same list)"),
-    ("BoxEffect", "MiscData086", 0x68F0, GOBJ_ITEM,
-     "llITCommonDataBoxEffectDisplayList (itbox.c, runtime-selected)"),
     ("WarkAlt", "MiscData086", 0xA640, GOBJ_ITEM,
      "llITCommonDataWarkDisplayList (itwark.c, runtime-selected)"),
     ("FushigibanaRazorOpa", "MiscDataBank159", 0x28A8, GOBJ_WEAPON,

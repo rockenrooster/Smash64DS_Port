@@ -382,7 +382,6 @@ SECTIONS {
 		*(.text.ndsCollisionF32ToFixed)
 		*(.text.ndsP4BeforePhysicsMapSlow)
 		*(.text.ftCommonDamageCommonProcPhysics)
-		*(.text.ftParamKirbyTryMakeMapStarEffect)
 		*(.text.ndsAttackRangeTest)
 		*(.text.ndsStageGxCommit)
 		*(.text.syTaskmanResetGraphicsHeap)

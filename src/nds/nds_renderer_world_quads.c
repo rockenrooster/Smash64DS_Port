@@ -1139,6 +1139,251 @@ s32 ndsRendererSubmitAfterImage(const NDSRendererMatrix20p12 *composed,
     return TRUE;
 }
 
+/* THE FIGHTERS' SHADOWS (ft/ftshadow.c; nds_renderer.h). The source draws a four-bit
+ * image as black (or a team's colour) by its own strength times the primitive's alpha,
+ * with the texels under 15 of 255 left out, over whatever is there: it asks no depth.
+ * The DS keeps the strength as a five-bit alpha of its own (A5I3, 256 bytes) and does
+ * compare: a shadow under a wall or behind a hill is hidden like everything else. */
+#define NDS_SHADOW_POLY_ID 2u
+/* It lies in the floor, so its camera stands a little nearer. The DS moves a corner to
+ * a whole pixel and leaves its depth as it was: seen at a slant, a floor's depth is
+ * that of up to a row beside, and so is the shadow's. Two rows (Hyrule Castle: at less
+ * than one, half of it was gone), and in units whatever two rows are from here. */
+#define NDS_SHADOW_NEARER_ROWS 2u
+#define NDS_SHADOW_NEARER_MIN 32u
+#define NDS_SHADOW_NEARER_MAX 400u              /* a floor seen from its edge */
+#define NDS_SHADOW_SCALE_BITS 3u                /* from half units to a v16's 1/16 */
+#define NDS_SHADOW_DEEP 400                     /* 200 units to each side */
+#define NDS_SHADOW_TEXELS_ACROSS 496            /* 31 texels, in sixteenths */
+/* Words of the command FIFO: the camera and the image, and of a shadow a head and
+ * seven for each point. */
+#define NDS_SHADOW_WORDS_HEAD 22u
+#define NDS_SHADOW_WORDS(points) (4u + (7u * (points)))
+static int sNdsRendererShadowName;
+static u32 sNdsRendererShadowFormat;            /* TEXIMAGE_PARAM and PLTT_BASE */
+static u32 sNdsRendererShadowPalette;
+static int sNdsRendererShadowPaletteName;
+volatile u32 gNdsRendererShadowDrawCount;
+
+NDS_RENDERER_COLD static void ndsRendererHardwareReleaseShadowTexture(void)
+{
+    if (sNdsRendererShadowName != 0)
+    {
+        if (sNdsRendererHardwareBoundTextureName == (u32)sNdsRendererShadowName)
+        {
+            sNdsRendererHardwareBoundTextureName = 0u;
+        }
+        ndsRendererHardwareFencedGlDeleteTextures(1, &sNdsRendererShadowName);
+        sNdsRendererShadowName = 0;
+    }
+}
+
+NDS_RENDERER_COLD s32 ndsRendererHardwarePrepareShadowTexture(const u32 *image)
+{
+    static const u16 kWhite[8] = { 0x7FFFu, 0x7FFFu, 0x7FFFu, 0x7FFFu,
+                                   0x7FFFu, 0x7FFFu, 0x7FFFu, 0x7FFFu };
+    u8 texels[16u * 16u] __attribute__((aligned(4)));
+    int name = 0;
+    int palette = -1;
+    u32 i;
+
+    if (sNdsRendererShadowName != 0)
+    {
+        return TRUE;
+    }
+    if ((image == NULL) || (ndsRendererHardwareFencedGlGenTextures(1, &name) == 0))
+    {
+        return FALSE;
+    }
+    for (i = 0u; i < sizeof(texels); i++)
+    {
+        /* A team's alpha, 180 of 255 (ftcommondata.c:353); without teams it is 160,
+         * which the polygon's own alpha makes of it. */
+        const u32 strength = (((image[i >> 3] >> (28u - ((i & 7u) * 4u))) & 15u) * 17u * 180u) / 255u;
+
+        texels[i] = (strength < 15u) ? 0u : (u8)((((strength * 31u) + 127u) / 255u) << 3);
+    }
+    sNdsRendererShadowName = name;
+    ndsRendererHardwareBindTextureName(NULL, (u32)name);
+    if (ndsRendererHardwareFencedGlTexImage2D(
+            GL_TEXTURE_2D, 0, GL_RGB8_A5, TEXTURE_SIZE_16, TEXTURE_SIZE_16, 0,
+            TEXGEN_OFF | GL_TEXTURE_WRAP_S | GL_TEXTURE_WRAP_T |
+                GL_TEXTURE_FLIP_S | GL_TEXTURE_FLIP_T,
+            texels) == 0)
+    {
+        ndsRendererHardwareReleaseShadowTexture();
+        return FALSE;
+    }
+    glColorTableEXT(GL_TEXTURE_2D, 0, 8, 0, 0, kWhite);
+    glGetColorTableParameterEXT(GL_TEXTURE_2D, GL_COLOR_TABLE_FORMAT_EXT,
+                                &palette);
+    if (palette < 0)
+    {
+        ndsRendererHardwareReleaseShadowTexture();
+        return FALSE;
+    }
+    sNdsRendererShadowFormat = (u32)glGetTexParameter();
+    sNdsRendererShadowPalette = (u32)palette;
+    sNdsRendererShadowPaletteName = glGlob->activePalette;
+    return TRUE;
+}
+
+/* NDS_SHADOW_NEARER_ROWS rows of the picture at a shadow, in units of w, which is the
+ * distance. With a step dz on the floor its row moves by (y'w - w'y) dz / w^2 halves of
+ * the picture, 96 rows each, and w by w' dz. */
+static inline __attribute__((always_inline, target("arm"))) u32
+ndsRendererShadowNearer(const NDSRendererMatrix20p12 *camera,
+                        const NDSRendererShadow *shadow)
+{
+    const s32 x = shadow->x[0];         /* half units */
+    const s32 y = shadow->y[0];
+    const s32 w = (s32)((((s64)x * camera->m[0][3]) +
+                         ((s64)y * camera->m[1][3])) >> 13) +
+                  (camera->m[3][3] >> 12);
+    const s32 up = (s32)((((s64)x * camera->m[0][1]) +
+                          ((s64)y * camera->m[1][1])) >> 13) +
+                   (camera->m[3][1] >> 12);
+    const s32 along = (s32)(((s64)w * camera->m[2][3]) >> 12);
+    const s32 slant = (s32)((((s64)w * camera->m[2][1]) -
+                             ((s64)up * camera->m[2][3])) >> 12);
+    u32 units;
+
+    if ((w <= 0) || (w > 0xffff))
+    {
+        return NDS_SHADOW_NEARER_MIN;
+    }
+    if (slant == 0)
+    {
+        return NDS_SHADOW_NEARER_MAX;
+    }
+    units = ((u32)w * (u32)((along < 0) ? -along : along)) /
+            ((96u / NDS_SHADOW_NEARER_ROWS) *
+             (u32)((slant < 0) ? -slant : slant));
+    return (units < NDS_SHADOW_NEARER_MIN) ? NDS_SHADOW_NEARER_MIN :
+        ((units > NDS_SHADOW_NEARER_MAX) ? NDS_SHADOW_NEARER_MAX : units);
+}
+
+/* All of it is whole command words, straight into the stream: piece by piece through the
+ * renderer this took 5K ticks a picture (2026-12-24). */
+s32 __attribute__((noinline, target("arm"), optimize("Os")))
+ndsRendererSubmitShadows(const NDSRendererMatrix20p12 *camera,
+                         const NDSRendererShadow *shadows, u32 count)
+{
+    const NDSRendererShadow *const end = shadows + count;
+    volatile uint32_t *out;
+    u32 move;
+    s32 step;
+    s32 share;
+    u32 way = 0u;
+    u32 row;
+    u32 col;
+
+    NDS_FIGHTER_PACKET_DMA_WAIT();
+    if ((sNdsRendererShadowName == 0) || (count == 0u) ||
+        (count > NDS_RENDERER_SHADOWS_MAX))
+    {
+        return FALSE;
+    }
+    /* A step towards the camera takes as much from w, which is the distance, and the
+     * projection's share of it from z: the ratio of the two in any row but the last;
+     * the one that looks the most along the view has it best. */
+    for (row = 1u; row < 3u; row++)
+    {
+        const s32 most = camera->m[way][3];
+        const s32 its = camera->m[row][3];
+
+        if (((its < 0) ? -its : its) > ((most < 0) ? -most : most))
+        {
+            way = row;
+        }
+    }
+    if (camera->m[way][3] == 0)
+    {
+        return FALSE;
+    }
+    step = (s32)ndsRendererShadowNearer(camera, shadows);
+    share = (step * 16) * ((camera->m[way][2] * 256) / camera->m[way][3]);
+    if ((sNdsRendererParticleQuadOpen != 0u) ||
+        (sNdsRendererWhispyPacket.word_count != 0u))
+    {
+        ndsRendererFlushWhispyNativePacket();
+        ndsRendererEndParticleQuads();
+    }
+    ndsRendererHardwareEndBatch();
+    glEnable(GL_TEXTURE_2D);
+    move = gNdsGxs.step;
+    if ((move != 0u) &&
+        ((gNdsGxs.at + NDS_SHADOW_WORDS_HEAD +
+          (count * NDS_SHADOW_WORDS(NDS_RENDERER_SHADOW_POINTS))) > gNdsGxs.limit))
+    {
+        ndsGxsSpill();
+    }
+    out = gNdsGxs.at;
+#define NDS_SHADOW_PUT(word_) (*out = (word_), out = ndsGxsNext(out, move))
+    NDS_SHADOW_PUT(FIFO_COMMAND_PACK(NDS_GX_CMD_MTX_MODE, NDS_GX_CMD_MTX_IDENTITY,
+                                     NDS_GX_CMD_MTX_MODE, NDS_GX_CMD_MTX_LOAD4X4));
+    NDS_SHADOW_PUT(GL_PROJECTION);
+    NDS_SHADOW_PUT(GL_MODELVIEW);
+    for (row = 0u; row < 3u; row++)
+    {
+        for (col = 0u; col < 4u; col++)
+        {
+            NDS_SHADOW_PUT((u32)camera->m[row][col] << NDS_SHADOW_SCALE_BITS);
+        }
+    }
+    for (col = 0u; col < 4u; col++)
+    {
+        const s32 nearer = (col == 2u) ? share : (col == 3u) ? (step << 12) : 0;
+
+        NDS_SHADOW_PUT((u32)((camera->m[3][col] - nearer +
+                              (1 << (NDS_RENDERER_HW_WORLD_UNIT_SHIFT - 1u))) >>
+                             NDS_RENDERER_HW_WORLD_UNIT_SHIFT));
+    }
+    NDS_SHADOW_PUT(FIFO_COMMAND_PACK(NDS_GX_CMD_TEXIMAGE, NDS_GX_CMD_PLTT, 0u, 0u));
+    NDS_SHADOW_PUT(sNdsRendererShadowFormat);
+    NDS_SHADOW_PUT(sNdsRendererShadowPalette);
+    for (; shadows != end; shadows++)
+    {
+        const u32 points = shadows->points;
+        u32 i;
+
+        NDS_SHADOW_PUT(FIFO_COMMAND_PACK(NDS_GX_CMD_POLY_ATTR, NDS_GX_CMD_BEGIN,
+                                         NDS_GX_CMD_COLOR, NDS_GX_CMD_TEXCOORD));
+        NDS_SHADOW_PUT(POLY_ALPHA((shadows->is_team != FALSE) ? 31u : 27u) |
+                       POLY_CULL_NONE | POLY_ID(NDS_SHADOW_POLY_ID));
+        NDS_SHADOW_PUT(GL_QUAD_STRIP);
+        NDS_SHADOW_PUT(shadows->color);
+        for (i = 0u; i < points; i++)
+        {
+            const u32 across = (u32)(u16)shadows->t[i] << 16;
+            const u32 xy = (u32)(u16)shadows->x[i] |
+                ((u32)(u16)shadows->y[i] << 16);
+
+            NDS_SHADOW_PUT(across);
+            NDS_SHADOW_PUT(FIFO_COMMAND_PACK(
+                NDS_GX_CMD_VTX16, NDS_GX_CMD_TEXCOORD, NDS_GX_CMD_VTX16,
+                ((i + 1u) == points) ? NDS_GX_CMD_END : NDS_GX_CMD_TEXCOORD));
+            NDS_SHADOW_PUT(xy);
+            NDS_SHADOW_PUT(NDS_SHADOW_DEEP);
+            NDS_SHADOW_PUT(across | NDS_SHADOW_TEXELS_ACROSS);
+            NDS_SHADOW_PUT(xy);
+            NDS_SHADOW_PUT((u16)-NDS_SHADOW_DEEP);
+        }
+        gNdsRendererShadowDrawCount++;
+    }
+#undef NDS_SHADOW_PUT
+    gNdsGxs.at = out;
+    /* What the others are told: this image is bound, and no matrix is theirs. */
+    sNdsRendererHardwareBoundTextureName = (u32)sNdsRendererShadowName;
+    sNdsRendererHardwareActiveTextureEntry = NULL;
+    glGlob->activeTexture = sNdsRendererShadowName;
+    glGlob->activePalette = sNdsRendererShadowPaletteName;
+    ndsRendererHardwareInvalidateGXState(NDS_RENDERER_GX_STATE_ALL);
+    sNdsRendererHardwareMatrixLoaded = FALSE;
+    sNdsRendererHardwareMatrixMode = NDS_RENDERER_HW_MATRIX_MODE_NONE;
+    return TRUE;
+}
+
 /* DEBUG-ONLY world-space collision-diamond, for tuning the fireball's
  * stage-collision box. The DS geometry engine has no line primitive, so the
  * diamond is drawn as two filled translucent triangles (a flat diamond shape)

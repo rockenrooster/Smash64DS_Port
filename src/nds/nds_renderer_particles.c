@@ -49,7 +49,7 @@ NDS_RENDERER_COLD static void ndsRendererParticleAtlasReleaseSheets(void)
     u32 sheet;
 
     sNdsParticleMaterialGen++;
-    for (sheet = 0u; sheet < NDS_PARTICLE_QUAD_ATLAS_SHEETS; sheet++)
+    for (sheet = 0u; sheet < NDS_PARTICLE_SHEETS; sheet++)
     {
         if (sNdsRendererParticleAtlasName[sheet] != 0)
         {
@@ -571,14 +571,14 @@ static u32 ndsRendererParticleSheetForName(u32 atlas_name)
 {
     u32 sheet;
 
-    for (sheet = 0u; sheet < NDS_PARTICLE_QUAD_ATLAS_SHEETS; sheet++)
+    for (sheet = 0u; sheet < NDS_PARTICLE_SHEETS; sheet++)
     {
         if (atlas_name == (u32)sNdsRendererParticleAtlasName[sheet])
         {
             return sheet;
         }
     }
-    return NDS_PARTICLE_QUAD_ATLAS_SHEETS;
+    return NDS_PARTICLE_SHEETS;
 }
 
 /* The entry a deferred miss may take: one never allocated, else the least
@@ -1309,7 +1309,7 @@ static inline void ndsRendererParticleAnimationPump(void)
 u32 ndsRendererHardwareParticleAtlasNameForSheet(u32 sheet)
 {
     if ((sNdsRendererParticleAtlasPrepared == 0u) ||
-        (sheet >= NDS_PARTICLE_QUAD_ATLAS_SHEETS))
+        (sheet >= NDS_PARTICLE_SHEETS))
     {
         return 0u;
     }
@@ -2519,7 +2519,7 @@ static sb32 ndsRendererParticlePacketBindingFor(
         return TRUE;
     }
     sheet = ndsRendererParticleSheetForName(texture_name);
-    if (sheet < NDS_PARTICLE_QUAD_ATLAS_SHEETS)
+    if (sheet < NDS_PARTICLE_SHEETS)
     {
         u32 slot;
 

@@ -328,6 +328,14 @@ static const NDSEntryEffectRoot *ndsRendererEntryEffectRoot(
             &sNdsEntryEffectRoots[NDS_ENTRY_EFFECT_YOSHI_EGG_ROOT_FIRST];
         return (root->source_offset == root_offset) ? root : NULL;
     }
+    /* The pieces of a broken crate or barrel, and of the Race's barrel bomb. */
+    if ((owner_asset_id == 86u) || (owner_asset_id == 162u))
+    {
+        const NDSEntryEffectRoot *root = &sNdsEntryEffectRoots[
+            (owner_asset_id == 86u) ? NDS_ENTRY_EFFECT_CRATE_PIECE_ROOT_FIRST :
+                                      NDS_ENTRY_EFFECT_BOMB_PIECE_ROOT_FIRST];
+        return (root->source_offset == root_offset) ? root : NULL;
+    }
 #ifdef NDS_ENTRY_EFFECT_P4_ROOT_COUNT
     /* P4 content article roots, appended after every original root; their
      * assets are Remix's own files, past every original id. Two contents

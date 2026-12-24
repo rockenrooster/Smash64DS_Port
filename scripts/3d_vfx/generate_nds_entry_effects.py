@@ -120,6 +120,16 @@ YOSHI_MODEL = census.InputSpec(
     "e2654cbdc969a473de1e78fa392211a4f465657a7c16ffc93e6bb2b073d4b04c",
     338,
 )
+CRATE_PIECE = census.InputSpec(
+    Path("decomp/BattleShip-main/BattleShip_o2r/reloc_extern_data/MiscData086"),
+    "96e987d81b24497ad0c314372edb79f123016b59187b5f94b57b73e4bb122c04",
+    86,
+)
+BOMB_PIECE = census.InputSpec(
+    Path("decomp/BattleShip-main/BattleShip_o2r/reloc_extern_data/MiscData162"),
+    "361173fa9420fbfee4c344f9ddce12fce05c94a9746063520779f20dc60614fd",
+    162,
+)
 
 MARIO_ROOTS = (0x03C0, 0x04C0)
 FOX_ROOTS = (0x1FA0, 0x2920, 0x29D0, 0x29F0, 0x2A20, 0x2868, 0x2A50, 0x2B00)
@@ -301,6 +311,11 @@ ITEM_GET_SWIRL_ROOTS = (0x2EF0, 0x2F80, 0x3010, 0x30A0)
 # from fp->shield_health every frame. That fade stays runtime-owned, exactly as
 # the ordinary shield's per-player env does; nothing about it is baked here.
 YOSHI_EGG_ROOTS = (0xA860,)
+# What a crate, a barrel and the Race's barrel bomb fly apart in: their makers
+# (itbox.c itBoxContainerSmashMakeEffect, ittarubomb.c) hang the bare list on
+# seven DObjs of one effect, without MObj or animation.
+CRATE_PIECE_ROOTS = (0x68F0,)
+BOMB_PIECE_ROOTS = (0x08A0,)
 KIRBY_CUTTER_ROOTS = (
     0x27A0,                         # Draw
     0x0C70, 0x0CE0,                # Trail
@@ -1618,6 +1633,8 @@ def emit(mario: Compiler, fox: Compiler, donkey: Compiler,
          falcon_punch_alt1_texture: Compiler | None = None,
          falcon_punch_alt2_texture: Compiler | None = None,
          yoshi_egg: Compiler | None = None,
+         crate_piece: Compiler | None = None,
+         bomb_piece: Compiler | None = None,
          p4: list[P4Root] | None = None,
          texels_file: bytearray | None = None,
          corners_file: bytearray | None = None) -> str:
@@ -1670,6 +1687,12 @@ def emit(mario: Compiler, fox: Compiler, donkey: Compiler,
     if yoshi_egg is not None:
         extra_groups += yoshi_egg.groups
         extra_compilers.append(yoshi_egg)
+    if crate_piece is not None:
+        extra_groups += crate_piece.groups
+        extra_compilers.append(crate_piece)
+    if bomb_piece is not None:
+        extra_groups += bomb_piece.groups
+        extra_compilers.append(bomb_piece)
     # P4 articles append last, so every original root ordinal stays put;
     # a TEXID root's other frames add textures only. An article's
     # material-free lists share one compiler: add its groups once, in root
@@ -1816,6 +1839,12 @@ def emit(mario: Compiler, fox: Compiler, donkey: Compiler,
         roots += list(FALCON_PUNCH_ROOTS)
     if yoshi_egg is not None:
         roots += list(YOSHI_EGG_ROOTS)
+    crate_piece_first = len(roots)
+    if crate_piece is not None:
+        roots += list(CRATE_PIECE_ROOTS)
+    bomb_piece_first = len(roots)
+    if bomb_piece is not None:
+        roots += list(BOMB_PIECE_ROOTS)
     p4_root_first = len(roots)
     roots += [p4_root.row["offset"] for p4_root in p4]
     root_groups: list[list[int]] = [[] for _ in roots]
@@ -2053,6 +2082,9 @@ def emit(mario: Compiler, fox: Compiler, donkey: Compiler,
         f"#define NDS_ENTRY_EFFECT_FALCON_PUNCH_ROOT_COUNT {len(FALCON_PUNCH_ROOTS)}u",
         f"#define NDS_ENTRY_EFFECT_YOSHI_EGG_ROOT_FIRST {len(MARIO_ROOTS) + len(FOX_ROOTS) + len(DONKEY_ROOTS) + len(SAMUS_ROOTS) + len(CAPTAIN_ROOTS) + len(LINK_SPECIAL2_ROOTS) + len(LINK_MODEL_SPIN_ROOTS) + len(LINK_SPECIAL3_ROOTS) + len(SHIELD_ROOTS) + len(REFLECTOR_ROOTS) + len(CATCH_ROOTS) + len(KO_ROOTS) + len(REFLECTBREAK_ROOTS) + len(MBALLRAYS_ROOTS) + len(ITEM_GET_SWIRL_ROOTS) + len(KIRBY_CUTTER_ROOTS) + len(KIRBY_CUTTER_WEAPON_ROOTS) + len(SAMUS_GRAPPLE_ROOTS) + len(FALCON_KICK_ROOTS) + len(FALCON_PUNCH_ROOTS)}u",
         f"#define NDS_ENTRY_EFFECT_YOSHI_EGG_ROOT_COUNT {len(YOSHI_EGG_ROOTS)}u",
+        f"#define NDS_ENTRY_EFFECT_CRATE_PIECE_ROOT_FIRST {crate_piece_first}u",
+        f"#define NDS_ENTRY_EFFECT_CRATE_PIECE_ROOT_COUNT {len(CRATE_PIECE_ROOTS)}u",
+        f"#define NDS_ENTRY_EFFECT_BOMB_PIECE_ROOT_FIRST {bomb_piece_first}u",
         f"#define NDS_ENTRY_EFFECT_FALCON_PUNCH_TEXTURE0_SLOT {(falcon_punch_texture_slots[0] if falcon_punch_texture_slots is not None else 0)}u",
         f"#define NDS_ENTRY_EFFECT_FALCON_PUNCH_TEXTURE1_SLOT {(falcon_punch_texture_slots[1] if falcon_punch_texture_slots is not None else 0)}u",
         f"#define NDS_ENTRY_EFFECT_FALCON_PUNCH_TEXTURE2_SLOT {(falcon_punch_texture_slots[2] if falcon_punch_texture_slots is not None else 0)}u",
@@ -2483,7 +2515,8 @@ def main() -> None:
         for spec in (
             MARIO, FOX, DONKEY, SAMUS, CAPTAIN, CAPTAIN_SPECIAL3, LINK_SPECIAL2,
             LINK_MODEL, LINK_SPECIAL3, EXTERN109, SHIELD, REFLECTOR, CATCH,
-            MBALLRAYS, KIRBY_SPECIAL2, KIRBY_MODEL, YOSHI_MODEL
+            MBALLRAYS, KIRBY_SPECIAL2, KIRBY_MODEL, YOSHI_MODEL, CRATE_PIECE,
+            BOMB_PIECE
         )
     }
     falcon_kick_texture_offsets = source_mobjsub_texture_offsets(
@@ -2663,19 +2696,25 @@ def main() -> None:
     yoshi_egg.compile_roots(YOSHI_EGG_ROOTS, yoshi_egg_base)
     if len(yoshi_egg.groups) < 1:
         raise SystemExit("Yoshi egg root 0xa860 compiled to no geometry")
+    crate_piece_base = yoshi_egg_base + len(YOSHI_EGG_ROOTS)
+    crate_piece = Compiler(resources[CRATE_PIECE.file_id], resources)
+    crate_piece.compile_roots(CRATE_PIECE_ROOTS, crate_piece_base)
+    bomb_piece_base = crate_piece_base + len(CRATE_PIECE_ROOTS)
+    bomb_piece = Compiler(resources[BOMB_PIECE.file_id], resources)
+    bomb_piece.compile_roots(BOMB_PIECE_ROOTS, bomb_piece_base)
     p4_roots: list[P4Root] = []
     texels_file = bytearray()
     corners_file = bytearray()
     if p4_paths:
         p4_rows = load_p4_rows(p4_paths, resources)
-        p4_roots = compile_p4(p4_rows, resources, yoshi_egg_base + len(YOSHI_EGG_ROOTS))
+        p4_roots = compile_p4(p4_rows, resources, bomb_piece_base + len(BOMB_PIECE_ROOTS))
     generated = emit(mario, fox, donkey, samus, captain, link_special2,
                      link_model, link_special3, shield, reflector, catch,
                      ko, reflectbreak, mballrays, kirby_cutter,
                      kirby_cutter_weapon, samus_grapple, samus_grapple_alt,
                      falcon_kick, falcon_kick_alt, falcon_punch,
                      falcon_punch_variants[1], falcon_punch_variants[2],
-                     yoshi_egg, p4=p4_roots,
+                     yoshi_egg, crate_piece, bomb_piece, p4=p4_roots,
                      texels_file=texels_file,
                      corners_file=corners_file if p4_out is not None else None)
     if p4_out is not None:

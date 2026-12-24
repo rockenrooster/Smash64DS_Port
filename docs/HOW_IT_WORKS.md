@@ -107,6 +107,11 @@ works very differently, so **no N64 graphics commands are interpreted on the DS*
   other reference graphics code. Earlier versions did interpret display lists on the DS and drew some things in
   software; those paths were too slow and were removed. The retired software renderers are kept, PC-only, in
   `src/host/graphics_reference/` as references for host tests.
+- **Order and depth:** the N64 game paints most of its picture in layers, and what is drawn later covers what was there.
+  The DS keeps a depth for every pixel instead and draws everything solid first. So whatever the game paints over the
+  fighters (flashes, flames, dust) gets a depth in front of them, and a fighter's shadow
+  (`src/port/reloc_backend_fighter_shadow.c`) lies two pixel rows above its floor: the DS moves a polygon's corners to
+  whole pixels, and at less than that half of the shadow would sink into the floor.
 - **2D** (menus, HUD, text, sprites) uses the DS's 2D engines. The menu screens are native DS screens. Their behavior
   (cursor order, which button does what, which sound plays, which screen comes next) is transcribed from the original
   menu code, and their look is a close approximation of the N64 menus.

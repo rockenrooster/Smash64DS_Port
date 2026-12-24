@@ -2092,6 +2092,7 @@ volatile u32 gNdsHyruleNativeTextureFailCount;
 
 static void ndsRendererHardwareResetFoxGunTextureState(void);
 static void ndsRendererHardwareReleaseFoxGunTexture(void);
+static void ndsRendererHardwareReleaseShadowTexture(void);
 
 /* The ground Thunder Jolt's three A5I3 coverage names are not cache entries, so
  * the loops below do not reach them -- and glResetTextures runs immediately
@@ -2187,5 +2188,6 @@ NDS_RENDERER_COLD void ndsRendererHardwareDiscardTextureCache(void)
      * Delete it before glResetTextures and clear the fast-path identity so a
      * rematch cannot accept a stale/recycled name. */
     ndsRendererHardwareReleaseFoxGunTexture();
+    ndsRendererHardwareReleaseShadowTexture();
     sNdsRendererBattleStaticTextureArmed = FALSE;
 }

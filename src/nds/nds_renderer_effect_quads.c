@@ -48,17 +48,40 @@ NDS_RENDERER_COLD static s32 ndsRendererEffectSheetUpload(
         (void *)fill, name);
 }
 
+/* What a pass binds a prepared texture by. One that got no palette is given
+ * back, and FALSE. */
+NDS_RENDERER_COLD static s32 ndsRendererEffectSheetBind(
+    u32 *name, NDSRendererWhispyNativeBinding *binding)
+{
+    int palette_format = -1;
+
+    if (*name != 0u)
+    {
+        glGetColorTableParameterEXT(GL_TEXTURE_2D, GL_COLOR_TABLE_FORMAT_EXT,
+                                    &palette_format);
+    }
+    if (palette_format < 0)
+    {
+        ndsRendererHardwareReleaseIFCommonCloudAtlas(name);
+        return FALSE;
+    }
+    binding->texture_name = *name;
+    binding->texture_format = (u32)glGetTexParameter();
+    binding->palette_format = (u32)palette_format;
+    binding->palette_name = (s32)glGlob->activePalette;
+    binding->valid = TRUE;
+    return TRUE;
+}
+
 /* TRUE when the sheet is resident. A match brings the common two before GO and
  * the fire's when it is first drawn; by then the banks that hold the fighters'
  * textures are locked, and their holes are asked last. */
 NDS_RENDERER_COLD s32 ndsRendererHardwarePrepareEffectSheet(u32 sheet)
 {
-    NDSRendererWhispyNativeBinding *binding = &sNdsEffectSheets[sheet];
     NDSEffectSheetFill fill = { .sheet = sheet };
     u16 palette[16];
     u32 name = 0u;
     u32 bytes[2] = { 0u, 0u };
-    int palette_format = -1;
 
     if (gNdsEffectSheetsScene != gNdsTaskmanHeapGeneration)
     {
@@ -94,23 +117,12 @@ NDS_RENDERER_COLD s32 ndsRendererHardwarePrepareEffectSheet(u32 sheet)
             ndsFtrLeanAdmitCloseHoles();
         }
     }
-    if (name != 0u)
+    if (ndsRendererEffectSheetBind(&name, &sNdsEffectSheets[sheet]) == FALSE)
     {
-        glGetColorTableParameterEXT(GL_TEXTURE_2D, GL_COLOR_TABLE_FORMAT_EXT,
-                                    &palette_format);
-    }
-    if (palette_format < 0)
-    {
-        ndsRendererHardwareReleaseIFCommonCloudAtlas(&name);
         gNdsEffectSheetFailCount++;
         sNdsEffectSheetRefused[sheet] = gNdsRendererProfileFrameCount | 1u;
         return FALSE;
     }
-    binding->texture_name = name;
-    binding->texture_format = (u32)glGetTexParameter();
-    binding->palette_format = (u32)palette_format;
-    binding->palette_name = (s32)glGlob->activePalette;
-    binding->valid = TRUE;
     gNdsEffectSheetsResident |= 1u << sheet;
     return TRUE;
 }

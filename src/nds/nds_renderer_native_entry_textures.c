@@ -145,7 +145,8 @@ volatile u32 gNdsEntryEffectNativeTexturePrepareFailCount;
  * (LinkModel) and boomerang (LinkSpecial3), Fox's reflector (FoxSpecial2),
  * Kirby's cutter and entry star (KirbySpecial2) and cutter wave (KirbyModel),
  * Samus's grapple glow (SamusSpecial2), the Falcon Kick (CaptainSpecial2) and
- * Punch (CaptainSpecial3) and Yoshi's egg (YoshiModel). Their effects read
+ * Punch (CaptainSpecial3) and Yoshi's egg (YoshiModel), and the pieces of a
+ * crate (the items' own file). Their effects read
  * the file (efManagerMakeEffect), so with it not resident none can exist:
  * 14,016 B of images in a match none of those six plays. A file a Kirby's
  * copy needs comes in his own file closure, so it is resident with him. */
@@ -158,7 +159,7 @@ NDS_RENDERER_COLD static void ndsRendererEntryTextureMarkLate(u8 *late)
         NDS_ENTRY_EFFECT_LINK_SPIN_WEAPON_ROOT_FIRST
     };
     static const u16 entry_asset[6] = { 356u, 161u, 355u, 349u, 350u, 353u };
-    static const u8 owner_first[9] = {
+    static const u8 owner_first[10] = {
         NDS_ENTRY_EFFECT_LINK_SPIN_WEAPON_ROOT_FIRST,
         NDS_ENTRY_EFFECT_LINK_BOOMERANG_ROOT_FIRST,
         NDS_ENTRY_EFFECT_REFLECTOR_ROOT_FIRST,
@@ -167,9 +168,10 @@ NDS_RENDERER_COLD static void ndsRendererEntryTextureMarkLate(u8 *late)
         NDS_ENTRY_EFFECT_SAMUS_GRAPPLE_ROOT_FIRST,
         NDS_ENTRY_EFFECT_FALCON_KICK_ROOT_FIRST,
         NDS_ENTRY_EFFECT_FALCON_PUNCH_ROOT_FIRST,
-        NDS_ENTRY_EFFECT_YOSHI_EGG_ROOT_FIRST
+        NDS_ENTRY_EFFECT_YOSHI_EGG_ROOT_FIRST,
+        NDS_ENTRY_EFFECT_CRATE_PIECE_ROOT_FIRST
     };
-    static const u8 owner_end[9] = {
+    static const u8 owner_end[10] = {
         NDS_ENTRY_EFFECT_LINK_BOOMERANG_ROOT_FIRST,
         NDS_ENTRY_EFFECT_SHIELD_ROOT_FIRST,
         NDS_ENTRY_EFFECT_REFLECTOR_ROOT_FIRST +
@@ -185,10 +187,12 @@ NDS_RENDERER_COLD static void ndsRendererEntryTextureMarkLate(u8 *late)
         NDS_ENTRY_EFFECT_FALCON_PUNCH_ROOT_FIRST +
             NDS_ENTRY_EFFECT_FALCON_PUNCH_ROOT_COUNT,
         NDS_ENTRY_EFFECT_YOSHI_EGG_ROOT_FIRST +
-            NDS_ENTRY_EFFECT_YOSHI_EGG_ROOT_COUNT
+            NDS_ENTRY_EFFECT_YOSHI_EGG_ROOT_COUNT,
+        NDS_ENTRY_EFFECT_CRATE_PIECE_ROOT_FIRST +
+            NDS_ENTRY_EFFECT_CRATE_PIECE_ROOT_COUNT
     };
-    static const u16 owner_asset[9] = {
-        324u, 325u, 346u, 348u, 328u, 349u, 350u, 333u, 338u
+    static const u16 owner_asset[10] = {
+        324u, 325u, 346u, 348u, 328u, 349u, 350u, 333u, 338u, 86u
     };
     u32 loaded = 0u;
     u32 owned = 0u;
@@ -205,7 +209,7 @@ NDS_RENDERER_COLD static void ndsRendererEntryTextureMarkLate(u8 *late)
             loaded |= 1u << i;
         }
     }
-    for (i = 0u; i < 9u; i++)
+    for (i = 0u; i < 10u; i++)
     {
         const void *data;
         u32 size;
@@ -239,12 +243,12 @@ NDS_RENDERER_COLD static void ndsRendererEntryTextureMarkLate(u8 *late)
         }
         else
         {
-            for (f = 0u; (f < 9u) &&
+            for (f = 0u; (f < 10u) &&
                          ((root < owner_first[f]) || (root >= owner_end[f]));
                  f++)
             {
             }
-            if ((f < 9u) && (((owned >> f) & 1u) == 0u))
+            if ((f < 10u) && (((owned >> f) & 1u) == 0u))
             {
                 late[slot] |= 4u;
             }

@@ -457,6 +457,7 @@ static void ndsMPCollisionSetGeometry(MPGeometryData *geometry);
 #include "reloc_backend_mp_near.c"
 #include "reloc_backend_mp_walls.c"
 #include "reloc_backend_mp_floors.c"
+#include "reloc_backend_fighter_shadow.c"
 
 /* Cliff/ledge proofs. */
 #include "reloc_backend_cliff_ledge.c"
