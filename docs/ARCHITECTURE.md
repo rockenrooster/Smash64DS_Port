@@ -76,7 +76,8 @@ Preserve observable process/event order, countdown input lock, timer start, paus
 and transition semantics. Logic ticks, presented frames and VBlanks are separate
 quantities. Original 60 Hz simulation is desirable, not sacred; compensated rates
 and independent pose/effect/presentation rates require the goal's behavioral proof.
-Battle/menu presentation targets 30 Hz. Platform timers and interrupts are shared
+Battle and menus are presented at 60 Hz; a battle frame too heavy for one refresh
+carries two ticks (HOW_IT_WORKS.md, Timing). Platform timers and interrupts are shared
 resources; inspect their current owners before claiming them for another service.
 
 ## Native presentation

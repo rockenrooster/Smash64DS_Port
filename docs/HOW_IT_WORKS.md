@@ -82,10 +82,10 @@ until they are needed, then hold the recording. Since the code that only menus u
 (2026-12-23), every match measured had the room from its first frame, Ike and Palutena in one match included.
 
 Costs are counted in ticks of the DS's 33.5 MHz timer, two ARM9 cycles each. A 60 FPS frame has 0.56 million, a 30 FPS
-frame 1.12 million. On the accurate emulator, eight matches of four CPU players ran at 59.99 FPS after GO
-(2 of 12,668 frames late), and in a match of large fighters on Sector Z with as many items as there can be none of 3,418
-was (2026-12-23; two evenings before, four players on Dream Land made 36 FPS). A match opens at 60 too. None of this has
-been measured on a real DS yet.
+frame 1.12 million. On the accurate emulator, eight matches of four CPU players show 15,344 frames from their first
+picture on, and 8 of them stand longer than a refresh: the first of each match, under its opening. A match of large
+fighters on Sector Z with as many items as there can be has 1 of 3,422 (2026-12-24; three evenings before, four players
+on Dream Land made 36 FPS). On the owner's DS, from a flashcart, the game's own count reads 59.9 FPS and no late frame.
 
 The goal in [PROJECT_GOAL.md](../PROJECT_GOAL.md) is that, in representative play, 95% of frames fit in 1.12 million, and
 that a stress match (four CPU players with the most demanding fighters on the heaviest stage, every item on) still feels
@@ -248,9 +248,10 @@ step, the tools and what each check does.
 
 ## Where help would make the biggest difference
 
-- **Measurements on real consoles.** The accurate emulator shows 60 FPS with four players after GO. How a real DS does
-  is not known yet: `scripts/tools/build_benchmark_rom.ps1` builds a ROM that plays one match by itself and shows its
-  numbers. Ideas and experience from people who know the DS well are very welcome.
+- **Measurements on real consoles.** On the owner's DS a match runs at 59.9 FPS. Other consoles (DS Lite, DSi, 3DS),
+  other flashcarts and wireless matches between real consoles are not measured yet:
+  `scripts/tools/build_benchmark_rom.ps1` builds a ROM that plays one match by itself and shows its numbers. Ideas and
+  experience from people who know the DS well are very welcome.
 - **The remaining floating-point code,** converted without changing gameplay.
 - **Card reads during matches,** which cause the occasional late frame.
 - **Open bugs and missing pieces:** [BUGS.md](BUGS.md), [KNOWN_ISSUES.md](KNOWN_ISSUES.md), and the list in the main

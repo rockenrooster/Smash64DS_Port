@@ -262,6 +262,8 @@ Optimization should therefore prioritize large improvements to representative P5
 
 30 FPS is the required target.
 
+(Since December 2026 matches run at 60: `docs/HOW_IT_WORKS.md`, Timing. The target above stays as the floor.)
+
 ---
 
 ## Canonical Performance Platform
