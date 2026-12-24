@@ -33,7 +33,7 @@ def kept(pack, asset, offset):
     """The bytes the pack keeps from `offset` of the file `asset` on."""
     head = struct.unpack_from('<16I', pack, 0)
     sections = [struct.unpack_from('<8I', pack, 64 + 32 * i) for i in range(head[4])]
-    spans = 64 + 32 * head[4] + 8 * head[5]
+    spans = 64 + 32 * head[4] + head[8] + 8 * head[5]       # header, sections, data, fixups, spans
     for section in sections:
         if section[0] == asset:
             for i in range(section[4], section[4] + section[5]):
