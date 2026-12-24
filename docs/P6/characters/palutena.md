@@ -1598,7 +1598,8 @@ From their DS, ROM 1224d.
   a jump from the ledge the source has not.
 - **Explosive Flame** "10% bigger (1.1x, vfx and hitbox)": the burn 640 to 704, the blast
   704 to 774.4, the twinkle, the flames and the white flashes 1.1x. Kirby's copy too.
-- **The second jump** "10% higher": `jumpaerial_height` 0.80 to 0.84, 930 units to 1,023.
+- **The second jump** "10% higher": `jumpaerial_height` 0.80 to 0.8383, 864 units to 950 (the
+  game takes gravity off before the first step).
 
 ## Closure record
 
