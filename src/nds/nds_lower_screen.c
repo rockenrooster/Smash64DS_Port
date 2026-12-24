@@ -326,10 +326,13 @@ NDS_COLD void ndsLowerScreenEnterScene(u32 kind)
 }
 
 #if NDS_PLAYTEST_LINES
-u32 ndsLowerScreenPlaytestTurn(void)
+u32 ndsLowerScreenPlaytestTurn(u32 turn)
 {
-    sNdsLowerOff ^= 1u;
-    if (sNdsLowerLetters != 0u) ndsLowerScreenSettle();
+    if (turn != 0u)
+    {
+        sNdsLowerOff ^= 1u;
+        if (sNdsLowerLetters != 0u) ndsLowerScreenSettle();
+    }
     return sNdsLowerOff;
 }
 #endif
