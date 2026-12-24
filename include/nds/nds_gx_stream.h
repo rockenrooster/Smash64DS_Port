@@ -207,6 +207,11 @@ uint32_t ndsGxsSerial(void);
 uint32_t ndsGxsControl(void);
 void ndsGxsSetControl(uint32_t control);
 void ndsGxsSetAlphaRef(uint32_t reference);
+/* Every picture from the next swap on is drawn with this alpha test, whatever the
+ * draws set. Without the recorder these write the engine's own words, and it takes
+ * them over at each retrace, for a picture that stands a second one as well. 0 ends
+ * it: the engine has again what the draws have set. */
+void ndsGxsKeepAlphaTest(uint32_t reference);
 
 /* ---- the recorder's owner (nds_platform.c) ------------------------------- */
 

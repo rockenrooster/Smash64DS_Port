@@ -4350,6 +4350,7 @@ void ndsPlatformEndFrame(void)
 #endif
         }
 #endif
+        ndsResultsOamEndFrame();
         ndsGxsAwaitScreen();
         glFlush(GL_TRANS_MANUALSORT);
         /* NO GX WRITER EMITS SPECULAR_EMISSION, so the engine would keep

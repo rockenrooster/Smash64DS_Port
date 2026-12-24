@@ -15,6 +15,7 @@ void ndsResultsOamExit(void);
 void ndsResultsOamEnterPending(void);
 void ndsResultsOamBeginFrame(void);
 s32 ndsResultsOamDrawGObj(struct GObj *gobj);
+void ndsResultsOamEndFrame(void);
 void ndsResultsOamCommit(void);
 s32 ndsResultsOamEmitTintPlane(u32 source_alpha);
 s32 ndsResultsOamEmitFillRect(s32 sx0, s32 sy0, s32 sx1, s32 sy1);

@@ -61,6 +61,12 @@ static volatile uint32_t sGxsDue;
 
 static void ndsGxsWaitSwap(void);
 
+/* ndsGxsKeepAlphaTest: its reference (0: nobody wants one), and what the draws
+ * have set for themselves meanwhile. */
+static uint32_t sGxsAlphaKept;
+static uint32_t sGxsOwnControl;
+static uint32_t sGxsOwnAlphaRef;
+
 /* Where a command goes between two recorded frames. */
 #define NDS_GXS_NO_STRAY 0xffffffffu
 static uint32_t sGxsStray = NDS_GXS_NO_STRAY;
@@ -268,8 +274,9 @@ void ndsGxsRecordBegin(uint32_t behind)
     NDS_GX_DMA0_WAIT(9u);
     if (behind == 0u)
     {
-        sGxs.control = GFX_CONTROL;
-        sGxs.alpha_ref = GFX_ALPHA_TEST;
+        sGxs.control = ndsGxsControl();
+        sGxs.alpha_ref = (sGxsAlphaKept != 0u) ? sGxsOwnAlphaRef :
+            GFX_ALPHA_TEST;
     }
     if (sGxsStray != NDS_GXS_NO_STRAY)
     {
@@ -628,7 +635,8 @@ void ndsGxsKeep(const uint32_t *words, uint32_t count)
 
 uint32_t ndsGxsControl(void)
 {
-    return (gNdsGxs.step != 0u) ? sGxs.control : GFX_CONTROL;
+    return (gNdsGxs.step != 0u) ? sGxs.control :
+        ((sGxsAlphaKept != 0u) ? sGxsOwnControl : GFX_CONTROL);
 }
 
 void ndsGxsSetControl(uint32_t control)
@@ -641,6 +649,11 @@ void ndsGxsSetControl(uint32_t control)
     }
     else
     {
+        if (sGxsAlphaKept != 0u)
+        {
+            sGxsOwnControl = control;
+            control |= GL_ALPHA_TEST;
+        }
         GFX_CONTROL = (uint16_t)control;
     }
 }
@@ -653,8 +666,27 @@ void ndsGxsSetAlphaRef(uint32_t reference)
     }
     else
     {
-        GFX_ALPHA_TEST = (uint16_t)reference;
+        sGxsOwnAlphaRef = reference;
+        if (sGxsAlphaKept == 0u)
+        {
+            GFX_ALPHA_TEST = (uint16_t)reference;
+        }
     }
+}
+
+void ndsGxsKeepAlphaTest(uint32_t reference)
+{
+    const uint32_t own = (sGxsAlphaKept != 0u) ? sGxsOwnControl :
+        (GFX_CONTROL & ~((1u << 12) | (1u << 13)));
+
+    if ((reference | sGxsAlphaKept) == 0u)
+    {
+        return;
+    }
+    sGxsAlphaKept = reference;
+    sGxsOwnControl = own;
+    GFX_CONTROL = (uint16_t)(own | ((reference != 0u) ? GL_ALPHA_TEST : 0u));
+    GFX_ALPHA_TEST = (uint16_t)((reference != 0u) ? reference : sGxsOwnAlphaRef);
 }
 
 void ndsGxsRecordedControl(uint32_t *control, uint32_t *alpha_ref)

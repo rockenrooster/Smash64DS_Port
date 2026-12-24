@@ -14,6 +14,7 @@
 #include <PR/sp.h>
 #include <sys/vector.h>
 
+#include <nds/nds_gx_stream.h>
 #include <nds/nds_platform.h>
 #include <nds/nds_reloc_assets.h>
 #include <nds/nds_renderer.h>
@@ -172,6 +173,8 @@ static u32 sNdsResultsPaletteCount;
 static u32 sNdsResultsVramCursor;
 static s32 sNdsResultsNextOamId = NDS_RESULTS_FOREGROUND_TOP;
 static s32 sNdsResultsNextTintOamId = 127;
+/* The frame that is being drawn has a tint over it (ndsResultsOamEndFrame). */
+static u32 sNdsResultsTinted;
 static s32 sNdsResultsPreviousNextOamId = 127;
 static u32 sNdsResultsFrameNeedsCommit;
 static u32 sNdsResultsActive;
@@ -1447,6 +1450,14 @@ __attribute__((noinline)) void ndsResultsOamEnter(void)
     NDS_DIAG(gNdsResultsOamEnterCount++);
 }
 
+/* A pixel is blended once. Under a tint that is the tint's, and what the engine
+ * draws half transparent there comes out solid: the gleam of Link's sword was a
+ * white block. What is less than half there is left out of such a frame. */
+void ndsResultsOamEndFrame(void)
+{
+    ndsGxsKeepAlphaTest((sNdsResultsTinted != FALSE) ? 15u : 0u);
+}
+
 void ndsResultsOamExit(void)
 {
     if (sNdsResultsActive == 0u)
@@ -1470,6 +1481,8 @@ void ndsResultsOamExit(void)
     sNdsResultsTintGfx = NULL;
     memset(sNdsResultsFillGfx, 0, sizeof(sNdsResultsFillGfx));
     sNdsResultsActive = 0u;
+    sNdsResultsTinted = FALSE;
+    ndsGxsKeepAlphaTest(0u);
     gNdsResultsOamVramBytes = 0u;
     gNdsResultsOamPaletteCount = 0u;
     NDS_DIAG(gNdsResultsOamExitCount++);
@@ -1494,6 +1507,7 @@ void ndsResultsOamBeginFrame(void)
     sNdsResultsNextOamId = NDS_RESULTS_FOREGROUND_TOP;
     sNdsResultsNextTintOamId = 127;
     sNdsResultsPreviousNextOamId = 127;
+    sNdsResultsTinted = FALSE;
     NDS_DIAG(gNdsResultsOamBeginFrameCount++);
 }
 
@@ -1643,6 +1657,10 @@ s32 ndsResultsOamEmitTintPlane(u32 source_alpha)
         return 0;
     }
     alpha = ndsResultsBitmapAlpha(source_alpha);
+    if (alpha != 0u)
+    {
+        sNdsResultsTinted = TRUE;
+    }
     for (i = 0u; i < 4u; i++)
     {
         oamSet(&oamMain, sNdsResultsNextTintOamId, positions[i][0],
