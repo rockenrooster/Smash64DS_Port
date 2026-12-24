@@ -100,6 +100,9 @@ NDS_P5_REMIX_LANDED := $(shell env -u NDS_NITROFS_RELOC_FILES python "$(PROJECT_
 NDS_P5_LANDED_NAMES := $(foreach r,$(NDS_P5_REMIX_LANDED),$(word 1,$(subst :, ,$(r))))
 NDS_P5_LANDED_CNAMES := $(foreach r,$(NDS_P5_REMIX_LANDED),$(word 2,$(subst :, ,$(r))))
 NDS_P5_NITROFS_STAMP := $(NDS_P5_GEN)/.nitrofs-staged
+# A wallpaper of an older build that the generator has taken away meanwhile (the
+# game has the same one) is no reason to stop.
+$(NDS_P5_STAGES_DIR)/%.bin: ;
 # The staged files themselves too: the generator rewrites a file only when
 # its bytes change, so a new GX template under unchanged C rows (format 9,
 # 2026-10-21) left the old one staged.
@@ -113,7 +116,9 @@ $(NDS_P5_NITROFS_STAMP): $(NDS_P5_RUNTIME_OUT) $(NDS_P5_BGM_INC) \
 	@for c in $(NDS_P5_LANDED_CNAMES); do \
 		cp -f $(NDS_P5_STAGES_DIR)/*/native_stage_$$c.bin $(NITROFS_DIR)/stages/ || exit 1; \
 		cp -f $(NDS_P5_STAGES_DIR)/*/$$c.gxp $(NITROFS_DIR)/stages/ || exit 1; \
-		cp -f $(NDS_P5_STAGES_DIR)/*/native_wallpaper_p5_$$c.bin $(NITROFS_DIR)/wallpapers/ || exit 1; \
+		rm -f $(NITROFS_DIR)/wallpapers/native_wallpaper_p5_$$c.bin; \
+		for f in $(NDS_P5_STAGES_DIR)/*/native_wallpaper_p5_$$c.bin; do \
+			if [ -e "$$f" ]; then cp -f "$$f" $(NITROFS_DIR)/wallpapers/ || exit 1; fi; done; \
 	done
 	@for f in $(NDS_P5_AUDIO_DIR)/bgm_p5_*.bin; do if [ -e "$$f" ]; then cp -f "$$f" $(NITROFS_DIR)/p5/audio/ || exit 1; fi; done
 	@touch $@

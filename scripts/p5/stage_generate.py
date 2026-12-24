@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import functools
 import hashlib
 import json
 import re
@@ -678,10 +679,25 @@ def convert_wallpaper(stage: dict, stage_dir: Path, name: str) -> dict:
         raise DonorError(f"{stage['name']}: {len(clear)} clear wallpaper pixels "
                          f"({clear[0]}...), not strays")
     from p5_stages import write_if_changed  # noqa: E402
-    write_if_changed(stage_dir / asset.filename, asset.payload)
+    filename = own_wallpapers().get(fid, (None, ""))
+    if filename[0] == asset.payload:
+        # The game's own picture (every bonus board's): its file is on the ROM already.
+        filename = filename[1]
+        (stage_dir / asset.filename).unlink(missing_ok=True)
+    else:
+        filename = asset.filename
+        write_if_changed(stage_dir / filename, asset.payload)
     return {"file": fid, "bitmap": asset.bitmap_offset, "src_w": asset.src_w, "src_h": asset.src_h,
             "native_w": asset.native_w, "native_h": asset.native_h, "format": asset.format,
-            "filename": asset.filename}
+            "filename": filename}
+
+
+@functools.lru_cache(maxsize=None)
+def own_wallpapers() -> dict[int, tuple[bytes, str]]:
+    """The game's own battle wallpapers as converted, by container: bytes and file."""
+    import generate_native_wallpapers as wp  # noqa: E402
+    assets = [wp.convert_source(REPO, source) for source in wp.SOURCES if source.battle]
+    return {asset.source.file_id: (asset.payload, asset.filename) for asset in assets}
 
 
 def write_runtime(out: Path, facts: list[dict], content_bonus: list[dict] | None = None) -> None:
@@ -794,13 +810,17 @@ def write_runtime(out: Path, facts: list[dict], content_bonus: list[dict] | None
          "/* The Remix stages' converted battle wallpapers (nds_native_wallpaper.c),",
          " * rows as generate_native_wallpapers.py writes the vanilla ones. */",
          "static const NDSNativeWallpaper kNDSNativeWallpapersP5[] = {"]
+    pictures = {}
     for s in facts:
+        # One row for all that share a picture.
+        pictures.setdefault((s["wallpaper"]["file"], s["wallpaper"]["bitmap"]), s)
+    for s in pictures.values():
         x = s["wallpaper"]
         w.append(f'    {{ 0x{x["file"]:X}, 0x{x["file"]:X}, 0x{x["bitmap"]:05X}, {x["src_w"]}, {x["src_h"]}, '
                  f'{x["native_w"]}, {x["native_h"]}, {x["format"]}, "{x["filename"]}" }}, // {s["name"]}')
     if not facts:
         w.append("    { 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, \"\" }")
-    w += ["};", f"static const uint32_t kNDSNativeWallpaperP5Count = {len(facts)}u;", ""]
+    w += ["};", f"static const uint32_t kNDSNativeWallpaperP5Count = {len(pictures)}u;", ""]
     write_if_changed(out / "nds_p5_wallpapers.generated.inc", "\n".join(w))
 
 
