@@ -266,11 +266,13 @@ void ndsSCVSBattleManagerFuncUpdate(SYTaskmanSetup *setup)
         ds_setup.func_start = scVSBattleStartSuddenDeath;
     }
     /* The finished battle's heap is still in place: its free bytes for the
-     * Sudden Death's letters (ndsSCVSBattleLoadCommonFiles). */
+     * Sudden Death's letters (ndsSCVSBattleLoadCommonFiles), or in a lockstep
+     * match what all its consoles reckon it left. */
     sNdsSCVSBattleLastBattleFree =
         (ds_setup.func_start == scVSBattleStartSuddenDeath) ?
-            (u32)((uintptr_t)gSYTaskmanGeneralHeap.end -
-                  (uintptr_t)gSYTaskmanGeneralHeap.ptr) : 0xffffffffu;
+            ndsNetBattleHeapLeft((u32)((uintptr_t)gSYTaskmanGeneralHeap.end -
+                                       (uintptr_t)gSYTaskmanGeneralHeap.ptr)) :
+            0xffffffffu;
     gNdsSCVSBattleLifecycleArenaAdapterCount++;
     scManagerFuncUpdate(&ds_setup);
 }

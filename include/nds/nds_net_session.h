@@ -44,6 +44,14 @@ void ndsNetBattleSceneStart(void);
  * bytes, and every console's battle takes that. `own`: this console's. */
 #define NDS_NET_ARENA_SHIFT 8u
 uint32_t ndsNetBattleArenaBytes(uint32_t own);
+/* What a battle has left of it, for a load that goes by that (Sudden Death's letters).
+ * `own`, what is free on this console, goes by its pictures: a fighter's spare list,
+ * 17,680 bytes of the battle's heap, comes with the first picture that needs one, and a
+ * console at 60 a second draws others than one at 30. With room for the letters on one
+ * and not on another their heaps were 32 KB apart, which ends a match at the first
+ * digest. So in a lockstep match it is what was free at the battle's own first digest,
+ * the same on all, less what a battle takes after it. */
+uint32_t ndsNetBattleHeapLeft(uint32_t own);
 
 /* Battle loop seams (src/nds/nds_battle.c). */
 void ndsNetBattleBegin(void);

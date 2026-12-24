@@ -860,7 +860,8 @@ const NDSP4Overrides *ndsP4Overrides(const FTStruct *fp);
  * entry-only special file (NDSP4Overrides.entry_deferred_special) out of its
  * Main closure (ndsRelocPatchCompactBattleMainExterns asks
  * ndsP4DefersEntryDependency); ftCommonAppearSetStatus loads it just before
- * the content's entry_case, from the overlay loan or the heap with
+ * the content's entry_case, if the match's load had no room for it (in a
+ * lockstep match that is its last word), from the overlay loan or the heap with
  * NDS_P4_ENTRY_DEFER_KEEP_FREE left over, and publishes its special-file
  * global and Main slot. When it does not fit, the entry runs without the
  * file's effect (ndsP4EntryMakeEffect counts a miss): the fighter makes his

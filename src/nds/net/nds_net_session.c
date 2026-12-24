@@ -133,6 +133,7 @@ volatile u32 gNdsNetWaitTicks;
 static u32 sNetSession;
 static u32 sNetHostPort;
 static u32 sNetArenaUnits;
+static u32 sNetSetupFree;               /* of the heap, at the battle's first digest */
 /* Records: one u32 per (port, tick): buttons | stick_x << 16 | stick_y << 24. */
 static u32 sNetRecords[NDS_NET_PORTS][NDS_NET_RING_TICKS];
 /* Next tick whose record this console does not hold, per port. */
@@ -619,6 +620,21 @@ uint32_t ndsNetBattleArenaBytes(uint32_t own)
             (least < own)) ? least : own;
 }
 
+/* What a battle is reckoned to take after its first digest: a spare list for each of
+ * four fighters (NDS_FTR_LEAN_HALF_WORDS, 17,680 B), and the 24 KB that the spares leave
+ * to the source's pools (NDS_FTR_LEAN_SPARE_KEEP_FREE; they took 19,800 B in five
+ * minutes at the most). The stage's program, 57,400 B at the most, comes after that
+ * digest as well: it has the spares' part, for a spare only takes what leaves 50 KB. */
+#define NDS_NET_BATTLE_TAKES ((4u * 17680u) + 24576u)
+
+uint32_t ndsNetBattleHeapLeft(uint32_t own)
+{
+    if (gNdsNetSessionState != NDS_NET_SESSION_RUNNING)
+        return own;
+    return (sNetSetupFree > NDS_NET_BATTLE_TAKES) ?
+        (sNetSetupFree - NDS_NET_BATTLE_TAKES) : 0u;
+}
+
 /* --- Battle loop seams ---------------------------------------------------- */
 
 
@@ -974,6 +990,7 @@ static u32 ndsNetSetupDigest(void)      /* (all have the least one's: ndsNetBatt
     const u32 used = (u32)((uintptr_t)gSYTaskmanGeneralHeap.ptr -
                            (uintptr_t)gSYTaskmanGeneralHeap.start);
 
+    sNetSetupFree = size - used;
     return (size * 2654435761u) ^ (used * 2246822519u) ^ 0x5E7u;
 }
 

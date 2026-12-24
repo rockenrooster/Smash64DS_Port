@@ -23,6 +23,7 @@
 #include <nds/nds_reloc_assets.h>
 #include <nds/nds_frontend_overlay.h>
 #include <nds/nds_kirby_hat_residency.h>
+#include <nds/nds_net_session.h>
 #include <nds/nds_renderer.h>
 #include <nds/nds_scene_manager.h>
 #include <nds/nds_startup.h>
@@ -1834,8 +1835,12 @@ void ndsP4EntryFileEnsure(FTStruct *fp)
 {
     void **const slot = ndsP4EntryFileSlot(fp);
 
+    /* In a lockstep match the load's answer stands: what is free by now goes by
+     * the lists this console has drawn (ndsNetBattleHeapLeft), and the file would
+     * come on one console and not on another. */
     if ((slot != NULL) && (*slot == NULL) &&
-        (ndsP4EntryFileLoad(fp, slot, 0u) == FALSE))
+        ((ndsNetSessionHostPort() != NDS_NET_PORTS) ||
+         (ndsP4EntryFileLoad(fp, slot, 0u) == FALSE)))
     {
         gNdsP4EntryDeferDeclines++;
         /* The file's roots cannot draw this battle: when they are all of the
