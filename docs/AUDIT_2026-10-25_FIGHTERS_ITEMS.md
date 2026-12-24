@@ -9,9 +9,11 @@ implement all 11 of those". Rule for all of it: measured, and in only if it cost
 | L2 | done, 766d4d14f0b |
 | L3 | done, 18332ff6542 |
 | V2 | done, b7eaba80235. Nine ids (41 to 49) stood under the wrong fighter as well: the decompilation's names of them are in another order than its table |
-| V5 | the victim's colours done, b7eaba80235; the hit's own sparks in work (work/n64-effects) |
+| V1 | done, 2974ffe7f6e: orbs, sparks, the Star Rod's trail, the small shock, the fire spark |
+| V5 | done: the victim's colours b7eaba80235, the dark cross and Ganondorf's purple explosion 927cfcca428 |
 | V6 | done, b7eaba80235 |
-| V1, V3, V7 | in work (work/n64-effects) |
+| V3 | done: the source's switch without substitutes 0d2ddaa7c74, the pieces of crates and barrels e1593d42c36, stone puffs and Sheik's smoke |
+| V7 | done, a32fe5f78db |
 | V4 | in work (work/n64-feet-sounds) |
 | S1, S2, S3 | done, b8075a5b6f7: 18 sounds, five more than listed here |
 | L4, H1 | left as they are |
@@ -26,7 +28,8 @@ files, who does so.
 | Items: crates, barrels, capsules and eggs had each other's weights, and so had every four kinds after them. No stage ever gave a crate, all gave eggs | done, 670d6b837f9 |
 | Falcon Dive held its victim with x and y exchanged | done, a7c5e95a5ae |
 | The hits of Venusaur and Porygon (Saffron City's door) were read undecoded; the first never came | done, a7c5e95a5ae |
-| No fighter had a shadow: `ftShadowMakeShadow` was empty | written (work/shadows), to be measured |
+| No fighter had a shadow: `ftShadowMakeShadow` was empty | done: `src/port/reloc_backend_fighter_shadow.c`, 6K ticks a picture for four, no frame lost |
+| Whatever the source draws over the fighters without asking the depth (flashes, flames, dust, sparks) was cut off by them, in every ROM so far: the repair of 2 October stood in a branch no ROM builds | done, 09cc3f2bb2d |
 
 How it was asked: which functions of the source does the linked ROM have only as a shell
 (`bx lr`, or a constant)? Forty-one, and besides the shadow, V4 and V7 they are the N64's own
