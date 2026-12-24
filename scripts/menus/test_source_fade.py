@@ -266,9 +266,6 @@ void *gcAddGObjProcess(GObj *gobj, void (*proc)(GObj *), u8 kind, u32 pri)
     return NULL;
 }
 void gcEjectGObj(GObj *gobj) { tEjected = gobj; tEjectCalls++; }
-/* What a load reads ahead (nds_load_ahead.c) ends before its first picture. */
-u32 tLoadEnds;
-void ndsLoadAheadEnd(void) { tLoadEnds++; }
 '''
 
 HOST_MAIN = r'''
@@ -432,11 +429,6 @@ int main(void)
           "blackout alone is full");
     CHECK(ndsVideoResolveBrightnessValue(0u, 99u) == (u16)((2u << 14) | 16u),
           "resolve clamps");
-
-    ndsVideoSetTransitionBlackout(TRUE);
-    CHECK(tLoadEnds == 0u, "a load reads on while the screens are dark");
-    ndsVideoSetTransitionBlackout(FALSE);
-    CHECK(tLoadEnds == 1u, "nothing is read ahead under the first picture");
 
     if (sFailures == 0) { printf("ALL PASS\n"); return 0; }
     printf("%d FAILURES\n", sFailures);

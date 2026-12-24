@@ -8,6 +8,7 @@
 #include <nds/nds_battle.h>
 #include <nds/nds_gx_stream.h>
 #include <nds/nds_ifcommon_oam.h>
+#include <nds/nds_load_ahead.h>
 #include <nds/nds_native_wallpaper.h>
 #include <nds/nds_net_session.h>
 #include <nds/nds_hwmath_unit.h>
@@ -515,6 +516,9 @@ static void ndsBattlePlayablePresentFrame(void)
     ndsVideoSetTransitionBlackout(FALSE);
     ndsAudioReleaseDeferredBGM();
     ndsPlatformEndFrame();
+    /* The first picture has taken its wallpaper: the load is over, and nothing
+     * is read ahead under the match. */
+    ndsLoadAheadEnd();
     logic_tick = sySchedulerGetTicCount();
     ndsOsPostVBlank();
     ndsOsRunThreads();

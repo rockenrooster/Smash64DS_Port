@@ -255,6 +255,17 @@ int main(void) {
 """)
 
 
+def test_a_match_s_load_ends_behind_its_first_picture():
+    """The wallpaper goes to its bank in the first picture's end: with the load over
+    before that, all of it was read twice (84,480 bytes, 2026-12-23)."""
+    present = (ROOT / "src/port/taskman_seam_battle_host.c").read_text(encoding="utf-8")
+    lift, picture, end = (present.index(call) for call in (
+        "    ndsVideoSetTransitionBlackout(FALSE);\n", "    ndsPlatformEndFrame();\n", "    ndsLoadAheadEnd();\n"))
+    assert lift < picture < end < present.index("    logic_tick = sySchedulerGetTicCount();\n")
+    assert present.count("ndsLoadAheadEnd();") == 1
+    assert "ndsLoadAheadEnd" not in (ROOT / "src/port/video_blackout.c").read_text(encoding="utf-8")
+
+
 def test_a_refused_piece_ends_it_and_the_scene_asks_the_card():
     run_c(r"""
 int main(void) {

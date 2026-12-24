@@ -42,8 +42,6 @@
 
 #include <sys/video.h>
 
-#include <nds/nds_load_ahead.h>
-
 #ifdef ARM9
 #include <nds/arm9/video.h>
 #endif
@@ -68,11 +66,6 @@ void ndsVideoSetTransitionBlackout(sb32 black)
 {
     sb32 next = (black != FALSE) ? TRUE : FALSE;
 
-    if (next == FALSE)
-    {
-        /* The load is over: nothing is read ahead under its first picture. */
-        ndsLoadAheadEnd();
-    }
     if (next != sNdsVideoTransitionBlackout)
     {
         sNdsVideoTransitionBlackout = next;
