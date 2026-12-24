@@ -1714,8 +1714,8 @@ typedef struct NDSRendererShadow
 } NDSRendererShadow;
 /* `image`: the source's 16x16 of four bits, as the loader leaves its words. */
 s32 ndsRendererHardwarePrepareShadowTexture(const u32 *image);
-s32 ndsRendererSubmitShadows(const NDSRendererMatrix20p12 *projection,
-                             const NDSRendererMatrix20p12 *modelview,
+/* `camera`: from the world to the screen, look-at and projection in one. */
+s32 ndsRendererSubmitShadows(const NDSRendererMatrix20p12 *camera,
                              const NDSRendererShadow *shadows, u32 count);
 extern volatile u32 gNdsRendererShadowDrawCount;
 /* The same with the source's image and the frame's camera (src/port/

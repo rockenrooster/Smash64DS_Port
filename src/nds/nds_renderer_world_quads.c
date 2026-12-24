@@ -1195,15 +1195,15 @@ NDS_RENDERER_COLD s32 ndsRendererHardwarePrepareShadowTexture(const u32 *image)
     return TRUE;
 }
 
-s32 ndsRendererSubmitShadows(const NDSRendererMatrix20p12 *projection,
-                             const NDSRendererMatrix20p12 *modelview,
+s32 ndsRendererSubmitShadows(const NDSRendererMatrix20p12 *camera,
                              const NDSRendererShadow *shadows, u32 count)
 {
     NDS_FIGHTER_PACKET_DMA_WAIT();
     NDSRendererMatrix20p12 nearer;
-    m4x4 loaded;
+    NDSRendererMatrix20p12 identity;
     u32 row;
     u32 col;
+    u32 way = 0u;
 
     if (sNdsRendererShadowName == 0)
     {
@@ -1212,22 +1212,45 @@ s32 ndsRendererSubmitShadows(const NDSRendererMatrix20p12 *projection,
     ndsRendererFlushWhispyNativePacket();
     ndsRendererEndParticleQuads();
     ndsRendererHardwareEndBatch();
+    /* A step towards the camera takes as much from w, which is the distance, and the
+     * projection's share of it from z: the ratio of the two in any row but the last;
+     * the one that looks the most along the view has it best. */
+    for (row = 1u; row < 3u; row++)
+    {
+        if (ndsRendererWhispyAbsS32(camera->m[row][3]) >
+            ndsRendererWhispyAbsS32(camera->m[way][3]))
+        {
+            way = row;
+        }
+    }
+    if (camera->m[way][3] == 0)
+    {
+        return FALSE;
+    }
     for (col = 0u; col < 4u; col++)
     {
+        s32 last = camera->m[3][col];
+
         for (row = 0u; row < 3u; row++)
         {
-            nearer.m[row][col] = modelview->m[row][col] * (1 << NDS_SHADOW_SCALE_BITS);
+            nearer.m[row][col] = camera->m[row][col] * (1 << NDS_SHADOW_SCALE_BITS);
+        }
+        if (col == 2u)
+        {
+            last -= (NDS_SHADOW_NEARER * 16) *
+                    ((camera->m[way][2] * 256) / camera->m[way][3]);
+        }
+        else if (col == 3u)
+        {
+            last -= NDS_SHADOW_NEARER << 12;
         }
         nearer.m[3][col] = ndsRendererRoundShiftS32Signed(
-            modelview->m[3][col] + ((col == 2u) ? (NDS_SHADOW_NEARER << 12) : 0),
-            NDS_RENDERER_HW_WORLD_UNIT_SHIFT);
+            last, NDS_RENDERER_HW_WORLD_UNIT_SHIFT);
     }
-    ndsRendererCopyMtx20p12ToM4x4(projection, &loaded);
-    ndsRendererHardwareSetMatrixMode(GL_PROJECTION);
-    glLoadMatrix4x4(&loaded);
-    ndsRendererCopyMtx20p12ToM4x4(&nearer, &loaded);
-    ndsRendererHardwareSetMatrixMode(GL_MODELVIEW);
-    glLoadMatrix4x4(&loaded);
+    ndsRendererMtxIdentity20p12(&identity);
+    ndsRendererLoadHardwareMatrixPair(
+        &identity, &nearer, NDS_RENDERER_HW_MATRIX_MODE_RAW_COMPOSED,
+        ndsRendererNextMatrixGeneration(), TRUE);
     glEnable(GL_TEXTURE_2D);
     ndsRendererHardwareBindTextureName(NULL, (u32)sNdsRendererShadowName);
     for (; count != 0u; count--, shadows++)

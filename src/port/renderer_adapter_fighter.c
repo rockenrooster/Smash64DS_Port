@@ -3701,6 +3701,7 @@ void ndsRendererAdapterDrawShadows(const NDSRendererShadow *shadows, u32 count)
 {
     NDSRendererMatrix20p12 projection;
     NDSRendererMatrix20p12 modelview;
+    const NDSRendererMatrix20p12 *camera = &projection;
     u32 projection_valid = FALSE;
     u32 modelview_valid = FALSE;
 
@@ -3709,9 +3710,19 @@ void ndsRendererAdapterDrawShadows(const NDSRendererShadow *shadows, u32 count)
         (gGCCurrentCamera != NULL) ? CObjGetStruct(gGCCurrentCamera) : NULL,
         &projection, &projection_valid, &modelview, &modelview_valid,
         NULL, NULL, NULL);
-    if ((projection_valid != FALSE) && (modelview_valid != FALSE))
+    /* A match's camera has both in its projection. */
+    if (modelview_valid != FALSE)
     {
-        (void)ndsRendererSubmitShadows(&projection, &modelview, shadows, count);
+        if (ndsRendererAdapterComposeNativeRootMatrix(&modelview, &projection,
+                                                      &modelview) == FALSE)
+        {
+            return;
+        }
+        camera = &modelview;
+    }
+    if (projection_valid != FALSE)
+    {
+        (void)ndsRendererSubmitShadows(camera, shadows, count);
     }
 }
 
