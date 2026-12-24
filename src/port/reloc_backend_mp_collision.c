@@ -55,6 +55,25 @@ typedef struct NDSMPLineBox
 } NDSMPLineBox;
 /* By line id; NULL when a kind group names a line past the table. */
 static NDSMPLineBox *sNdsMPLineBoxes;
+/* The segments of the floors and ceilings that are not level: the box of a long line
+ * says little (Sector Z's hull is one floor of fifteen points, and its box holds most
+ * of the stage). Each with its own box, its left end and the way to its right one; no
+ * way at all where that is past NDS_MP_SLOPE_MAX, and then only the box tells. */
+#define NDS_MP_SLOPE_MAX 16000
+typedef struct NDSMPSlope
+{
+    NDSMPLineBox box;
+    s16 x;
+    s16 y;
+    s16 dx;
+    s16 dy;
+} NDSMPSlope;
+static struct
+{
+    NDSMPSlope *slopes;     /* line n's are slopes[first[n]] up to first[n + 1] */
+    u16 *first;
+    s32 except;             /* the line that ndsMPNearLine does not ask */
+} sNdsMPSlopes = { NULL, NULL, -1 };
 static NDSMPKindGroup *sNdsMPKindGroups[nMPLineKindEnumCount];
 static u8 sNdsMPKindGroupCounts[nMPLineKindEnumCount];
 static MPGeometryData *sNdsMPKindGroupGeometry;

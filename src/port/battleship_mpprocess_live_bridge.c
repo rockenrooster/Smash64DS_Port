@@ -9,6 +9,7 @@
  * stack it runs on. The source import owns the rest of collision behavior.
  */
 #include <nds/nds_fcmp.h>
+#include <nds/nds_mp_step.h>
 #include <nds/nds_mpprocess_source.h>
 #include <port/coroutine.h>
 
@@ -265,4 +266,40 @@ sb32 mpProcessUpdateMain(
     NDSMPProcessUpdateCall call = { coll_data, proc_coll, gobj, flags };
 
     return (sb32)ndsDtcmHotStackRun(ndsMPProcessUpdateMainOnHotStack, &call);
+}
+
+/* A STEP THAT MEETS NOTHING (2026-12-24). Five map steps are the four AdjNew tests in
+ * a row, left wall, right wall, ceiling and floor, and what follows from a yes:
+ * wpMapProcAll, wpMapProcAllCheckFloor and wpMapProcAllCheckCollEnd (wp/wpmap.c),
+ * itMapProcAllCheckCollEnd and itMapProcAllCheckCollisionFlag (it/itmap.c). With no
+ * line near its way all four say no, and what is left of mpProcessUpdateMain is the
+ * move and these writes; the last of the five answers by its flags, which the others
+ * have none of. In the owner's match a Fire Flower's flame asked six questions and had
+ * Sector Z's floor swept three times in each of its thirty ticks, 7.7K ticks each time,
+ * and met nothing. */
+sb32 ndsMPProcessUpdateFree(MPCollData *coll_data,
+                            sb32 (*proc_coll)(MPCollData *, GObj *, u32),
+                            GObj *gobj, u32 flags)
+{
+    const Vec3f *pos_prev = &coll_data->pos_prev;
+    Vec3f to;
+
+    to.x = ndsMPAddStageSpeed(pos_prev->x, coll_data->vel_speed.x,
+                              coll_data->vel_push.x) + coll_data->pos_diff.x;
+    to.y = ndsMPAddStageSpeed(pos_prev->y, coll_data->vel_speed.y,
+                              coll_data->vel_push.y) + coll_data->pos_diff.y;
+    to.z = ndsMPAddStageSpeed(pos_prev->z, coll_data->vel_speed.z,
+                              coll_data->vel_push.z) + coll_data->pos_diff.z;
+    if ((coll_data->is_coll_end != FALSE) ||
+        (ndsMPNearStepAny(coll_data, &to) != FALSE))
+    {
+        return mpProcessUpdateMain(coll_data, proc_coll, gobj, flags);
+    }
+    *coll_data->p_translate = to;
+    coll_data->mask_unk &= ~(MAP_FLAG_LWALL | MAP_FLAG_RWALL);
+    coll_data->mask_stat &= ~(MAP_FLAG_LWALL | MAP_FLAG_RWALL | MAP_FLAG_CEIL |
+                              MAP_FLAG_FLOOR);
+    ndsBaseMPProcessResetMultiWallCount();
+    coll_data->update_tic = gMPCollisionUpdateTic;
+    return ((coll_data->mask_curr & flags) != 0u) ? TRUE : FALSE;
 }

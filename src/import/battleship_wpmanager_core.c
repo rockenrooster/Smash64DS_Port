@@ -278,7 +278,16 @@ void mpCommonRunWeaponCollisionDefault(
 #undef wpManagerGetNextStructAlloc
 #undef wpManagerAllocWeapons
 #include "../../decomp/BattleShip-main/decomp/src/wp/wpmain.c"
+/* The steps that are the four tests and nothing else (nds_mp_step.h). */
+#include <nds/nds_mp_step.h>
+#define NDS_MP_STEP_wpMapProcAll ndsMPProcessUpdateFree
+#define NDS_MP_STEP_wpMapProcAllCheckFloor ndsMPProcessUpdateFree
+#define NDS_MP_STEP_wpMapProcAllCheckCollEnd ndsMPProcessUpdateFree
+#define NDS_MP_STEP_wpMapProcLRWallCheckFloor (mpProcessUpdateMain)
+#define mpProcessUpdateMain(coll_, step_, gobj_, flags_) \
+    NDS_MP_STEP_##step_((coll_), step_, (gobj_), (flags_))
 #include "../../decomp/BattleShip-main/decomp/src/wp/wpmap.c"
+#undef mpProcessUpdateMain
 #include <nds/nds_p4_contents.h>
 #include <nds/nds_p4.h>
 /* P4: the hit-collision proc a weapon registers (below) is the dispatcher

@@ -648,6 +648,60 @@ static sb32 ndsMPTopologySourceLineIsActive(s32 line_id)
         TRUE : FALSE;
 }
 
+/* How many slopes line `line_id` has in sNdsMPSlopes; written to `slope` unless that is
+ * NULL. None for a wall and for a level line, whose own box tells all. */
+static NDS_COLD u32 ndsMPLineSlopes(s32 line_id, u32 kind, NDSMPSlope *slope)
+{
+    const MPGeometryData *const geometry = gMPCollisionGeometry;
+    const u32 first = ndsMPVertexLinkFirst(geometry->vertex_links, (u32)line_id);
+    const u32 count = ndsMPVertexLinkCount(geometry->vertex_links, (u32)line_id);
+    sb32 is_level = TRUE;
+    s32 x0 = 0;
+    s32 y0 = 0;
+    u32 i;
+
+    /* The sweeps' own limits: they pass a line of another count over. */
+    if ((kind >= nMPLineKindRWall) || (count < 2u) || (count > 128u))
+    {
+        return 0u;
+    }
+    for (i = 0u; i < count; i++)
+    {
+        const u32 vertex_id = ndsMPVertexID(geometry->vertex_id, first + i);
+        const s32 x1 = ndsMPVertexX(geometry->vertex_data, vertex_id);
+        const s32 y1 = ndsMPVertexY(geometry->vertex_data, vertex_id);
+
+        if (i != 0u)
+        {
+            is_level = (y1 != y0) ? FALSE : is_level;
+            if (slope != NULL)
+            {
+                const sb32 is_left = (x0 <= x1) ? TRUE : FALSE;
+                const s32 low = (y0 < y1) ? y0 : y1;
+                const s32 high = (y0 < y1) ? y1 : y0;
+                s32 dx = (is_left != FALSE) ? (x1 - x0) : (x0 - x1);
+                s32 dy = (is_left != FALSE) ? (y1 - y0) : (y0 - y1);
+
+                slope->x = (s16)((is_left != FALSE) ? x0 : x1);
+                slope->y = (s16)((is_left != FALSE) ? y0 : y1);
+                slope->box.lo = ndsMPBoxLo(slope->x) | (ndsMPBoxLo(low) << 16);
+                slope->box.hi = ndsMPBoxHi(slope->x + dx) |
+                    (ndsMPBoxHi(high) << 16) | NDS_MP_LINE_BOX_GUARD;
+                if ((dx > NDS_MP_SLOPE_MAX) || ((high - low) > NDS_MP_SLOPE_MAX))
+                {
+                    dx = dy = 0;
+                }
+                slope->dx = (s16)dx;
+                slope->dy = (s16)dy;
+                slope++;
+            }
+        }
+        x0 = x1;
+        y0 = y1;
+    }
+    return (is_level != FALSE) ? 0u : (count - 1u);
+}
+
 static sb32 ndsMPBuildTopologyCache(void)
 {
     MPGeometryData *geometry = gMPCollisionGeometry;
@@ -656,6 +710,7 @@ static sb32 ndsMPBuildTopologyCache(void)
     s32 line_count = ndsMPTopologyLineCount();
     u32 kind_group_total;
     u32 kind_group_offset;
+    u32 slope_total = 0u;
     u32 hash = 2166136261u;
     u32 shared_directed = 0u;
     u32 orphan_endpoints = 0u;
@@ -715,6 +770,7 @@ static sb32 ndsMPBuildTopologyCache(void)
             NDS_DIAG(gNdsCollisionRuntimeDiagnostics.topology_invalid++);
             return FALSE;
         }
+        slope_total += ndsMPLineSlopes(line_id, (u32)raw.kind, NULL);
     }
     {
         u32 yakumono_count = ndsMPGeometryYakumonoCount(geometry);
@@ -742,7 +798,9 @@ static sb32 ndsMPBuildTopologyCache(void)
     kind_group_offset = (((u32)line_count * sizeof(MPVertexInfo)) + 3u) & ~3u;
     vertex_info = syTaskmanMalloc(
         kind_group_offset + (kind_group_total * sizeof(NDSMPKindGroup)) +
-            ((u32)line_count * sizeof(NDSMPLineBox)),
+            ((u32)line_count * sizeof(NDSMPLineBox)) +
+            (slope_total * sizeof(NDSMPSlope)) +
+            (((u32)line_count + 1u) * sizeof(*sNdsMPSlopes.first)),
         8u);
     if (vertex_info == NULL)
     {
@@ -753,6 +811,9 @@ static sb32 ndsMPBuildTopologyCache(void)
     sNdsMPLineBoxes = (NDSMPLineBox *)(void *)
         ((u8 *)vertex_info + kind_group_offset +
          (kind_group_total * sizeof(NDSMPKindGroup)));
+    sNdsMPSlopes.slopes = (NDSMPSlope *)(void *)&sNdsMPLineBoxes[line_count];
+    sNdsMPSlopes.first = (u16 *)(void *)&sNdsMPSlopes.slopes[slope_total];
+    slope_total = 0u;
     for (line_id = 0; line_id < line_count; line_id++)
     {
         NDSMPTopologyRawLine raw;
@@ -807,6 +868,13 @@ static sb32 ndsMPBuildTopologyCache(void)
             (ndsMPBoxLo(y_min) << 16);
         sNdsMPLineBoxes[line_id].hi = ndsMPBoxHi(x_max) |
             (ndsMPBoxHi(y_max) << 16) | NDS_MP_LINE_BOX_GUARD;
+        sNdsMPSlopes.first[line_id] = (u16)slope_total;
+        if ((x_min <= x_max) && (y_min != y_max))
+        {
+            slope_total += ndsMPLineSlopes(line_id, (u32)raw.kind,
+                                           &sNdsMPSlopes.slopes[slope_total]);
+        }
+        sNdsMPSlopes.first[line_id + 1] = (u16)slope_total;
         info->yakumono_id = (u8)yakumono_id;
         info->line_type = (u8)raw.kind;
         info->coll_pos_next = (s16)coll_max;
