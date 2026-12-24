@@ -153,6 +153,7 @@ class FighterShadowTests(unittest.TestCase):
         make = PORT[PORT.index('GObj *ftShadowMakeShadow('):]
         self.assertIn('gcAddGObjDisplay(shadow_gobj, ndsFighterShadowProcDisplay, 7,', make)
         self.assertIn('gcAddGObjDisplay(shadow_gobj, ftShadowProcDisplay, 7,', SOURCE)
+        self.assertIn('shadow_gobj->proc_display != ndsFighterShadowProcDisplay', make)     # link 13 holds others
         self.assertLess(make.index('sNdsShadowPlayers = 0u;'), make.index('sNdsShadowPlayers |= 1u <<'))
 
 

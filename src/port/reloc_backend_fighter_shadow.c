@@ -233,6 +233,12 @@ NDS_COLD GObj *ftShadowMakeShadow(GObj *fighter_gobj)
 {
     GObj *shadow_gobj = gGCCommonLinks[nGCCommonLinkIDShadow];
 
+    /* The list has other things too. */
+    while ((shadow_gobj != NULL) &&
+           (shadow_gobj->proc_display != ndsFighterShadowProcDisplay))
+    {
+        shadow_gobj = shadow_gobj->link_next;
+    }
     if (shadow_gobj == NULL)
     {
         shadow_gobj = gcMakeGObjSPAfter(nGCCommonKindShadow, NULL,
