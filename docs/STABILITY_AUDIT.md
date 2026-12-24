@@ -5,7 +5,8 @@
 GBATEK asks that the last command of a packed word has a parameter; END, PUSH_MTX and
 LOAD_IDENTITY have none. No emulator reacts to such a word and no console test has shown
 that it does harm: a rule to keep, not a proven fault. An emulator that decodes every word
-the FIFO receives, by processor and by DMA, against GBATEK's table counted them:
+the FIFO receives, by processor and by DMA, against GBATEK's table counted them
+(`scripts/tools/gpucheck/`, its `words`):
 
 | State | Scenes | Packed words | Without a last parameter |
 | --- | --- | --- | --- |

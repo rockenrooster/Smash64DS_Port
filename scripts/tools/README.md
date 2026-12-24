@@ -54,6 +54,7 @@ table, and where runs write. Conventions:
 | `capture_slot.ps1` | captures a runner slot's window (from a gdb breakpoint's `shell`) |
 | `record_loads.py BUILD` | plays 36 matches of a gate ROM up to their first picture and writes `scripts/loads/load_lists.txt` anew: what a load reads, for the ARM7 to read ahead. After a fighter or a stage was added; nothing breaks if it is forgotten |
 | `gxtrap/` | a melonDS build that logs stray geometry commands (CPU writes during a FIFO DMA, packed headers no list uses) and their source; `capture_battle.ps1` / `probe_session.ps1 -MelonPath -TrapLog` run on it ([README](gxtrap/README.md)) |
+| `gpucheck.py run BUILD TAG ROSTER:STAGE`, `env`, `words`, `banks`, `alpha`, `textures`, `compare`, `halves`, `tiles` | what the 3D engine is given, checked in a match by a patched melonDS ([README](gpucheck/README.md)): every command word against GBATEK's rules with the function that wrote it, shown polygons without texture memory, every texture as the engine reads it (as a sheet, or against another run's), the alpha test by scene. `env` is for the walk ROM's probes |
 
 ## Audits (the S1 matrix, `docs/STABILITY_AUDIT.md`)
 
