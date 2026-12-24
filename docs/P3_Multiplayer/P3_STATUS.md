@@ -177,8 +177,8 @@ carries TIME/STOCK -- OFF, HOST or JOIN, changed with left/right (with the same
 blinking arrows) and confirmed with A/START. OFF is the ordinary VS START; HOST
 opens a room and goes to the character select; JOIN holds the tab white while
 the console looks for a room and joins the first open one running its own
-build (another build's room is never asked, and a room that refuses -- full,
-or no answer -- is skipped); B gives up. The words are set in the source's own
+build (another build's room is never asked; one that is full, at its stage
+select or playing is asked when it opens again); B gives up. The words are set in the source's own
 menu font (MNCommonFonts) at twice its size, baked into the button's states
 (`generate_mn_ui_kit.py` NET_START_SURFACE_SPECS). A caption under VS Options
 says what the value means (owner, 2026-10-07): "WIRELESS / MULTIPLAYER OFF",
@@ -195,6 +195,13 @@ every console shows the costume the host resolved. Remote humans use their
 own 2P-4P cursor tags, tokens and panel tags: that art ships in its own 10 KB
 pack (`menus/mn_ui_kit_net.bin`) and loads over two images the character
 select never draws, because the OBJ bank has under 1 KB free.
+While a search has to wait the caption says why (2026-12-23, NET_WAIT_LINES):
+"MATCH IS RUNNING / YOU JOIN NEXT", "THE ROOM IS FULL / PLEASE WAIT", "ROOM HAS
+ANOTHER / GAME VERSION". A host sends no snapshot while it plays, so the search
+listens for lockstep packets too, and for packets of another protocol
+(`ndsNetJoinSees`, `scripts/net/test_net_join_search.py`). Before, JOINING stood
+there for the whole match, or for ever, and a guest who asked in the moment the
+host went to the stage select was refused for the whole search.
 
 When everyone has picked, the host's START goes to the stage select; guests
 follow and watch the host's cursor. The host's confirm starts the match in two
@@ -527,6 +534,9 @@ shown for a refresh more than planned. 0 desyncs, 0 lost connections in all of t
 | `k3` | `k1` with 10% lost | 3 matches: 30 to 70 waits, 59.5-59.7 FPS, 0 to 1 late pictures; the delay stays at one tick |
 | `sd5` | real pads scripted, one console with a slow card (1 ms to begin a read, 0.25 ms a sector) | 2 matches: 0 to 236 waits, 59.5-59.7 FPS, 0 to 5 late pictures |
 | `q3` | four consoles, four humans on scripted pads | 2 matches and a sudden death: 2 to 25 waits, 59.5-59.7 FPS, 0 to 1 late pictures |
+| `f3` | `k1` with the lower screen's picture | 59.6-59.8 FPS, 1 and 2 waits |
+| `late1` | the guest comes up 14 s after the host, whose match runs | waits it out, then two matches together, 0 to 62 waits, 59.4-59.8 FPS |
+| `q5` | four consoles, 3% of the packets lost (one of them did not start: its emulated SD card was full) | 2 matches and a sudden death with three: 1 to 204 waits, 58.5-59.6 FPS |
 | `late-join` | with the debugger, a third player without a fighter comes in 15 tics before the host's start is over | withdrawn one tic later; then the match of the two others, to its end |
 | `late-back` | the same with a guest who puts the fighter back | the same |
 
