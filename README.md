@@ -68,7 +68,8 @@ All 20 fighters this port adds, Metal Mario included, as the character select sh
 - **60 frames per second:** matches run as smoothly as on the N64, also with four players. The version before showed 30.
 - **Quicker menus:** the character and stage selects show their 3D models as soon as the cursor stops.
 - **Closer to the N64:** fighters have shadows and stand level on slopes, moves flash and glow, hard hits throw sparks,
-  broken crates fly apart, 18 missing sounds are back, and many smaller differences are gone.
+  PK Thunder and Thunder Jolt have their real shape, broken crates fly apart, 18 missing sounds are back, and many
+  smaller differences are gone.
 - **The lower screen** shows the stage behind the timer and the damage. It used to be black.
 - **Wireless:** your buttons act sooner, and a lost packet no longer holds up the match. So far this is tested in the
   emulator only.
