@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SOURCE = (ROOT / 'decomp/BattleShip-main/decomp/src/ft/ftshadow.c').read_text(encoding='utf-8')
 PORT = (ROOT / 'src/port/reloc_backend_fighter_shadow.c').read_text(encoding='utf-8')
 HEADER = (ROOT / 'include/nds/nds_renderer.h').read_text(encoding='utf-8')
+QUADS = (ROOT / 'src/nds/nds_renderer_world_quads.c').read_text(encoding='utf-8')
 
 STUB = r'''
 #include <math.h>
@@ -192,6 +193,17 @@ class FighterShadowTests(unittest.TestCase):
         self.assertIn('shadow_gobj->proc_display != ndsFighterShadowProcDisplay', make)     # link 13 holds others
         self.assertLess(make.index('sNdsShadowPlayers = 0u;'), make.index('sNdsShadowPlayers |= 1u <<'))
         self.assertIn('sNdsShadowFloors[ftGetStruct(fighter_gobj)->player].attr = NULL;', make)
+
+    def test_no_packed_word_ends_with_a_command_without_parameters(self):
+        """The geometry FIFO asks for it (GBATEK), an emulator takes either."""
+        draw = QUADS[QUADS.index('ndsRendererSubmitShadows(const'):]
+        draw = draw[:draw.index('#undef NDS_SHADOW_PUT')]
+        packs = re.findall(r'FIFO_COMMAND_PACK\((.*?)\)\);', draw, re.S)
+        self.assertEqual(len(packs), 4)
+        for pack in packs:
+            self.assertNotIn('NDS_GX_CMD_END', pack)
+        self.assertRegex(draw, r'NDS_SHADOW_PUT\(NDS_GX_CMD_END\);\s*NDS_SHADOW_PUT\(0u\);')
+        self.assertIn('#define NDS_SHADOW_WORDS(points) (6u + (7u * (points)))', QUADS)
 
 
 if __name__ == '__main__':

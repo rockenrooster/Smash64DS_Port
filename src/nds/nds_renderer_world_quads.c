@@ -1159,7 +1159,7 @@ s32 ndsRendererSubmitAfterImage(const NDSRendererMatrix20p12 *composed,
 /* Words of the command FIFO: the camera and the image, and of a shadow a head and
  * seven for each point. */
 #define NDS_SHADOW_WORDS_HEAD 22u
-#define NDS_SHADOW_WORDS(points) (4u + (7u * (points)))
+#define NDS_SHADOW_WORDS(points) (6u + (7u * (points)))
 static int sNdsRendererShadowName;
 static u32 sNdsRendererShadowFormat;            /* TEXIMAGE_PARAM and PLTT_BASE */
 static u32 sNdsRendererShadowPalette;
@@ -1364,13 +1364,17 @@ ndsRendererSubmitShadows(const NDSRendererMatrix20p12 *camera,
             NDS_SHADOW_PUT(across);
             NDS_SHADOW_PUT(FIFO_COMMAND_PACK(
                 NDS_GX_CMD_VTX16, NDS_GX_CMD_TEXCOORD, NDS_GX_CMD_VTX16,
-                ((i + 1u) == points) ? NDS_GX_CMD_END : NDS_GX_CMD_TEXCOORD));
+                ((i + 1u) == points) ? 0u : NDS_GX_CMD_TEXCOORD));
             NDS_SHADOW_PUT(xy);
             NDS_SHADOW_PUT(NDS_SHADOW_DEEP);
             NDS_SHADOW_PUT(across | NDS_SHADOW_TEXELS_ACROSS);
             NDS_SHADOW_PUT(xy);
             NDS_SHADOW_PUT((u16)-NDS_SHADOW_DEEP);
         }
+        /* In a word of its own: the last command of a packed word has to have a
+         * parameter (GBATEK, the geometry FIFO), and END has none. */
+        NDS_SHADOW_PUT(NDS_GX_CMD_END);
+        NDS_SHADOW_PUT(0u);
         gNdsRendererShadowDrawCount++;
     }
 #undef NDS_SHADOW_PUT
