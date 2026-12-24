@@ -764,69 +764,6 @@ static sb32 ndsRendererAdapterFxPlatform(NDSFxPlatforms *platforms, DObj *root,
 }
 #endif
 
-typedef struct NDSFxShape
-{
-    DObj *dobj;
-    CObj *cobj;
-    u32 template_index;
-} NDSFxShape;
-
-static unsigned int ndsRendererAdapterFxShapeOnHotStack(void *arg)
-{
-    const NDSFxShape *const shape = arg;
-    const NDSRendererAdapterCameraCacheEntry *const camera = ndsFxCamera(shape->cobj);
-    NDSRendererMatrix20p12 projection;
-    NDSRendererMatrix20p12 modelview;
-    const NDSRendererMatrix20p12 *projection_ptr;
-    const NDSRendererMatrix20p12 *modelview_ptr;
-
-    if ((camera != NULL) && (ndsRendererAdapterDirectMvpRecalcKind(shape->dobj) == 0u) &&
-        (ndsRendererAdapterBuildDObjWorldMatrix(shape->dobj, &modelview) != FALSE))
-    {
-        projection_ptr = &camera->projection;
-        modelview_ptr = &modelview;
-    }
-    else
-    {
-        ndsRendererAdapterPrepareInitialMatrices(
-            shape->dobj, shape->cobj, &projection, &projection_ptr, &modelview,
-            &modelview_ptr);
-    }
-    return (modelview_ptr == NULL) ? 0u :
-        ndsRendererVisualEffectDraw(shape->template_index, projection_ptr, modelview_ptr);
-}
-
-/* One of the port's own flat shapes (ndsEFManagerVisualTemplateIndex): a GObj
- * of one DObj and one list, whose list is never read. A shape that is not
- * that, or finds no camera, is a recorded failure. */
-static void ndsRendererAdapterFxShape(DObj *root, u32 kind, GObj *camera_gobj,
-                                      u32 template_index)
-{
-    NDSFxShape shape = {
-        root, (camera_gobj != NULL) ? CObjGetStruct(camera_gobj) :
-            ((gGCCurrentCamera != NULL) ? CObjGetStruct(gGCCurrentCamera) : NULL),
-        template_index
-    };
-    u32 triangles = 0u;
-
-    if ((root->dv == NULL) || (ndsRendererAdapterStageDObjDrawable(root, kind) == FALSE))
-    {
-        return;
-    }
-    if (root->child == NULL)
-    {
-        triangles = ndsDtcmHotStackRun(ndsRendererAdapterFxShapeOnHotStack, &shape);
-    }
-    if (triangles == 0u)
-    {
-        ndsStageRejectNativeRender(root, root->dl, NDS_NATIVE_FAILURE_REJECTED_PROGRAM,
-                                   NULL);
-        return;
-    }
-    gNdsStageGCDrawAllLoopHardwareTriangleCount += triangles;
-    gNdsStageGCDrawAllLoopHardwareProjectedDepthTriangleCount += triangles;
-}
-
 typedef struct NDSFxPartCall
 {
     DObj *dobj;

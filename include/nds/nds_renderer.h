@@ -1194,19 +1194,6 @@ s32 ndsRendererSubmitNativeLinkBomb(
 s32 ndsRendererSubmitNativeYamabukiMarumine(
     const void *actor_base, u32 actor_bytes,
     const NDSRendererConfig *config, NDSRendererStats *stats);
-/* THE COUNT IS SHARED ON PURPOSE. battleship_efmanager.c owns the kind to
- * template mapping and the GObj key; nds_renderer_native_common.c owns the
- * baked geometry. A table that disagrees with the enum draws the wrong star
- * and nothing catches it, so both sides derive their bound from this line. */
-#define NDS_VISUAL_EFFECT_TEMPLATE_COUNT 7u
-/* The port's own procedural hit/dust/sparkle/ring presentation, the seven
- * templates efmanager.c builds into the taskman arena. There is no asset id
- * and no bank offset, so the caller keys on the GObj and passes the resolved
- * template index. Geometry, colour and blend state are all baked; the DObj's
- * transform is the one live value. `projection` NULL: the modelview holds it. */
-u32 ndsRendererVisualEffectDraw(u32 template_index,
-                                const NDSRendererMatrix20p12 *projection,
-                                const NDSRendererMatrix20p12 *modelview);
 s32 ndsRendererHardwarePrepareEntryEffectTextures(void);
 /* After the startup-only names retire: the gameplay images (P4 articles, KO
  * and its palettes, shield, catch...) the scene-start pass could not place. */
