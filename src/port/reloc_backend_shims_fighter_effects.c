@@ -513,6 +513,10 @@ extern GObj *efManagerDamageSpawnMDustMakeEffect(Vec3f *pos, s32 lr);
 extern GObj *efManagerStarRodSparkMakeEffect(Vec3f *pos, s32 lr);
 extern GObj *efManagerFireSparkMakeEffect(GObj *fighter_gobj);
 extern f32 syUtilsArcTan2(f32 y, f32 x);
+extern LBParticle *func_ovl2_801031E0(Vec3f *pos);
+extern LBParticle *func_ovl2_80103280(Vec3f *pos);
+extern void itBoxContainerSmashMakeEffect(Vec3f *pos);
+extern void *gITManagerCommonData;
 
 /* ftparam.c:1783. The flames, the small shock and the script's hit spark throw
  * the position they were given away and walk the body: the next of the
@@ -644,9 +648,21 @@ static void *ndsFTParamMakeSourceEffect(GObj *fighter_gobj, FTStruct *fp,
         return efManagerThunderAmpMakeEffect(pos);
     case nEFKindRipple:
         return efManagerRippleMakeEffect(pos);
+    case 0x4C:
+        /* Kirby turns to stone, and back: scripts 2 and 5 of his own bank. */
+        return func_ovl2_801031E0(pos);
+    case 0x4D:
+        return func_ovl2_80103280(pos);
     case nEFKindHealSparkles:
         return efManagerHealSparklesMakeEffect(pos);
     /* The source returns nothing for the rest. */
+    case nEFKindBoxSmash:
+        /* The barrel Donkey Kong breaks out of; its pieces are the crate's. */
+        if (gITManagerCommonData != NULL)
+        {
+            itBoxContainerSmashMakeEffect(pos);
+        }
+        return NULL;
     case nEFKindMusicNote:
         (void)efManagerMusicNoteMakeEffect(pos);
         return NULL;
@@ -675,6 +691,7 @@ void *ftParamMakeEffect(GObj *fighter_gobj, s32 effect_id, s32 joint_id,
                         sb32 is_scale_pos, u32 arg7)
 {
     FTStruct *fp = (fighter_gobj != NULL) ? ftGetStruct(fighter_gobj) : NULL;
+    void *effect;
     Vec3f pos;
     Vec3f charge_effect_pos;
 
@@ -732,16 +749,48 @@ void *ftParamMakeEffect(GObj *fighter_gobj, s32 effect_id, s32 joint_id,
     }
     ndsFTParamGetVisualPosition(fighter_gobj, joint_id, effect_pos,
                                 effect_scatter, is_scale_pos, &pos);
-    return ndsFTParamMakeSourceEffect(fighter_gobj, fp, effect_id, lr, &pos);
+    effect = ndsFTParamMakeSourceEffect(
+        fighter_gobj, fp, ndsParticleP4EffectBegin(effect_id), lr, &pos);
+    ndsParticleP4EffectEnd();
+    return effect;
 }
 
-/* The real one comes with battleship_ftcommon_hammer.c, which imports
- * fthammer.c whole. */
-
-
+/* ftparam.c:2115: a star where Kirby newly touches a wall, the ceiling or the
+ * floor. */
 void ftParamKirbyTryMakeMapStarEffect(GObj *fighter_gobj)
 {
-    (void)fighter_gobj;
+    FTStruct *fp = ftGetStruct(fighter_gobj);
+    const u32 mask = (fp->coll_data.mask_prev ^ fp->coll_data.mask_curr) &
+                     fp->coll_data.mask_curr;
+    const Vec3f *at = &DObjGetStruct(fighter_gobj)->translate.vec.f;
+    Vec3f pos;
+
+    if ((mask & MAP_FLAG_LWALL) != 0u)
+    {
+        pos = *at;
+        pos.x += fp->coll_data.map_coll.width;
+        pos.y += fp->coll_data.map_coll.center;
+        efManagerKirbyStarMakeEffect(&pos);
+    }
+    if ((mask & MAP_FLAG_RWALL) != 0u)
+    {
+        pos = *at;
+        pos.x -= fp->coll_data.map_coll.width;
+        pos.y += fp->coll_data.map_coll.center;
+        efManagerKirbyStarMakeEffect(&pos);
+    }
+    if ((mask & MAP_FLAG_CEIL) != 0u)
+    {
+        pos = *at;
+        pos.y += fp->coll_data.map_coll.top;
+        efManagerKirbyStarMakeEffect(&pos);
+    }
+    if ((mask & MAP_FLAG_FLOOR) != 0u)
+    {
+        pos = *at;
+        pos.y += fp->coll_data.map_coll.bottom;
+        efManagerKirbyStarMakeEffect(&pos);
+    }
 }
 
 void ftParamSetAnimLocks(FTStruct *fp)

@@ -5,6 +5,7 @@ ndsFTParamMakeSourceEffect. Both are read here as a table -- number, whether the
 the fighter's effect joints, the maker and its arguments -- and held against each other. For years the port's answered
 some numbers with a generic shape, or with nothing, and nothing said so."""
 import re
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -22,8 +23,6 @@ OTHERWISE = {
     # a P4 content on Yoshi's code makes none
     'nEFKindYoshiEggEscape': ('fkind', 'NDS_P4_PARENT_KIND'),
 }
-# Made and drawn in a commit of their own: a barrel's pieces, Kirby's stone.
-LATER = {'nEFKindBoxSmash', '0x4C', '0x4D'}
 
 
 def body(text, name, last):
@@ -75,7 +74,7 @@ def tables():
 def test_the_port_knows_every_number_the_source_does():
     source, port = tables()
     source.pop('nEFKindCrashTheGame')       # its maker waits on a particle no script has
-    assert len(source) == 46 and set(port) == set(source) - LATER
+    assert len(source) == 46 and set(port) == set(source)
 
 
 def test_each_number_goes_to_the_sources_maker():
@@ -104,3 +103,25 @@ def test_what_is_said_otherwise_says_the_same():
     maker = manager[manager.index('LBParticle *ndsEFManagerChargeSparkleMakeEffect('):]
     maker = maker[:maker.index('\n}\n')]
     assert '0.7F' in source['nEFKindChargeSparkle'] and '0xC0' in source['nEFKindChargeSparkle'] and '0.7F' in maker and '0xC0' in maker
+
+
+def test_the_pieces_of_a_crate_are_roots_of_the_packet():
+    """The makers (itbox.c, ittarubomb.c), the packet's generator, its look-up and the admission name the same list."""
+    sys.path.insert(0, str(ROOT / 'scripts/3d_vfx'))
+    import generate_nds_entry_effects as gen
+    read = lambda path: (ROOT / path).read_text(encoding='utf-8')
+    crate, bomb = gen.CRATE_PIECE_ROOTS[0], gen.BOMB_PIECE_ROOTS[0]
+    assert int(re.search(r'llITCommonDataBoxEffectDisplayList = (0x\w+)u;', read('src/import/battleship_item_box.c'))[1], 16) == crate
+    assert int(re.search(r'llGRBonus3MapTaruBombEffectDisplayList NDS_RELOC_LVALUE\((0x\w+)u\)',
+                         read('src/import/battleship_item_tarubomb.c'))[1], 16) == bomb
+    assert (gen.CRATE_PIECE.file_id, gen.BOMB_PIECE.file_id) == (86, 162)
+    admit = re.search(r'\(file->asset_id == 86u\) \? (0x\w+)u : (0x\w+)u', read('src/port/renderer_adapter_stage_lanes.c'))
+    assert [int(n, 16) for n in admit.groups()] == [crate, bomb]
+    assert re.search(r'\(owner_asset_id == 86u\) \? NDS_ENTRY_EFFECT_CRATE_PIECE_ROOT_FIRST :\s+NDS_ENTRY_EFFECT_BOMB_PIECE_ROOT_FIRST',
+                     read('src/nds/nds_renderer_native_entry.c'))
+    for spec, roots, textured in ((gen.CRATE_PIECE, gen.CRATE_PIECE_ROOTS, True), (gen.BOMB_PIECE, gen.BOMB_PIECE_ROOTS, False)):
+        resource = gen.census.load_o2r(ROOT, spec)
+        piece = gen.Compiler(resource, {spec.file_id: resource})
+        piece.compile_roots(roots, 0)
+        assert len(piece.groups) == 1 and len(piece.groups[0].corners) == 6
+        assert (piece.groups[0].state.texture_key is not None) == textured

@@ -80,6 +80,7 @@
 #include <nds/nds_hwmath_unit.h>
 #include <nds/nds_fighter_matrix_index.h>
 #include <nds/nds_fixed_convert.h>
+#include "nds_p4_effects.generated.h"
 
 /* The DECOMP sc/scene.h, by path, not the port's <sc/scene.h>. INCLUDES puts
  * include/ ahead of the decomp tree, so the angled form silently selects
@@ -1792,6 +1793,44 @@ static u32 ndsParticleNextOffset(u32 offset, u32 bank_bytes)
     return limit;
 }
 
+/* Remix's own effects that the contents ask for (scripts/p4/p4_effects.py):
+ * their scripts and textures stand behind the bank's, as Remix has them. */
+#define NDS_PARTICLE_BANK_SCRIPTS \
+    (NDS_PARTICLE_SCRIPT_COUNT + NDS_P4_EFFECT_SCRIPTS)
+#define NDS_PARTICLE_BANK_TEXTURES \
+    (NDS_PARTICLE_TEXTURE_IDS + NDS_P4_EFFECT_TEXTURES)
+_Static_assert((NDS_P4_EFFECT_TEXTURE == NDS_PARTICLE_TEXTURE_IDS) &&
+                   (NDS_PARTICLE_BANK_TEXTURES <=
+                    NDS_PARTICLE_TEXTURE_USE_IDS),
+               "Remix's textures do not follow the common bank's");
+static u8 sNdsP4EffectScripts[NDS_P4_EFFECT_SCRIPT_BYTES]
+    __attribute__((aligned(4))) = NDS_P4_EFFECT_SCRIPT_DATA;
+
+static void ndsParticleLoadP4Effects(LBScript **scripts)
+{
+    static const u16 offsets[] = NDS_P4_EFFECT_SCRIPT_OFFSETS;
+    static sb32 sNdsP4EffectsNormalized = FALSE;
+    const sb32 swap = (sNdsP4EffectsNormalized == FALSE) ? TRUE : FALSE;
+    u32 id;
+
+    sNdsP4EffectsNormalized = TRUE;
+    for (id = 0u; id < NDS_P4_EFFECT_SCRIPTS; id++)
+    {
+        const u32 limit = ((id + 1u) < NDS_P4_EFFECT_SCRIPTS) ?
+            offsets[id + 1u] : NDS_P4_EFFECT_SCRIPT_BYTES;
+        u8 *header = &sNdsP4EffectScripts[offsets[id]];
+        u32 commands = 0u;
+        u32 operands = 0u;
+
+        ndsParticleNormalizeHeader(header, swap);
+        scripts[id] = (ndsParticleNormalizeBytecode(
+                           header + sizeof(LBScriptHeader),
+                           limit - offsets[id] - (u32)sizeof(LBScriptHeader),
+                           &commands, &operands, swap) != FALSE) ?
+            (LBScript *)header : (LBScript *)&sNdsParticleInertScript;
+    }
+}
+
 static sb32 ndsParticleLoadEFCommonBank(s32 bank_id)
 {
     u32 bank_bytes = gNdsParticleScriptBankBytes;
@@ -1803,8 +1842,9 @@ static sb32 ndsParticleLoadEFCommonBank(s32 bank_id)
     gNdsParticleBankBytes = bank_bytes;
     gNdsParticleBankTextures = gNdsParticleTextureCount;
 
-    scripts = syTaskmanMalloc(sizeof(*scripts) * NDS_PARTICLE_SCRIPT_COUNT, 0x4);
-    textures = syTaskmanMalloc(sizeof(*textures) * NDS_PARTICLE_TEXTURE_IDS,
+    scripts = syTaskmanMalloc(sizeof(*scripts) * NDS_PARTICLE_BANK_SCRIPTS,
+                              0x4);
+    textures = syTaskmanMalloc(sizeof(*textures) * NDS_PARTICLE_BANK_TEXTURES,
                                0x4);
     if ((scripts == NULL) || (textures == NULL))
     {
@@ -1812,7 +1852,7 @@ static sb32 ndsParticleLoadEFCommonBank(s32 bank_id)
         return FALSE;
     }
 
-    for (id = 0u; id < NDS_PARTICLE_TEXTURE_IDS; id++)
+    for (id = 0u; id < NDS_PARTICLE_BANK_TEXTURES; id++)
     {
         textures[id] = (LBTexture *)&sNdsParticleInertTexture;
     }
@@ -1926,8 +1966,10 @@ static sb32 ndsParticleLoadEFCommonBank(s32 bank_id)
         NDS_DIAG(gNdsParticleBankFloatOperands += operands);
     }
 
-    sLBParticleScriptBanksNum[bank_id] = NDS_PARTICLE_SCRIPT_COUNT;
-    sLBParticleTextureBanksNum[bank_id] = NDS_PARTICLE_TEXTURE_IDS;
+    ndsParticleLoadP4Effects(&scripts[NDS_PARTICLE_SCRIPT_COUNT]);
+
+    sLBParticleScriptBanksNum[bank_id] = NDS_PARTICLE_BANK_SCRIPTS;
+    sLBParticleTextureBanksNum[bank_id] = NDS_PARTICLE_BANK_TEXTURES;
     sLBParticleScriptBanks[bank_id] = scripts;
     sLBParticleTextureBanks[bank_id] = textures;
 
@@ -2709,9 +2751,44 @@ static sb32 ndsParticleScriptIsPacked(s32 bank_id, s32 script_id)
     return TRUE;
 }
 
+/* The effect's own script goes in the place of the first that its maker starts
+ * (GFX.asm augment_gfx_instructions_loader_). */
+static u32 sNdsParticleP4Script;
+
+s32 ndsParticleP4EffectBegin(s32 effect_id)
+{
+#define NDS_P4_EFFECT_ROW(effect_, base_) { (effect_), (base_) },
+    static const u8 rows[NDS_P4_EFFECT_SCRIPTS][2] = {
+        NDS_P4_EFFECT_ROWS(NDS_P4_EFFECT_ROW)
+    };
+#undef NDS_P4_EFFECT_ROW
+    u32 i;
+
+    for (i = 0u; i < NDS_P4_EFFECT_SCRIPTS; i++)
+    {
+        if (effect_id == (s32)rows[i][0])
+        {
+            sNdsParticleP4Script = NDS_PARTICLE_SCRIPT_COUNT + i;
+            return (s32)rows[i][1];
+        }
+    }
+    return effect_id;
+}
+
+void ndsParticleP4EffectEnd(void)
+{
+    sNdsParticleP4Script = 0u;
+}
+
 LBParticle *lbParticleMakeScriptID(s32 bank_id, s32 script_id)
 {
     LBParticle *pc;
+
+    if (sNdsParticleP4Script != 0u)
+    {
+        script_id = (s32)sNdsParticleP4Script;
+        sNdsParticleP4Script = 0u;
+    }
 
     if (ndsParticleScriptIsPacked(bank_id, script_id) == FALSE)
     {
@@ -2856,6 +2933,33 @@ volatile u32 gNdsWhispyNativeTextureMissCount;
 volatile u32 gNdsWhispyNativeTextureMask;
 volatile u32 gNdsWhispyNativeSourceFrameMask;
 
+/* An image of one of Remix's own effects, on the sheets behind the atlas's
+ * (nds_renderer_p4_effects.c). NULL: none of theirs, or a sheet that is not
+ * there. */
+static NDS_COLD __attribute__((noinline)) const NDSParticleQuadFrame *
+ndsParticleP4QuadFrame(u32 texture_id, u32 frame)
+{
+#define NDS_P4_EFFECT_FRAME(texture_, frame_, sheet_, x_, y_)                \
+    { NDS_P4_EFFECT_TEXTURE + (texture_), (frame_),                          \
+      NDS_PARTICLE_QUAD_ATLAS_SHEETS + (sheet_), (x_), (y_), 32u, 32u },
+    static const NDSParticleQuadFrame rows[] = {
+        NDS_P4_EFFECT_FRAMES(NDS_P4_EFFECT_FRAME)
+    };
+#undef NDS_P4_EFFECT_FRAME
+    static const u8 first[] = NDS_P4_EFFECT_TEXTURE_ROWS;
+    const u32 texture = texture_id - NDS_P4_EFFECT_TEXTURE;
+    const NDSParticleQuadFrame *row;
+
+    if ((texture >= NDS_P4_EFFECT_TEXTURES) ||
+        (frame >= (u32)(first[texture + 1u] - first[texture])))
+    {
+        return NULL;
+    }
+    row = &rows[first[texture] + frame];
+    return (ndsRendererHardwareParticleAtlasNameForSheet(row->sheet) != 0u) ?
+        row : NULL;
+}
+
 /* Atlas row for (texture, frame), or NULL. The table is sorted by
  * (texture, frame). The generator emits the first row for every possible u8
  * texture key, so this scans only the selected texture's packed source frames.
@@ -2888,7 +2992,7 @@ static const NDSParticleQuadFrame *ndsParticleQuadFrameFor(u32 texture_id,
 
     if (index == NDS_PARTICLE_QUAD_FIRST_ROW_NONE)
     {
-        return NULL;
+        return ndsParticleP4QuadFrame(texture_key, frame);
     }
 
     for (; index < NDS_PARTICLE_QUAD_FRAME_COUNT; index++)

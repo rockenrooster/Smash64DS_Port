@@ -28,6 +28,7 @@
 const LookAt *ndsRendererAdapterCurrentLookAt(void);
 #endif
 #include <nds/generated/nds_particle_banks.generated.h>
+#include "nds_p4_effects.generated.h"
 
 
 
@@ -2969,10 +2970,14 @@ _Static_assert((NDS_PARTICLE_QUAD_ATLAS_SHEETS >=
                    (NDS_PARTICLE_QUAD_ATLAS_SHEETS <=
                     NDS_PARTICLE_QUAD_BASE_SHEETS + 8u),
                "particle animation sheets past the countdown's and bank C's room");
+/* Behind the atlas's sheets, those of Remix's own effects
+ * (nds_renderer_p4_effects.c). */
+#define NDS_PARTICLE_SHEETS \
+    (NDS_PARTICLE_QUAD_ATLAS_SHEETS + NDS_P4_EFFECT_SHEETS)
 /* Main RAM, not the DTCM hot list: one word a sheet, and the sheet count
  * grows (P8 loop V) while the gate ROM's DTCM sits at its 12,288-byte
  * ceiling (linker/nds_hot_text.ld); the ninth sheet's word took it over. */
-static int sNdsRendererParticleAtlasName[NDS_PARTICLE_QUAD_ATLAS_SHEETS];
+static int sNdsRendererParticleAtlasName[NDS_PARTICLE_SHEETS];
 /* 9 -> 10 on 2026-10-04: a sixth quad sheet seats the item flame and smoke
  * at source size. 10 -> 11 the same day: a seventh seats Yoshi's egg
  * explosion and Kirby's inhale wind, their fighter banks' first cells.
@@ -3008,7 +3013,7 @@ static NDSRendererWhispyNativeBinding
  * particle packet can switch sheets without calling glBindTexture from the
  * hot path.  Palette variants override only palette_format at submission. */
 static NDSRendererWhispyNativeBinding
-    sNdsRendererParticleAtlasBinding[NDS_PARTICLE_QUAD_ATLAS_SHEETS];
+    sNdsRendererParticleAtlasBinding[NDS_PARTICLE_SHEETS];
 static u32 sNdsRendererParticleAtlasPrepared;
 /* THE WHOLE PALETTE BLOCK, NOT ONE TABLE: NDS_PARTICLE_QUAD_ATLAS_SHEETS
  * tables of NDS_PARTICLE_QUAD_PALETTE_ENTRIES laid end to end, which is how the
@@ -3036,7 +3041,7 @@ static s32 ndsRendererParticleAtlasOwnsName(int name)
 {
     u32 sheet;
 
-    for (sheet = 0u; sheet < NDS_PARTICLE_QUAD_ATLAS_SHEETS; sheet++)
+    for (sheet = 0u; sheet < NDS_PARTICLE_SHEETS; sheet++)
     {
         if (sNdsRendererParticleAtlasName[sheet] == name)
         {

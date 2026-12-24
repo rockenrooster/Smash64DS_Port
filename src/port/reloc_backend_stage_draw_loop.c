@@ -120,9 +120,11 @@ ndsStageGCDrawAllLoopIsEffectDisplay(GObj *gobj, s32 link_id)
      * gcDrawDObjTreeForGObj on link 4 (efground.c:1406), and each is a
      * source model tree -- Lakitu, the Sector Z rocket and ship, the Jungle
      * bird, Ridley, the Yoster clouds, Bronto Burt and Dedede -- so the same
-     * child-or-list discriminator below admits it. */
+     * child-or-list discriminator below admits it. 11, the items' own link,
+     * has the pieces of a broken crate or barrel (itbox.c, ittarubomb.c). */
     if ((link_id == 2) || (link_id == 4) || (link_id == 10) ||
-        (link_id == 15) || (link_id == 18) || (link_id == 20))
+        (link_id == 11) || (link_id == 15) || (link_id == 18) ||
+        (link_id == 20))
     {
         DObj *dobj = DObjGetStruct(gobj);
 

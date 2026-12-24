@@ -16,6 +16,24 @@ $(NDS_P4_COLANIM_INC): $(NDS_P4_STAGING)/ssb64asm.z64 \
 # reloc_backend_source_shims.c is a slice of scene_backend.o.
 scene_backend.o: $(NDS_P4_COLANIM_INC)
 
+# Remix's own effects that the contents ask for (scripts/p4/p4_effects.py):
+# their particle scripts, which battleship_lbparticle.c puts behind the common
+# bank's, and their images, which nds_renderer_p4_effects.c reads from
+# nitro:/p4/effects.bin for a match with a content that asks for them.
+NDS_P4_EFFECTS_H := $(NDS_P4_GEN)/nds_p4_effects.generated.h
+$(NDS_P4_EFFECTS_H): $(NDS_P4_STAGING)/ssb64asm.z64 $(NDS_BUILD_CONFIG) \
+		$(PROJECT_ROOT)/scripts/p4/p4_effects.py $(PROJECT_ROOT)/scripts/p4/remix_rom.py \
+		$(PROJECT_ROOT)/scripts/p4/contents.json \
+		$(PROJECT_ROOT)/scripts/generate_nds_particle_banks.py \
+		$(foreach name,$(NDS_P4_ENABLED),$(NDS_P4_EXPORT)/$(name)/resolved.json)
+	python "$(PROJECT_ROOT)/scripts/p4/p4_effects.py" --staging "$(NDS_P4_STAGING)" \
+		--export-root "$(NDS_P4_EXPORT)" --contents "$(NDS_P4_ENABLED)" --out "$(NDS_P4_GEN)"
+$(NITROFS_DIR)/p4/effects.bin: $(NDS_P4_EFFECTS_H)
+	@mkdir -p $(dir $@)
+	@cp -f $(NDS_P4_GEN)/nds_p4_effects.bin $@
+$(OUTPUT).nds: $(NITROFS_DIR)/p4/effects.bin
+battleship_lbparticle.o battleship_scvsbattle.o nds_renderer.o: $(NDS_P4_EFFECTS_H)
+
 # S8: Kirby's copies of the enabled contents (scripts/p4/p4_kirby.py): his
 # statuses for their powers (the generated data and header nds_p4_data.c,
 # nds_p4.c and the contents' routines include), the motion rows in

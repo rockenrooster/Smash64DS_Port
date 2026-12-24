@@ -55,6 +55,7 @@ static struct { int gkind; } *gSCManagerBattleState;
 enum { nNdsEntryRetireWait = 0 };
 #define NDS_DAMAGE_FLY_MDUST_ALL_BANDS 28u
 #define NDS_EFFECT_SHEET_FIRE 2u
+#define NDS_P4_EFFECT_SHEETS 4u
 static u32 sNdsSCVSBattleEntryRetire, sNdsSCVSBattleEntryRetireNext, sNdsSCVSBattleEntryRootsRetired;
 static u32 gNdsSceneManagerCurrIsBattle;
 static int bank_registered, at_go, resets, sSC1PGameIsStartStage;
@@ -80,6 +81,7 @@ static int ndsRendererHardwarePrepareDamageFlyMDustTextures(u32 limit) { CHECK(l
 static int ndsRendererHardwarePrepareFoxGunTexture(void) { step('G'); return TRUE; }
 static void ndsRendererAdapterPrepareShadows(void) { step('s'); }
 static int ndsRendererHardwarePrepareEffectSheet(u32 sheet) { step((char)('0' + sheet)); return TRUE; }
+static int ndsRendererHardwarePrepareP4EffectSheet(u32 sheet) { step((char)('a' + sheet)); return TRUE; }
 static void ndsFtrLeanAdmitSceneTexturesReady(void) { step('A'); }
 static void ndsSCVSBattleBeginScenePlacement(void) {}
 static void mpCollisionSetPlayBGM(void) {}
@@ -103,7 +105,7 @@ int main(void)
             runner_entry();
             if (!gNdsSceneManagerCurrIsBattle) { CHECK(resets == 0); continue; }
             /* A VS match brings the shadows' image and the hits' sheets in its first ticks instead. */
-            const char *wanted = (cases[i].kind == nSCKindVSBattle) ? "CDRSWTPILHEMGA" : "CDRSWTPILHEMGs01A";
+            const char *wanted = (cases[i].kind == nSCKindVSBattle) ? "CDRSWTPILHEMGA" : "CDRSWTPILHEMGs01abcdA";
             CHECK(resets == 1 && !strcmp(order, wanted));
             /* Actual source GO callback: Metal/Zako defer only their music. */
             at_go = 1;
