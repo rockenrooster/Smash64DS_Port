@@ -293,6 +293,10 @@ NDS_NET_LAB_SWEEP ?= 0
 # match, the input delay and the waits on the lower screen, once a second
 # (ndsBattlePlaytestLines, src/port/taskman_seam_battle_host.c).
 NDS_PLAYTEST_LINES ?= 0
+# 1 (the default, owner, 2026-12-23): a picture of the game's own behind the lower
+# screen's text and damage meters, and the game's letters for the text
+# (src/nds/nds_lower_screen.c). 0: black, as it was, and nothing of it in the ROM.
+NDS_LOWER_PICTURE ?= 1
 # P3 lab: with the sweep, NDS_NET_LAB_SWEEP_REPRO=N replays reported setup N
 # instead (nds_net_lobby.c, ndsNetLabSweepDescriptor). 0 = the sweep.
 NDS_NET_LAB_SWEEP_REPRO ?= 0

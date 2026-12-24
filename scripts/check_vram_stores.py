@@ -26,6 +26,8 @@ from check_frontend_overlay import SHT_REL, SHT_RELA, SHT_SYMTAB, STT_FUNC, Chec
 WRITERS = {
     "ndsIFCommonUnpack": "ndsIFCommonNativeOamTakeStream",
     "ndsIFCommonNativeOamTakeStream": None,
+    "ndsLowerScreenPlace": "ndsLowerScreenEnterScene",
+    "ndsLowerScreenPlain": "ndsLowerScreenEnterScene",
 }
 BYTEWISE = ("memset", "memcpy", "memmove", "bzero", "__aeabi_memset", "__aeabi_memclr", "__aeabi_memcpy",
             "__aeabi_memmove")

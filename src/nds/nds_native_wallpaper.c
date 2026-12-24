@@ -552,6 +552,33 @@ const NDSNativeWallpaperTiles *ndsNativeWallpaperTilesForFrame(void)
     return &sWallpaperTiles;
 }
 
+#if NDS_LOWER_PICTURE
+const char *ndsNativeWallpaperFile(u32 asset_id, u32 bitmap_offset)
+{
+    u32 i;
+
+    for (i = 0u; i < kNDSNativeWallpaperCount; i++)
+    {
+        if ((kNDSNativeWallpapers[i].asset_id == asset_id) &&
+            (kNDSNativeWallpapers[i].src_offset == bitmap_offset))
+        {
+            return kNDSNativeWallpapers[i].nitro_filename;
+        }
+    }
+#if NDS_P5
+    for (i = 0u; i < kNDSNativeWallpaperP5Count; i++)
+    {
+        if ((kNDSNativeWallpapersP5[i].asset_id == asset_id) &&
+            (kNDSNativeWallpapersP5[i].src_offset == bitmap_offset))
+        {
+            return kNDSNativeWallpapersP5[i].nitro_filename;
+        }
+    }
+#endif
+    return NULL;
+}
+#endif
+
 s32 ndsNativeWallpaperDraw(u32 asset_id, u32 bitmap_offset,
                           s32 origin_x, s32 origin_y,
                           u32 scale_x_q16, u32 scale_y_q16,

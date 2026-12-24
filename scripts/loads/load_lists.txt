@@ -45,6 +45,7 @@ turns 13
 9 p4/entry_texels.bin 8192 512
 9 p4/entry_texels.bin 16384 1024
 13 stages/castle.gxp
+15 lower/castle.bin
 15 wallpapers/native_wallpaper_castle.bin
 
 [stage 1 sector]
@@ -57,6 +58,7 @@ turns 13
 1 stages/native_stage_sector.bin
 9 p4/entry_texels.bin 1536 6144
 13 stages/sector.gxp
+15 lower/sector.bin
 15 wallpapers/native_wallpaper_sector.bin
 
 [stage 2 jungle]
@@ -68,6 +70,7 @@ turns 13
 9 p4/entry_texels.bin 8192 512
 9 p4/entry_texels.bin 16384 1024
 13 stages/jungle.gxp
+15 lower/jungle.bin
 15 wallpapers/native_wallpaper_jungle.bin
 
 [stage 3 zebes]
@@ -76,6 +79,7 @@ turns 13
 1 reloc/reloc_extern_data/MiscDataBank157
 1 stages/native_stage_zebes.bin
 13 stages/zebes.gxp
+15 lower/zebes.bin
 15 wallpapers/native_wallpaper_zebes.bin
 
 [stage 4 hyrule]
@@ -85,6 +89,7 @@ turns 13
 9 particles/grhyrule_native.ds.bin 6144 672
 9 particles/grhyrule_native.ds.bin 0 6144
 13 stages/hyrule.gxp
+15 lower/hyrule.bin
 15 wallpapers/native_wallpaper_hyrule.bin
 
 [stage 5 yoster]
@@ -97,6 +102,7 @@ turns 13
 1 stages/native_stage_yoster.bin
 9 p4/entry_texels.bin 512 1024
 13 stages/yoster.gxp
+15 lower/yoster.bin
 15 wallpapers/native_wallpaper_yoster.bin
 
 [stage 6 pupupu]
@@ -108,6 +114,7 @@ turns 13
 7 renderer/battle_static_textures.rgb5a1.bin 0 62464
 9 p4/entry_texels.bin 8192 512
 13 stages/dreamland.gxp
+15 lower/pupupu.bin
 15 wallpapers/native_wallpaper_pupupu.bin
 
 [stage 7 yamabuki]
@@ -119,6 +126,7 @@ turns 13
 1 reloc/reloc_extern_data/MiscDataBank159 1024 10032
 1 stages/native_stage_yamabuki.bin
 13 stages/yamabuki.gxp
+15 lower/yamabuki.bin
 15 wallpapers/native_wallpaper_yamabuki.bin
 
 [stage 8 inishie]
@@ -127,6 +135,7 @@ turns 13
 1 reloc/reloc_extern_data/MiscDataBank155
 1 stages/native_stage_inishie.bin
 13 stages/inishie.gxp
+15 lower/inishie.bin
 15 wallpapers/native_wallpaper_inishie.bin
 
 [stage 13 metal]
@@ -136,6 +145,7 @@ turns 13
 9 p4/entry_texels.bin 8192 512
 13 fighters/p4_admission.bin 0 512
 13 stages/metal.gxp
+15 lower/metal.bin
 15 wallpapers/native_wallpaper_metal.bin
 
 [stage 14 zako]
@@ -143,6 +153,7 @@ turns 13
 1 reloc/reloc_extern_data/ExternDataBank116
 1 stages/native_stage_zako.bin
 13 stages/zako.gxp
+15 lower/zako.bin
 15 wallpapers/native_wallpaper_zako.bin
 
 [stage 16 last]
@@ -150,6 +161,7 @@ turns 13
 1 reloc/reloc_extern_data/ExternDataBank114
 1 stages/native_stage_last.bin
 13 stages/last.gxp
+15 lower/last.bin
 15 wallpapers/native_wallpaper_last.bin
 
 [stage 41 firstdest]
@@ -157,6 +169,7 @@ turns 13
 1 reloc/p4/0878
 1 stages/native_stage_firstdest.bin
 13 stages/firstdest.gxp
+15 lower/p5_firstdest.bin
 15 wallpapers/native_wallpaper_p5_firstdest.bin
 
 [stage 42 bowserst]
@@ -169,6 +182,7 @@ turns 13
 9 p4/entry_texels.bin 8192 512
 11 p4/entry_texels.bin 104448 2948
 13 stages/bowserst.gxp
+15 lower/p5_bowserst.bin
 15 wallpapers/native_wallpaper_p5_bowserst.bin
 
 [stage 43 hyruletemple]
@@ -177,6 +191,7 @@ turns 13
 1 stages/native_stage_hyruletemple.bin
 9 p4/entry_corners.bin 10752 512
 13 stages/hyruletemple.gxp
+15 lower/p5_hyruletemple.bin
 15 wallpapers/native_wallpaper_p5_hyruletemple.bin
 
 [stage 44 dinoland]
@@ -184,6 +199,7 @@ turns 13
 1 reloc/p4/1246
 1 stages/native_stage_dinoland.bin
 13 stages/dinoland.gxp
+15 lower/p5_dinoland.bin
 15 wallpapers/native_wallpaper_p5_dinoland.bin
 
 [kind 0 mario]

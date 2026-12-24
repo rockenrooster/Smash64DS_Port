@@ -94,6 +94,17 @@ endif
 # The stages' hazard code reads the hazard file rows.
 nds_p5_stages.o: $(NDS_P5_RUNTIME_OUT)
 
+# The lower screen's pictures of the ones that have a backdrop of their own.
+ifeq ($(NDS_LOWER_PICTURE),1)
+NDS_P5_LOWER_STAMP := $(NDS_P5_GEN)/.lower-screen
+$(NDS_P5_LOWER_STAMP): $(NDS_P5_RUNTIME_OUT) \
+		$(PROJECT_ROOT)/scripts/menus/generate_lower_screen.py
+	python "$(PROJECT_ROOT)/scripts/menus/generate_lower_screen.py" \
+		--stages-root "$(NDS_P5_STAGES_DIR)" --output-dir "$(NITROFS_DIR)/lower"
+	@touch $@
+$(OUTPUT).nds: $(NDS_P5_LOWER_STAMP)
+endif
+
 # NitroFS: the stages' donor files beside the contents' (reloc/p4), their
 # blobs and templates, their wallpapers, and their songs.
 NDS_P5_REMIX_LANDED := $(shell env -u NDS_NITROFS_RELOC_FILES python "$(PROJECT_ROOT)/scripts/p5/p5_stages.py" --remix-landed)

@@ -15,6 +15,7 @@
 #include <nds/nds_boot.h>
 #include <nds/nds_controller.h>
 #include <nds/nds_freeze_diagnostics.h>
+#include <nds/nds_lower_screen.h>
 #include <nds/nds_reloc_assets.h>
 #include <nds/nds_video.h>
 #include <nds/nds_net.h>
@@ -147,6 +148,7 @@ int main(void)
     ndsLabUncacheSinTableIfRequested();
     ndsPlatformInit();
     ndsRelocAssetsInit();
+    ndsLowerScreenInit();
     NDS_FREEZE_DIAGNOSTICS_LOAD_BUILD_ID();
     portCoroutineInitMain();
     os_test = ndsOsSelfTest();

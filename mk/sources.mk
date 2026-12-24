@@ -489,6 +489,9 @@ ifeq ($(NDS_FREEZE_DIAGNOSTICS),1)
 CFILES += nds_freeze_diagnostics.c
 SFILES += nds_freeze_diagnostics_irq.s
 endif
+ifeq ($(NDS_LOWER_PICTURE),1)
+CFILES += nds_lower_screen.c
+endif
 ifeq ($(NDS_UI_KIT),1)
 CFILES += nds_ui_kit.c
 endif

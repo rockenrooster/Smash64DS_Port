@@ -21,6 +21,7 @@
 #include <nds/nds_card_errors.h>
 #include <nds/nds_cold.h>
 #include <nds/nds_freeze_diagnostics.h>
+#include <nds/nds_lower_screen.h>
 #include <nds/nds_startup.h>
 #include <nds/nds_video.h>
 
@@ -229,6 +230,7 @@ static NDS_COLD void ndsFreezeDiagnosticsClearReport(void)
     /* A load keeps the lower screen black: the report of a crash in one was
      * drawn where nobody saw it. */
     ndsVideoLightLowerScreen();
+    ndsLowerScreenPlain();
     for (row = 0u; row < NDS_FREEZE_DIAGNOSTICS_VISIBLE_ROWS; row++)
     {
         for (column = 0u; column < NDS_FREEZE_DIAGNOSTICS_COLUMNS; column++)

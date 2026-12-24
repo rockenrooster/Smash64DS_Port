@@ -20,6 +20,7 @@
 #include <nds/nds_card_errors.h>
 #include <nds/nds_freeze_diagnostics.h>
 #include <nds/nds_ifcommon_oam.h>
+#include <nds/nds_lower_screen.h>
 #include <nds/nds_menu_shell.h>
 #include <nds/nds_ui_kit.h>
 #include <nds/nds_platform.h>
@@ -657,6 +658,11 @@ void __sassert(const char *fileName, int lineNumber,
 {
     va_list args;
 
+#if NDS_LOWER_PICTURE
+    /* consoleDemoInit takes bank C for this screen, at the place where H lies. */
+    ndsLowerScreenPlain();
+    vramSetBankH(VRAM_H_LCD);
+#endif
     consoleDemoInit();
     ndsConsolePrintf("\x1b[j\x1b[42mAssertion!\n\x1b[39mFile: \n%s\n\n"
                      "Line: %d\n\nCondition:\n%s\n\n\x1b[41m",
@@ -1225,6 +1231,9 @@ void ndsPlatformCommitOriginalSpritePreviewLayer(s32 is_foreground)
             }
             for (y = 0; y < dst_h; y++)
             {
+                /* (Video memory takes no byte stores: of an odd width the last
+                 * column would be lost. Only the host's reference draws draw by
+                 * way of here.) */
                 memcpy(&overlay[y * 256],
                        &display_preview[
                            y * NDS_ORIGINAL_SPRITE_PREVIEW_MAX_WIDTH],

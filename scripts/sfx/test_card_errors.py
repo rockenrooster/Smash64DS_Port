@@ -38,6 +38,10 @@ static u32 lit, beats, slept;
  * `comes_after` times. */
 static u32 bad, bad_end, comes_after;
 static void ndsVideoLightLowerScreen(void) { lit++; }
+/* The lower screen's picture makes room for the line. */
+static u32 black;
+#define NDS_LOWER_NOTICE_CARD 1u
+static void ndsLowerScreenNotice(u32 who, u32 stands) { assert(who == NDS_LOWER_NOTICE_CARD); black = stands; }
 #define NDS_FREEZE_DIAGNOSTICS_BEAT() ((void)beats++)
 static void threadSleep(u32 us)
 {
@@ -94,6 +98,7 @@ static __attribute__((unused)) int line_shown(void) {
     static const char text[] = NDS_CARD_LINE;
     for (unsigned i = 0; i < sizeof(text) - 1; i++)
         if (map[12 * 32 + i] != (0xf000u | (u16)(text[i] - 32))) return 0;
+    assert(black);
     return 1;
 }
 '''

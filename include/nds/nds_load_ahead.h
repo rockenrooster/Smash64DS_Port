@@ -35,5 +35,10 @@ uint32_t ndsLoadAheadMissing(uint32_t offset, uint32_t bytes);
 void *ndsTaskmanElasticTopLend(uint32_t bytes, uint32_t keep,
                                uint8_t *(*yield)(uint8_t *need_top));
 void ndsTaskmanElasticTopReturn(void);
+#if NDS_LOWER_PICTURE
+/* So many of the heap's bytes that nobody has, on a line of the cache: a file goes by
+ * way of them. Only until the next allocation; NULL: there are not so many. */
+void *ndsTaskmanFreeBytes(uint32_t bytes);
+#endif
 
 #endif

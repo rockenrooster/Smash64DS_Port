@@ -9,6 +9,7 @@
 #include <nds/nds_gx_stream.h>
 #include <nds/nds_ifcommon_oam.h>
 #include <nds/nds_load_ahead.h>
+#include <nds/nds_lower_screen.h>
 #include <nds/nds_native_wallpaper.h>
 #include <nds/nds_net_session.h>
 #include <nds/nds_hwmath_unit.h>
@@ -1429,6 +1430,8 @@ NDS_COLD void ndsHostBattlePrepare(void)
     ndsFighterPrepareMatch();
     ndsFTCommonPrepareEntrances();
     (void)ndsAnimCachePreloadFinish();
+    /* Last: it has been read ahead by now. */
+    ndsLowerScreenShowStage();
 }
 
 void ndsHostBattleIterationBegin(void)
@@ -2238,7 +2241,10 @@ const NdsAudioStorageHealth *ndsAudioStorageHealth(void);
  *                              and LOW and AVG start again. NONE: it is on but has
  *                              no buffer (until GO has gone, in a match whose
  *                              fighters fill the memory). 134 MHZ: a DSi or a
- *                              3DS in DSi mode runs its CPU at full speed */
+ *                              3DS in DSi mode runs its CPU at full speed
+ *   LOWER PICTURE OFF          the picture behind these rows is off: SELECT with L held
+ *                              switches it while the game is paused, and LOW and AVG
+ *                              start again */
 static void ndsBattlePlaytestQueueLine(u32 live)
 {
     extern volatile u32 gNdsQueueOff;
@@ -2264,6 +2270,15 @@ static u32 ndsBattlePlaytestQueueSwitch(u32 paused)
     const u32 pressed = down & (s_down ^ 1u) & paused;
 
     s_down = down;
+#if NDS_LOWER_PICTURE
+    /* KEYINPUT, bit 9: L. */
+    if ((pressed != 0u) && ((*(volatile u16 *)0x04000130u & (1u << 9)) == 0u))
+    {
+        ndsNetUiLine(11u, (ndsLowerScreenPlaytestTurn() != 0u) ?
+                              "LOWER PICTURE OFF" : "");
+        return pressed;
+    }
+#endif
     if (pressed != 0u)
     {
         /* On; 2, chains that rest while the engine draws ahead; as in 1223c, the swap at
