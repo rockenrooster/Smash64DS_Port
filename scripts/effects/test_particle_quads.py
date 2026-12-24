@@ -116,7 +116,8 @@ static void syMatrixTraRotRpyRScaF() {}
 typedef struct { s32 m[4][4]; } NDSRendererMatrix20p12;
 typedef struct { u32 texture_name, texture_format, palette_format; s32 palette_name; u32 valid; } NDSRendererWhispyNativeBinding;
 #define NDS_RENDERER_WHISPY_PACKET_WORDS 1024u
-typedef struct { u32 words[NDS_RENDERER_WHISPY_PACKET_WORDS]; u32 word_count, final_texture_name, final_texture_format,
+#define NDS_RENDERER_PACKET_BURST_OVER 7u
+typedef struct { u32 words[NDS_RENDERER_WHISPY_PACKET_WORDS + NDS_RENDERER_PACKET_BURST_OVER]; u32 waiting, word_count, final_texture_name, final_texture_format,
     final_palette_format; s32 final_palette_name; u32 final_poly_fmt, generic_words, lean_counters, lean_quads,
     lean_state_groups, lean_sheet_breaks, lean_alpha_breaks; } NDSRendererWhispyPacket;
 static NDSRendererWhispyPacket sNdsRendererWhispyPacket;
@@ -130,7 +131,11 @@ static sb32 ndsRendererParticlePacketBindingFor(u32 t, u32 e, NDSRendererWhispyN
 { o->texture_name = t; o->texture_format = t * 3u; o->palette_format = e + 7u; o->palette_name = (s32)e; o->valid = 1; return TRUE; }
 static void ndsRendererPrepareWhispyQuadState(u32 t, u32 a, u32 s, u32 r) { (void)s; (void)r; sNdsRendererParticleQuadOpen = 1;
     sNdsRendererParticleQuadTexture = t; sNdsRendererParticleQuadPalette = 0; sNdsRendererParticleQuadAlpha = a; }
-static void ndsRendererFlushWhispyNativePacket(void) { sNdsRendererWhispyPacket.word_count = 0; }
+static void ndsRendererFlushWhispyNativePacket(void) { sNdsRendererWhispyPacket.word_count = sNdsRendererWhispyPacket.waiting = 0; }
+/* A recorded frame's stream (nds_gx_stream.h), or the port with its words waiting in the packet. */
+static struct { volatile u32 *at; u32 step; volatile u32 *limit; } gNdsGxs;
+static void ndsGxsSpill(void) {}
+static void ndsRendererPacketBurst(u32 *to, const u32 *from, u32 words) { memcpy(to, from, ((words + 7u) & ~7u) * 4u); }
 '''
 # A baked palette stands for its name: one colour pair, one name; a pair in 256 bakes none.
 VARIANTS = r'''
@@ -156,13 +161,18 @@ static u32 first = NDS_PARTICLE_POLY_ID_FIRST;      /* the first number of the p
 static u32 draw(LBParticle *pc, int compact, u32 *out)
 {
     NDSParticlePass pass = { .atlas_name = 1u, .view_space = TRUE, .link = 0u };
-    sNdsRendererWhispyPacket.word_count = 0; sNdsRendererParticleQuadOpen = 0; sNdsRendererParticleScaleShift = 0;
+    static u32 stream[1100]; static u32 passes;
+    /* Every third pass, so that each way of drawing meets both, waits in the packet. */
+    gNdsGxs.step = (passes++ % 3u) ? 4u : 0u; gNdsGxs.at = stream; gNdsGxs.limit = stream + 1024;
+    sNdsRendererWhispyPacket.waiting = sNdsRendererWhispyPacket.word_count = 0; sNdsRendererParticleQuadOpen = 0; sNdsRendererParticleScaleShift = 0;
     sNdsRendererParticlePacketStateDirty = 0; sNdsRendererPolyId = first;
     pass.right.x = 1.0f; pass.up.y = 1.0f;
     ndsParticleBankStridesRefresh(); dLBParticleCurrentTransformID++; sNdsParticleDrawPass++;
     if (compact) ndsParticleDrawLink(&pass, pc);
     else for (; pc != NULL; pc = pc->next) ndsParticleDrawOne(&pass, pc);
-    memcpy(out, sNdsRendererWhispyPacket.words, sNdsRendererWhispyPacket.word_count * 4u);
+    if (gNdsGxs.step) { if (sNdsRendererWhispyPacket.waiting || gNdsGxs.at != stream + sNdsRendererWhispyPacket.word_count) return 0xdeadu; }
+    else if (sNdsRendererWhispyPacket.waiting != sNdsRendererWhispyPacket.word_count) return 0xdeadu;
+    memcpy(out, gNdsGxs.step ? stream : sNdsRendererWhispyPacket.words, sNdsRendererWhispyPacket.word_count * 4u);
     return sNdsRendererWhispyPacket.word_count | (pass.emitted << 16) | (pass.visible << 24);
 }
 int main(void)

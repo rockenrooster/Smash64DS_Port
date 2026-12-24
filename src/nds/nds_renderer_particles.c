@@ -2257,10 +2257,14 @@ static s32 sNdsRendererWhispyLegCacheUp[3];
  * intentional policy: publish the current packet, then continue in the empty
  * buffer.  No source list pointer or particle lifetime is ever rewritten. */
 #define NDS_RENDERER_WHISPY_PACKET_WORDS 1024u
+/* What ndsRendererPacketBurst writes past the last word it is asked for, at most. */
+#define NDS_RENDERER_PACKET_BURST_OVER 7u
 typedef struct NDSRendererWhispyPacket
 {
-    u32 words[NDS_RENDERER_WHISPY_PACKET_WORDS];
-    u32 word_count;
+    /* (Only for a frame that is not recorded; ndsRendererWhispyPacketReserve.) */
+    u32 words[NDS_RENDERER_WHISPY_PACKET_WORDS + NDS_RENDERER_PACKET_BURST_OVER];
+    u32 waiting;                /* of them, not yet sent */
+    u32 word_count;             /* since the last flush, wherever they went */
     u32 final_texture_name;
     u32 final_texture_format;
     u32 final_palette_format;
@@ -2354,9 +2358,13 @@ ndsRendererFlushWhispyNativePacket(void)
     {
         return;
     }
-    /* The packet is filled again within the frame: its words are copied. */
-    NDS_GX_DMA0_WAIT(7u);
-    ndsGxsCopy(packet->words, word_count);
+    if (packet->waiting != 0u)
+    {
+        /* The packet is filled again within the frame: its words are copied. */
+        NDS_GX_DMA0_WAIT(7u);
+        ndsGxsCopy(packet->words, packet->waiting);
+        packet->waiting = 0u;
+    }
 
     if (packet->final_texture_name != 0u)
     {
@@ -2627,6 +2635,11 @@ ndsRendererAppendParticlePacketStateRaw(
     return TRUE;
 }
 
+/* Room for the batch's next `words`, to be written before anything else goes out. In a
+ * recorded frame it is the stream's own: they used to wait in the packet, and copying them
+ * into the stream read all of them back from main memory, 4K ticks in a picture with 28
+ * particles (2026-12-24). At the engine's port itself they still wait: a transfer may be
+ * under way there. */
 static u32 *ndsRendererWhispyPacketReserve(u32 words)
 {
     NDSRendererWhispyPacket *packet = &sNdsRendererWhispyPacket;
@@ -2637,13 +2650,42 @@ static u32 *ndsRendererWhispyPacketReserve(u32 words)
         gNdsWhispyAOTTier4PacketFallbacks++;
         return NULL;
     }
-    if (packet->word_count + words > NDS_RENDERER_WHISPY_PACKET_WORDS)
+    if (gNdsGxs.step == sizeof(u32))
     {
-        ndsRendererFlushWhispyNativePacket();
+        if ((gNdsGxs.at + words) > gNdsGxs.limit)
+        {
+            ndsGxsSpill();
+        }
+        out = (u32 *)gNdsGxs.at;
+        gNdsGxs.at = out + words;
     }
-    out = &packet->words[packet->word_count];
+    else
+    {
+        if (packet->waiting + words > NDS_RENDERER_WHISPY_PACKET_WORDS)
+        {
+            ndsRendererFlushWhispyNativePacket();
+        }
+        out = &packet->words[packet->waiting];
+        packet->waiting += words;
+    }
     packet->word_count += words;
     return out;
+}
+
+/* Words made on the stack, which is fast memory in a draw, to where they go: eight at a
+ * time, one by one they wait for main memory. The last eight are written whole, with
+ * whatever stands behind `words` in `from`; what follows writes over it. */
+static inline __attribute__((always_inline, target("arm"))) void
+ndsRendererPacketBurst(u32 *to, const u32 *from, u32 words)
+{
+    __asm__ volatile(
+        "1:  ldmia   %1!, {r3-r9, r12}\n"
+        "    subs    %2, %2, #8\n"
+        "    stmia   %0!, {r3-r9, r12}\n"
+        "    bhi     1b\n"
+        : "+r"(to), "+r"(from), "+r"(words)
+        :
+        : "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r12", "cc", "memory");
 }
 
 /* Its texture, when that changes: the quad brings the rest. */
@@ -3239,6 +3281,10 @@ ndsRendererSubmitParticleViewQuad(const NDSParticleViewQuad *quad)
     s32 edge_y[3];
     u32 edge_s[3];
     u32 edge_t[3];
+    /* A particle's head and its four quads at most. */
+    u32 made[NDS_RENDERER_PARTICLE_HEAD_WORDS +
+             (4u * NDS_RENDERER_PARTICLE_QUAD_WORDS) +
+             NDS_RENDERER_PACKET_BURST_OVER];
     s32 z;
     s32 round;
     u32 drop;
@@ -3334,14 +3380,7 @@ ndsRendererSubmitParticleViewQuad(const NDSParticleViewQuad *quad)
 
     words = NDS_RENDERER_PARTICLE_HEAD_WORDS +
             (NDS_RENDERER_PARTICLE_QUAD_WORDS * columns * rows);
-    out = ndsRendererWhispyPacketReserve(words);
-    if (out == NULL)
-    {
-        gNdsParticlePacketFallbacks++;
-        return FALSE;
-    }
-    packet->generic_words += words;
-    out = ndsRendererParticleHead(out, color, poly_alpha);
+    out = ndsRendererParticleHead(made, color, poly_alpha);
     for (row = 0u; row < rows; row++)
     {
         const u32 y0 = (u32)edge_y[row] << 16;
@@ -3374,6 +3413,14 @@ ndsRendererSubmitParticleViewQuad(const NDSParticleViewQuad *quad)
             out += NDS_RENDERER_PARTICLE_QUAD_WORDS;
         }
     }
+    out = ndsRendererWhispyPacketReserve(words);
+    if (out == NULL)
+    {
+        gNdsParticlePacketFallbacks++;
+        return FALSE;
+    }
+    packet->generic_words += words;
+    ndsRendererPacketBurst(out, made, words);
     NDS_DIAG(gNdsParticlePacketQuads += columns * rows);
     return TRUE;
 }
