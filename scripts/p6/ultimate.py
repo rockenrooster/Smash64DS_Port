@@ -1164,11 +1164,18 @@ def build(skel: A.Skeleton, spec: dict, scales=None, rom=None, extras: dict | No
             # scaled), not its travel from its first frame: the ledge's, where
             # Ultimate hangs her from the corner (her hands on it) and the
             # second part's TransN steps carry her onto the stage
-            # (ftCommonCliffCommon2ProcPhysics).
+            # (ftCommonCliffCommon2ProcPhysics). "ahead": [first, last] units
+            # added to the travel, linear over the clip. The game puts a
+            # fighter who climbs 5 units inside the corner and steps by the
+            # second part from there: a start behind the corner is a step off
+            # the stage, and who climbs falls then (ftCommonCliffClimbCommon2ProcMap).
             part = parts[0]
             tsrc = Source(fighter, part["motion"], keep_trans=True)
             yz = [[float(tsrc._local("Trans", time_map(part["time"], g))[c, 3]) * rt.k for c in (1, 2)]
                   for g in range(length + 1)]
+            if "ahead" in tn:
+                a, b = (float(v) for v in tn["ahead"])
+                yz = [[y, z + (a + ((b - a) * g) / length)] for g, (y, z) in enumerate(yz)]
             st = A.Stream(length, spec.get("loop"))
             for c in range(3):
                 st.tracks[c] = A.Track([0] * (length + 1), 0)

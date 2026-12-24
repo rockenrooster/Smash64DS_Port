@@ -1,5 +1,5 @@
 {
- "comment": "Ultimate's CliffClimbQuick1 (g02cliffclimb, its frames 8-15) on Peach's row's 6 frames, Ultimate's Trans where it is in the TransN slot (owner p6s: \"port the rest of her animations that still use peach's\"): the climb's rise. Retargeted onto her rig by scripts/p6/ultimate.py from the owner's local Ultimate files (never committed, P6 D1).",
+ "comment": "Ultimate's CliffClimbQuick1 (g02cliffclimb, its frames 8-15) on Peach's row's 6 frames, Ultimate's Trans where it is in the TransN slot (owner p6s: \"port the rest of her animations that still use peach's\"): the climb's rise. Drawn forward to the corner by its end (owner 2026-12-24: she fell off again as she climbed, over and over). Retargeted onto her rig by scripts/p6/ultimate.py from the owner's local Ultimate files (never committed, P6 D1).",
  "ultimate": {
   "fighter": "palutena",
   "skeleton": "peach",
@@ -19,12 +19,16 @@
    ]
   ],
   "transn": {
-   "absolute": true
+   "absolute": true,
+   "ahead": [
+    0,
+    27.75
+   ]
   }
  },
  "frozen": {
   "clip": "assets/p6-art/palutena/anims/cliff_climb_quick1.o2r",
-  "sha256": "2685426e22707f768e28143de85561f4fa2c27e050451c4a447f69bd9f0242fd",
+  "sha256": "d7cf824b502152fa54a8b2ddc507ce37edf5094dfcf8bc3226d7350adcfe537b",
   "skirt_guide": "assets/p6-art/palutena/anims/cliff_climb_quick1.skirt.json",
   "skirt_guide_sha256": "84a33242b8dc1570fc1c32b1c2a1ebc9e3d31bc7b5f2a71caea9d345e431ba10"
  }

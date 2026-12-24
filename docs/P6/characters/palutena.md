@@ -1582,6 +1582,24 @@ effects need no code: her scripts show and hide them.
       same match. (Her copy lab-checked 2026-10-14; Peach's in the same match
       still to witness.)
 
+## Owner 2026-12-24: the ledge climb, Explosive Flame, the second jump
+
+From their DS, ROM 1224d.
+
+- **The climb without an attack** "fails to get up and re-grabs the ledge over and
+  over". The game puts a fighter who climbs 5 units inside the corner and steps by the
+  second part's TransN from there. Ultimate has her 27.75 units behind the corner at
+  that moment, so her first step was 32.9 units off the stage, and who climbs falls then
+  (who attacks or rolls is held at the edge). Seen tick by tick in the gate ROM. Her four
+  climbing clips now bring her to the corner by the end of the first part and begin the
+  second there (`"ahead"` in the recipes, `scripts/p6/ultimate.py`); only the root's way
+  differs, the poses and the dress are the same.
+- **Up on the ledge** climbs, as in the source (`ftCommonCliffClimbOrFallCheckInterruptCommon`);
+  a jump from the ledge the source has not.
+- **Explosive Flame** "10% bigger (1.1x, vfx and hitbox)": the burn 640 to 704, the blast
+  704 to 774.4, the twinkle, the flames and the white flashes 1.1x. Kirby's copy too.
+- **The second jump** "10% higher": `jumpaerial_height` 0.80 to 0.84, 930 units to 1,023.
+
 ## Closure record
 
 Empty until P8: hashes of the art export and the build, the probe's witness

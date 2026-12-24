@@ -1134,6 +1134,9 @@
    ]
   }
  },
+ "attributes": {
+  "jumpaerial_height": 0.84
+ },
  "kind_tables": {
   "rapid_jab": "parent",
   "rapid_jab_unknown": "parent",

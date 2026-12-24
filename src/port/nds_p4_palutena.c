@@ -33,6 +33,7 @@
 #include <ft/ftcomputer.h>
 #include <macros.h>
 #include <math.h>
+#include <if/interface.h>
 #include <string.h>
 #include <sys/audio.h>
 #include <sys/utils.h>
@@ -96,7 +97,9 @@ extern uintptr_t llITCommonDataFFlowerFlameWeaponAttributes;
  * far 0.9x (1610 -> 1449); owner p6ac: 1500. Owner p7h (2026-10-19): the
  * blast's hitbox 10% bigger than the burn's (860 -> 704; the burn's 640 kept,
  * the effects their size). Owner p7h follow-up (2026-10-19): the blast's base
- * knockback 40 -> 35. Owner (2026-10-21): the blast's damage 19 -> 18. */
+ * knockback 40 -> 35. Owner (2026-10-21): the blast's damage 19 -> 18. Owner
+ * (2026-12-24): all of it 1.1x, "vfx and hitbox": the burn's 640 -> 704, the
+ * blast's 704 -> 774.4, and its effects PAL_FLAME_EFFECT_SCALE their size. */
 #define PAL_FLAME_NEAR 450.0F
 #define PAL_FLAME_MID 750.0F
 #define PAL_FLAME_FAR 1500.0F
@@ -107,10 +110,11 @@ extern uintptr_t llITCommonDataFFlowerFlameWeaponAttributes;
 #define PAL_FLAME_BLAST_AT 19
 #define PAL_FLAME_BLAST_TICS 3
 #define PAL_FLAME_BURN_DAMAGE 1
-#define PAL_FLAME_BURN_SIZE 640.0F
+#define PAL_FLAME_EFFECT_SCALE 1.1F
+#define PAL_FLAME_BURN_SIZE 704.0F
 #define PAL_FLAME_BURN_KNOCKBACK_WEIGHT 3
 #define PAL_FLAME_BLAST_DAMAGE 18
-#define PAL_FLAME_BLAST_SIZE 704.0F
+#define PAL_FLAME_BLAST_SIZE 774.4F
 #define PAL_FLAME_BLAST_ANGLE 361
 #define PAL_FLAME_BLAST_KNOCKBACK_SCALE 95
 #define PAL_FLAME_BLAST_KNOCKBACK_BASE 35
@@ -286,6 +290,18 @@ static void ndsP4PalutenaFlameHit(WPStruct *wp, s32 damage, f32 size, s32 angle,
     wpMainClearAttackRecord(wp);
 }
 
+/* One of the fire's effects at its size: what the source gave it (a flame has
+ * a size drawn by lot) times PAL_FLAME_EFFECT_SCALE. */
+static void ndsP4PalutenaFlameEffect(LBParticle *pc)
+{
+    if ((pc != NULL) && (pc->xf != NULL))
+    {
+        pc->xf->scale.x *= PAL_FLAME_EFFECT_SCALE;
+        pc->xf->scale.y *= PAL_FLAME_EFFECT_SCALE;
+        pc->xf->scale.z *= PAL_FLAME_EFFECT_SCALE;
+    }
+}
+
 /* The burn's hits and flames, then the blast; gone after it. */
 static sb32 ndsP4PalutenaFlameProcUpdate(GObj *weapon_gobj)
 {
@@ -305,15 +321,15 @@ static sb32 ndsP4PalutenaFlameProcUpdate(GObj *weapon_gobj)
         }
         /* The plain white sparkle, as the burn's (owner 2026-10-23: with her
          * new animations; it was the multi-explode burst). */
-        efManagerSparkleWhiteMakeEffect(pos);
+        ndsP4PalutenaFlameEffect(efManagerSparkleWhiteMakeEffect(pos));
     }
     else if ((t >= PAL_FLAME_BURN_AT) && (t < PAL_FLAME_BLAST_AT) &&
              (((t - PAL_FLAME_BURN_AT) % PAL_FLAME_BURN_EVERY) == 0))
     {
         ndsP4PalutenaFlameHit(wp, PAL_FLAME_BURN_DAMAGE, PAL_FLAME_BURN_SIZE, 0, 100,
                               PAL_FLAME_BURN_KNOCKBACK_WEIGHT, 0, nSYAudioFGMBurnS);
-        efManagerFlameRandomMakeEffect(pos);
-        efManagerSparkleWhiteMakeEffect(pos);
+        ndsP4PalutenaFlameEffect(efManagerFlameRandomMakeEffect(pos));
+        ndsP4PalutenaFlameEffect(efManagerSparkleWhiteMakeEffect(pos));
     }
     return (t >= (PAL_FLAME_BLAST_AT + PAL_FLAME_BLAST_TICS - 1)) ? TRUE : FALSE;
 }
@@ -361,7 +377,7 @@ static void ndsP4PalutenaFlameMakeWeapon(GObj *fighter_gobj, f32 distance, u32 f
         return;
     }
     ndsP4PalutenaAhead(fighter_gobj, distance * fp->attr->size, PAL_FLAME_HEIGHT * fp->attr->size, &pos);
-    efManagerSparkleWhiteScaleMakeEffect(&pos, 1.0F);
+    efManagerSparkleWhiteScaleMakeEffect(&pos, PAL_FLAME_EFFECT_SCALE);
     weapon_gobj = wpManagerMakeWeapon(fighter_gobj, &sNdsP4PalutenaFlameDesc, &pos, WEAPON_FLAG_PARENT_FIGHTER);
     if (weapon_gobj == NULL)
     {
