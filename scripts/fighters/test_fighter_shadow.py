@@ -3,8 +3,10 @@
 The source's own display function (ft/ftshadow.c) runs beside the port's strip
 (src/port/reloc_backend_fighter_shadow.c) over the same floors: flat and bent ones, drawn
 from left to right and from right to left, on platforms that have moved, with the fighter
-in the middle, at an end, past it, on the ground and in the air. Its vertices are caught
-where it hands them to the N64's drawing."""
+in the middle, at an end, past it, on the ground and in the air. He walks a few steps on
+each, for the port keeps the stretch of floor he was over last; now and then he is on
+another floor then, or what carries them sets out or comes to rest. The source's vertices
+are caught where it hands them to the N64's drawing."""
 import re
 import subprocess
 import tempfile
@@ -43,20 +45,20 @@ typedef struct { s32 player; Vtx vtx1[8], vtx2[8]; } FTShadow;
 typedef struct { struct { GObj *fighter_gobj; } players[4]; s32 is_team_battle, is_not_teamshadows; } Battle;
 static Battle battle, *gSCManagerBattleState = &battle;
 
-/* One floor of whole corners, on a platform. */
-static s32 corners, cx[16], cy[16]; static DObj platform; static s32 under;      /* the floor the ray finds, -1 none */
-static s32 mpCollisionGetVertexCountLineID(s32 line) { (void)line; return corners; }
+/* Two floors of whole corners, on a platform. */
+static s32 corners_[2], cx_[2][16], cy_[2][16]; static DObj platform; static s32 under;      /* the floor the ray finds, -1 none */
+static s32 mpCollisionGetVertexCountLineID(s32 line) { return corners_[line]; }
 static void mpCollisionGetVertexPositionID(s32 line, s32 i, Vec3f *p)
 {
-    (void)line; p->x = p->y = p->z = 0.0F; if (i >= corners) return;
-    p->x = (f32)cx[i] + platform.translate.vec.f.x; p->y = (f32)cy[i] + platform.translate.vec.f.y;
+    p->x = p->y = p->z = 0.0F; if (i >= corners_[line]) return;
+    p->x = (f32)cx_[line][i] + platform.translate.vec.f.x; p->y = (f32)cy_[line][i] + platform.translate.vec.f.y;
 }
-static void mpCollisionGetFloorEdgeL(s32 line, Vec3f *p) { mpCollisionGetVertexPositionID(line, cx[0] < cx[corners - 1] ? 0 : corners - 1, p); }
-static void mpCollisionGetFloorEdgeR(s32 line, Vec3f *p) { mpCollisionGetVertexPositionID(line, cx[0] < cx[corners - 1] ? corners - 1 : 0, p); }
+static void mpCollisionGetFloorEdgeL(s32 line, Vec3f *p) { mpCollisionGetVertexPositionID(line, cx_[line][0] < cx_[line][corners_[line] - 1] ? 0 : corners_[line] - 1, p); }
+static void mpCollisionGetFloorEdgeR(s32 line, Vec3f *p) { mpCollisionGetVertexPositionID(line, cx_[line][0] < cx_[line][corners_[line] - 1] ? corners_[line] - 1 : 0, p); }
 static sb32 mpCollisionCheckProjectFloor(Vec3f *at, s32 *line, f32 *distance, u32 *flags, Vec3f *angle)
 {
-    Vec3f l, r; (void)flags; (void)angle; mpCollisionGetFloorEdgeL(0, &l); mpCollisionGetFloorEdgeR(0, &r); *distance = -500.0F;
-    if (under < 0 || at->x < l.x || at->x > r.x) return FALSE;
+    Vec3f l, r; (void)flags; (void)angle; *distance = -500.0F; if (under < 0) return FALSE; mpCollisionGetFloorEdgeL(under, &l); mpCollisionGetFloorEdgeR(under, &r);
+    if (at->x < l.x || at->x > r.x) return FALSE;
     *line = under; return TRUE;
 }
 #define mpCollisionCheckLWallLineCollisionSame(a, b, c, d, e, f) (*(c) = (Vec3f){0}, FALSE)
@@ -81,11 +83,12 @@ typedef struct { MPVertexLinks *vertex_links; MPVertexArray *vertex_id; MPVertex
 static MPGeometryData geometry, *gMPCollisionGeometry = &geometry;
 static sb32 ndsStageCollisionLoopGeometryReady(void) { return TRUE; }
 static sb32 ndsMPGetLineYakumonoDObj(s32 line, DObj **dobj) { *dobj = &platform; return line >= 0; }
-static u32 ndsMPVertexLinkCount(MPVertexLinks *l, u32 line) { (void)l; (void)line; return (u32)corners; }
-static u32 ndsMPVertexLinkFirst(MPVertexLinks *l, u32 line) { (void)l; (void)line; return 100u; }
+static s32 asked;    /* the map was read */
+static u32 ndsMPVertexLinkCount(MPVertexLinks *l, u32 line) { (void)l; asked++; return (u32)corners_[line]; }
+static u32 ndsMPVertexLinkFirst(MPVertexLinks *l, u32 line) { (void)l; return 100u + line * 16u; }
 static u32 ndsMPVertexID(MPVertexArray *ids, u32 at) { (void)ids; return at - 100u; }
-static s32 ndsMPVertexX(MPVertexPosContainer *v, u32 id) { (void)v; return cx[id]; }
-static s32 ndsMPVertexY(MPVertexPosContainer *v, u32 id) { (void)v; return cy[id]; }
+static s32 ndsMPVertexX(MPVertexPosContainer *v, u32 id) { (void)v; return cx_[id >> 4][id & 15u]; }
+static s32 ndsMPVertexY(MPVertexPosContainer *v, u32 id) { (void)v; return cy_[id >> 4][id & 15u]; }
 static s32 ndsF32ToFixed(f32 value, u32 bits) { return (s32)(value * (f32)(1 << bits)); }
 '''
 
@@ -95,24 +98,40 @@ static s32 upto(s32 n) { return rand() % n; }
 int main(void)
 {
     static FTAttributes attr; static FTStruct fp = { .attr = &attr }; static DObj root; static GObj fighter = { { &fp }, &root }; static FTShadow fs; static GObj shadow = { { &fs } };
-    s32 test, drawn = 0, bent = 0, cut = 0, none = 0; battle.players[0].fighter_gobj = &fighter; srand(64);
+    s32 test, step, drawn = 0, bent = 0, cut = 0, none = 0, kept = 0, sloped = 0; battle.players[0].fighter_gobj = &fighter; srand(64);
     for (test = 0; test < 20000; test++)
     {
-        s32 i, k, inner = 0; NDSRendererShadow strip; sb32 is; f32 l, r, best;
-        corners = 2 + upto(6); cx[0] = -3000 + upto(4000); cy[0] = upto(2000) - 1000;
-        for (i = 1; i < corners; i++) { cx[i] = cx[i - 1] + 40 + upto(900); cy[i] = upto(3) ? cy[i - 1] : cy[i - 1] + upto(500) - 250; }
-        if (upto(2)) for (i = 0; i < corners / 2; i++) { k = cx[i]; cx[i] = cx[corners - 1 - i]; cx[corners - 1 - i] = k; k = cy[i]; cy[i] = cy[corners - 1 - i]; cy[corners - 1 - i] = k; }
+        s32 i, k, inner; NDSRendererShadow strip; sb32 is; f32 l, r, best;
+        s32 line = 0;
+        for (line = 0; line < 2; line++)
+        {
+            s32 *const cx = cx_[line], *const cy = cy_[line]; s32 corners;
+            corners = corners_[line] = 2 + upto(6); cx[0] = -3000 + upto(4000); cy[0] = upto(2000) - 1000;
+            for (i = 1; i < corners; i++) { cx[i] = cx[i - 1] + 40 + upto(900); cy[i] = upto(3) ? cy[i - 1] : cy[i - 1] + upto(500) - 250; }
+            if (upto(2)) for (i = 0; i < corners / 2; i++) { k = cx[i]; cx[i] = cx[corners - 1 - i]; cx[corners - 1 - i] = k; k = cy[i]; cy[i] = cy[corners - 1 - i]; cy[corners - 1 - i] = k; }
+        }
+        line = 0;
         platform = (DObj){0}; if (upto(3) == 0) { platform.user_data.s = nMPYakumonoStatusOn; platform.translate.vec.f = (Vec3f){ (f32)(upto(4000) - 2000) / 2.0F, (f32)(upto(4000) - 2000) / 2.0F, 0.0F }; }
-        attr.shadow_size = (f32)(120 + upto(300)); fp.ga = upto(2); under = upto(8) ? 0 : -1;
-        mpCollisionGetFloorEdgeL(0, &root.translate.vec.f); l = root.translate.vec.f.x; mpCollisionGetFloorEdgeR(0, &root.translate.vec.f); r = root.translate.vec.f.x;
-        root.translate.vec.f.x = l + (r - l) * (f32)upto(1000) / 999.0F; if (fp.ga != nMPKineticsGround && upto(5) == 0) root.translate.vec.f.x = l - 50.0F;
-        fp.coll_data.floor_line_id = (fp.ga == nMPKineticsGround) ? 0 : (root.translate.vec.f.x < l || under < 0 ? -1 : 0);
+        attr.shadow_size = (f32)(120 + upto(300)); fp.ga = upto(2);
+        sNdsShadowKept[0].attr = NULL;              /* another stage: ftShadowMakeShadow */
+      for (step = 0; step < 5; step++)
+      {
+        const f32 was = root.translate.vec.f.x; inner = 0; asked = 0;
+        if (step && upto(10) == 0) line ^= 1;
+        under = upto(8) ? line : -1;
+        if (step && upto(8) == 0) platform = (DObj){0};
+        else if (step && upto(12) == 0) { platform.user_data.s = nMPYakumonoStatusOn; platform.translate.vec.f = (Vec3f){ (f32)(upto(400) - 200) / 2.0F, (f32)(upto(400) - 200) / 2.0F, 0.0F }; }
+        mpCollisionGetFloorEdgeL(line, &root.translate.vec.f); l = root.translate.vec.f.x; mpCollisionGetFloorEdgeR(line, &root.translate.vec.f); r = root.translate.vec.f.x;
+        root.translate.vec.f.x = l + (r - l) * (f32)upto(1000) / 999.0F; if (step && upto(6)) { root.translate.vec.f.x = was + (f32)(upto(161) - 80) / 2.0F; if (root.translate.vec.f.x < l) root.translate.vec.f.x = l; if (root.translate.vec.f.x > r) root.translate.vec.f.x = r; }
+        if (fp.ga != nMPKineticsGround && upto(5) == 0) root.translate.vec.f.x = l - 50.0F;
+        fp.coll_data.floor_line_id = (fp.ga == nMPKineticsGround) ? line : (root.translate.vec.f.x < l || under < 0 ? -1 : line);
         fp.is_shadow_hide = upto(20) == 0;
-        for (i = 0; i < corners; i++) { Vec3f p; mpCollisionGetVertexPositionID(0, i, &p); if (p.x > root.translate.vec.f.x - attr.shadow_size && p.x < root.translate.vec.f.x + attr.shadow_size && p.x > l && p.x < r) inner++; }
+        for (i = 0; i < corners_[line]; i++) { Vec3f p; mpCollisionGetVertexPositionID(line, i, &p); if (p.x > root.translate.vec.f.x - attr.shadow_size && p.x < root.translate.vec.f.x + attr.shadow_size && p.x > l && p.x < r) inner++; }
         if (inner > 2) continue;                    /* the source loses its way there */
         seen_count = 0; ftShadowProcDisplay(&shadow); is = ndsFighterShadowStrip(&fp, &root, &strip);
         if (seen_count == 0) { none++; if (is) { printf("test %d: a shadow the source has not\n", test); return 1; } continue; }
         if (!is) { printf("test %d: no shadow\n", test); return 1; }
+        if (asked == 0) { kept++; if (strip.y[0] != strip.y[1]) sloped++; }
         drawn++; if (inner) bent++; if (strip.t[0] != 0 || strip.t[strip.points - 1] != 496) cut++;
         for (i = 0; i < seen_count; i++)
         {
@@ -127,9 +146,10 @@ int main(void)
         }
         for (k = 1; k < strip.points; k++) if (strip.x[k] < strip.x[k - 1] || strip.t[k] < strip.t[k - 1]) { printf("test %d: not from left to right\n", test); return 1; }
         if (strip.points > seen_count / 2 + 1) { printf("test %d: %d points, the source %d\n", test, strip.points, seen_count / 2); return 1; }
+      }
     }
-    printf("%d drawn, %d of them bent, %d cut off, %d with none\n", drawn, bent, cut, none);
-    return (drawn > 5000 && bent > 1000 && cut > 1000 && none > 500) ? 0 : 1;
+    printf("%d drawn, %d of them bent, %d cut off, %d with none; %d without the map, %d of those on a slope\n", drawn, bent, cut, none, kept, sloped);
+    return (drawn > 25000 && bent > 5000 && cut > 5000 && none > 2500 && kept > 4000 && sloped > 1000) ? 0 : 1;
 }
 '''
 
@@ -140,7 +160,7 @@ class FighterShadowTests(unittest.TestCase):
         source = 'static ' + source.replace('void ftShadowProcDisplay', 'static void ftShadowProcDisplay')[len('// 0x8013AE10\n'):]
         names = 'static Gfx dFTShadowNoPrevLinkDL[1], dFTShadowNoNextLinkDL[1];\n'
         strip = re.search(r'#define NDS_RENDERER_SHADOW_POINTS.*?\} NDSRendererShadow;', HEADER, re.S)[0]
-        port = PORT[PORT.index('/* Half units:'):PORT.index('static void ndsFighterShadowProcDisplay')]
+        port = PORT[PORT.index('/* Half units:'):PORT.index('_Static_assert(GMCOMMON_PLAYERS_MAX')]
         with tempfile.TemporaryDirectory() as folder:
             path, exe = Path(folder) / 'shadow.c', Path(folder) / 'shadow.exe'
             path.write_text(STUB + N64 + names + source + PORT_STUB + strip + '\n' + port + MAIN, encoding='utf-8')
@@ -155,6 +175,7 @@ class FighterShadowTests(unittest.TestCase):
         self.assertIn('gcAddGObjDisplay(shadow_gobj, ftShadowProcDisplay, 7,', SOURCE)
         self.assertIn('shadow_gobj->proc_display != ndsFighterShadowProcDisplay', make)     # link 13 holds others
         self.assertLess(make.index('sNdsShadowPlayers = 0u;'), make.index('sNdsShadowPlayers |= 1u <<'))
+        self.assertIn('sNdsShadowKept[ftGetStruct(fighter_gobj)->player].attr = NULL;', make)
 
 
 if __name__ == '__main__':

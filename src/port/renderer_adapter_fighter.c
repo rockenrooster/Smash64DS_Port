@@ -3697,32 +3697,43 @@ void ndsRendererAdapterPrepareShadows(void)
     }
 }
 
-void ndsRendererAdapterDrawShadows(const NDSRendererShadow *shadows, u32 count)
+/* Under a camera whose look-at and projection are two matrices, which no match has. */
+static __attribute__((noinline)) void
+ndsRendererAdapterDrawShadowsApart(const NDSRendererShadow *shadows, u32 count)
 {
     NDSRendererMatrix20p12 projection;
     NDSRendererMatrix20p12 modelview;
-    const NDSRendererMatrix20p12 *camera = &projection;
+    NDSRendererMatrix20p12 camera;
     u32 projection_valid = FALSE;
     u32 modelview_valid = FALSE;
 
-    ndsRendererAdapterPrepareShadows();
     ndsRendererAdapterGetFrameCameraMatrices(
         (gGCCurrentCamera != NULL) ? CObjGetStruct(gGCCurrentCamera) : NULL,
         &projection, &projection_valid, &modelview, &modelview_valid,
         NULL, NULL, NULL);
-    /* A match's camera has both in its projection. */
-    if (modelview_valid != FALSE)
+    if ((projection_valid != FALSE) && (modelview_valid != FALSE) &&
+        (ndsRendererAdapterComposeNativeRootMatrix(&modelview, &projection,
+                                                   &camera) != FALSE))
     {
-        if (ndsRendererAdapterComposeNativeRootMatrix(&modelview, &projection,
-                                                      &modelview) == FALSE)
-        {
-            return;
-        }
-        camera = &modelview;
+        (void)ndsRendererSubmitShadows(&camera, shadows, count);
     }
-    if (projection_valid != FALSE)
+}
+
+void ndsRendererAdapterDrawShadows(const NDSRendererShadow *shadows, u32 count)
+{
+    const NDSRendererAdapterCameraCacheEntry *const entry =
+        ndsRendererAdapterFrameCameraEntry(
+            (gGCCurrentCamera != NULL) ? CObjGetStruct(gGCCurrentCamera) : NULL);
+
+    ndsRendererAdapterPrepareShadows();
+    if ((entry != NULL) && (entry->projection_valid != FALSE) &&
+        (entry->modelview_valid == FALSE))
     {
-        (void)ndsRendererSubmitShadows(camera, shadows, count);
+        (void)ndsRendererSubmitShadows(&entry->projection, shadows, count);
+    }
+    else
+    {
+        ndsRendererAdapterDrawShadowsApart(shadows, count);
     }
 }
 

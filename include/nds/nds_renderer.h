@@ -1712,6 +1712,7 @@ typedef struct NDSRendererShadow
     u8 is_team;
     u8 points;
 } NDSRendererShadow;
+#define NDS_RENDERER_SHADOWS_MAX 4u
 /* `image`: the source's 16x16 of four bits, as the loader leaves its words. */
 s32 ndsRendererHardwarePrepareShadowTexture(const u32 *image);
 /* `camera`: from the world to the screen, look-at and projection in one. */

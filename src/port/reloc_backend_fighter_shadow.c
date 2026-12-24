@@ -34,6 +34,7 @@ static u32 sNdsShadowPlayers;
 
 typedef struct NDSShadowFloor
 {
+    const DObj *platform;
     MPVertexArray *ids;
     MPVertexPosContainer *verts;
     s32 first;          /* the leftmost corner's place in ids */
@@ -42,6 +43,28 @@ typedef struct NDSShadowFloor
     s32 at_x;           /* where the platform has carried it, half units */
     s32 at_y;
 } NDSShadowFloor;
+
+/* The stretch of floor, from one corner to the next, that a player's shadow began on the
+ * last time it was looked for. Mostly all of it lies there still, and then nothing of the
+ * map is read. */
+typedef struct NDSShadowKept
+{
+    const FTAttributes *attr;   /* his, NULL for none */
+    const DObj *platform;
+    s32 line_id;
+    s32 size;                   /* in half units, as what follows */
+    s32 x0;
+    s32 y0;
+    s32 x1;
+    s32 y1;
+} NDSShadowKept;
+static NDSShadowKept sNdsShadowKept[GMCOMMON_PLAYERS_MAX] __attribute__((aligned(32)));
+
+static inline sb32 ndsShadowPlatformRests(const DObj *platform)
+{
+    return ((platform->anim_joint.event32 == NULL) &&
+            (platform->user_data.s == nMPYakumonoStatusNone)) ? TRUE : FALSE;
+}
 
 static sb32 ndsShadowFloorOf(s32 line_id, NDSShadowFloor *floor)
 {
@@ -59,6 +82,7 @@ static sb32 ndsShadowFloorOf(s32 line_id, NDSShadowFloor *floor)
     {
         return FALSE;
     }
+    floor->platform = platform;
     floor->ids = geometry->vertex_id;
     floor->verts = geometry->vertex_data;
     floor->first = (s32)ndsMPVertexLinkFirst(geometry->vertex_links, (u32)line_id);
@@ -72,8 +96,7 @@ static sb32 ndsShadowFloorOf(s32 line_id, NDSShadowFloor *floor)
     }
     floor->at_x = 0;
     floor->at_y = 0;
-    if ((platform->anim_joint.event32 != NULL) ||
-        (platform->user_data.s != nMPYakumonoStatusNone))
+    if (ndsShadowPlatformRests(platform) == FALSE)
     {
         floor->at_x = ndsF32ToFixed(platform->translate.vec.f.x, NDS_SHADOW_UNIT_BITS);
         floor->at_y = ndsF32ToFixed(platform->translate.vec.f.y, NDS_SHADOW_UNIT_BITS);
@@ -89,12 +112,13 @@ static void ndsShadowFloorCorner(const NDSShadowFloor *floor, s32 i, s32 *x, s32
     *y = (ndsMPVertexY(floor->verts, id) * (1 << NDS_SHADOW_UNIT_BITS)) + floor->at_y;
 }
 
-/* ftshadow.c:81-379. FALSE: no shadow. */
-static sb32 ndsFighterShadowStrip(FTStruct *fp, DObj *root, NDSRendererShadow *out)
+/* ftshadow.c:81-379, by the map. FALSE: no shadow. */
+static __attribute__((noinline)) sb32
+ndsFighterShadowStripFind(FTStruct *fp, DObj *root, s32 center, NDSRendererShadow *out)
 {
+    NDSShadowKept *const kept = &sNdsShadowKept[fp->player];
     NDSShadowFloor floor;
     s32 line_id = fp->coll_data.floor_line_id;
-    s32 center;
     s32 size;
     s32 left;
     s32 right;
@@ -105,13 +129,8 @@ static sb32 ndsFighterShadowStrip(FTStruct *fp, DObj *root, NDSRendererShadow *o
     s32 i;
     u32 n;
 
-    if ((fp->is_invisible != FALSE) || (fp->is_shadow_hide != FALSE) ||
-        (line_id == -2))
-    {
-        return FALSE;
-    }
-    center = ndsF32ToFixed(root->translate.vec.f.x, NDS_SHADOW_UNIT_BITS);
-    if ((ndsShadowFloorOf(line_id, &floor) == FALSE))
+    kept->attr = NULL;
+    if (ndsShadowFloorOf(line_id, &floor) == FALSE)
     {
         line_id = -1;
     }
@@ -167,6 +186,18 @@ static sb32 ndsFighterShadowStrip(FTStruct *fp, DObj *root, NDSRendererShadow *o
         x0 = x1;
         y0 = y1;
     }
+    if ((x0 >= -NDS_SHADOW_REACH) && (x1 <= NDS_SHADOW_REACH) &&
+        (ndsShadowPlatformRests(floor.platform) != FALSE))
+    {
+        kept->attr = fp->attr;
+        kept->platform = floor.platform;
+        kept->line_id = line_id;
+        kept->size = size;
+        kept->x0 = x0;
+        kept->y0 = y0;
+        kept->x1 = x1;
+        kept->y1 = y1;
+    }
 #define NDS_SHADOW_POINT(x_, y_) \
     (out->x[n] = (s16)(x_), out->y[n] = (s16)(y_), \
      out->t[n] = (s16)((((x_) - center + size) * NDS_SHADOW_TEXELS) / (2 * size)), n++)
@@ -190,6 +221,53 @@ static sb32 ndsFighterShadowStrip(FTStruct *fp, DObj *root, NDSRendererShadow *o
 #undef NDS_SHADOW_HEIGHT
 #undef NDS_SHADOW_POINT
     out->points = (u8)n;
+    return TRUE;
+}
+
+/* FALSE: no shadow. */
+static sb32 ndsFighterShadowStrip(FTStruct *fp, DObj *root, NDSRendererShadow *out)
+{
+    const NDSShadowKept *const kept = &sNdsShadowKept[fp->player];
+    const s32 line_id = fp->coll_data.floor_line_id;
+    s32 center;
+    s32 left;
+    s32 right;
+
+    if ((fp->is_invisible != FALSE) || (fp->is_shadow_hide != FALSE) ||
+        (line_id == -2))
+    {
+        return FALSE;
+    }
+    center = ndsF32ToFixed(root->translate.vec.f.x, NDS_SHADOW_UNIT_BITS);
+    left = center - kept->size;
+    right = center + kept->size;
+    if ((kept->attr == fp->attr) && (kept->line_id == line_id) &&
+        (left >= kept->x0) && (right <= kept->x1) &&
+        (ndsShadowPlatformRests(kept->platform) != FALSE))
+    {
+        s32 y0 = kept->y0;
+        s32 y1 = y0;
+
+        if (kept->y1 != y0)
+        {
+            const s32 rise = kept->y1 - y0;
+            const s32 run = kept->x1 - kept->x0;
+
+            y1 = y0 + (((right - kept->x0) * rise) / run);
+            y0 += ((left - kept->x0) * rise) / run;
+        }
+        out->x[0] = (s16)left;
+        out->y[0] = (s16)y0;
+        out->t[0] = 0;
+        out->x[1] = (s16)right;
+        out->y[1] = (s16)y1;
+        out->t[1] = NDS_SHADOW_TEXELS;
+        out->points = 2u;
+    }
+    else if (ndsFighterShadowStripFind(fp, root, center, out) == FALSE)
+    {
+        return FALSE;
+    }
     /* ftcommondata.c:350-358. */
     out->color = 0u;
     out->is_team = FALSE;
@@ -204,9 +282,10 @@ static sb32 ndsFighterShadowStrip(FTStruct *fp, DObj *root, NDSRendererShadow *o
     return TRUE;
 }
 
+_Static_assert(GMCOMMON_PLAYERS_MAX <= NDS_RENDERER_SHADOWS_MAX, "a shadow a player");
 static void ndsFighterShadowProcDisplay(GObj *shadow_gobj)
 {
-    NDSRendererShadow shadows[GMCOMMON_PLAYERS_MAX];
+    NDSRendererShadow shadows[NDS_RENDERER_SHADOWS_MAX];
     u32 count = 0u;
     s32 player;
 
@@ -252,5 +331,6 @@ NDS_COLD GObj *ftShadowMakeShadow(GObj *fighter_gobj)
                          GOBJ_PRIORITY_DEFAULT, ~0);
     }
     sNdsShadowPlayers |= 1u << (u32)ftGetStruct(fighter_gobj)->player;
+    sNdsShadowKept[ftGetStruct(fighter_gobj)->player].attr = NULL;
     return shadow_gobj;
 }
