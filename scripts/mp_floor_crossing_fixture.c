@@ -37,7 +37,12 @@ int smash64dsMPFloorCrossingFixture(void)
         { 0.5F, 60, 0.5F, 40, 0, 0, 1, 100, 1, 0.5F, 50 },
         { 10, 1, 10, -1, 0, 0, 10, 0, 1, 10, 0 },
         { 20, 5, 20, -5, 0, 0, 10, 0, 0, 0, 0 },
-        { 5, 10, 5, 5, 0, 0, 10, 10, 0, 0, 0 }
+        { 5, 10, 5, 5, 0, 0, 10, 10, 0, 0, 0 },
+        /* Beside the end of a level one and a hair past it: the way does not come
+         * over the segment, though its crossing, laid off backward, is on it. */
+        { 10.3F, -0.0005F, 80, -0.0045F, 0, 0, 10, 0, 0, 0, 0 },
+        { 10.3F, -0.0005F, 9, -0.0045F, 0, 0, 10, 0, 0, 0, 0 },
+        { 9.7F, -0.0005F, 80, -0.0045F, 0, 0, 10, 0, 1, 0.9125F, 0 }
     };
     unsigned int i;
 
@@ -77,7 +82,7 @@ int main(void)
         fprintf(stderr, "mp floor crossing fixture failed: %d\n", result);
         return result;
     }
-    printf("mp floor crossing fixtures passed: 16\n");
+    printf("mp floor crossing fixtures passed: 19\n");
     return 0;
 }
 #endif

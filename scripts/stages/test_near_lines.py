@@ -8,9 +8,8 @@ stages, the Race to the Finish and the boards of platforms among them, with thei
 - every floor and ceiling sweep behind the question finds what it finds without one, to the bit: whether it hits, which
   line wins (the first of equals), where, its flags and its angle. The paths begin and end on lines, on ends that two
   lines share, a hair beside them, and anywhere.
-- the source's own sweeps, compiled from the decompilation, hit the same lines. (Not where a path starts within a
-  hundredth past a surface and beside the line's end: the port's flat test has no gate on the path's own x range,
-  include/nds/nds_mp_floor_crossing.h, the source's has one.)
+- the source's own sweeps, compiled from the decompilation, hit the same lines. (On a sloped one's very end the two may
+  part by a thousandth of a unit.)
 - a whole step by the short way leaves what the source's mpProcessUpdateMain and its four tests leave, every field."""
 import math
 import pathlib
@@ -442,6 +441,33 @@ def ask_sweeps(console, r, stage, count, way):
     return paths, [[raw[84 * i + 28 * k:84 * i + 28 * k + 28] for k in range(3)] for i in range(count)], passed, held
 
 
+def level_at(stage, held, line, path):
+    """Whether what of the line is nearest to where the path begins is level."""
+    _, x, y, _, _ = held[stage.yakumono[line]]
+    v = stage.lines[line]
+    k = min(range(len(v) - 1), key=lambda k: min(math.dist(path[:2], (p[0] + x, p[1] + y)) for p in v[k:k + 2]))
+    return v[k][1] == v[k + 1][1]
+
+
+def test_a_path_beside_a_level_line_stays_beside_it(console):
+    """Until 24 December 2026 the port put a point back on a floor whose end it had left: it asked where the path crosses
+    the floor's height, laid off backward where the path begins within 0.001 past it, but not whether the path comes over
+    the floor at all (mpCollisionCheckFCSurfaceFlat, mpcollision.c:1123)."""
+    stage = next(s for s in STAGES if s.name == '104_StagePupupuFile2')
+    console.mu.mem_write(STAGE, stage.blob)
+    console.call('set_stage', STAGE)
+    console.mu.mem_write(CASES, struct.pack('<2i4f', stage.groups[0][0], 0, 0, 0, 0, 0))
+    console.call('set_platforms', CASES, 1)
+    # Beside Dream Land's left platform (its right end is (-951, 904)), past it by a hair; the same over it; and the
+    # underside of the island, whose left end is (-1972, -1072), from below.
+    for way, path, line in ((1, (-950.7266, 903.9995, -869.0982, 903.9955), -1), (1, (-951.5, 903.9995, -869.0982, 903.9955), 2),
+                            (3, (-1972.0005, -1071.9995, -1974.0199, -1071.9955), -1), (3, (-1971.0, -1071.9995, -1974.0, -1071.9955), 4)):
+        console.mu.mem_write(CASES, struct.pack('<4f', *path))
+        console.call('sweeps', CASES, 1, way, OUT)
+        raw = bytes(console.mu.mem_read(OUT, 84))
+        assert [struct.unpack_from('<2i', raw, 28 * k) for k in range(3)] == [(line >= 0, line)] * 3
+
+
 def test_a_sweep_finds_the_same_behind_the_question(console):
     r = random.Random(24)
     asked = passed = hits = other = 0
@@ -456,8 +482,8 @@ def test_a_sweep_finds_the_same_behind_the_question(console):
                 assert behind == whole, (stage.name, way, path, held, struct.unpack('<2iI4f', behind), struct.unpack('<2iI4f', whole))
                 hits += whole[0]
                 if whole[:8] != source[:8]:
-                    surface = struct.unpack('<2iI4f', whole if whole[0] else source)[4]
-                    assert abs(surface - path[1]) < 0.05, (stage.name, way, path, held)
+                    line = struct.unpack('<2i', (whole if whole[0] else source)[:8])[1]
+                    assert not level_at(stage, held, line, path), (stage.name, way, path, held)
                     other += 1
     print(f'{asked} sweeps on {len(STAGES)} stages, {hits} hit a line, the question passed over {passed}; '
           f'{other} times, by a hair, the source has another line')
