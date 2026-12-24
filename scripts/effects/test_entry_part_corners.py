@@ -29,6 +29,7 @@ NAMES = ('ndsRendererEntryPartTakes', 'ndsRendererEntryPartOneColor',
          'ndsRendererEntryPartPureColor', 'ndsRendererEntryPartUnshaded',
          'ndsRendererEntryPartHalves',
          'ndsRendererEntryPartJointCorners', 'ndsRendererEntryStillWords',
+         'ndsRendererEntryStillStood',
          'ndsRendererEntryStillStamp', 'ndsRendererEntryStillWrite',
          'ndsRendererEntryStillName', 'ndsRendererEntryStillDraw',
          'ndsRendererEntryStillTree', 'ndsRendererEntryStillTreeEnd')
@@ -87,6 +88,7 @@ static gl_texture_data images[8]; static u32 sNdsRendererEntryEffectTextureName[
 #define ndsRendererEntryPartImage(name) (&images[name])
 #define ndsRendererEntryPartPalette(image) ((image)->palette)
 static u32 gNdsTaskmanHeapGeneration = 4u, sNdsFighterPacketDmaPending, written, named, named_count, kept, flushed;
+static u32 sNdsEntryStillsMoved = 1u;      /* an image was made or let go */
 static const u32 *named_words; static u32 roots = 1u;     /* a list has */
 static const NDSEntryEffectRoot *ndsRendererEntryEffectRoot(u32 owner, u32 offset) { return (owner == 5u) ? &sNdsEntryEffectRoots[offset] : NULL; }
 #define NDS_FIGHTER_PACKET_DMA_WAIT() ((void)0)
@@ -207,14 +209,18 @@ int main(void)
         assert(ndsRendererEntryStillDraw(&part, &draw) != FALSE && written == 1u && named == i && named_words == memory && named_count == 37u);
         assert(gNdsGxs.at == fifo && gNdsGxs.step == 4u && memory[36] == 36u + 0x1000u && fifo[0] == 0u);
     }
-    /* An image, its palette or a polygon's word moved: written again. */
-    images[1].texFormat = 0x2000u; assert(ndsRendererEntryStillDraw(&part, &draw) != FALSE && written == 2u && memory[0] == 0x2000u);
-    images[2].palette++; assert(ndsRendererEntryStillDraw(&part, &draw) != FALSE && written == 3u);
-    sNdsEntryPartGroups[2].poly_fmt ^= 1u << 24; assert(ndsRendererEntryStillDraw(&part, &draw) != FALSE && written == 4u);
-    images[3].palette++; assert(ndsRendererEntryStillDraw(&part, &draw) != FALSE && written == 4u);     /* a group without one */
+    /* An image, its palette or a polygon's word moved: written again. Whether one has is asked when something was counted. */
+    images[1].texFormat = 0x2000u; assert(ndsRendererEntryStillDraw(&part, &draw) != FALSE && written == 1u);
+    sNdsEntryStillsMoved++; assert(ndsRendererEntryStillDraw(&part, &draw) != FALSE && written == 2u && memory[0] == 0x2000u);
+    sNdsEntryStillsMoved++; assert(ndsRendererEntryStillDraw(&part, &draw) != FALSE && written == 2u);
+    images[2].palette++; sNdsEntryStillsMoved++; assert(ndsRendererEntryStillDraw(&part, &draw) != FALSE && written == 3u);
+    sNdsEntryPartGroups[2].poly_fmt ^= 1u << 24; sNdsEntryStillsMoved++; assert(ndsRendererEntryStillDraw(&part, &draw) != FALSE && written == 4u);
+    images[3].palette++; sNdsEntryStillsMoved++; assert(ndsRendererEntryStillDraw(&part, &draw) != FALSE && written == 4u);     /* a group without one */
     assert(kept == written);
+    /* Another battle: its memory is not this one's any more. */
+    gNdsTaskmanHeapGeneration++; assert(ndsRendererEntryStillDraw(&part, &draw) == FALSE); gNdsTaskmanHeapGeneration--;
     /* A colour or palette that is the draw's own: never. */
-    sNdsEntryPartGroups[1].flags |= NDS_PART_RAMP;
+    sNdsEntryPartGroups[1].flags |= NDS_PART_RAMP; sNdsEntryStillsMoved++;
     assert(ndsRendererEntryStillDraw(&part, &draw) == FALSE && written == 4u);
     /* The tree: its eight roots have a level each, wherever they lie in the packet. */
     for (i = 0u; i < 248u; i++) { u32 taken = 0u; for (t = 0u; t < 8u; t++) { assert(NDS_ENTRY_PART_JOINT_LEVEL(i + t) < 31u); taken |= 1u << NDS_ENTRY_PART_JOINT_LEVEL(i + t); } assert(__builtin_popcount(taken) == 8); }
@@ -226,7 +232,7 @@ int main(void)
         roots = 8u; written = named = kept = flushed = foregrounds = 0u; images[1].texFormat = 0x3000u;
         sNdsEntryPartGroups[0] = (NDSEntryPartGroup){ 0x1f0080u, 0u, NDS_PART_TEXTURED | NDS_PART_PRIM_OWN, 24u, 1u };
         for (i = 0u; i < 8u; i++) { bone[i] = (NDSEntryPart){ (u8)(204u + i), 0u, 1u, (u8)(1u + i % 3u), 0u }; parts[i] = &bone[i]; }
-        *tree = (NDSEntryStill){ memory, gNdsTaskmanHeapGeneration, 0u, 0u, 204u, 8u };
+        *tree = (NDSEntryStill){ .words = memory, .heap = gNdsTaskmanHeapGeneration, .root_index = 204u, .root_count = 8u };
         ndsRendererEntryStillTree(parts, &draw); assert(sNdsEntryStillTree == NULL);     /* another battle's */
         tree->heap = gNdsTaskmanHeapGeneration + 1u;
         for (i = 1u; i < 4u; i++) {
@@ -235,10 +241,10 @@ int main(void)
             ndsRendererEntryStillTreeEnd(); assert(sNdsEntryStillTree == NULL && named == i && named_words == memory && named_count == 8u * 37u && foregrounds == i);
             ndsRendererEntryStillTreeEnd(); assert(named == i);
         }
-        images[1].palette++; ndsRendererEntryStillTree(parts, &draw); assert(written == 16u); ndsRendererEntryStillTreeEnd(); assert(named == 4u);
+        images[1].palette++; sNdsEntryStillsMoved++; ndsRendererEntryStillTree(parts, &draw); assert(written == 16u); ndsRendererEntryStillTreeEnd(); assert(named == 4u);
         /* Not the tree: a list of another kind, another order, one that is lit, one of no joint, a colour that is the draw's. */
         for (fault = 0u; fault < 5u; fault++) {
-            i = (u32)rand() % 8u;
+            i = (u32)rand() % 8u; sNdsEntryStillsMoved++;       /* (a part of other groups is another table's) */
             if (fault == 0u) { parts[i] = NULL; }
             else if (fault == 1u) { parts[i] = &bone[(i + 1u) % 8u]; parts[(i + 1u) % 8u] = &bone[i]; }
             else if (fault == 2u) { bone[i].flags = 1u; }
@@ -273,6 +279,24 @@ class EntryPartCornerTests(unittest.TestCase):
             self.assertEqual(built.returncode, 0, built.stderr[:3000])
             ran = subprocess.run([str(program)], capture_output=True, text=True)
             self.assertEqual((ran.returncode, ran.stdout.strip()), (0, 'ok'), ran.stderr[:2000])
+
+    def test_whoever_makes_or_drops_an_image_counts_it(self):
+        """The words that stay are asked about their images only when sNdsEntryStillsMoved has moved on."""
+        writes = re.compile(r'&sNdsRendererEntryEffectTextureName\[|\bsNdsRendererEntryEffectTextureName\[[^\]]*\]\s*=[^=]')
+        found = {}
+        for path in sorted((ROOT / 'src/nds').glob('*.c')):
+            text = path.read_text(encoding='utf-8')
+            for m in writes.finditer(text):
+                # The function around it: the name in front of the last brace that begins a line.
+                head = text[:text.rindex('\n{', 0, m.start())]
+                name = re.search(r'\b(nds\w+)\(', head[max(head.rindex('\n}'), head.rindex('*/'), head.rindex(';')):]).group(1)
+                found[name] = 'sNdsEntryStillsMoved++;' in function(text, name)
+        # The one that shares another's texels is called by the preparing loop, which has counted.
+        self.assertEqual({n for n, counts in found.items() if not counts}, {'ndsRendererEntryTextureShare'})
+        self.assertEqual({n for n, counts in found.items() if counts},
+                         {'ndsRendererPrepareEntryEffectTextureSet', 'ndsRendererHardwareReleaseEntryStartupTextures',
+                          'ndsRendererHardwareDiscardTextureCache'})
+        self.assertIn('sNdsEntryStillsMoved++;', function(PARTS.read_text(encoding='utf-8'), 'ndsRendererEntryPartsFlush'))
 
 
 if __name__ == '__main__':

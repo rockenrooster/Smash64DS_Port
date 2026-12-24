@@ -1758,6 +1758,28 @@ static sb32 ndsStageGCDrawAllLoopIsSectorArwing(GObj *gobj)
     }
     return (gobj->dl_link_id == 6u) ? TRUE : FALSE;
 }
+
+/* The Arwing comes from far beyond the picture and goes there again: for half of its
+ * flight all the work of drawing it, 36K ticks, was for nothing (24 December 2026).
+ * Nothing of it is farther from the hull's middle than 1,308 units, the engine's flame at
+ * its largest (scripts/stages/test_sector_ship.py); its path moves the root (grsector.c,
+ * grSectorArwingLaser3DFuncMatrix), and the hull may be moved on from there. */
+#define NDS_SECTOR_ARWING_REACH 1350
+static sb32 ndsStageGCDrawAllLoopArwingOutside(const DObj *root)
+{
+    const Vec3f *hull;
+    Vec3f place = root->translate.vec.f;
+
+    if (root->child == NULL)
+    {
+        return FALSE;
+    }
+    hull = &root->child->translate.vec.f;
+    place.x += ndsGRSectorArwingTargetX();
+    return ndsFxOutside(sNdsStageGCDrawAllLoopCurrentCameraGObj, &place,
+                        NDS_SECTOR_ARWING_REACH + (s32)ABSF(hull->x) +
+                            (s32)ABSF(hull->y) + (s32)ABSF(hull->z));
+}
 #endif
 #if NDS_STAGE_YAMABUKI
 static sb32 ndsStageGCDrawAllLoopIsYamabukiGate(GObj *gobj)
@@ -1947,6 +1969,15 @@ static void ndsStageGCDrawAllLoopSubmitGroundActorDObj(GObj *actor_gobj,
      * cost ~5 FPS on the same frame, so the proven stage route stays. */
     sNdsStageGCDrawAllLoopActorKeepsZBuffer = TRUE;
 #if NDS_STAGE_SECTOR
+    if ((is_sector_arwing != FALSE) &&
+        (sNdsStageGCDrawAllLoopHardwareSubmitActive != FALSE) &&
+        (ndsStageGCDrawAllLoopArwingOutside(root) != FALSE))
+    {
+        ndsRendererAdapterFxTreeAhead(root, callback_kind,
+                                      ndsStageGCDrawAllLoopInitialGeometryMode());
+        sNdsStageGCDrawAllLoopActorKeepsZBuffer = FALSE;
+        return;
+    }
     /* Sector Z's Arwing: its lists are roots of the entry packet, as those of
      * Fox's own are, so its tree goes out as an effect's does. */
     if ((is_sector_arwing != FALSE) &&

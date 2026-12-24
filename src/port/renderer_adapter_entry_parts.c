@@ -285,22 +285,26 @@ NDS_COLD static const NDSEntryPart *ndsRendererAdapterEntryPartLearn(
     return ndsRendererEntryPartMake(dl, owner_asset_id, root_offset, &source);
 }
 
-/* The lists of a DObj that no effect has drawn yet, as its first draw will ask
- * for them (ndsRendererAdapterFxTreeOnHotStack). */
-NDS_COLD static void ndsRendererAdapterFxLearnAhead(DObj *dobj, u32 kind,
+/* The lists of a DObj that nothing has drawn yet, as its first draw will ask
+ * for them (ndsRendererAdapterFxTreeOnHotStack). TRUE: there was one to learn, or its
+ * words to write. */
+NDS_COLD static sb32 ndsRendererAdapterFxLearnAhead(DObj *dobj, u32 kind,
                                                     u32 geometry_mode)
 {
     const DObjDLLink *link =
         ((kind == NDS_OPENING_ROOM_DRAW_CALLBACK_DOBJ_TREE_DLLINKS) ||
          (kind == NDS_OPENING_ROOM_DRAW_CALLBACK_DOBJ_DLLINKS)) ? dobj->dl_link : NULL;
     u32 links = (link != NULL) ? GC_COMMON_MAX_DLLINKS : 1u;
+    sb32 learned = FALSE;
 
-    sNdsRendererAdapterEffectSubmitActive = TRUE;
+    sNdsRendererAdapterEffectSubmitActive =
+        (dobj->parent_gobj->id == nGCCommonKindEffect) ? TRUE : FALSE;
     sNdsRendererAdapterEffectOtherModeThisProc = 0u;
     for (; links != 0u; links--)
     {
         u32 head = (kind == NDS_OPENING_ROOM_DRAW_CALLBACK_DOBJ_DLHEAD1) ? 1u : 0u;
         const Gfx *dl = dobj->dl;
+        const NDSEntryPart *part;
         u32 known;
 
         if (link != NULL)
@@ -313,14 +317,45 @@ NDS_COLD static void ndsRendererAdapterFxLearnAhead(DObj *dobj, u32 kind,
             dl = link->dl;
             link++;
         }
-        if ((dl != NULL) && (ndsRendererEntryPartFind(dl, &known) == NULL) &&
-            (known == FALSE) && (ndsRendererEntryPartsRoom() != FALSE))
+        if (dl == NULL)
+        {
+            continue;
+        }
+        part = ndsRendererEntryPartFind(dl, &known);
+        if (part != NULL)
+        {
+            learned |= ndsRendererEntryStillAhead(part);
+        }
+        else if ((known == FALSE) && (ndsRendererEntryPartsRoom() != FALSE))
         {
             (void)ndsRendererAdapterEntryPartLearn(dobj, dl, ndsFxOtherMode(head),
                                                    geometry_mode);
+            learned = TRUE;
         }
     }
     sNdsRendererAdapterEffectSubmitActive = FALSE;
+    return learned;
+}
+
+/* A billboard of no size: its callback gives the rows their scale, and the source
+ * draws nothing of it. The four lights at the guns of Sector Z's Arwing have a size
+ * only while it charges and fires (grsector.c, func_ovl2_80107958): 0.00001 before the
+ * first time and none after. They were a part each here, 4K ticks, for as long as it was
+ * on the screen (24 December 2026). */
+static inline sb32 ndsFxVanishes(DObj *dobj)
+{
+    const u32 least = 0x39000000u;      /* 1/8192, half of what a row can say */
+    u32 kind;
+
+    if (((ndsFloatBits(dobj->scale.vec.f.x) & 0x7fffffffu) >= least) ||
+        ((ndsFloatBits(dobj->scale.vec.f.y) & 0x7fffffffu) >= least))
+    {
+        return FALSE;
+    }
+    kind = ndsRendererAdapterDirectMvpRecalcKind(dobj);
+    return ((kind == NDS_RENDERER_ADAPTER_MVP_RECALC_PERSP_SCA_KIND) ||
+            (kind == nGCMatrixKind46) || (kind == nGCMatrixKind48)) ? TRUE :
+                                                                       FALSE;
 }
 
 /* What the camera leaves a part to do: the battle's own puts its whole
@@ -350,6 +385,63 @@ static const NDSRendererAdapterCameraCacheEntry *ndsFxCamera(CObj *cobj)
     }
     return NULL;
 }
+
+#if NDS_STAGE_SECTOR
+/* TRUE: nothing within `reach` of a place in the world is in the camera's picture; it is
+ * past one of its sides, or behind it. The DS leaves such polygons out as well, but only
+ * when all the work for them is done. */
+static sb32 __attribute__((noinline, target("arm")))
+ndsFxOutside(GObj *camera_gobj, const Vec3f *place, s32 reach)
+{
+    const NDSRendererAdapterCameraCacheEntry *const camera =
+        (camera_gobj != NULL) ? ndsFxCamera(CObjGetStruct(camera_gobj)) : NULL;
+    const s32 at[3] = { (s32)place->x, (s32)place->y, (s32)place->z };
+    s64 clip[4];
+    u32 side;
+    u32 axis;
+
+    if (camera == NULL)
+    {
+        return FALSE;
+    }
+    for (side = 0u; side < 4u; side++)
+    {
+        if (side == 2u)
+        {
+            continue;           /* the depth */
+        }
+        clip[side] = camera->projection.m[3][side];
+        for (axis = 0u; axis < 3u; axis++)
+        {
+            clip[side] += (s64)camera->projection.m[axis][side] * at[axis];
+        }
+    }
+    for (side = 0u; side < 2u; side++)
+    {
+        const s32 sign = (clip[side] < 0) ? -1 : 1;
+        const s64 beyond = (clip[side] * sign) - clip[3];
+        u64 square = 0u;
+
+        if (beyond <= 0)
+        {
+            continue;
+        }
+        /* The way to that side in units of the world: over its normal's length. */
+        for (axis = 0u; axis < 3u; axis++)
+        {
+            const s64 cell = ((s64)camera->projection.m[axis][side] * sign) -
+                camera->projection.m[axis][3];
+
+            square += (u64)(cell * cell);
+        }
+        if (beyond > ((s64)ndsHwMathSqrt64(square) + 1) * reach)
+        {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+#endif
 
 static inline void ndsFxDrawItem(const NDSFxItem *item,
                                  const NDSEntryPartMaterial *materials,
@@ -425,7 +517,8 @@ ndsRendererAdapterFxTreeOnHotStack(void *arg)
             node->depth = (u8)depth;
             node->items = 0u;
             if ((dobj->dv != NULL) &&
-                (ndsRendererAdapterStageDObjDrawable(dobj, tree->kind) != FALSE))
+                (ndsRendererAdapterStageDObjDrawable(dobj, tree->kind) != FALSE) &&
+                (ndsFxVanishes(dobj) == FALSE))
             {
                 if ((tree->kind == NDS_OPENING_ROOM_DRAW_CALLBACK_DOBJ_TREE_DLLINKS) ||
                     (tree->kind == NDS_OPENING_ROOM_DRAW_CALLBACK_DOBJ_DLLINKS))
@@ -739,6 +832,34 @@ static sb32 ndsRendererAdapterFxTree(DObj *root, u32 kind, GObj *camera_gobj,
     combines = tree.combines;
     return drew;
 }
+
+#if NDS_STAGE_SECTOR
+/* A tree on its way into the picture: a list of it is learned in each frame, 8K ticks, and
+ * last the words that stay are written, 24K. All of that was the first picture's that it
+ * was in, 150K. (At the match's load it would be lost again, with the entrances of the
+ * added fighters: ndsRendererEntryPartsState.) */
+NDS_COLD static void ndsRendererAdapterFxTreeAhead(DObj *root, u32 kind,
+                                                   u32 geometry_mode)
+{
+    static u32 ready;
+    DObj *dobj;
+
+    if (ready == ndsRendererEntryPartsState())
+    {
+        return;
+    }
+    for (dobj = root; dobj != NULL;
+         dobj = lbCommonGetTreeDObjNextFromRoot(dobj, root))
+    {
+        if ((dobj->dv != NULL) &&
+            (ndsRendererAdapterFxLearnAhead(dobj, kind, geometry_mode) != FALSE))
+        {
+            return;
+        }
+    }
+    ready = ndsRendererEntryPartsState();
+}
+#endif
 
 #if NDS_1P_GAME
 /* The platforms of a board (Board the Platforms): each a subtree of its

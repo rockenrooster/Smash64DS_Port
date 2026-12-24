@@ -1068,6 +1068,7 @@ ndsRendererHardwareReleaseEntryStartupTextures(u32 first, u32 limit)
             return i;
         }
         limit--;
+        sNdsEntryStillsMoved++;
         ndsRendererHardwareReleaseIFCommonCloudAtlas(
             &sNdsRendererEntryEffectTextureName[i]);
         gNdsEntryEffectStartupTextureReleaseCount++;

@@ -665,6 +665,9 @@ _Static_assert(NDS_ENTRY_EFFECT_CROSS_MATRIX_CORNER_COUNT != 0u,
                "entry-effect matrix provenance unexpectedly became trivial");
 
 static u32 sNdsRendererEntryEffectTextureName[NDS_ENTRY_EFFECT_TEXTURE_COUNT];
+/* Counts what may move the words of a list that stays (nds_renderer_native_entry_parts.c):
+ * an image of these made or let go, the parts' table emptied. */
+static u32 sNdsEntryStillsMoved = 1u;
 /* efmanager.c:dEFManagerShieldColors. Each preconverted texture has its own
  * palette so four simultaneous shields never mutate a queued draw's colors. */
 static const u32 sNdsEntryShieldEnvironment[5] = {
