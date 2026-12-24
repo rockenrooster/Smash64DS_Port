@@ -61,6 +61,19 @@ All 20 fighters this port adds, Metal Mario included, as the character select sh
 - **You need:** a Windows PC and your own copy of Super Smash Bros. for the N64. (Version B also needs Smash 3DS and
   Smash Ultimate.)
 
+## What's new
+
+**December 2026**
+
+- **60 frames per second:** matches run as smoothly as on the N64, also with four players. The version before showed 30.
+- **Quicker menus:** the character and stage selects show their 3D models as soon as the cursor stops.
+- **Closer to the N64:** fighters have shadows and stand level on slopes, moves flash and glow, hard hits throw sparks,
+  broken crates fly apart, 18 missing sounds are back, and many smaller differences are gone.
+- **The lower screen** shows the stage behind the timer and the damage. It used to be black.
+- **Wireless:** your buttons act sooner, and a lost packet no longer holds up the match. So far this is tested in the
+  emulator only.
+- **Safer loading:** the files a match loads are checked, and read again if the card delivered one damaged.
+
 ## Build the game
 
 You make the game on your own PC, from your own game files. You need a 64-bit Windows 10 or 11 PC (most from 2015 or
