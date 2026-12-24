@@ -534,6 +534,11 @@ static u32 ndsSC1PManagerPlayerSel(void)
 
 void sc1PManagerUpdateScene(void)
 {
+#if NDS_1P_INTRO_BAKE
+    extern void ndsIntroBakeStopAtManager(void); /* nds_scene_manager.c */
+
+    ndsIntroBakeStopAtManager();
+#endif
 #if NDS_MENU_WALK
     if (gNdsP7LabChallengerRow < ndsP7UnlockRowCount())
     {

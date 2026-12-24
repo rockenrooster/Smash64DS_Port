@@ -176,8 +176,9 @@ if ($SkipExisting) { $jobs = @($jobs | Where-Object { -not (Test-Path (Join-Path
 # walk takes the 1P select again into the next job's intro: the select's
 # commit writes the kind, costume, content, Metal flag and stage afresh, as on
 # a boot of its own. The GDB stub reads and writes RAM behind the ARM9 data
-# cache, so the bake ROM flushes it before ndsIntroBakeCaptured
-# (battleship_sc1pintro.c), where the reset is set. With one job a boot
+# cache, so the bake ROM flushes it before each place this script writes at
+# (nds_scene_manager.c: ndsIntroBakeAtScene, -AtManager and -AtPlayers;
+# battleship_sc1pintro.c: ndsIntroBakeCaptured, where the reset is set). With one job a boot
 # (-PerBoot 1) the session is the original one boot, one still.
 $bakeChunk = {
     param($root, $romDir, $outDir, $slot, $tic, $timeout, $chunk, $extraGdb)
@@ -260,7 +261,18 @@ $bakeChunk = {
             "set variable gNdsIntroBakeMember = $member",
             "set variable gNdsIntroBakeShow = $($job.Show)", "set variable gNdsIntroBakeTic = $tic",
             'set variable gNdsRendererNativeFailure.count = 0', 'end')
+        # What the game had of all this as the picture was taken: a write that was
+        # lost gives another still, which looks as good as the right one.
+        $was = @("gSCManagerSceneData.spgame_stage != $($job.Stage)", "$player.fkind != $($job.PlayerKind)",
+            "$player.costume != $($job.PlayerCostume)", "gNdsIntroBakeMember != $member",
+            "gNdsIntroBakeShow != $($job.Show)", "gNdsIntroBakeTic != $tic")
+        if ($job.ContainsKey('Content')) { $was += "gNdsP4OnePlayerContent != $($job.Content)" }
+        if ($job.ContainsKey('Ally1Kind')) { $was += @("$ally0.fkind != $($job.Ally1Kind)", "$ally0.costume != $($job.Ally1Costume)") }
+        if ($job.ContainsKey('Ally2Kind')) { $was += @("$ally1.fkind != $($job.Ally2Kind)", "$ally1.costume != $($job.Ally2Costume)") }
         $cap += @("if `$job == $i",
+            "if $($was -join ' || ')",
+            "printf `"HALT lost write job=%d stage=%u kind=%u costume=%u member=%d show=%x tic=%u\n`", `$job, gSCManagerSceneData.spgame_stage, $player.fkind, $player.costume, gNdsIntroBakeMember, gNdsIntroBakeShow, gNdsIntroBakeTic",
+            'kill', 'quit', 'end',
             "dump binary memory $raw 0x06860000 0x06878000",
             "dump binary value $depth gNdsIntroBakeDepth",
             "printf `"$($job.Name) BAKED tic=%u nf=%u decline=%u depth=%d\n`", sc1PIntroTotalTimeTics, gNdsRendererNativeFailure.count, gNdsFtrDeclineStage, gNdsIntroBakeDepth",
@@ -274,10 +286,10 @@ $bakeChunk = {
         Wait-MelonDSGdbListener -Process $p -Port $port | Out-Null
         $g = @('set pagination off', 'set confirm off', 'set remotetimeout 60', "target remote localhost:$port",
                'set $job = 0', 'set $poked = 0', 'set $cap = 0',
-               'break sc1PManagerUpdateScene', 'commands', 'silent', 'if $poked == 0') + $mgr + @(
+               'break ndsIntroBakeAtManager', 'commands', 'silent', 'if $poked == 0') + $mgr + @(
                'set $poked = 1', 'end', 'continue', 'end',
                # The walk skips the intro; let this one run.
-               'break ndsSceneManagerEnter', 'commands', 'silent')
+               'break ndsIntroBakeAtScene', 'commands', 'silent')
         if ($n -gt 1) {
             # Back from the reset, the 1P mode menu starts on the 1P game when
             # it comes from the 1P select (mn1PModeInitVars), as on the boot
@@ -294,7 +306,7 @@ $bakeChunk = {
                 'else', 'set variable gNdsMenuShellWalkRoute = 1', 'end')
         if ($css.Count) { $g += @('if gSCManagerSceneData.scene_curr == 17') + $css + @('end') }
         $g += @('continue', 'end',
-            'break sc1PIntroInitVars', 'commands', 'silent') + $intro + @('continue', 'end',
+            'break ndsIntroBakeAtPlayers', 'commands', 'silent') + $intro + @('continue', 'end',
             'break ndsIntroBakeCaptured', 'commands', 'silent') + $cap + @(
             'set $job = $job + 1', 'set $poked = 0', "if `$job == $n", 'kill', 'quit', 'end',
             # The next job: the soft reset ends this run (is_reset, a byte: its word).

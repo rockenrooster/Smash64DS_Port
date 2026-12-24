@@ -22,6 +22,9 @@
 #include <sys/malloc.h>
 #include <sys/taskman.h>
 #include "nds_build_config.h"
+#if NDS_1P_INTRO_BAKE
+#include <nds/arm9/cache.h>
+#endif
 
 /* THE REGISTRY. Only scenes this build actually has; a kind that is not here
  * cannot be requested. The order is the VS loop's order, which is also the
@@ -275,8 +278,34 @@ void ndsSceneManagerRequest(u32 next_kind, u32 prev_kind)
     syTaskmanSetLoadScene();
 }
 
+#if NDS_1P_INTRO_BAKE
+/* Where the debugger writes what the next still is to be: as a scene starts, as the 1P
+ * manager starts, and before the intro reads its players. Its stub writes main memory
+ * behind the data cache; what the cache holds of it the game goes on reading, and the
+ * write is lost. It was luck whether something had emptied the cache on the way here:
+ * the release of 12-20 had it, a release build of dev on 12-24 had not, and every
+ * opponent's still was the first one's, Link's. So the cache is emptied right before
+ * each of these stops. */
+#define NDS_INTRO_BAKE_STOP(where) \
+    void __attribute__((noipa, used)) ndsIntroBakeAt##where(void) \
+    { \
+        __asm__ volatile("" ::: "memory"); \
+    } \
+    void ndsIntroBakeStopAt##where(void) \
+    { \
+        DC_FlushAll(); \
+        ndsIntroBakeAt##where(); \
+    }
+NDS_INTRO_BAKE_STOP(Scene)
+NDS_INTRO_BAKE_STOP(Manager)
+NDS_INTRO_BAKE_STOP(Players)
+#endif
+
 void ndsSceneManagerEnter(const void *arena_start, u32 arena_size)
 {
+#if NDS_1P_INTRO_BAKE
+    ndsIntroBakeStopAtScene();
+#endif
     u32 kind = (u32)gSCManagerSceneData.scene_curr;
     const NdsSceneDesc *desc = ndsSceneManagerFind(kind);
 

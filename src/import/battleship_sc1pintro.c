@@ -651,6 +651,7 @@ volatile s32 gNdsIntroBakeStudioYaw __attribute__((used));
  * frame (nFTDemoStatusWin1.. the Results victory poses), captured at the
  * bake's tic. */
 volatile s32 gNdsIntroBakeStudioStatus __attribute__((used));
+extern void ndsIntroBakeStopAtPlayers(void);
 static GObj *sNdsIntroBakeMemberGObj;
 static CObj *sNdsIntroBakeStageCamera;
 /* Until NDS_INTRO_BAKE_DRAW_TICS before the capture tic no fighter is drawn:
@@ -1230,6 +1231,7 @@ static void ndsSC1PIntroFuncStartBake(void)
     gcMakeDefaultCameraGObj(0, GOBJ_PRIORITY_DEFAULT, 100,
                             COBJ_FLAG_FILLCOLOR | COBJ_FLAG_ZBUFFER,
                             GPACK_RGBA8888(0x00, 0x00, 0x00, 0xFF));
+    ndsIntroBakeStopAtPlayers(); /* nds_scene_manager.c */
     sc1PIntroInitVars();
     efParticleInitAll();
     efManagerInitEffects();
