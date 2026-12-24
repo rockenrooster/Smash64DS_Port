@@ -1195,6 +1195,11 @@ NDS_RENDERER_COLD s32 ndsRendererHardwarePrepareShadowTexture(const u32 *image)
     return TRUE;
 }
 
+static void ndsRendererLoadHardwareMatrixPair(
+    const NDSRendererMatrix20p12 *projection,
+    const NDSRendererMatrix20p12 *modelview,
+    u32 mode, u32 generation, u32 scale_world);
+
 s32 ndsRendererSubmitShadows(const NDSRendererMatrix20p12 *camera,
                              const NDSRendererShadow *shadows, u32 count)
 {
