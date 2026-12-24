@@ -16,7 +16,10 @@
 #include <dvm.h>
 #include <nds/nds_audio_storage.h>
 #include <nds/nds_card_errors.h>
+#include <nds/nds_cold.h>
 #include <nds/nds_load_ahead.h>
+#include <nds/nds_platform.h>
+#include <nds/nds_video.h>
 
 _Static_assert(PxiChannel_User0 == NDS_AUDIO_STORAGE_CHANNEL,
                "A8 storage PXI channel changed");
@@ -150,9 +153,31 @@ void __wrap_dvmUnmountVolume(const char *name)
     __real_dvmUnmountVolume(name);
 }
 
-void __attribute__((noinline, used, noreturn)) ndsAudioStorageInitHalt(uint32_t reason)
+/* The game cannot get at its own files, and nothing goes on without them. What can be
+ * done about it, on the lower screen: until 2026-12-23 both screens stayed black. */
+#define NDS_STORAGE_HALT_NO_VOLUME 1u   /* no SD card where the start says the ROM is */
+#define NDS_STORAGE_HALT_NO_FILE 2u     /* or no such file there */
+#define NDS_STORAGE_HALT_NO_NAME 8u     /* the start did not say, and the slot has not got it */
+NDS_COLD void __attribute__((noinline, used, noreturn)) ndsAudioStorageInitHalt(uint32_t reason)
 {
     gNdsAudioStorageMapFailure = reason;
+    ndsVideoLightLowerScreen();
+    if ((reason == NDS_STORAGE_HALT_NO_VOLUME) || (reason == NDS_STORAGE_HALT_NO_FILE) ||
+        (reason == NDS_STORAGE_HALT_NO_NAME))
+    {
+        ndsConsolePrintf("\x1b[7;1HThe game cannot find its file."
+                         "\x1b[9;1HOn a DS: start it from an up-"
+                         "\x1b[10;1Hto-date menu, for example"
+                         "\x1b[11;1HTWiLight Menu++.");
+        ndsConsolePrintf("\x1b[13;1HIn melonDS: its SD card image"
+                         "\x1b[14;1H(DLDI) may be full. Delete the"
+                         "\x1b[15;1Himage or make it larger.");
+    }
+    else
+    {
+        ndsConsolePrintf("\x1b[9;1H" NDS_CARD_LINE);
+    }
+    ndsConsolePrintf("\x1b[17;1H(start %lu)", (unsigned long)reason);
     DC_FlushAll();
     for (;;) { __asm__ volatile("" ::: "memory"); }
 }
@@ -919,6 +944,27 @@ static const NitroRomIface sCardInterface = {
     .close = ndsAudioStorageCloseCard
 };
 
+/* Whether the slot holds this game's ROM: its file table, where the header in memory says
+ * it is, must be one. A flash card answers the ROM's commands too, with bytes of its own. */
+static int ndsAudioStorageSlotHasUs(void)
+{
+    const uint32_t *entry = (const uint32_t *)sStorageKept;
+    uint32_t left = g_envAppNdsHeader->fat_size / (2u * sizeof(uint32_t));
+
+    if (left > NDS_STORAGE_SECTOR / (2u * sizeof(uint32_t)))
+        left = NDS_STORAGE_SECTOR / (2u * sizeof(uint32_t));
+    if ((left == 0u) || !ndsAudioStorageReadSync(g_envAppNdsHeader->fat_rom_offset,
+                                                 sStorageKept, NDS_STORAGE_SECTOR, 2u))
+        return 0;
+    for (; left != 0u; left--, entry += 2)
+    {
+        /* Where a file begins and ends. */
+        if ((entry[0] < 0x8000u) || (entry[1] < entry[0]) || (entry[1] > sRomBytes))
+            return 0;
+    }
+    return 1;
+}
+
 NitroRom *__wrap_nitroromGetSelf(void)
 {
     NitroRom *rom = NULL;
@@ -941,11 +987,11 @@ NitroRom *__wrap_nitroromGetSelf(void)
             if (error) ndsAudioStorageInitHalt(error);
         }
         else if (g_envBootParam->boot_src != EnvBootSrc_Card)
-            ndsAudioStorageInitHalt(8u);
+            ndsAudioStorageInitHalt(NDS_STORAGE_HALT_NO_NAME);
         else
         {
             sRomBytes = ndsAudioStorageCardCapacity(g_envAppNdsHeader->device_capacity);
-            if (!sRomBytes) ndsAudioStorageInitHalt(8u);
+            if (!sRomBytes) ndsAudioStorageInitHalt(NDS_STORAGE_HALT_NO_NAME);
         }
         pxiWaitRemote((PxiChannel)NDS_AUDIO_STORAGE_CHANNEL);
         pxiWaitRemote((PxiChannel)NDS_AUDIO_STORAGE_GAME_CHANNEL);
@@ -953,9 +999,10 @@ NitroRom *__wrap_nitroromGetSelf(void)
         sStorageKeptBytes = 0u;
         int opened = argv0 ?
             ndsAudioStorageCall(NDS_AUDIO_STORAGE_OPEN_MAP, 0u, &sRomMap, sizeof(sRomMap)) :
-            ndsAudioStorageCall(NDS_AUDIO_STORAGE_OPEN_CARD, 0u, NULL, 0u);
+            ndsAudioStorageCall(NDS_AUDIO_STORAGE_OPEN_CARD, 0u, NULL, 0u) &&
+                ndsAudioStorageSlotHasUs();
         mutexUnlock(&sStorageMutex);
-        if (!opened) ndsAudioStorageInitHalt(9u);
+        if (!opened) ndsAudioStorageInitHalt(argv0 ? 9u : NDS_STORAGE_HALT_NO_NAME);
         if (opened && nitroromOpen(&sCardRom, &params, &sCardInterface, NULL))
         {
             sCardRomReady = 1;

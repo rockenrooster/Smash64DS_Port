@@ -45,6 +45,7 @@ static uint32_t sAheadDone;
 /* A sector read for a part of it, or a small part on its way. */
 static uint8_t sSectorBuffer[NDS_AUDIO_STORAGE_PART] __attribute__((aligned(4)));
 extern bool ndsAudioDldiInstall(void);
+extern bool ndsAudioDldiRomRead(uint32_t offset, void *out, uint32_t bytes);
 extern volatile uint32_t gNdsArm7DldiSerialized;
 
 volatile uint32_t gNdsArm7StorageRequests;
@@ -167,6 +168,21 @@ static bool ndsAudioStorageReadMap(uint32_t offset, uint8_t *out, uint32_t bytes
 
 uint32_t ndsAudioStorageRomSize(void) { return sRomBytes; }
 
+/* ntrcardOpen says yes at once when the shared memory has the slot marked as in use:
+ * it takes that for its own doing. Calico's start marks it too, for an SD driver that
+ * works through the slot (_blkShelterDldi). The library then had never set itself up
+ * and refused every read: a ROM in melonDS with a DLDI image that had no room left for
+ * it stood still for ever. So one read is tried, and if it is refused the slot is put
+ * down and taken up again: this time ntrcardOpen does all of its work. */
+#define NDS_CARD_FIRST 0x8000u          /* what lies before can only be read at start */
+static bool ndsAudioStorageOpenSlot(void)
+{
+    if (!ntrcardOpen()) return false;
+    if (ndsAudioDldiRomRead(NDS_CARD_FIRST, sSectorBuffer, 512u)) return true;
+    ntrcardClose();
+    return ntrcardOpen() && ndsAudioDldiRomRead(NDS_CARD_FIRST, sSectorBuffer, 512u);
+}
+
 static void ndsAudioStorageServeGame(void);
 
 /* ndsAudioStorageReadRom in parts of at most `most` bytes; `landed`, if not
@@ -208,7 +224,7 @@ static int ndsAudioStorageReadRomParts(uint32_t offset, void *destination,
         mutexLock(&sMediaMutex);
         int ok = generation == sMediaGeneration &&
             (sFileMap.extent_count ? ndsAudioStorageReadMap(offset, out, part) :
-             sCardOpen && ntrcardRomRead(-1, offset, out, part));
+             sCardOpen && ndsAudioDldiRomRead(offset, out, part));
         mutexUnlock(&sMediaMutex);
         if (!ok) return 0;
         offset += part; out += part; bytes -= part;
@@ -327,7 +343,7 @@ static void ndsAudioStorageServe(uint32_t message, int is_game)
                 {
                 case NDS_AUDIO_STORAGE_OPEN_CARD:
                     mutexLock(&sMediaMutex);
-                    if (!sCardOpen) sCardOpen = ntrcardOpen();
+                    if (!sCardOpen) sCardOpen = ndsAudioStorageOpenSlot();
                     if (sCardOpen)
                         sRomBytes = ndsAudioStorageCardCapacity(g_envAppNdsHeader->device_capacity);
                     if (!sRomBytes) sCardOpen = 0;

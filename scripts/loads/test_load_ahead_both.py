@@ -114,7 +114,7 @@ static uint32_t gNdsArm7StorageRequests, gNdsArm7StorageFailures, gNdsArm7Storag
 static struct { uint32_t device_capacity; } env = {9};
 #define g_envAppNdsHeader (&env)
 #define UNUSED __attribute__((unused))
-static UNUSED bool ntrcardOpen(void) { return true; }
+static UNUSED bool ndsAudioStorageOpenSlot(void) { return true; }
 static UNUSED void ntrcardClose(void) {}
 static UNUSED bool ndsAudioStorageOpenMap(const NdsAudioStorageMap *map) { (void)map; return true; }
 static UNUSED void pxiReply(PxiChannel c, uint32_t v) { (void)c; (void)v; assert(0); }
@@ -148,7 +148,7 @@ static bool ndsAudioStorageReadMap(uint32_t offset, uint8_t *out, uint32_t bytes
         if (bad_sector && (offset + at) / 512u == bad_sector) return false;
         memcpy(out + at, rom_data + offset + at, n); arm7_wrote(out + at, n); arm7_writes++; }
     return true; }
-static UNUSED bool ntrcardRomRead(int d, uint32_t o, void *p, uint32_t n) { (void)d; (void)o; (void)p; (void)n; return false; }
+static UNUSED bool ndsAudioDldiRomRead(uint32_t o, void *p, uint32_t n) { (void)o; (void)p; (void)n; return false; }
 static void ndsAudioStorageServeGame(void);
 static uint32_t sAhead[NDS_AUDIO_STORAGE_AHEAD_MAX], sAheadCount, sAheadDone;
 @FUNCTIONS@

@@ -83,6 +83,16 @@ static bool ndsDldiWrite(sec_t first, sec_t count, const void *buffer)
     return true;
 }
 
+/* The ROM's own sectors, by the slot's own commands. The SD driver may sit in the
+ * same slot (ndsAudioStorageOpenSlot): one of them at a time. */
+bool ndsAudioDldiRomRead(uint32_t offset, void *out, uint32_t bytes)
+{
+    rmutexLock(&sDldiMutex);
+    bool ok = ntrcardRomRead(-1, offset, out, bytes);
+    rmutexUnlock(&sDldiMutex);
+    return ok;
+}
+
 bool ndsAudioDldiInstall(void)
 {
     DldiHeader *header = (DldiHeader *)NDS_AUDIO_DLDI_ADDRESS;

@@ -725,8 +725,8 @@ static bool ndsAudioStorageReadMap(uint32_t offset,uint8_t *out,uint32_t bytes) 
     if(++calls==fail_at)return false;
     memset(out,(int)(offset/8192),bytes);return true;
 }
-static bool ntrcardRomRead(int dma,uint32_t offset,void *out,uint32_t bytes) {
-    assert(dma==-1);return ndsAudioStorageReadMap(offset,out,bytes);
+static bool ndsAudioDldiRomRead(uint32_t offset,void *out,uint32_t bytes) {
+    return ndsAudioStorageReadMap(offset,out,bytes);
 }
 ''' + function(source, "ndsAudioStorageReadRomParts") + "\n" +
           function(source, "ndsAudioStorageLetOthers") + "\n" +
@@ -1014,7 +1014,7 @@ static bool ndsAudioStorageReadMap(uint32_t offset, uint8_t *out, uint32_t bytes
         for (unsigned k = 0; come[i].at == reads && k < come[i].n; ++k) ndsAudioStorageGameHandler(NULL, next_game++);
     return true;
 }
-static bool ntrcardRomRead(int d, uint32_t o, void *p, uint32_t n) { (void)d; (void)o; (void)p; (void)n; return false; }
+static bool ndsAudioDldiRomRead(uint32_t o, void *p, uint32_t n) { (void)o; (void)p; (void)n; return false; }
 static void ndsAudioStorageServeGame(void);
 /* Nothing is read ahead here (the next test). */
 static uint32_t sAheadCount;
@@ -1094,7 +1094,7 @@ static NdsAudioStorageHealth health, *sHealth = &health;
 static uint32_t gNdsArm7StorageRequests, gNdsArm7StorageFailures, gNdsArm7StorageReads, gNdsArm7StorageBytes;
 static struct { uint32_t device_capacity; } env = {9};
 #define g_envAppNdsHeader (&env)
-static bool ntrcardOpen(void) { return true; }
+static bool ndsAudioStorageOpenSlot(void) { return true; }
 static void ntrcardClose(void) {}
 static bool ndsAudioStorageOpenMap(const NdsAudioStorageMap *map) { (void)map; return true; }
 static void pxiReply(PxiChannel c, uint32_t v) { (void)c; (void)v; assert(0); }
@@ -1127,7 +1127,7 @@ static bool ndsAudioStorageReadMap(uint32_t offset, uint8_t *out, uint32_t bytes
         else mailboxTrySend(&sStorageMailbox, message_of(come[i].line)); }
     if (reads == refuse_at) return false;
     memset(out, (int)(offset >> 16), bytes); return true; }
-static bool ntrcardRomRead(int d, uint32_t o, void *p, uint32_t n) { (void)d; (void)o; (void)p; (void)n; return false; }
+static bool ndsAudioDldiRomRead(uint32_t o, void *p, uint32_t n) { (void)o; (void)p; (void)n; return false; }
 static void ndsAudioStorageServeGame(void);
 static uint32_t sAhead[NDS_AUDIO_STORAGE_AHEAD_MAX], sAheadCount, sAheadDone;
 ''' + "\n".join(function(source, n) for n in (
@@ -1190,3 +1190,63 @@ int main(void) {
     return 0;
 }
 ''')
+
+
+def test_a_rom_whose_start_did_not_say_where_it_is():
+    """An SD driver that works through the card slot marks the slot as in use at the start, and
+    calico's ntrcardOpen takes the mark for its own: it said yes and refused every read. melonDS
+    starts a ROM this way when its DLDI image has no room left for it (2026-12-23). The slot is
+    put down and taken up again, and the ROM is known by its file table: a flash card, whose
+    slot answers with bytes of its own, gets the message instead."""
+    seven = (ROOT / "src/nds/arm7/nds_audio_main.c").read_text(encoding="utf-8")
+    nine = (ROOT / "src/nds/nds_audio_storage.c").read_text(encoding="utf-8")
+    run_c(r'''
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <string.h>
+#define NDS_CARD_FIRST 0x8000u
+#define NDS_STORAGE_SECTOR 512u
+/* calico's: the mark in the shared memory, and whether the library has set itself up. */
+static bool in_slot = true, marked, set_up; static unsigned opened, closed;
+static bool ntrcardOpen(void) { opened++; if (marked) return true; if (!in_slot) return false; marked = set_up = true; return true; }
+static void ntrcardClose(void) { closed++; marked = false; }
+static uint8_t sSectorBuffer[512];
+static bool ndsAudioDldiRomRead(uint32_t offset, void *out, uint32_t bytes) { assert(offset == 0x8000u && out == sSectorBuffer && bytes == 512u); return marked && set_up; }
+''' + function(seven, "ndsAudioStorageOpenSlot") + r'''
+static struct { uint32_t fat_rom_offset, fat_size; } header = {0x25bc00, 3829u * 8u};
+#define g_envAppNdsHeader (&header)
+static uint32_t card[128], sRomBytes = 0x8000000u; static bool gives = true;
+static uint8_t sStorageKept[2048] __attribute__((aligned(32)));
+static int ndsAudioStorageReadSync(uint32_t offset, void *out, uint32_t bytes, uint32_t tries) {
+    assert(offset == header.fat_rom_offset && bytes == 512u && tries == 2u); memcpy(out, card, bytes); return gives; }
+''' + function(nine, "ndsAudioStorageSlotHasUs") + r'''
+static void table(void) { for (unsigned i = 0; i < 64; i++) { card[2 * i] = 0x1dc800u + i * 0x4000u; card[2 * i + 1] = card[2 * i] + 0x3000u; } }
+int main(void) {
+    assert(ndsAudioStorageOpenSlot() && opened == 1u && !closed);          /* a card, or melonDS without an image */
+    marked = true; set_up = false; opened = 0u;                             /* marked for the SD driver */
+    assert(ndsAudioStorageOpenSlot() && opened == 2u && closed == 1u && set_up);
+    marked = false; in_slot = false; assert(!ndsAudioStorageOpenSlot());    /* the ARM9's */
+    table(); assert(ndsAudioStorageSlotHasUs());
+    card[7] = card[6]; assert(ndsAudioStorageSlotHasUs());                  /* an empty file */
+    card[9] = card[8] - 4u; assert(!ndsAudioStorageSlotHasUs());
+    table(); card[127] = 0x8000001u; assert(!ndsAudioStorageSlotHasUs());
+    memset(card, 0xff, sizeof(card)); assert(!ndsAudioStorageSlotHasUs());
+    memset(card, 0, sizeof(card)); assert(!ndsAudioStorageSlotHasUs());
+    for (unsigned i = 0; i < 128; i++) card[i] = 0xe59f0000u + i;           /* a menu's code */
+    assert(!ndsAudioStorageSlotHasUs());
+    table(); gives = false; assert(!ndsAudioStorageSlotHasUs());
+    gives = true; header.fat_size = 16u; memset(card + 4, 0xff, 496); assert(ndsAudioStorageSlotHasUs());
+    header.fat_size = 0u; assert(!ndsAudioStorageSlotHasUs());
+    return 0;
+}
+''')
+    halt = nine[nine.index("ndsAudioStorageInitHalt(uint32_t reason)"):]
+    halt = halt[:halt.index("\n}")]
+    texts = re.findall(r'ndsConsolePrintf\((.*?)\);', halt, re.S)
+    assert len(texts) == 4
+    for text in texts:              # ndsConsoleWriteV cuts a call off at 255 bytes, a row has 32 letters
+        whole = "".join(re.findall(r'"((?:[^"\\]|\\.)*)"', text)).replace(r"\x1b", "\x1b")
+        assert len(whole) < 255
+        for row in re.findall(r"\x1b\[\d+;(\d+)H([^\x1b]*)", whole):
+            assert int(row[0]) + len(row[1]) <= 32, row
