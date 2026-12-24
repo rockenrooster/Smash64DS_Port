@@ -107,7 +107,8 @@ void ndsBaseMPProcessResetMultiWallCount(void);
  * test whose bit is clear would find nothing. ndsMPNear answers the parts asked
  * for (WALLS, CEILS, FLOORS, CLIFF); ndsMPNearStep brackets a step, for which
  * answers are held; ndsMPNearOtherFloor asks of the bottom's sweep and every
- * floor but the one the object stands on. */
+ * floor but the one the object stands on; ndsMPNearStepAny asks for all of the
+ * four AdjNew tests at once, of a step that ends at `to`. */
 #define NDS_MP_NEAR_LWALL 0x01u
 #define NDS_MP_NEAR_RWALL 0x02u
 #define NDS_MP_NEAR_SIDE_CEIL 0x04u     /* the AdjNew wall tests' ceiling sweep */
@@ -121,6 +122,7 @@ void ndsBaseMPProcessResetMultiWallCount(void);
 u32 ndsMPNear(const MPCollData *coll_data, u32 parts);
 void ndsMPNearStep(sb32 is_step);
 sb32 ndsMPNearOtherFloor(const MPCollData *coll_data, s32 line_id);
+sb32 ndsMPNearStepAny(const MPCollData *coll_data, const Vec3f *to);
 sb32 ndsMPProcessCheckTestWallCollisionAdjNew(MPCollData *coll_data,
                                               u32 line_kind);
 void ndsBaseMPProcessSetMultiWallLineID(s32 line_id);

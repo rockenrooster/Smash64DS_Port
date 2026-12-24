@@ -2386,7 +2386,15 @@ sb32 itMainCommonProcReflector(GObj *item_gobj)
 }
 
 /* Generic source-owned runtime. These contain no per-item registry tables. */
+/* The steps that are the four tests and nothing else (nds_mp_step.h). */
+#include <nds/nds_mp_step.h>
+#define NDS_MP_STEP_itMapProcAllCheckCollEnd ndsMPProcessUpdateFree
+#define NDS_MP_STEP_itMapProcAllCheckCollisionFlag ndsMPProcessUpdateFree
+#define NDS_MP_STEP_itMapProcLRWallCheckFloor (mpProcessUpdateMain)
+#define mpProcessUpdateMain(coll_, step_, gobj_, flags_) \
+    NDS_MP_STEP_##step_((coll_), step_, (gobj_), (flags_))
 #include "../../decomp/BattleShip-main/decomp/src/it/itmap.c"
+#undef mpProcessUpdateMain
 #include <nds/nds_p4_contents.h>
 #include <nds/nds_p4.h>
 /* P4: the hit-collision proc an item registers is the dispatcher after the
