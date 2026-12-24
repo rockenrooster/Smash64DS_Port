@@ -1105,6 +1105,39 @@ NDS_RENDERER_COLD static void ndsRendererParticleSheetForget(u32 sheet)
            sizeof(sNdsRendererParticleAtlasBinding[sheet]));
 }
 
+/* A battle's end gives banks C and D back to the background, and the atlas
+ * stays: the winner's gleam, dust and confetti come from it. The sheets in those
+ * banks leave the look-up, so their images come from the coarser cells in A and
+ * B, and none is still to come. (Until 2026-12-24 they stayed in it, and what
+ * lay on them was not to be seen in Results: a bank that is no texture memory
+ * reads 0.) */
+NDS_RENDERER_COLD static void ndsRendererParticleSheetsReleaseRange(u32 lcd_lo,
+                                                                    u32 lcd_hi)
+{
+    u32 sheet;
+
+    if (sNdsParticleAnimHalf != FALSE)
+    {
+        ndsRendererParticleSheetForget(sNdsParticleAnimNextSheet);
+    }
+    ndsRendererParticleAnimationStop();
+    for (sheet = NDS_PARTICLE_QUAD_BASE_SHEETS; sheet < NDS_PARTICLE_SHEETS;
+         sheet++)
+    {
+        const u32 lcd = (u32)VRAM_A +
+            ((sNdsRendererParticleAtlasBinding[sheet].texture_format &
+              0xffffu) << 3);
+
+        if ((sNdsRendererParticleAtlasName[sheet] != 0) && (lcd >= lcd_lo) &&
+            (lcd < lcd_hi))
+        {
+            gNdsParticleQuadResidentSheets &= ~(1u << sheet);
+            ndsRendererParticleSheetForget(sheet);
+            sNdsParticleMaterialGen++;
+        }
+    }
+}
+
 /* A batch goes on with this texture. */
 static inline void ndsRendererParticleSoftStamp(u32 texture_name)
 {
