@@ -574,16 +574,44 @@ void ftParamSetStatUpdate(FTStruct *fp, u16 flags)
     }
 }
 
+#if NDS_1P_GAME
+extern u32 gSC1PGameBonusAttackIDCount[nFTStatusAttackIDEnumCount];
+extern u32 gSC1PGameBonusAttackIsSmashCount[2];
+extern u32 gSC1PGameBonusAttackGroundAirCount[2];
+extern u32 gSC1PGameBonusAttackIsProjectileCount[2];
+extern u32 gSC1PGameBonusDefendIDCount[nFTStatusAttackIDEnumCount];
+extern u32 gSC1PGameBonusDefendIsSmashCount[2];
+extern u32 gSC1PGameBonusDefendGroundAirCount[2];
+extern u32 gSC1PGameBonusDefendIsProjectileCount[2];
+#endif
+
+/* BattleShip ftparam.c:1687-1704: how often the player uses which attack, for
+ * the 1P Game's bonuses (sc1pgame.c sc1PGameAppendBonusStats). Statistics only,
+ * and nothing outside the 1P Game. Until 2026-12-23 neither this nor its
+ * counterpart below counted: ten bonuses could not be had, No Item could after
+ * a blow with one. */
 void ftParamUpdate1PGameAttackStats(FTStruct *fp, u16 flags)
 {
-    /* BattleShip ftparam.c:1687-1704 is statistics-only and, critically for
-     * P2-2, is a complete no-op outside 1P Game.  The old shim rewrote
-     * stat_flags to `flags` (normally zero) and incremented stat_count in VS,
-     * changing attack identity immediately after ftParamSetStatUpdate had set
-     * it.  P2-6 owns the missing 1P bonus counters; do not mutate gameplay
-     * state here in VS as a substitute for those counters. */
+#if NDS_1P_GAME
+    GMStatFlags next;
+
+    next.halfword = flags;
+    if ((fp->pkind != nFTPlayerKindDemo) &&
+        (gSCManagerBattleState->game_type == nSCBattleGameType1PGame) &&
+        (fp->player == gSCManagerSceneData.player) &&
+        (fp->stat_flags.attack_id != nFTStatusAttackIDNone) &&
+        (fp->stat_flags.attack_id != next.attack_id) &&
+        (fp->stat_flags.attack_id < nFTStatusAttackIDEnumCount))
+    {
+        gSC1PGameBonusAttackIDCount[fp->stat_flags.attack_id]++;
+        gSC1PGameBonusAttackIsSmashCount[fp->stat_flags.is_smash_attack]++;
+        gSC1PGameBonusAttackGroundAirCount[fp->stat_flags.ga]++;
+        gSC1PGameBonusAttackIsProjectileCount[fp->stat_flags.is_projectile]++;
+    }
+#else
     (void)fp;
     (void)flags;
+#endif
 }
 
 __attribute__((weak)) GObj *
@@ -2648,9 +2676,20 @@ void ftParamUpdate1PGameDamageStats(FTStruct *fp, s32 damage_player,
         {
             fp->damage_stat_flags.halfword = flags;
             fp->damage_stat_count = damage_stat_count;
-            /* The source's remaining body updates 1P bonus counters only.
-             * Those counters belong to P2-6 and are not present in the port;
-             * there is intentionally no VS-side substitute here. */
+#if NDS_1P_GAME
+            if ((gSCManagerBattleState->game_type == nSCBattleGameType1PGame) &&
+                (gSCManagerSceneData.player == damage_player) &&
+                (fp->damage_stat_flags.attack_id != nFTStatusAttackIDNone) &&
+                (fp->damage_stat_flags.attack_id < nFTStatusAttackIDEnumCount))
+            {
+                gSC1PGameBonusDefendIDCount[fp->damage_stat_flags.attack_id]++;
+                gSC1PGameBonusDefendIsSmashCount
+                    [fp->damage_stat_flags.is_smash_attack]++;
+                gSC1PGameBonusDefendGroundAirCount[fp->damage_stat_flags.ga]++;
+                gSC1PGameBonusDefendIsProjectileCount
+                    [fp->damage_stat_flags.is_projectile]++;
+            }
+#endif
         }
     }
 }
