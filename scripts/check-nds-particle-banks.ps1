@@ -136,7 +136,7 @@ if ($cameraHelper -notmatch
 if (([regex]::Matches($cameraHelper,
         'guMtxCatF\(look_at_f, projection_f, projection_f\)').Count -ne 1) -or
     ([regex]::Matches($runtime,
-        'ndsParticleSetCurrentCamera\(&right, &up\)').Count -ne 3)) {
+        'ndsParticleSetCurrentCamera\(&(pass\.)?right, &(pass\.)?up\)').Count -ne 3)) {
     throw 'Particle camera is no longer composed once per draw callback.'
 }
 if ($cameraHelper.Contains('gGMCameraMatrix') -or
@@ -570,7 +570,10 @@ if (([int64]$report.quads.atlas_width -ne 128) -or
     ([int64]$report.quads.base_sheets -ne 9) -or
     ([int64]$report.quads.animation_sheets -ne 8) -or
     ([int64]$report.quads.animation_texels -ne 67472) -or
-    ([int64]$report.quads.sheets -ne 17) -or
+    # 2026-12-24: three soft sheets behind them (QUAD_SOFT_SHEETS): 14 frames
+    # at twice the source's size, whose coarse cells stay where they are.
+    ([int64]$report.quads.soft_sheets -ne 3) -or
+    ([int64]$report.quads.sheets -ne 20) -or
     ([int64]$report.quads.atlas_bytes -ne
         ([int64]$report.quads.sheets * [int64]$report.quads.sheet_bytes)) -or
     ([int64]$report.quads.cell_cap -ne 64) -or
@@ -629,7 +632,7 @@ if (([int64]$report.quads.atlas_width -ne 128) -or
     # the animation rows 92 -> 108. P8 V5: an eighth animation sheet seats
     # StockSnap, PK Fire and Yoshi's egg: +7 rows in both bakes.
     ([int64]$report.quads.bytes -ne $(if ($yosterFlag -eq '1') { 41904 } else { 41328 })) -or
-    ([int64]$report.quads.frame_count -ne $(if ($yosterFlag -eq '1') { 193 } else { 192 })) -or
+    ([int64]$report.quads.frame_count -ne $(if ($yosterFlag -eq '1') { 207 } else { 206 })) -or
     (@($report.quads.admitted).Count -ne $(if ($yosterFlag -eq '1') { 56 } else { 55 })) -or
     # 7 -> 4 on 2026-08-14, and those four are QUAD_P1_DEFERRED rather than
     # packer casualties: 28/31/35/36 are reachable but outside the Mario-vs-Fox
@@ -1095,7 +1098,7 @@ foreach ($token in @(
     '(uintptr_t)&lGRPupupuParticleScriptBankLo',
     'ndsRendererHardwareWhispyNativeName(pc->texture_id)',
     'whispy_lean_source_frames |= 1u << pc->frame_id;',
-    'gNdsWhispyNativeTextureDrawCount += whispy_lean_draws',
+    'gNdsWhispyNativeTextureDrawCount += pass.whispy_lean_draws',
     'gNdsWhispyNativeTextureMask |=',
     'NDS_WHISPY_NATIVE_TEXTURE_2_FRAME_WIDTH',
     'NDS_WHISPY_NATIVE_TEXTURE_2_FRAME_HEIGHT *')) {
@@ -1139,8 +1142,7 @@ foreach ($token in @(
     'ndsRendererPrepareWhispyQuadState(',
     'ndsRendererWhispyFloatToFixed(',
     'NDS_RENDERER_WHISPY_PACKET_WORDS',
-    'DC_FlushRange(packet->words, word_count * sizeof(u32));',
-    'DMA_FIFO',
+    'ndsGxsCopy(packet->words, word_count);',
     'ARM946E-S has no FPU.',
     'NDS_RENDERER_WHISPY_COORD_SHIFT',
     'sNdsRendererWhispyPacket.lean_counters = TRUE;',
