@@ -513,6 +513,8 @@ extern GObj *efManagerDamageSpawnMDustMakeEffect(Vec3f *pos, s32 lr);
 extern GObj *efManagerStarRodSparkMakeEffect(Vec3f *pos, s32 lr);
 extern GObj *efManagerFireSparkMakeEffect(GObj *fighter_gobj);
 extern f32 syUtilsArcTan2(f32 y, f32 x);
+extern void itBoxContainerSmashMakeEffect(Vec3f *pos);
+extern void *gITManagerCommonData;
 
 /* ftparam.c:1783. The flames, the small shock and the script's hit spark throw
  * the position they were given away and walk the body: the next of the
@@ -647,6 +649,13 @@ static void *ndsFTParamMakeSourceEffect(GObj *fighter_gobj, FTStruct *fp,
     case nEFKindHealSparkles:
         return efManagerHealSparklesMakeEffect(pos);
     /* The source returns nothing for the rest. */
+    case nEFKindBoxSmash:
+        /* The barrel Donkey Kong breaks out of; its pieces are the crate's. */
+        if (gITManagerCommonData != NULL)
+        {
+            itBoxContainerSmashMakeEffect(pos);
+        }
+        return NULL;
     case nEFKindMusicNote:
         (void)efManagerMusicNoteMakeEffect(pos);
         return NULL;

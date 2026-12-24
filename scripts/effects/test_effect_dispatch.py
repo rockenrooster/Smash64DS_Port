@@ -22,8 +22,8 @@ OTHERWISE = {
     # a P4 content on Yoshi's code makes none
     'nEFKindYoshiEggEscape': ('fkind', 'NDS_P4_PARENT_KIND'),
 }
-# Made and drawn in a commit of their own: a barrel's pieces, Kirby's stone.
-LATER = {'nEFKindBoxSmash', '0x4C', '0x4D'}
+# Made in a commit of its own: Kirby's stone.
+LATER = {'0x4C', '0x4D'}
 
 
 def body(text, name, last):
