@@ -10,7 +10,7 @@ A clip that begins at a later frame makes only those of its earlier commands tha
 (ndsFtPoseSeekWhole): the same clips with every command made must give the same bits, then and for as long as they run.
 
 A clip of more tracks than the engine has places (four of the contents' clips) gives the places of tracks that only hold
-their joint where it is to the ones that move: it must look as the same clip without those joints' commands."""
+their joint still to the ones that move: each joint must look as in a clip that has room for it."""
 import pathlib
 import random
 import struct
@@ -312,20 +312,26 @@ def test_a_start_in_the_middle_is_as_if_every_command_was_made(tmp_path):
 
 def test_tracks_that_hold_a_joint_still_give_up_their_places(tmp_path):
     console, r = Console(*build(tmp_path)), random.Random(8)
-    still = struct.pack('<13H', 10 | 0x3f7 << 5, *[0] * 9, 0x8001, 60, 0)
-    for _ in range(5):
-        # 14 joints of nine tracks move; two more, of nine each, stay where they are: 144 tracks for 128 places.
-        moves = [i for i in r.sample(range(SLOTS), 16)]
-        held = sorted(moves)[:2]
+    scale = (512,) * 3 + (4,) * 3 + (4096,) * 3
+    for turn in range(8):
+        # 14 joints of nine tracks move; two more, of nine each, are held: 144 tracks for 128 places.
+        moves = r.sample(range(SLOTS), 16)
+        held = {i: [0] * 9 if turn % 2 else [r.randrange(-900, 901) for _ in range(9)] for i in sorted(moves)[:2]}
         streams = [b''] * SLOTS
         for i in moves:
             keys = [struct.pack('<10H', 10 | 0x3f7 << 5, *(r.randrange(-900, 901) & 0xffff for _ in range(9)))]
             for _ in range(6):
                 keys.append(struct.pack('<11H', 0x8000 | r.choice((2, 7, 9)) | 0x3f7 << 5, r.randint(4, 9),
                                         *(r.randrange(-900, 901) & 0xffff for _ in range(9))))
-            streams[i] = still if i in held else b''.join(keys) + bytes(2)
-        all_of_them = console.play(clip_of(streams), b'', 0.0, 1)[0]
-        assert any(all_of_them)
-        for i in held:
-            streams[i] = b''
-        assert all_of_them == console.play(clip_of(streams), b'', 0.0, 1)[0]
+            if i in held:
+                keys = [struct.pack('<10H', 10 | 0x3f7 << 5, *(v & 0xffff for v in held[i])), struct.pack('<2H', 0x8001, 60)]
+            streams[i] = b''.join(keys) + bytes(2)
+        got = console.play(clip_of(streams), b'', 0.0, 1)[0]
+        want = list(console.play(clip_of([b'' if i in held else s for i, s in enumerate(streams)]), b'', 0.0, 1)[0])
+        for tick in range(TICKS):
+            for i, values in held.items():
+                at = tick * (1 + 9 * SLOTS) + 1 + 9 * i
+                want[at:at + 9] = struct.unpack('<9I', struct.pack('<9f', *(v / k for v, k in zip(values, scale))))
+            # The GObj's frame is the last joint's that has one, which may be a held one: compare the joints.
+            row = slice(tick * (1 + 9 * SLOTS) + 1, (tick + 1) * (1 + 9 * SLOTS))
+            assert list(got[row]) == want[row], (turn, tick)

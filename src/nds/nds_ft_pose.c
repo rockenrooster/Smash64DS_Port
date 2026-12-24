@@ -1041,18 +1041,21 @@ u32 ndsFtPoseValue(const NdsFtPose *pose, const NdsFtPoseTrack *track, u32 *move
 /* A place in the full pool, or the spare one. Four of the contents' clips have
  * 129 to 138 tracks (Bowser's light throws, Crash's forward throw, Ike's second
  * jab), and until 2026-12-23 the last joints' stood still. Each of the four also
- * keeps whole joints where the status change has put them: such a track says
- * what its float says already, and once its joint has no command left but the
- * end, nothing will change that. It goes. */
+ * holds whole joints still from its first command to its end. Once a joint has
+ * no command left but the end, such a track has said all it will: the ones that
+ * say what the status change has put there already go first, then any, whose
+ * value the joint keeps from here. */
 static u32 __attribute__((noinline, cold))
 ndsFtPosePlaceOfStill(NdsFtPose *pose)
 {
     NdsFtPoseTracks *tracks = pose->tracks;
-    u32 e;
+    const u32 count = pose->entry_count;
+    u32 k;
     u32 i;
 
-    for (e = 0u; e < pose->entry_count; e++)
+    for (k = 0u; k < (2u * count); k++)
     {
+        const u32 e = (k < count) ? k : (k - count);
         NdsFtPoseJoint *joint = &pose->joints[e];
 
         /* No script, or commands of this tick still to come, or more later. */
@@ -1082,10 +1085,12 @@ ndsFtPosePlaceOfStill(NdsFtPose *pose)
                                             NDS_FT_POSE_KIND_LAST)) != 0u) ?
                 (u32)tracks->track[slot].word :
                 ndsFtPoseValue(pose, &tracks->track[slot], &moves);
-            if ((moves != 0u) || (value != *tracks->track[slot].dst))
+            if ((moves != 0u) ||
+                ((k < count) && (value != *tracks->track[slot].dst)))
             {
                 continue;
             }
+            *tracks->track[slot].dst = value;
             set->turn &= ~bit;
             set->other &= ~bit;
             set->fixed &= ~bit;
