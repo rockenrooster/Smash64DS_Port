@@ -36,7 +36,7 @@ def test_hud_blob_preserves_pixels(tmp_path):
 def test_hud_upload_flushes_each_dma_chunk(tmp_path):
     root = Path(__file__).resolve().parents[2]
     text = (root / "src/nds/nds_battle_hud.c").read_text()
-    body = text[text.index("static u16 *ndsBattleHudAlloc"):text.index("static u32 ndsBattleHudPrepare")]
+    body = text[text.index("static u32 sNdsBattleHudCopied["):text.index("static u32 ndsBattleHudPrepare")]
     code = r'''
 #include <assert.h>
 #include <stdint.h>
@@ -44,6 +44,7 @@ def test_hud_upload_flushes_each_dma_chunk(tmp_path):
 #include <string.h>
 typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32; typedef int SpriteSize;
 #define SpriteColorFormat_16Color 0
+#define NDS_BATTLE_HUD_EMBLEM_CELL 32u
 int oamSub; u32 flushed, copies; unsigned char memory[1024], visible[512];
 u16 *oamAllocateGfx(void *o, int size, int format) { (void)o;(void)size;(void)format;return (u16*)memory; }
 void DC_FlushRange(const void *p, u32 bytes) { assert(bytes<=512);memcpy(visible,p,bytes);flushed++; }
