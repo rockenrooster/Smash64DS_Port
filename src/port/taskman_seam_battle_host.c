@@ -847,6 +847,25 @@ u32 ndsHostBattleSpareTicks(void)
     return (left > rest) ? (left - rest) : 0u;
 }
 
+/* What of its own refreshes this frame has left, by the work it has done -- the waits
+ * are not in it -- the draw it still has to do, and what comes after a draw: 33K ticks
+ * in the median of 191 frames, 10K to 63K. The queue's room is not asked: a frame that
+ * has none of its own is a long one, whoever makes up for it. */
+#define NDS_BATTLE_AFTER_DRAW 33000u
+u32 ndsHostBattleOwnTicks(void)
+{
+    const u32 now = cpuGetTiming();
+    const u32 spent = (sNdsBattleDrawStart != 0u) ?
+        (now - sNdsBattleDrawStart) : 0u;
+    const u32 used = (now - gNdsBattleIterationStartTick) +
+        ((sNdsBattlePace.draw > spent) ? (sNdsBattlePace.draw - spent) : 0u) +
+        NDS_BATTLE_AFTER_DRAW;
+    const u32 all = NDS_BATTLE_VBLANK_TICKS * gNdsBattleFrameTicks;
+
+    return ((gNdsBattleIterationStartTick != 0u) && (used < all)) ?
+        (all - used) : 0u;
+}
+
 /* A led frame's phase and VBlanks, accounted when it is retired (bounded
  * pipelining, nds_platform.c ndsPlatformPresentLeadEnable). */
 static u32 sNdsBattlePlayableLeadPhase;

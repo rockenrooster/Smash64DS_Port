@@ -14,6 +14,7 @@
 #include <nds/nds_audio_bgm.h>
 #include <nds/nds_audio_fgm.h>
 #include <nds/nds_battle.h>
+#include <nds/nds_effect_quads.h>
 #include <nds/nds_effects.h>
 #include <nds/nds_ft_pose.h>
 #include <nds/nds_ifcommon_oam.h>
@@ -359,8 +360,19 @@ void ndsBattlePrepareSceneTextures(void)
      * texels and 32-byte palette now, after the large scene allocations;
      * first use must only bind the resident name. */
     (void)ndsRendererHardwarePrepareFoxGunTexture();
-    /* And the fighters' shadows', 256 bytes, for the first picture. */
-    ndsRendererAdapterPrepareShadows();
+    /* The hits' orbs, sparks and small shocks, and the fighters' shadow. A VS
+     * match, whose fighters need this room, brings them in its first ticks
+     * instead (ndsSCVSBattleEntryRetireStep). */
+    if (gSCManagerSceneData.scene_curr != nSCKindVSBattle)
+    {
+        u32 sheet;
+
+        ndsRendererAdapterPrepareShadows();
+        for (sheet = 0u; sheet < NDS_EFFECT_SHEET_FIRE; sheet++)
+        {
+            (void)ndsRendererHardwarePrepareEffectSheet(sheet);
+        }
+    }
     /* P2-2p8 Phase 1 slice 2c: LAST. The fighter texture admission (when
      * gNdsFtrLeanAdmit is set) packs around everything the scene placed above;
      * run before the reset, it was discarded by it. */
@@ -528,6 +540,18 @@ static void ndsSCVSBattleEntryRetireStep(void)
     switch (sNdsSCVSBattleEntryRetire)
     {
     case nNdsEntryRetireWait:
+        /* The shadow's 256 bytes and the hits' two common sheets, 6 KB, a sheet
+         * a tick: there is room for them once bank C is a texture slot, from the
+         * battle's first frame. (What finds none is asked for again when it is
+         * drawn.) */
+        ndsRendererAdapterPrepareShadows();
+        if ((sNdsSCVSBattleEntryRetireNext < NDS_EFFECT_SHEET_FIRE) &&
+            (ndsRendererHardwarePrepareEffectSheet(
+                 sNdsSCVSBattleEntryRetireNext) != FALSE))
+        {
+            sNdsSCVSBattleEntryRetireNext++;
+            return;
+        }
         /* An entry effect already playing at GO keeps drawing for a few frames
          * (Samus's three on Jungle/Zebes/Hyrule/Dream Land found its textures
          * gone, 2026-09-30), so the retirement waits for four ticks' presented
@@ -548,6 +572,7 @@ static void ndsSCVSBattleEntryRetireStep(void)
                 (gSCManagerBattleState->gkind == nGRKindSector) ? 1u : 0u;
         }
         sNdsSCVSBattleEntryRetire = nNdsEntryRetireRelease;
+        sNdsSCVSBattleEntryRetireNext = 0u;
         /* fall through */
     case nNdsEntryRetireRelease:
         sNdsSCVSBattleEntryRetireNext =

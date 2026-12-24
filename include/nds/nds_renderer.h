@@ -1723,6 +1723,14 @@ extern volatile u32 gNdsRendererShadowDrawCount;
 void ndsRendererAdapterPrepareShadows(void);
 void ndsRendererAdapterDrawShadows(const NDSRendererShadow *shadows, u32 count);
 void ndsRendererEndParticleQuads(void);
+/* The hit effects that are one quad each (nds/nds_effect_quads.h), in the open
+ * pass of quads. A sheet that is not resident is prepared outside of it. */
+struct NDSEffectQuad;
+extern u32 gNdsEffectSheetsResident;    /* a bit a sheet */
+extern u32 gNdsEffectSheetsScene;       /* the scene whose memory has them */
+s32 ndsRendererHardwarePrepareEffectSheet(u32 sheet);
+void ndsRendererSubmitEffectQuads(const struct NDSEffectQuad *quads,
+                                  u32 count);
 /* Nonzero for a particle pass whose source display sets a no-Z render mode
  * (efDisplayZPerspCLDProcDisplay's G_RM_CLD_SURF, efDisplayZPerspXLU's
  * G_RM_XLU_SURF): each batch the pass opens draws at the next foreground

@@ -1297,26 +1297,35 @@ static u32 ndsFtrLeanLookPutDiff(void *user, u32 index, u32 was, u32 now)
     return TRUE;
 }
 
-/* Learn the state ndsFtrLeanPlanLooks planned as a variant of the active list:
- * the words its looks change, without a list to compare with. Returns the code
- * to activate, or NONE when they do not fit a record. */
+/* Learn the state ndsFtrLeanPlanLooks planned as a variant of the list it found: the
+ * words its looks change, without a list to compare with. Returns the code to
+ * activate, or NONE when they do not fit a record. */
 u32 NDS_FIGHTER_PACKET_COLD_CODE
 ndsFtrLeanShowLooks(u32 battle_slot, const u32 *key)
 {
     static NDSFtrLeanLookDiff diff;
     NDSFtrLeanSlotState *s = &sNdsFtrLeanSlots[battle_slot];
-    const u32 e = s->active;
-    NDSFtrLeanEntryState *es = &s->entry[e];
-    NDSFighterPacket *packet = ndsFtrLeanEntryPacket(battle_slot, e);
-    const NDSFtrLeanRootRec *recs = ndsFtrLeanRootRecs(packet);
+    NDSFtrLeanEntryState *es;
+    NDSFighterPacket *packet;
+    const NDSFtrLeanRootRec *recs;
     NDSFighterPacketTexture textures[NDS_FIGHTER_PACKET_TEXTURE_MAX];
     NDSFtrLeanVariant *v;
     u32 used = 0u;
     u32 open = 0u;
     u32 last = 0u;
     u32 record;
+    u32 e = sNdsFtrLeanPlan.changed_in;
     u32 i;
 
+    if (e == NDS_FTR_LEAN_SPARE)
+    {
+        /* It changes places with the one that is not on the screen. */
+        e = s->active ^ 1u;
+        ndsFtrLeanSpareSwap(s, e);
+    }
+    es = &s->entry[e];
+    packet = ndsFtrLeanEntryPacket(battle_slot, e);
+    recs = ndsFtrLeanRootRecs(packet);
     /* The held list back at its base: the state its records are of. */
     if (es->variant_cur != 0u)
     {
@@ -2542,7 +2551,8 @@ void ndsFtrLeanPacketAgain(u32 battle_slot)
     }
 }
 
-u32 ndsFtrLeanPacketSteadyArm(u32 battle_slot, NDSFtrLeanSteadyList *list)
+u32 ndsFtrLeanPacketSteadyArm(u32 battle_slot, u32 set,
+                              NDSFtrLeanSteadyList *list)
 {
     NDSFtrLeanEntryState *state;
     NDSFighterPacket *packet = ndsFtrLeanActive(battle_slot, &state);
@@ -2553,11 +2563,35 @@ u32 ndsFtrLeanPacketSteadyArm(u32 battle_slot, NDSFtrLeanSteadyList *list)
     {
         return FALSE;
     }
+    state->set = (u16)set;
     list->packet = packet;
     list->projection = &packet->words[packet->projection_index];
     list->row3_shift = NDS_RENDERER_HW_WORLD_UNIT_SHIFT -
         ((state->vtx10 == 1u) ? 2u : ((state->vtx10 == 2u) ? 1u : 0u));
     return TRUE;
+}
+
+u32 ndsFtrLeanPacketSet(u32 battle_slot, u32 set)
+{
+    const NDSFtrLeanSlotState *const s = &sNdsFtrLeanSlots[battle_slot];
+    u32 has = nNDSFtrLeanSetNone;
+    u32 e;
+
+    for (e = 0u; e <= NDS_FTR_LEAN_SPARE; e++)
+    {
+        if ((s->entry[e].valid != 0u) && (s->entry[e].set == set) &&
+            ((e < NDS_FTR_LEAN_ENTRIES) ||
+             ((s->spare_buf != NULL) &&
+              (s->spare_gen == gNdsTaskmanHeapGeneration))))
+        {
+            if (e != s->active)
+            {
+                return nNDSFtrLeanSetHeld;
+            }
+            has = nNDSFtrLeanSetShown;
+        }
+    }
+    return has;
 }
 
 u32 ndsFtrLeanPacketSteady(u32 battle_slot, const NDSFtrLeanSteadyList *list)

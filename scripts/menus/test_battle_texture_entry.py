@@ -54,6 +54,7 @@ enum { nGRKindPupupu = 6 };
 static struct { int gkind; } *gSCManagerBattleState;
 enum { nNdsEntryRetireWait = 0 };
 #define NDS_DAMAGE_FLY_MDUST_ALL_BANDS 28u
+#define NDS_EFFECT_SHEET_FIRE 2u
 static u32 sNdsSCVSBattleEntryRetire, sNdsSCVSBattleEntryRetireNext, sNdsSCVSBattleEntryRootsRetired;
 static u32 gNdsSceneManagerCurrIsBattle;
 static int bank_registered, at_go, resets, sSC1PGameIsStartStage;
@@ -77,6 +78,7 @@ static int ndsRendererHardwarePrepareEntryEffectTextures(void) { step('E'); retu
 static int ndsRendererHardwarePrepareDamageSlashTextures(void) { step('L'); return TRUE; }
 static int ndsRendererHardwarePrepareDamageFlyMDustTextures(u32 limit) { CHECK(limit == NDS_DAMAGE_FLY_MDUST_ALL_BANDS); step('M'); return TRUE; }
 static int ndsRendererHardwarePrepareFoxGunTexture(void) { step('G'); return TRUE; }
+static int ndsRendererHardwarePrepareEffectSheet(u32 sheet) { step((char)('0' + sheet)); return TRUE; }
 static void ndsFtrLeanAdmitSceneTexturesReady(void) { step('A'); }
 static void ndsSCVSBattleBeginScenePlacement(void) {}
 static void mpCollisionSetPlayBGM(void) {}
@@ -99,14 +101,16 @@ int main(void)
             if (cases[i].kind == nSCKindVSBattle) ndsSCVSBattlePrepareBeforeTimer();
             runner_entry();
             if (!gNdsSceneManagerCurrIsBattle) { CHECK(resets == 0); continue; }
-            CHECK(resets == 1 && !strcmp(order, "CDRSWTPILHEMGA"));
+            /* A VS match brings the hits' sheets in its first ticks instead. */
+            const char *wanted = (cases[i].kind == nSCKindVSBattle) ? "CDRSWTPILHEMGA" : "CDRSWTPILHEMG01A";
+            CHECK(resets == 1 && !strcmp(order, wanted));
             /* Actual source GO callback: Metal/Zako defer only their music. */
             at_go = 1;
             const int stages[] = {nSC1PGameStageMMario, nSC1PGameStageZako, nSC1PGameStageLink};
             for (unsigned stage = 0; stage < sizeof(stages) / sizeof(stages[0]); stage++) {
                 gSCManagerSceneData.spgame_stage = stages[stage];
                 sc1PGameSetGameStart();
-                CHECK(resets == 1 && !strcmp(order, "CDRSWTPILHEMGA"));
+                CHECK(resets == 1 && !strcmp(order, wanted));
             }
         }
     }

@@ -47,7 +47,7 @@ typedef struct DldiHeader {
 static uint8_t driver[4096] __attribute__((aligned(32)));
 static struct { uint32_t dldi_features,dldi_io_type; } env;
 #define g_envExtraInfo (&env)
-static _Atomic unsigned active, overlap, callback_count, fail_at;
+static _Atomic unsigned active, overlap, callback_count, fail_at, slot_count;
 static bool simple(void) { return true; }
 static bool read_driver(sec_t sector,sec_t count,void *out) {
     assert(count <= 16);
@@ -61,6 +61,16 @@ static bool read_driver(sec_t sector,sec_t count,void *out) {
 static bool write_driver(sec_t sector,sec_t count,const void *in) {
     (void)in; uint8_t scratch[16*512]; return read_driver(sector,count,scratch);
 }
+/* The ROM read from the slot by the game itself: the SD driver may sit in the same one. */
+static bool ntrcardRomRead(int dma,uint32_t offset,void *out,uint32_t bytes) {
+    (void)dma;
+    if (atomic_fetch_add(&active,1)) atomic_fetch_add(&overlap,1);
+    for (unsigned i=0;i<8;++i) sched_yield();
+    memset(out,(int)(offset/512u),bytes);
+    atomic_fetch_add(&slot_count,1);
+    atomic_fetch_sub(&active,1);
+    return true;
+}
 void __real_armCopyMem32(void *dst,const void *src,size_t size) { memcpy(dst,src,size); }
 ''' + source + r'''
 static void *reader(void *arg) {
@@ -71,6 +81,14 @@ static void *reader(void *arg) {
 static void *writer(void *arg) {
     uint8_t buffer[65*512]={0}; (void)arg;
     for (unsigned i=0;i<40;++i) assert(((DldiHeader*)driver)->disc.writeSectors(9,65,buffer));
+    return NULL;
+}
+static void *slot(void *arg) {
+    uint8_t buffer[512]; (void)arg;
+    for (unsigned i=0;i<200;++i) {
+        assert(ndsAudioDldiRomRead(i*512u,buffer,sizeof(buffer)));
+        assert(buffer[0]==(uint8_t)i && buffer[511]==(uint8_t)i);
+    }
     return NULL;
 }
 int main(void) {
@@ -90,9 +108,11 @@ int main(void) {
     h->magic_num=0;assert(!ndsAudioDldiInstall());h->magic_num=DLDI_MAGIC_VAL;
     assert(ndsAudioDldiInstall() && gNdsArm7DldiSerialized);
     assert(ndsAudioDldiInstall() && sDldiOriginal.readSectors==read_driver);
-    pthread_t a,b;assert(!pthread_create(&a,NULL,reader,NULL));assert(!pthread_create(&b,NULL,writer,NULL));
-    assert(!pthread_join(a,NULL));assert(!pthread_join(b,NULL));
+    pthread_t a,b,c;assert(!pthread_create(&a,NULL,reader,NULL));assert(!pthread_create(&b,NULL,writer,NULL));
+    assert(!pthread_create(&c,NULL,slot,NULL));
+    assert(!pthread_join(a,NULL));assert(!pthread_join(b,NULL));assert(!pthread_join(c,NULL));
     assert(!overlap && callback_count==400 && gNdsArm7DldiReads==200 && gNdsArm7DldiWrites==200);
+    assert(slot_count==200);
     uint8_t buf[33*512];unsigned previous=callback_count;
     fail_at=previous+2;assert(!h->disc.readSectors(0,33,buf));assert(callback_count==previous+2);
     fail_at=0;

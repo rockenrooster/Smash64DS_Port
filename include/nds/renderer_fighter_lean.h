@@ -600,11 +600,11 @@ void ndsFtrLeanPlan(u32 battle_slot, u32 entry,
                     const NDSRendererNativeFighterRoot *inputs, u32 input_count,
                     u32 owner_slot, u32 use_low_detail, const void *asset_base,
                     NDSRendererStats *stats);
-/* A state whose list differs from the active one only in the textures its
+/* A state whose list differs from one the slot has only in the textures its
  * materials show (LOOKS, nds_renderer_native_lean_blocks.c): PlanLooks returns
  * the roots whose look must be walked first (WalkLooks: 0 or a decline), or
  * NDS_FTR_LEAN_NO_LOOKS; ShowLooks then learns the state as a
- * variant of the active list and returns the code to activate, or
+ * variant of that list and returns the code to activate, or
  * NDS_FTR_LEAN_ENTRY_NONE. */
 #define NDS_FTR_LEAN_NO_LOOKS 0xffffffffu
 u32 ndsFtrLeanPlanLooks(u32 battle_slot, const u32 *key,
@@ -681,7 +681,18 @@ typedef struct NDSFtrLeanSteadyList
     u32 *projection;
     u32 row3_shift;
 } NDSFtrLeanSteadyList;
-u32 ndsFtrLeanPacketSteadyArm(u32 battle_slot, NDSFtrLeanSteadyList *list);
+u32 ndsFtrLeanPacketSteadyArm(u32 battle_slot, u32 set,
+                              NDSFtrLeanSteadyList *list);
+/* Which of the slot's lists was armed for `set`, the display lists a draw names
+ * (ndsFtrSetOf): another than the one on the screen (it may be both: an eye that shuts
+ * can be a list of its own), that one alone, none. */
+enum
+{
+    nNDSFtrLeanSetNone = 0,
+    nNDSFtrLeanSetShown,
+    nNDSFtrLeanSetHeld
+};
+u32 ndsFtrLeanPacketSet(u32 battle_slot, u32 set);
 u32 ndsFtrLeanPacketSteady(u32 battle_slot, const NDSFtrLeanSteadyList *list);
 /* The active list shows the pictures its materials fold to (`material_key`, an entry
  * key's first word): TRUE when it holds them as one of its records. */

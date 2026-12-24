@@ -483,25 +483,15 @@ extern LBParticle *efManagerDustDashMakeEffect(Vec3f *pos, s32 lr, f32 scale);
 extern LBParticle *efManagerSparkleWhiteMultiExplodeMakeEffect(Vec3f *pos);
 extern LBParticle *efManagerFuraSparkleMakeEffect(Vec3f *pos);
 extern LBParticle *efManagerMusicNoteMakeEffect(Vec3f *pos);
-/* These five ALSO have weak stand-in definitions further down this file, which
- * NDS_SOURCE_EFFECTS_PARTICLE overrides from battleship_efmanager.c. The
- * attribute has to appear here, ahead of the calls below -- a plain
- * declaration followed by a weak definition after first use is unspecified
- * behaviour, and GCC says so. */
-extern __attribute__((weak)) LBParticle *
-efManagerDustExpandSmallMakeEffect(Vec3f *pos, f32 f_index);
-extern __attribute__((weak)) LBParticle *
-efManagerSparkleWhiteMakeEffect(Vec3f *pos);
-extern __attribute__((weak)) LBParticle *
-efManagerSparkleWhiteScaleMakeEffect(Vec3f *pos, f32 scale);
+extern LBParticle *efManagerDustExpandSmallMakeEffect(Vec3f *pos,
+                                                      f32 f_index);
+extern LBParticle *efManagerSparkleWhiteMakeEffect(Vec3f *pos);
+extern LBParticle *efManagerSparkleWhiteScaleMakeEffect(Vec3f *pos, f32 scale);
 extern LBParticle *ndsEFManagerChargeSparkleMakeEffect(Vec3f *pos);
-extern __attribute__((weak)) LBParticle *
-efManagerFlashMiddleMakeEffect(Vec3f *pos);
-/* The source makers of the kinds that used to fall to a stand-in below (BUGS.md
- * 1P, owner 2026-10-06: "Generic yellow/green/green ring VFX still played for
- * some effects. Need to audit against source"). Every one starts an efcommon
- * bank script that the generator has packed since 2026-10-04, when it began
- * refusing an unlisted public maker (scripts/generate_nds_particle_banks.py). */
+extern LBParticle *efManagerFlashMiddleMakeEffect(Vec3f *pos);
+/* Every one of these starts an efcommon bank script that the generator has
+ * packed since 2026-10-04, when it began refusing an unlisted public maker
+ * (scripts/generate_nds_particle_banks.py). */
 extern LBParticle *efManagerFlashSmallMakeEffect(Vec3f *pos);
 extern LBParticle *efManagerFlashLargeMakeEffect(Vec3f *pos);
 extern LBGenerator *efManagerRippleMakeEffect(Vec3f *pos);
@@ -510,246 +500,24 @@ extern LBGenerator *efManagerKirbyStarMakeEffect(Vec3f *pos);
 extern LBParticle *efManagerSparkleWhiteMultiMakeEffect(Vec3f *pos);
 extern LBParticle *efManagerHealSparklesMakeEffect(Vec3f *pos);
 extern LBParticle *efManagerEggBreakMakeEffect(Vec3f *pos);
-extern __attribute__((weak)) LBParticle *
-efManagerDamageNormalLightMakeEffect(Vec3f *pos, s32 player, s32 size,
-                                     sb32 is_static);
-
-/* THE PARTICLE-ONLY HALF OF THE SOURCE DISPATCH (ftparam.c:1892-2112).
- *
- * ftParamMakeEffect is the seam every motion-script effect command arrives at
- * -- ftmain.c:447 for nFTMotionEventEffect, ftmain.c:1139 for the collision
- * variant -- and it is how a fighter asks for running dust, landing dust,
- * flashes, sparkles and flame. The port's own switch below answers all of them
- * with one of seven untextured DS primitives, which is the whole of BUGS.md
- * "Correct VFX isn't played for various things (running foot dust VFX, ...)".
- * Mario and Fox request effects from it 178 times across their two motion
- * files and 106 of those are dust
- * (scripts/check-battle-playable-attack-effects.ps1).
- *
- * The real makers were here the entire time. Every one of them is defined in
- * the decomp efmanager.c that src/import/battleship_efmanager.c includes, and
- * unlike the thirty in that file's rename block they were never wrapped, so
- * they compile with their source bodies and --gc-sections was dropping them
- * only because nothing called them.
- *
- * WHAT IS NOT HERE IS DELIBERATE, for two separate reasons.
- *
- * These fall through because their source maker builds a DObj tree whose
- * geometry goes out as source effect display-list links, which the battle
- * hardware path does not submit -- routing them would trade a visible
- * primitive for nothing at all:
- *   ShockSmall, DamageFlyOrbs/Sparks/MDust, FireSpark, StarRodSpark
- * Same seam that kept the respawn platform invisible. Move a kind up here when
- * that path lands, not before.
- *
- * IMPACTWAVE LEFT THIS LIST ON 2026-08-02, and how that was settled matters
- * more than the kind itself. The exclusion rule was applied to it by reading
- * the SOURCE maker, which does build a DObj tree over effect DL links. But this
- * port OVERRIDES efManagerImpactWaveMakeEffect with a substitute drawing
- * nNDSVisualEffectImpactWave, a DL-link-18 visual-effect template the hardware
- * path does submit -- so the rule's premise was false for this kind, and
- * falling through is what cost the hard landing its shockwave while its dust
- * played. Check for a port override before assuming a kind is blocked here.
- *
- * ROUTING IT THEN "FAILED" THE DETAIL GATE, AND THAT WAS NOISE. The first run
- * threw "Horizontal detail region left_bush variation 22.379% is below required
- * 40.000%", which reads exactly like a 162-unit opaque disc flattening scenery,
- * and it was nearly reverted on that single arm. The owner asked whether their
- * own interaction with the emulator window had caused it. Re-running the SAME
- * change passed. assert-melonds-horizontal-detail samples a screenshot region,
- * and capture runs on an interactive desktop (docs/VERIFYING.md), so a
- * foregrounded window or a fighter standing in that region perturbs it. One
- * failing arm of a screenshot gate is a measurement, not a verdict: re-run the
- * candidate before believing it, exactly as an A/B would.
- *
- * And these fall through because P1 cannot request them, while linking their
- * maker would still cost .text -- which the taskman arena charges one-for-one
- * against the general heap, the scarcest thing this change set spends:
- *   DamageNormal, FlameLR/Random/Static, SparkleWhiteMulti, ChargeSparkle,
- *   HealSparkles, FlashSmall/Large, Psionic, ThunderAmp
- * Mario's and Fox's two motion files request seventeen distinct kinds
- * (scripts/check-battle-playable-attack-effects.ps1) and none of those are
- * among them; they belong to Ness, Samus, Kirby, Pikachu and Mewtwo. Each is
- * three lines from ftparam.c when its fighter lands. Adding one back also
- * needs ftParamGetEffectJointPosition (ftparam.c:1783) for the four that
- * rotate through attr->effect_joint_ids.
- *
- * Position is already resolved by ndsFTParamGetVisualPosition, which is the
- * source's own scatter / inverse-size / gmCollisionGetFighterPartsWorldPosition
- * arithmetic, so these cases are the source's right-hand sides verbatim. */
-/* BUGS.md fire burn, second half. These live only inside the imported
- * efmanager.c (2512/2579/2643) and are declared in no port header, so they are
- * declared here at their single point of use. Until now nothing referenced
- * them and --gc-sections dropped them entirely -- the linked ELF carried no
- * Flame symbol at all -- which is why routing to them is what makes them
- * exist, not merely what makes them run. */
+extern LBParticle *efManagerDamageNormalLightMakeEffect(Vec3f *pos, s32 player,
+                                                        s32 size,
+                                                        sb32 is_static);
 extern LBParticle *efManagerFlameLRMakeEffect(Vec3f *pos, s32 lr);
 extern LBParticle *efManagerFlameRandomMakeEffect(Vec3f *pos);
 extern LBParticle *efManagerFlameStaticMakeEffect(Vec3f *pos);
+extern GObj *efManagerShockSmallMakeEffect(Vec3f *pos);
+extern GObj *efManagerDamageSpawnOrbsMakeEffect(Vec3f *pos);
+extern GObj *efManagerDamageSpawnSparksMakeEffect(Vec3f *pos, s32 lr);
+extern GObj *efManagerDamageSpawnMDustMakeEffect(Vec3f *pos, s32 lr);
+extern GObj *efManagerStarRodSparkMakeEffect(Vec3f *pos, s32 lr);
+extern GObj *efManagerFireSparkMakeEffect(GObj *fighter_gobj);
+extern f32 syUtilsArcTan2(f32 y, f32 x);
 
-
-static sb32 ndsFTParamMakeSourceEffect(s32 effect_id, s32 lr, Vec3f *pos,
-                                       void **effect)
-{
-    switch (effect_id)
-    {
-    /* The fighter fire burn. The colanim scripts restored above issue FlameLR
-     * and FlameRandom; taking the real makers here is what stops them
-     * collapsing onto the generic HitFire burst in the substitute switch
-     * below. Bank script 0x12 (FlameLR) and 0x55 (FlameRandom/Static) are
-    * packed for exactly this. */
-    case nEFKindFlameLR:
-        *effect = efManagerFlameLRMakeEffect(pos, lr);
-        return TRUE;
-    case nEFKindFlameRandom:
-        *effect = efManagerFlameRandomMakeEffect(pos);
-        return TRUE;
-    case nEFKindFlameStatic:
-        *effect = efManagerFlameStaticMakeEffect(pos);
-        return TRUE;
-    case nEFKindDustLight:
-        *effect = efManagerDustLightMakeEffect(pos, lr, 1.0F);
-        return TRUE;
-    case nEFKindDustLightRapid:
-        *effect = efManagerDustLightMakeEffect(pos, lr, 2.0F);
-        return TRUE;
-    case nEFKindDustHeavyDouble:
-        *effect = efManagerDustHeavyDoubleMakeEffect(pos, lr, 1.0F);
-        return TRUE;
-    case nEFKindDustHeavyDoubleRapid:
-        *effect = efManagerDustHeavyDoubleMakeEffect(pos, lr, 1.7F);
-        return TRUE;
-    /* The hard landing's shockwave -- see the ImpactWave paragraph above for
-     * why this is not blocked on the DL-links seam. The source branches on
-     * ground vs air and passes the floor angle so the ring lies along the
-     * slope (ftparam.c:1966); this seam has no `fp`, so both arms take the
-     * substitute at rotate 0. Dream Land's surfaces under a hard landing are
-     * flat, so the angle term is zero there; thread it when a sloped stage
-     * lands rather than widening this signature now. */
-    case nEFKindImpactWave:
-        *effect = efManagerImpactWaveMakeEffect(pos, 4, 0.0F);
-        return TRUE;
-    /* Pikachu's Thunder self-hit burst. efdef.h names the kind outright --
-     * "Pikachu's Thunder self-hit" -- and the source Hit motion script
-     * dPikachuMainMotion_GettingThundered_0x1668 issues it when the descending
-     * head reaches Pikachu. ftparam.c answers it with this maker, which starts
-     * bank script 0x74.
-     *
-     * The substitute switch below used to swallow it into the generic
-     * HitElectric sprite shared with ShockSmall and Psionic, which is the whole
-     * of BUGS.md "Down-B blue self-hit explosion missing": the burst was not
-     * absent, it was replaced by a small generic spark. With no caller the
-     * maker was also dropped by --gc-sections, and the particle-bank seam
-     * derivation -- which reads efmanager.c for reachable makers -- never
-     * seeded 0x74, so the script was UNREACHABLE as well. Both halves are
-     * needed; generate_nds_particle_banks.py carries the other. */
-    case nEFKindThunderAmp:
-        *effect = efManagerThunderAmpMakeEffect(pos);
-        return TRUE;
-    case nEFKindDustHeavy:
-        *effect = efManagerDustHeavyMakeEffect(pos, lr);
-        return TRUE;
-    case nEFKindDustHeavyReverse:
-        *effect = efManagerDustHeavyMakeEffect(pos, -lr);
-        return TRUE;
-    case nEFKindDustExpandLarge:
-        pos->x += ((syUtilsRandFloat() * 160.0F) - 80.0F);
-        pos->y += ((syUtilsRandFloat() * 160.0F) - 80.0F);
-        *effect = efManagerDustExpandLargeMakeEffect(pos);
-        return TRUE;
-    case nEFKindDustExpandSmall:
-        *effect = efManagerDustExpandSmallMakeEffect(pos, 1.0F);
-        return TRUE;
-    case nEFKindDustDashSmall:
-        *effect = efManagerDustDashMakeEffect(pos, lr, 1.0F);
-        return TRUE;
-    case nEFKindDustDashLarge:
-        *effect = efManagerDustDashMakeEffect(pos, lr, 1.5F);
-        return TRUE;
-    case nEFKindSparkleWhite:
-        *effect = efManagerSparkleWhiteMakeEffect(pos);
-        return TRUE;
-    case nEFKindSparkleWhiteMultiExplode:
-        *effect = efManagerSparkleWhiteMultiExplodeMakeEffect(pos);
-        return TRUE;
-    case nEFKindSparkleWhiteScale:
-        *effect = efManagerSparkleWhiteScaleMakeEffect(pos, 1.0F);
-        return TRUE;
-    case nEFKindChargeSparkle:
-        *effect = ndsEFManagerChargeSparkleMakeEffect(pos);
-        return TRUE;
-    case nEFKindFuraSparkle:
-        *effect = efManagerFuraSparkleMakeEffect(pos);
-        return TRUE;
-    case nEFKindFlashMiddle:
-        *effect = efManagerFlashMiddleMakeEffect(pos);
-        return TRUE;
-    /* The source's expanding green circles (efdef.h: FlashSmall "plays when
-     * teching", FlashLarge "large expanding green circle") and the Ripple of
-     * Pikachu's Quick Attack and Ness's PSI Magnet. All three were answered by
-     * the generic green/yellow Wave ring below -- the owner's "generic ring"
-     * report (2026-10-06). The real makers draw from the global random stream
-     * like every particle script, as on N64, so a replay that reaches one of
-     * these kinds re-baselines its digest. */
-    case nEFKindFlashSmall:
-        *effect = efManagerFlashSmallMakeEffect(pos);
-        return TRUE;
-    case nEFKindFlashLarge:
-        *effect = efManagerFlashLargeMakeEffect(pos);
-        return TRUE;
-    case nEFKindRipple:
-        *effect = efManagerRippleMakeEffect(pos);
-        return TRUE;
-    /* Same audit: Ness's PSI sparkles (was the electric sprite), Kirby's
-     * landing star (was nothing at all), the white multi-sparkle and the heal
-     * sparkles (were the generic star), the egg shell (was a dust puff). */
-    case nEFKindPsionic:
-        *effect = efManagerPsionicMakeEffect(pos);
-        return TRUE;
-    case nEFKindKirbyStar:
-        *effect = efManagerKirbyStarMakeEffect(pos);
-        return TRUE;
-    case nEFKindSparkleWhiteMulti:
-        *effect = efManagerSparkleWhiteMultiMakeEffect(pos);
-        return TRUE;
-    case nEFKindHealSparkles:
-        *effect = efManagerHealSparklesMakeEffect(pos);
-        return TRUE;
-    case nEFKindEggBreak:
-        efManagerEggBreakMakeEffect(pos);
-        *effect = NULL;
-        return TRUE;
-    case nEFKindMusicNote:
-        efManagerMusicNoteMakeEffect(pos);
-        *effect = NULL;
-        return TRUE;
-    default:
-        return FALSE;
-    }
-}
-
-/* BUGS.md "Fighter burn flames spawn at the wrong places on the damaged
- * fighter." ftparam.c:1899-1912 has all three Flame kinds DISCARD the generic
- * effect position and call ftParamGetEffectJointPosition (ftparam.c:1783),
- * which advances fp->effect_joint_array_id, wraps at
- * ARRAY_COUNT(attr->effect_joint_ids), and resolves local {0,0,0} at the
- * selected joint. The burn is MEANT to walk the body; flames sharing one origin
- * is the defect, not the fix.
- *
- * This port had no such call, and the measurement (c131, 2026-08-12) found the
- * damage worse than a missing rotation. The position the shipped code actually
- * used read (1039.04, 0.000000, 0.000000) on every emission of a burn -- Y and Z
- * EXACTLY zero -- because ndsFTParamGetVisualPosition takes its early return
- * when the colanim's joint_id does not resolve and hands back the fighter's
- * root translate. Every flame spawned on the stage plane at the victim's feet.
- * The five source joints measured healthy over the same burn: ids 15, 20, 25, 9
- * and 12, Y from 110 to 338 and Z from -104 to +128.
- *
- * Source-exact, and deliberately placed in ftParamMakeEffect rather than in the
- * maker switch: ftParamMakeEffect already holds fighter_gobj, so no signature
- * widens and no global is needed, and the override then also covers the
- * NDS_SOURCE_EFFECTS_PARTICLE=0 substitute arm -- which the source's single
- * path implies and which a fix inside ndsFTParamMakeSourceEffect would miss. */
+/* ftparam.c:1783. The flames, the small shock and the script's hit spark throw
+ * the position they were given away and walk the body: the next of the
+ * fighter's five effect joints each time (measured on Mario: ids 15, 20, 25, 9
+ * and 12). */
 static void ndsFTParamGetEffectJointPosition(FTStruct *fp, Vec3f *pos)
 {
     FTAttributes *attr = fp->attr;
@@ -763,12 +531,9 @@ static void ndsFTParamGetEffectJointPosition(FTStruct *fp, Vec3f *pos)
     }
     pos->x = pos->y = pos->z = 0.0F;
 
-    /* The source indexes fp->joints[] unguarded. This port keeps the range
-     * check because an attribute table that has not been relocated yet reads as
-     * a wild id here, and the failure that produces is a wild pointer inside
-     * gmCollisionGetFighterPartsWorldPosition rather than a visible one. On a
-     * relocated fighter the check never fires and the behaviour is the
-     * source's. */
+    /* The source indexes fp->joints[] unguarded. An attribute table that has
+     * not been relocated yet reads as a wild id here, and would be a wild
+     * pointer inside gmCollisionGetFighterPartsWorldPosition. */
     joint_id = attr->effect_joint_ids[fp->effect_joint_array_id];
     if ((joint_id < 0) || (joint_id >= (s32)ARRAY_COUNT(fp->joints)) ||
         (fp->joints[joint_id] == NULL))
@@ -778,24 +543,147 @@ static void ndsFTParamGetEffectJointPosition(FTStruct *fp, Vec3f *pos)
     gmCollisionGetFighterPartsWorldPosition(fp->joints[joint_id], pos);
 }
 
+/* THE SOURCE'S DISPATCH (ftparam.c:1799-2112): every effect a motion or colour
+ * script names comes through here (ftmain.c:447, :1139), and goes to the
+ * source's own maker with the place, the side and the random draws it has
+ * there; src/import/battleship_efmanager.c compiles the makers. The position
+ * is resolved before (ndsFTParamGetVisualPosition). */
+static void *ndsFTParamMakeSourceEffect(GObj *fighter_gobj, FTStruct *fp,
+                                        s32 effect_id, s32 lr, Vec3f *pos)
+{
+    switch (effect_id)
+    {
+    case nEFKindDamageNormal:
+        ndsFTParamGetEffectJointPosition(fp, pos);
+        return efManagerDamageNormalLightMakeEffect(pos, fp->player, 10,
+                                                    FALSE);
+    case nEFKindFlameLR:
+        ndsFTParamGetEffectJointPosition(fp, pos);
+        return efManagerFlameLRMakeEffect(pos, lr);
+    case nEFKindFlameRandom:
+        ndsFTParamGetEffectJointPosition(fp, pos);
+        return efManagerFlameRandomMakeEffect(pos);
+    case nEFKindFlameStatic:
+        ndsFTParamGetEffectJointPosition(fp, pos);
+        return efManagerFlameStaticMakeEffect(pos);
+    case nEFKindShockSmall:
+        ndsFTParamGetEffectJointPosition(fp, pos);
+        return efManagerShockSmallMakeEffect(pos);
+    case nEFKindDustLight:
+        return efManagerDustLightMakeEffect(pos, lr, 1.0F);
+    case nEFKindDustLightRapid:
+        return efManagerDustLightMakeEffect(pos, lr, 2.0F);
+    case nEFKindDustHeavyDouble:
+        return efManagerDustHeavyDoubleMakeEffect(pos, lr, 1.0F);
+    case nEFKindDustHeavyDoubleRapid:
+        return efManagerDustHeavyDoubleMakeEffect(pos, lr, 1.7F);
+    case nEFKindDustHeavy:
+        return efManagerDustHeavyMakeEffect(pos, lr);
+    case nEFKindDustHeavyReverse:
+        return efManagerDustHeavyMakeEffect(pos, -lr);
+    case nEFKindDustExpandLarge:
+        pos->x += ((syUtilsRandFloat() * 160.0F) - 80.0F);
+        pos->y += ((syUtilsRandFloat() * 160.0F) - 80.0F);
+        return efManagerDustExpandLargeMakeEffect(pos);
+    case nEFKindDustExpandSmall:
+        return efManagerDustExpandSmallMakeEffect(pos, 1.0F);
+    case nEFKindDustDashSmall:
+        return efManagerDustDashMakeEffect(pos, lr, 1.0F);
+    case nEFKindDustDashLarge:
+        return efManagerDustDashMakeEffect(pos, lr, 1.5F);
+    case nEFKindDamageFlyOrbs:
+        return efManagerDamageSpawnOrbsMakeEffect(pos);
+    case nEFKindImpactWave:
+        /* Along the floor it stands on; level in the air. */
+        return efManagerImpactWaveMakeEffect(
+            pos, 4,
+            ((fp->ga == nMPKineticsGround) &&
+             (fp->coll_data.floor_line_id != -1) &&
+             (fp->coll_data.floor_line_id != -2)) ?
+                syUtilsArcTan2(-fp->coll_data.floor_angle.x,
+                               fp->coll_data.floor_angle.y) : 0.0F);
+    case nEFKindStarRodSpark:
+        return efManagerStarRodSparkMakeEffect(pos, -lr);
+    case nEFKindDamageFlySparks:
+        return efManagerDamageSpawnSparksMakeEffect(pos, lr);
+    case nEFKindDamageFlySparksReverse:
+        return efManagerDamageSpawnSparksMakeEffect(pos, -lr);
+    case nEFKindDamageFlyMDust:
+        return efManagerDamageSpawnMDustMakeEffect(pos, lr);
+    case nEFKindDamageFlyMDustReverse:
+        return efManagerDamageSpawnMDustMakeEffect(pos, -lr);
+    case nEFKindSparkleWhite:
+        return efManagerSparkleWhiteMakeEffect(pos);
+    case nEFKindSparkleWhiteMultiExplode:
+        return efManagerSparkleWhiteMultiExplodeMakeEffect(pos);
+    case nEFKindSparkleWhiteMulti:
+        return efManagerSparkleWhiteMultiMakeEffect(pos);
+    case nEFKindSparkleWhiteScale:
+        return efManagerSparkleWhiteScaleMakeEffect(pos, 1.0F);
+    case nEFKindQuakeMag0:
+    case nEFKindQuakeMag1:
+    case nEFKindQuakeMag2:
+        /* A fighter on show shakes no camera. */
+        return (fp->pkind != nFTPlayerKindDemo) ?
+            efManagerQuakeMakeEffect(effect_id - nEFKindQuakeMag0) : NULL;
+    case nEFKindPsionic:
+        return efManagerPsionicMakeEffect(pos);
+    case nEFKindFlashSmall:
+        return efManagerFlashSmallMakeEffect(pos);
+    case nEFKindFlashMiddle:
+        return efManagerFlashMiddleMakeEffect(pos);
+    case nEFKindFlashLarge:
+        return efManagerFlashLargeMakeEffect(pos);
+    case nEFKindFuraSparkle:
+        return efManagerFuraSparkleMakeEffect(pos);
+    case nEFKindKirbyStar:
+        return efManagerKirbyStarMakeEffect(pos);
+    case nEFKindChargeSparkle:
+        return ndsEFManagerChargeSparkleMakeEffect(pos);
+    case nEFKindThunderAmp:
+        return efManagerThunderAmpMakeEffect(pos);
+    case nEFKindRipple:
+        return efManagerRippleMakeEffect(pos);
+    case nEFKindHealSparkles:
+        return efManagerHealSparklesMakeEffect(pos);
+    /* The source returns nothing for the rest. */
+    case nEFKindMusicNote:
+        (void)efManagerMusicNoteMakeEffect(pos);
+        return NULL;
+    case nEFKindEggBreak:
+        (void)efManagerEggBreakMakeEffect(pos);
+        return NULL;
+    case nEFKindYoshiEggEscape:
+        /* RollF and RollB: the egg that stands for Yoshi's hidden body. A P4
+         * content aliasing Yoshi makes none (Remix's yoshi_shield_fix_5 adds
+         * J Yoshi only). */
+        if (fp->fkind == NDS_P4_PARENT_KIND(fp, nFTKindYoshi))
+        {
+            (void)efManagerYoshiEggEscapeMakeEffect(fighter_gobj);
+        }
+        return NULL;
+    case nEFKindFireSpark:
+        (void)efManagerFireSparkMakeEffect(fighter_gobj);
+        return NULL;
+    default:
+        return NULL;
+    }
+}
 
 void *ftParamMakeEffect(GObj *fighter_gobj, s32 effect_id, s32 joint_id,
                         Vec3f *effect_pos, Vec3f *effect_scatter, s32 lr,
                         sb32 is_scale_pos, u32 arg7)
 {
+    FTStruct *fp = (fighter_gobj != NULL) ? ftGetStruct(fighter_gobj) : NULL;
     Vec3f pos;
     Vec3f charge_effect_pos;
-    GObj *effect_gobj = NULL;
 
     (void)arg7;
-    /* BUGS.md "Missing fire burn effects": decide whether the Flame family is
-     * reachable in P1 before adding it to P1_PARTICLE_SEAMS. The alias below
-     * collapses FlameLR/FlameRandom/FlameStatic AND FireSpark onto one
-     * substitute, and only FireSpark is currently a listed seam, so a single
-     * combined counter could not tell "the burn is requested and substituted"
-     * from "only FireSpark ever arrives". Count them apart. */
-    /* Enumerate WHICH effect kinds the fire path actually requests, instead of
-     * testing one hypothesis per build. 128 bits as four readable scalars. */
+    if ((fp == NULL) || (fp->attr == NULL))
+    {
+        return NULL;
+    }
+    /* Which kinds a match asks for: 128 bits in four scalars. */
     if (((u32)effect_id) < 128u)
     {
         u32 bit = 1u << (((u32)effect_id) & 31u);
@@ -816,322 +704,35 @@ void *ftParamMakeEffect(GObj *fighter_gobj, s32 effect_id, s32 joint_id,
      * fighter-specific hand joint and local X offset before the generic effect
      * position resolver runs. The colanim script intentionally names joint 0;
      * this override is the source contract that moves the sparkle to the hand. */
-    if ((effect_id == nEFKindChargeSparkle) && (fighter_gobj != NULL))
+    if (effect_id == nEFKindChargeSparkle)
     {
-        FTStruct *charge_fp = ftGetStruct(fighter_gobj);
-
-        if (charge_fp != NULL)
+        charge_effect_pos.y = 0.0F;
+        charge_effect_pos.z = 0.0F;
+        switch (fp->fkind)
         {
-            charge_effect_pos.y = 0.0F;
-            charge_effect_pos.z = 0.0F;
-            switch (charge_fp->fkind)
-            {
-            case nFTKindSamus:
-                joint_id = 16;
-                charge_effect_pos.x = 180.0F;
-                effect_pos = &charge_effect_pos;
-                break;
-            case nFTKindDonkey:
-            case nFTKindGDonkey:
-                joint_id = 16;
-                charge_effect_pos.x = 100.0F;
-                effect_pos = &charge_effect_pos;
-                break;
-            case nFTKindKirby:
-                joint_id = 16;
-                charge_effect_pos.x = 50.0F;
-                effect_pos = &charge_effect_pos;
-                break;
-            default:
-                break;
-            }
+        case nFTKindSamus:
+            joint_id = 16;
+            charge_effect_pos.x = 180.0F;
+            effect_pos = &charge_effect_pos;
+            break;
+        case nFTKindDonkey:
+        case nFTKindGDonkey:
+            joint_id = 16;
+            charge_effect_pos.x = 100.0F;
+            effect_pos = &charge_effect_pos;
+            break;
+        case nFTKindKirby:
+            joint_id = 16;
+            charge_effect_pos.x = 50.0F;
+            effect_pos = &charge_effect_pos;
+            break;
+        default:
+            break;
         }
     }
     ndsFTParamGetVisualPosition(fighter_gobj, joint_id, effect_pos,
                                 effect_scatter, is_scale_pos, &pos);
-    /* The source's Flame override, ahead of BOTH dispatch arms. See
-     * ndsFTParamGetEffectJointPosition for why it lives here and what the
-     * generic position it replaces was measured to be. */
-    if ((effect_id == nEFKindFlameLR) || (effect_id == nEFKindFlameRandom) ||
-        (effect_id == nEFKindFlameStatic))
-    {
-        FTStruct *flame_fp =
-            (fighter_gobj != NULL) ? ftGetStruct(fighter_gobj) : NULL;
-
-        if ((flame_fp != NULL) && (flame_fp->attr != NULL))
-        {
-            ndsFTParamGetEffectJointPosition(flame_fp, &pos);
-        }
-    }
-    /* ftparam.c:1894: the normal hit spark at the source's fixed size 10. Its
-     * bank script is picked by the requesting fighter's player
-     * (dEFManagerDamageNormalLightIDs), which the seam below does not carry;
-     * the generic HitNormal star stood in for it. */
-    if ((effect_id == nEFKindDamageNormal) && (fighter_gobj != NULL))
-    {
-        return efManagerDamageNormalLightMakeEffect(
-            &pos, ftGetStruct(fighter_gobj)->player, 10, FALSE);
-    }
-    {
-        void *source_effect = NULL;
-
-        if (ndsFTParamMakeSourceEffect(effect_id, lr, &pos,
-                                       &source_effect) != FALSE)
-        {
-            return source_effect;
-        }
-    }
-    switch (effect_id)
-    {
-    case nEFKindDamageNormal:
-        effect_gobj = ndsEFManagerMakeVisualEffect(
-            nNDSVisualEffectHitNormal, &pos, 0.8F, lr, NULL);
-        break;
-    /* The three Flame kinds now take their real makers above and never reach
-     * here at NDS_SOURCE_EFFECTS_PARTICLE=1. They are NOT dead: the flag is
-     * switchable to 0 for attribution A/Bs, and that arm has no other route to
-     * a fire burn. Deleting them would silently drop the burn from the arm
-     * least likely to be looked at. */
-    case nEFKindFlameLR:
-    case nEFKindFlameRandom:
-    case nEFKindFlameStatic:
-    case nEFKindFireSpark:
-        effect_gobj = ndsEFManagerMakeVisualEffect(
-            nNDSVisualEffectHitFire, &pos, 0.7F, lr, NULL);
-        break;
-    case nEFKindShockSmall:
-    case nEFKindPsionic:
-    /* ThunderAmp takes its real maker above at
-     * NDS_SOURCE_EFFECTS_PARTICLE=1 and never reaches here. Kept for the
-     * same reason the Flame kinds are: the flag is switchable to 0 for
-     * attribution A/Bs, and that arm has no other route to a self-hit burst. */
-    case nEFKindThunderAmp:
-        effect_gobj = ndsEFManagerMakeVisualEffect(
-            nNDSVisualEffectHitElectric, &pos, 0.7F, lr, NULL);
-        break;
-    case nEFKindDustLight:
-    case nEFKindDustLightRapid:
-        effect_gobj = ndsEFManagerMakeVisualEffect(
-            nNDSVisualEffectDust, &pos, 0.65F, lr, NULL);
-        break;
-    case nEFKindDustHeavyDouble:
-    case nEFKindDustHeavyDoubleRapid:
-        effect_gobj = ndsEFManagerMakeVisualEffect(
-            nNDSVisualEffectDust, &pos, 1.0F, lr, NULL);
-        pos.x += (f32)lr * 110.0F;
-        (void)ndsEFManagerMakeVisualEffect(nNDSVisualEffectDust, &pos,
-                                           0.8F, -lr, NULL);
-        break;
-    case nEFKindDustHeavy:
-    case nEFKindDustHeavyReverse:
-        effect_gobj = ndsEFManagerMakeVisualEffect(
-            nNDSVisualEffectDust, &pos, 1.0F,
-            (effect_id == nEFKindDustHeavyReverse) ? -lr : lr, NULL);
-        break;
-    case nEFKindDustExpandLarge:
-        effect_gobj = ndsEFManagerMakeVisualEffect(
-            nNDSVisualEffectDust, &pos, 1.35F, lr, NULL);
-        break;
-    case nEFKindDustExpandSmall:
-        effect_gobj = ndsEFManagerMakeVisualEffect(
-            nNDSVisualEffectDust, &pos, 0.7F, lr, NULL);
-        break;
-    case nEFKindDustDashSmall:
-    case nEFKindDustDashLarge:
-        effect_gobj = ndsEFManagerMakeVisualEffect(
-            nNDSVisualEffectDust, &pos,
-            (effect_id == nEFKindDustDashLarge) ? 1.25F : 0.9F,
-            lr, NULL);
-        break;
-    case nEFKindDamageFlyOrbs:
-    case nEFKindStarRodSpark:
-    case nEFKindDamageFlySparks:
-    case nEFKindDamageFlySparksReverse:
-        effect_gobj = ndsEFManagerMakeVisualEffect(
-            nNDSVisualEffectSparkle, &pos, 0.65F, lr, NULL);
-        break;
-    case nEFKindDamageFlyMDust:
-    case nEFKindDamageFlyMDustReverse:
-        effect_gobj = ndsEFManagerMakeVisualEffect(
-            nNDSVisualEffectDust, &pos, 0.55F, lr, NULL);
-        break;
-    case nEFKindImpactWave:
-    case nEFKindRipple:
-        effect_gobj = ndsEFManagerMakeVisualEffect(
-            nNDSVisualEffectImpactWave, &pos, 0.9F, lr, NULL);
-        break;
-    case nEFKindSparkleWhite:
-    case nEFKindSparkleWhiteMultiExplode:
-    case nEFKindSparkleWhiteMulti:
-    case nEFKindSparkleWhiteScale:
-    case nEFKindFuraSparkle:
-    case nEFKindChargeSparkle:
-    case nEFKindHealSparkles:
-        effect_gobj = ndsEFManagerMakeVisualEffect(
-            nNDSVisualEffectSparkle, &pos, 0.75F, lr, NULL);
-        break;
-    case nEFKindFlashSmall:
-    case nEFKindFlashMiddle:
-    case nEFKindFlashLarge:
-        effect_gobj = ndsEFManagerMakeVisualEffect(
-            nNDSVisualEffectImpactWave, &pos,
-            (effect_id == nEFKindFlashLarge) ? 1.3F : 0.8F, lr, NULL);
-        break;
-    case nEFKindMusicNote:
-        effect_gobj = ndsEFManagerMakeVisualEffect(
-            nNDSVisualEffectCoin, &pos, 0.65F, lr, NULL);
-        break;
-    case nEFKindEggBreak:
-        effect_gobj = ndsEFManagerMakeVisualEffect(
-            nNDSVisualEffectDust, &pos, 0.8F, lr, NULL);
-        break;
-    case nEFKindYoshiEggEscape:
-        {
-            FTStruct *fp = (fighter_gobj != NULL) ?
-                ftGetStruct(fighter_gobj) : NULL;
-
-            /* BattleShip ftparam.c:2100-2105. RollF/RollB request the egg that
-             * deliberately replaces Yoshi's hidden body. Keep the source
-             * maker as the owner; the compat switch previously dropped this
-             * kind entirely, which let the linker collect the constructor.
-             * A P4 content aliasing Yoshi makes none (Remix's
-             * yoshi_shield_fix_5 adds J Yoshi only). */
-            if ((fp != NULL) &&
-                (fp->fkind == NDS_P4_PARENT_KIND(fp, nFTKindYoshi)))
-            {
-                (void)efManagerYoshiEggEscapeMakeEffect(fighter_gobj);
-            }
-        }
-        break;
-    case nEFKindQuakeMag0:
-        return efManagerQuakeMakeEffect(0);
-    case nEFKindQuakeMag1:
-        return efManagerQuakeMakeEffect(1);
-    case nEFKindQuakeMag2:
-        return efManagerQuakeMakeEffect(2);
-    default:
-        break;
-    }
-    return effect_gobj;
-}
-
-static f32 ndsVisualDamageScale(s32 size, f32 base, f32 step)
-{
-    if (size < 0)
-    {
-        size = 0;
-    }
-    else if (size > 40)
-    {
-        size = 40;
-    }
-    return base + ((f32)size * step);
-}
-
-__attribute__((weak)) LBParticle *efManagerFlashMiddleMakeEffect(Vec3f *pos)
-{
-    (void)ndsEFManagerMakeVisualEffect(nNDSVisualEffectImpactWave, pos,
-                                       0.8F, 1, NULL);
-    return NULL;
-}
-
-__attribute__((weak)) LBParticle *
-efManagerSparkleWhiteScaleMakeEffect(Vec3f *pos, f32 scale)
-{
-    (void)ndsEFManagerMakeVisualEffect(nNDSVisualEffectSparkle, pos,
-                                       scale, 1, NULL);
-    return NULL;
-}
-
-__attribute__((weak)) LBParticle *
-efManagerDustExpandSmallMakeEffect(Vec3f *pos, f32 f_index)
-{
-    (void)ndsEFManagerMakeVisualEffect(nNDSVisualEffectDust, pos,
-                                       0.65F * f_index, 1, NULL);
-    return NULL;
-}
-
-__attribute__((weak)) LBParticle *efManagerFireGrindMakeEffect(Vec3f *pos)
-{
-    (void)ndsEFManagerMakeVisualEffect(nNDSVisualEffectHitFire, pos,
-                                       0.55F, 1, NULL);
-    return NULL;
-}
-
-__attribute__((weak)) LBParticle *efManagerSparkleWhiteMakeEffect(Vec3f *pos)
-{
-    (void)ndsEFManagerMakeVisualEffect(nNDSVisualEffectSparkle, pos,
-                                       0.75F, 1, NULL);
-    return NULL;
-}
-
-__attribute__((weak)) LBParticle *
-efManagerDamageNormalLightMakeEffect(Vec3f *pos, s32 player, s32 size,
-                                     sb32 is_static)
-{
-    NDS_FREEZE_DIAGNOSTICS_MARK(NDS_FREEZE_BREADCRUMB_EFFECT_SPAWN);
-    ndsFxEffectCensusRecord(
-        NDS_FX_EF_MANAGER_DAMAGE_NORMAL_LIGHT_MAKE_EFFECT,
-        NDS_FX_SUBSTITUTE);
-    (void)pos; (void)player; (void)size; (void)is_static;
-    return NULL;
-}
-
-__attribute__((weak)) LBParticle *
-efManagerDamageNormalHeavyMakeEffect(Vec3f *pos, s32 player, s32 size)
-{
-    NDS_FREEZE_DIAGNOSTICS_MARK(NDS_FREEZE_BREADCRUMB_EFFECT_SPAWN);
-    ndsFxEffectCensusRecord(
-        NDS_FX_EF_MANAGER_DAMAGE_NORMAL_HEAVY_MAKE_EFFECT,
-        NDS_FX_SUBSTITUTE);
-    (void)pos; (void)player; (void)size;
-    return NULL;
-}
-
-/* NOT the owner's "orange ball", and the correction is worth keeping because it
- * was asserted from memory and refuted by the source in one lookup. This seam
- * was briefly halved on the claim that Mario's forward smash is a flame attack.
- * It is not: nothing under src/ft/ftchar/ftmario sets an element field at all,
- * and Mario's ONLY fire-element source is Special N, whose fireball is a WEAPON
- * whose element comes from attr->element (wpmanager.c:197) and which reaches
- * this function through the weapon switch at ftmain.c:2770, not the fighter one
- * at ftmain.c:2715. A side-A attack is normal-element and never arrives here.
- *
- * The scale left alone at the source-derived value. The owner filed an orange
- * ball on side-A hits; normal-element hits go to the source particles under
- * NDS_TASK39_FX_SPRITES, which is where that row has to be answered. */
-__attribute__((weak)) LBParticle *efManagerDamageFireMakeEffect(Vec3f *pos,
-                                                               s32 size)
-{
-    (void)ndsEFManagerMakeVisualEffect(
-        nNDSVisualEffectHitFire, pos,
-        ndsVisualDamageScale(size, 0.60F, 0.03F), 1, NULL);
-    return NULL;
-}
-
-__attribute__((weak)) LBParticle *
-efManagerDamageElectricMakeEffect(Vec3f *pos, s32 size)
-{
-    (void)ndsEFManagerMakeVisualEffect(
-        nNDSVisualEffectHitElectric, pos,
-        ndsVisualDamageScale(size, 0.55F, 0.03F), 1, NULL);
-    return NULL;
-}
-
-__attribute__((weak)) LBParticle *efManagerDamageCoinMakeEffect(Vec3f *pos)
-{
-    (void)ndsEFManagerMakeVisualEffect(nNDSVisualEffectCoin, pos,
-                                       0.75F, 1, NULL);
-    return NULL;
-}
-
-__attribute__((weak)) LBParticle *efManagerSetOffMakeEffect(Vec3f *pos,
-                                                           s32 size)
-{
-    (void)ndsEFManagerMakeVisualEffect(
-        nNDSVisualEffectImpactWave, pos,
-        ndsVisualDamageScale(size, 0.55F, 0.03F), 1, NULL);
-    return NULL;
+    return ndsFTParamMakeSourceEffect(fighter_gobj, fp, effect_id, lr, &pos);
 }
 
 /* The real one comes with battleship_ftcommon_hammer.c, which imports
