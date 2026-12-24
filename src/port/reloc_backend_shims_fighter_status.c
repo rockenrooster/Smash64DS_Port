@@ -1569,9 +1569,26 @@ void mpCommonRunDefaultCollision(MPCollData *coll_data, GObj *gobj,
         return;
     }
     NDS_DIAG(gNdsCollisionRuntimeDiagnostics.default_run_calls++);
-    /* Floor acquisition/resolution is graduated first.  The O2R wall runner
-     * does not yet populate source line/angle state, so entering those source
-     * branches here would be less faithful than leaving them deferred. */
+    /* mp/mpcommon.c:1177. What appears -- a shot, an item, a fighter let go --
+     * is pushed out of the walls and the ceiling, then put on the floor. Until
+     * 2026-12-23 only the floor was asked, and a fireball thrown against a wall
+     * began inside or behind it. */
+    if (mpProcessCheckTestLWallCollisionAdjNew(coll_data) != FALSE)
+    {
+        mpProcessRunLWallCollisionAdjNew(coll_data);
+    }
+    if (mpProcessCheckTestRWallCollisionAdjNew(coll_data) != FALSE)
+    {
+        mpProcessRunRWallCollisionAdjNew(coll_data);
+    }
+    if (mpProcessCheckTestCeilCollisionAdjNew(coll_data) != FALSE)
+    {
+        mpProcessRunCeilCollisionAdjNew(coll_data);
+        if ((coll_data->mask_stat & MAP_FLAG_CEIL) != 0u)
+        {
+            mpProcessRunCeilEdgeAdjust(coll_data);
+        }
+    }
     if (mpProcessRunFloorCollisionAdjNewNULL(coll_data) != FALSE)
     {
         mpProcessSetCollideFloor(coll_data);
