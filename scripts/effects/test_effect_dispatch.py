@@ -22,8 +22,6 @@ OTHERWISE = {
     # a P4 content on Yoshi's code makes none
     'nEFKindYoshiEggEscape': ('fkind', 'NDS_P4_PARENT_KIND'),
 }
-# Made in a commit of its own: Kirby's stone.
-LATER = {'0x4C', '0x4D'}
 
 
 def body(text, name, last):
@@ -75,7 +73,7 @@ def tables():
 def test_the_port_knows_every_number_the_source_does():
     source, port = tables()
     source.pop('nEFKindCrashTheGame')       # its maker waits on a particle no script has
-    assert len(source) == 46 and set(port) == set(source) - LATER
+    assert len(source) == 46 and set(port) == set(source)
 
 
 def test_each_number_goes_to_the_sources_maker():

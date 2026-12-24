@@ -513,6 +513,8 @@ extern GObj *efManagerDamageSpawnMDustMakeEffect(Vec3f *pos, s32 lr);
 extern GObj *efManagerStarRodSparkMakeEffect(Vec3f *pos, s32 lr);
 extern GObj *efManagerFireSparkMakeEffect(GObj *fighter_gobj);
 extern f32 syUtilsArcTan2(f32 y, f32 x);
+extern LBParticle *func_ovl2_801031E0(Vec3f *pos);
+extern LBParticle *func_ovl2_80103280(Vec3f *pos);
 extern void itBoxContainerSmashMakeEffect(Vec3f *pos);
 extern void *gITManagerCommonData;
 
@@ -646,6 +648,11 @@ static void *ndsFTParamMakeSourceEffect(GObj *fighter_gobj, FTStruct *fp,
         return efManagerThunderAmpMakeEffect(pos);
     case nEFKindRipple:
         return efManagerRippleMakeEffect(pos);
+    case 0x4C:
+        /* Kirby turns to stone, and back: scripts 2 and 5 of his own bank. */
+        return func_ovl2_801031E0(pos);
+    case 0x4D:
+        return func_ovl2_80103280(pos);
     case nEFKindHealSparkles:
         return efManagerHealSparklesMakeEffect(pos);
     /* The source returns nothing for the rest. */
@@ -744,13 +751,42 @@ void *ftParamMakeEffect(GObj *fighter_gobj, s32 effect_id, s32 joint_id,
     return ndsFTParamMakeSourceEffect(fighter_gobj, fp, effect_id, lr, &pos);
 }
 
-/* The real one comes with battleship_ftcommon_hammer.c, which imports
- * fthammer.c whole. */
-
-
+/* ftparam.c:2115: a star where Kirby newly touches a wall, the ceiling or the
+ * floor. */
 void ftParamKirbyTryMakeMapStarEffect(GObj *fighter_gobj)
 {
-    (void)fighter_gobj;
+    FTStruct *fp = ftGetStruct(fighter_gobj);
+    const u32 mask = (fp->coll_data.mask_prev ^ fp->coll_data.mask_curr) &
+                     fp->coll_data.mask_curr;
+    const Vec3f *at = &DObjGetStruct(fighter_gobj)->translate.vec.f;
+    Vec3f pos;
+
+    if ((mask & MAP_FLAG_LWALL) != 0u)
+    {
+        pos = *at;
+        pos.x += fp->coll_data.map_coll.width;
+        pos.y += fp->coll_data.map_coll.center;
+        efManagerKirbyStarMakeEffect(&pos);
+    }
+    if ((mask & MAP_FLAG_RWALL) != 0u)
+    {
+        pos = *at;
+        pos.x -= fp->coll_data.map_coll.width;
+        pos.y += fp->coll_data.map_coll.center;
+        efManagerKirbyStarMakeEffect(&pos);
+    }
+    if ((mask & MAP_FLAG_CEIL) != 0u)
+    {
+        pos = *at;
+        pos.y += fp->coll_data.map_coll.top;
+        efManagerKirbyStarMakeEffect(&pos);
+    }
+    if ((mask & MAP_FLAG_FLOOR) != 0u)
+    {
+        pos = *at;
+        pos.y += fp->coll_data.map_coll.bottom;
+        efManagerKirbyStarMakeEffect(&pos);
+    }
 }
 
 void ftParamSetAnimLocks(FTStruct *fp)
