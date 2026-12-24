@@ -35,8 +35,6 @@ NO_SOUND = "nSYAudioFGMVoiceEnd"
 # Named by the original's C, and in no pack for a reason.
 NOT_PACKED = {
     151: "the opening's clash scene, which the port passes over (src/port/title_backend.c)",
-    246: "Samus lets her last charge go as she reaches it (render-audio-fgm-phase-pack.py, "
-         "SAMUS_CHARGE_UNREACHABLE_FULL_ID); only the sound test can ask for it",
 }
 
 COMMAND_RE = re.compile(r"\s*(ftMotion\w+)\(\s*([^,()]*)")

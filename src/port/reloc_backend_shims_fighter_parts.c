@@ -197,11 +197,6 @@ void lbCommonAddMObjForFighterPartsDObj(DObj *dobj, MObjSub **mobjsubs,
     }
 }
 
-void mpCommonUpdateFighterSlopeContour(GObj *fighter_gobj)
-{
-    (void)fighter_gobj;
-}
-
 void ftCommonReboundProcUpdate(GObj *fighter_gobj)
 {
     ndsBaseFTCommonReboundProcUpdate(fighter_gobj);

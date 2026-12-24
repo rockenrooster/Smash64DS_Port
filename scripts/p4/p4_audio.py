@@ -402,7 +402,9 @@ def vanilla_record(fgm_id: int, renderer, codec, vanilla: dict) -> dict:
     """A vanilla cue the vanilla pack does not carry, rendered whole from
     the vanilla tables (as its full-program cues are): at the mixer's 32 kHz,
     or at half that when its body would be larger than any cue of that pack
-    (the snores of dizzy fighters, whose samples play at 16 kHz)."""
+    (the snores of dizzy fighters, whose samples play at 16 kHz). A program that
+    loops is one pass long: 246, Samus's last charge, which only the sound test
+    can ask for."""
     ucd = vanilla["ucd"]["entries"][fgm_id]["program"]
     for rate in (renderer.FGM_OUTPUT_RATE, renderer.FGM_OUTPUT_RATE // 2):
         pcm, meta = renderer.render_fgm_composite_aot(

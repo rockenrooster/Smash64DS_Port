@@ -27,8 +27,10 @@
 
 #include <ft/fighter.h>
 #include <nds/nds_cold.h>
+#include <nds/nds_hurtbox_node.h>
 #include <nds/nds_hurtbox_pair.h>
 #include <nds/nds_ft_pose.h>
+#include <nds/nds_ft_slope.h>
 #include <nds/nds_ft_trail.h>
 #include <it/item.h>
 #include <wp/weapon.h>
@@ -1122,13 +1124,6 @@ static NDSHbDamageMemo *ndsHbDamageBox(const FTDamageColl *damage)
  * cell below stays in 16 bits. */
 #define NDS_HB_COLUMN_MAX 31000
 
-typedef struct NDSHbNode
-{
-    int32_t at[3];      /* from the root, Q12 */
-    int32_t r[3][3];    /* the joint's rows, Q14 */
-    const DObj *dobj;
-} NDSHbNode;
-
 typedef struct NDSHbVictimBox
 {
     int32_t center[3];  /* twice the center, Q12 */
@@ -1142,17 +1137,7 @@ typedef struct NDSHbVictimBox
     int16_t pad;
 } NDSHbVictimBox;
 
-/* The victim's root: the translation and uniform scale its skeleton leaves
- * out. */
-typedef struct NDSHbRoot
-{
-    int32_t at[3];      /* Q12 */
-    int32_t scale;      /* Q14 */
-} NDSHbRoot;
-
-/* src/nds/nds_hurtbox_arm.s, whose offsets these are. */
-int ndsHbNodeMake(NDSHbNode *node, const NDSHbNode *parent, const DObj *dobj,
-                  const FTParts *parts, sb32 lock, NDSHbRoot *root);
+/* src/nds/nds_hurtbox_arm.s, whose offsets these and nds_hurtbox_node.h's are. */
 int ndsHbBoxMake(NDSHbVictimBox *box, const NDSHbNode *node,
                  const FTDamageColl *coll, const NDSHbRoot *root);
 u32 ndsHbBoxesMissed(const NDSHbVictimBox *box, u32 boxes, const int32_t *p0);
@@ -1760,17 +1745,7 @@ static void ndsHbVictimTake(NDSHbVictim *v, const FTStruct *fp, u32 epoch)
         }
         if ((n == 0u) && (plan->parts[0]->transform_update_mode == 0))
         {
-            /* A mirrored axis (Mr. Game & Watch turns so) has its row the
-             * other way round; the size is without the sign. */
-            for (c = 0u; c < 3u; c++)
-            {
-                if ((s32)ndsHbBits((&plan->dobj[0]->scale.vec.f.x)[c]) < 0)
-                {
-                    path[0].r[c][0] = -path[0].r[c][0];
-                    path[0].r[c][1] = -path[0].r[c][1];
-                    path[0].r[c][2] = -path[0].r[c][2];
-                }
-            }
+            ndsHbNodeMirror(&path[0], plan->dobj[0]);
         }
     }
     v->placed = 0u;
@@ -2712,6 +2687,58 @@ ndsJointItemAttach(DObj *attach, const Vec2f *shuffle, s32 m[4][4])
     return 1;
 }
 
+/* The slope contour's leg (src/port/nds_ft_slope.c) where a node cannot say. The
+ * foot is `shin` along the x axis of the thigh's child. */
+int NDS_SMALL ndsJointLeg(DObj *hip, int32_t shin, NDSFtLeg *leg)
+{
+    const DObj *const root = DObjGetStruct(hip->parent_gobj);
+    NDSCfxMtx scratch;
+    NDSCfxFrame frame;
+    const NDSCfxMtx *w;
+    int32_t at[3];
+    int32_t end[3];
+    u32 i;
+    u32 c;
+
+    w = ndsJointWorldOf(hip, &scratch);
+    if ((w == NULL) || (ndsHbVec(at, &root->translate.vec.f) == 0) ||
+        (ndsCfxMakeFrameCofactor(&frame, w) == 0))
+    {
+        return 0;
+    }
+    w = ndsJointWorldOf(hip->child, &scratch);
+    if (w == NULL)
+    {
+        return 0;
+    }
+    for (i = 0u; i < 3u; i++)
+    {
+        int64_t hinge = 0;
+
+        for (c = 0u; c < 3u; c++)
+        {
+            hinge += (int64_t)w->r[2][c] * frame.inv[c][i];
+        }
+        leg->hinge[i] = (int32_t)(hinge >> ((2u * NDS_CFX_ROT_BITS) - 13u));
+        leg->up[i] = frame.inv[1][i] >> (NDS_CFX_ROT_BITS - 14u);
+    }
+    w = ndsJointWorldOf(hip->child->child, &scratch);
+    if (w == NULL)
+    {
+        return 0;
+    }
+    for (c = 0u; c < 3u; c++)
+    {
+        end[c] = w->t[c] +
+            (int32_t)(((int64_t)shin * w->r[0][c]) >> (NDS_CFX_ROT_BITS - 6u));
+    }
+    ndsCfxWorldToLocal(leg->foot, &frame, end);
+    leg->x = (end[0] - at[0]) >> 6;
+    leg->y = (end[1] - at[1]) >> 6;
+    leg->hip_y = (frame.t[1] - at[1]) >> 6;
+    return 1;
+}
+
 /* TRUE when ndsJointWorldOf is sure to decline `joint` for its own scale. A guard's joint
  * carries the size of the bubble, 9 and more, where a world's cells end at 4
  * (NDS_CFX_ROT_MAX): each picture of a shield worked out his parents' worlds first and
@@ -2787,6 +2814,14 @@ int NDS_SMALL ndsJointWorldMatrix(DObj *joint, s32 m[4][4], f32 *row0)
                                        NDS_CFX_ROT_BITS);
     }
     return 1;
+}
+#else
+int NDS_COLD ndsJointLeg(DObj *hip, int32_t shin, NDSFtLeg *leg)
+{
+    (void)hip;
+    (void)shin;
+    (void)leg;
+    return 0;
 }
 #endif /* NDS_JOINT_RESIDENT */
 

@@ -488,6 +488,9 @@ static f32 sNdsMPLineExtentMaxY[NDS_MP_LINE_EXTENT_MAX];
  * float operations it made per line per query, made once at fill. */
 static f32 sNdsMPLineExtentMaxYEps[NDS_MP_LINE_EXTENT_MAX];
 static f32 sNdsMPLineExtentMinYEps[NDS_MP_LINE_EXTENT_MAX];
+/* 0: not filled. LEVEL: filled, and every vertex has one height. */
+#define NDS_MP_LINE_EXTENT_FILLED 1u
+#define NDS_MP_LINE_EXTENT_LEVEL 2u
 static u8 sNdsMPLineExtentValid[NDS_MP_LINE_EXTENT_MAX];
 /* P2-2p8 (2026-10-05): the line's vertex x order, filled with its extent
  * (ndsMPSweepSegmentWindow). */
@@ -762,7 +765,9 @@ static void ndsMPLineExtentFillSlow(MPVertexArray *ids,
     /* Exact: the extents are conversions of s16 vertices. */
     sNdsMPLineExtentMinXi[line_id] = (s16)(s32)min_x;
     sNdsMPLineExtentMaxXi[line_id] = (s16)(s32)max_x;
-    sNdsMPLineExtentValid[line_id] = 1u;
+    sNdsMPLineExtentValid[line_id] =
+        (ndsFcmpBits(min_y) == ndsFcmpBits(max_y)) ? NDS_MP_LINE_EXTENT_LEVEL :
+                                                     NDS_MP_LINE_EXTENT_FILLED;
 }
 
 /* MUST stay inline: the steady state is one byte load and a branch, and both

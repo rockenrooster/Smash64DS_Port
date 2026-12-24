@@ -190,7 +190,8 @@ emulator with it, and in 1.7 from an emulated slow card (2.7 before).
 The second means is **not to do what nobody sees**. The N64 poses a fighter's whole body at every change of his action,
 even if the next change comes in the same update; here the pose waits until something looks at a joint
 (`include/nds/nds_ft_pose.h`). A blow farther from a fighter's hip than his bones are long is ruled out
-without placing his arms and legs. A sound is asked for in the update and started in the frame's idle time. Each of these must leave the game's state exactly as
+without placing his arms and legs. A fighter's feet follow a sloped floor as on the N64 (`src/port/nds_ft_slope.c`), but on a level
+one no joint of his is looked at for that. A sound is asked for in the update and started in the frame's idle time. Each of these must leave the game's state exactly as
 the N64's order of work does, and the replay checks below compare that state in every frame.
 
 The third is **where code and data lie**. A four-player frame runs some 120 KB of code through a cache of 8, and in heavy

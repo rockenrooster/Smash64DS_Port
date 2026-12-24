@@ -837,6 +837,7 @@ void ftParamSetAnimLocks(FTStruct *fp)
             flags1 <<= 1;
         }
     }
+    ndsFtSlopeHips(fp, TRUE);
 }
 
 void ftParamClearAnimLocks(FTStruct *fp)
@@ -863,6 +864,7 @@ void ftParamClearAnimLocks(FTStruct *fp)
             }
         }
     }
+    ndsFtSlopeHips(fp, FALSE);
 }
 
 void ftParamMoveDLLink(GObj *fighter_gobj, u8 dl_link)

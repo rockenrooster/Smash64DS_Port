@@ -75,7 +75,8 @@ SENTINELS = {'nSYAudioFGMVoiceEnd', 'nSYAudioVoiceAnnounce'}
 # held-charge loop at level 7" -- Start sets is_release when level == MAX, so
 # it goes directly to End/launch ("source_start_releases_full_charge_without_
 # entering_loop", SAMUS_CHARGE_UNREACHABLE_FULL_ID). The reference the sweep
-# finds is the weapon's charge-level table entry, never a play call.
+# finds is the weapon's charge-level table entry, never a play call. The sound
+# test does play it, so the P4 pack has it (p4_audio.py vanilla_record).
 KNOWN_UNPACKED = {
     246: "source_start_releases_full_charge_without_entering_loop: level 7 enters immediate release, never a held loop",
 }
