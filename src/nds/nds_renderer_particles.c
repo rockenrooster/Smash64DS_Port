@@ -2106,7 +2106,7 @@ typedef struct NDSRendererWhispyPacket
     u32 final_texture_format;
     u32 final_palette_format;
     s32 final_palette_name;
-    u32 final_poly_alpha;
+    u32 final_poly_fmt;
     u32 generic_words;
     u32 lean_counters;
     u32 lean_quads;
@@ -2217,9 +2217,7 @@ ndsRendererFlushWhispyNativePacket(void)
     }
     ndsRendererHardwareInvalidateGXState(
         NDS_RENDERER_GX_STATE_TEXTURE_PARAMS);
-    sNdsRendererGXStateShadow.poly_fmt =
-        POLY_ALPHA(packet->final_poly_alpha) |
-        POLY_CULL_NONE | POLY_ID(0);
+    sNdsRendererGXStateShadow.poly_fmt = packet->final_poly_fmt;
     sNdsRendererGXStateShadow.valid_mask |= NDS_RENDERER_GX_STATE_POLY_FMT;
     sNdsRendererHardwareActiveTextureEntry = NULL;
     sNdsRendererParticlePacketStateDirty = FALSE;
@@ -2247,6 +2245,71 @@ ndsRendererFlushWhispyNativePacket(void)
 
 static u32 *ndsRendererWhispyPacketReserve(u32 words);
 
+/* A POLYGON NUMBER FOR EACH PARTICLE (2026-12-24). The DS draws no translucent
+ * pixel over a translucent one of the same number, only opaque ones. With all
+ * particles on number 0 the soft edge of a puff was left out wherever smoke
+ * already lay, and its opaque core stood there alone: the hard white squares in
+ * heavy hits. In ten matches it was a quarter of all soft pixels.
+ *
+ * The numbers no other has, in turn: 0 to 7 are the wallpaper's and the world
+ * quads', the dust's and the slash's, the after-image's and the shadows', 59 to
+ * 63 the backdrops', the entry roots', the magnifying glass's and the
+ * countdown's clouds'. */
+#define NDS_PARTICLE_POLY_ID_FIRST 8u
+#define NDS_PARTICLE_POLY_ID_LAST 58u
+static u32 sNdsRendererParticlePolyId = NDS_PARTICLE_POLY_ID_FIRST;
+/* As a poly_alpha: the quad that follows brings its own POLYGON_ATTR and BEGIN
+ * (ndsRendererParticleHead). As the batch's: it stands on such a quad's. */
+#define NDS_RENDERER_PARTICLE_POLY_OWN 0xffu
+
+/* What a particle's quads begin with, four words: its alpha and its number, the
+ * BEGIN they count from, its colour. The mirrored halves of one particle do not
+ * overlap and share them. */
+static inline __attribute__((always_inline)) u32 *
+ndsRendererParticleHead(u32 *out, u32 color, u32 poly_alpha)
+{
+    const u32 number = sNdsRendererParticlePolyId;
+    const u32 poly_fmt = POLY_ALPHA(poly_alpha) | POLY_CULL_NONE |
+                         POLY_ID(number);
+
+    sNdsRendererParticlePolyId = (number == NDS_PARTICLE_POLY_ID_LAST) ?
+        NDS_PARTICLE_POLY_ID_FIRST : number + 1u;
+    out[0] = FIFO_COMMAND_PACK(FIFO_POLY_FORMAT, FIFO_BEGIN, FIFO_COLOR,
+                               FIFO_NOP);
+    out[1] = poly_fmt;
+    out[2] = GL_QUAD;
+    out[3] = color;
+    sNdsRendererWhispyPacket.final_poly_fmt = poly_fmt;
+    sNdsRendererParticleQuadAlpha = NDS_RENDERER_PARTICLE_POLY_OWN;
+    return out + 4;
+}
+
+/* One quad behind it, 14 words: four corners, each TEXCOORD and VERTEX16. */
+#define NDS_RENDERER_PARTICLE_HEAD_WORDS 4u
+#define NDS_RENDERER_PARTICLE_QUAD_WORDS 14u
+#define NDS_RENDERER_PARTICLE_QUAD_COMMANDS \
+    FIFO_COMMAND_PACK(FIFO_TEX_COORD, FIFO_VERTEX16, FIFO_TEX_COORD, \
+                      FIFO_VERTEX16)
+
+static inline __attribute__((always_inline)) void
+ndsRendererParticleQuadWords(u32 *out, const v16 vertex[4][3],
+                             const u32 st[4])
+{
+    u32 corner;
+
+    for (corner = 0u; corner < 4u; corner++)
+    {
+        if ((corner & 1u) == 0u)
+        {
+            *out++ = NDS_RENDERER_PARTICLE_QUAD_COMMANDS;
+        }
+        *out++ = st[corner];
+        *out++ = (u32)(u16)vertex[corner][0] |
+                 ((u32)(u16)vertex[corner][1] << 16);
+        *out++ = (u32)(s32)vertex[corner][2];
+    }
+}
+
 static inline void ndsRendererParticlePacketSetFinalBinding(
     NDSRendererWhispyPacket *packet,
     u32 texture_name, u32 texture_format,
@@ -2257,7 +2320,11 @@ static inline void ndsRendererParticlePacketSetFinalBinding(
     packet->final_texture_format = texture_format;
     packet->final_palette_format = palette_format;
     packet->final_palette_name = palette_name;
-    packet->final_poly_alpha = poly_alpha;
+    if (poly_alpha != NDS_RENDERER_PARTICLE_POLY_OWN)
+    {
+        packet->final_poly_fmt =
+            POLY_ALPHA(poly_alpha) | POLY_CULL_NONE | POLY_ID(0);
+    }
 }
 
 /* Common raw material transition for the shared particle FIFO.  A logical
@@ -2281,8 +2348,10 @@ ndsRendererAppendParticlePacketStateRaw(
         (logical_texture_changed != FALSE) ||
         (logical_palette_changed != FALSE) ||
         (sNdsRendererParticlePacketStateDirty != FALSE);
+    u32 own = (poly_alpha == NDS_RENDERER_PARTICLE_POLY_OWN) ? TRUE : FALSE;
     u32 alpha_changed =
-        (poly_alpha != sNdsRendererParticleQuadAlpha) ? TRUE : FALSE;
+        ((own == FALSE) && (poly_alpha != sNdsRendererParticleQuadAlpha)) ?
+            TRUE : FALSE;
     u32 words = 0u;
     u32 *out;
 
@@ -2305,6 +2374,16 @@ ndsRendererAppendParticlePacketStateRaw(
         out[2] = palette_format;
         out[3] = POLY_ALPHA(poly_alpha) | POLY_CULL_NONE | POLY_ID(0);
         out[4] = GL_QUAD;
+    }
+    else if ((texture_or_palette_changed != FALSE) && (own != FALSE))
+    {
+        words = 3u;
+        out = ndsRendererWhispyPacketReserve(words);
+        if (out == NULL) { return FALSE; }
+        out[0] = FIFO_COMMAND_PACK(
+            FIFO_TEX_FORMAT, FIFO_PAL_FORMAT, FIFO_NOP, FIFO_NOP);
+        out[1] = texture_format;
+        out[2] = palette_format;
     }
     else if (texture_or_palette_changed != FALSE)
     {
@@ -2400,11 +2479,9 @@ static u32 *ndsRendererWhispyPacketReserve(u32 words)
     return out;
 }
 
-/* Append only the state that actually changed, followed by the glBegin that
- * latches it.  The source particle order is untouched: this is the same
- * command sequence the immediate path emits, merely packed in cached RAM. */
+/* Its texture, when that changes: the quad brings the rest. */
 static inline __attribute__((always_inline)) sb32
-ndsRendererAppendWhispyPacketState(u32 texture_slot, u32 poly_alpha)
+ndsRendererAppendWhispyPacketState(u32 texture_slot)
 {
     /* The submit proved the slot's binding before it opened the packet. */
     const NDSRendererWhispyNativeBinding *binding =
@@ -2413,52 +2490,32 @@ ndsRendererAppendWhispyPacketState(u32 texture_slot, u32 poly_alpha)
     return ndsRendererAppendParticlePacketStateRaw(
         binding->texture_name, binding->texture_format,
         binding->palette_format, binding->palette_name,
-        0u, poly_alpha, TRUE);
+        0u, NDS_RENDERER_PARTICLE_POLY_OWN, TRUE);
 }
 
-/* COLOR + four (TEXCOORD, VERTEX16) pairs.  There are nine commands and
- * thirteen parameter words, packed into exactly sixteen FIFO words. */
+/* A quad of a scene's own particles (Whispy's leaves and wind, the glow of
+ * Fox's blaster): the whole texture, its first row at the top. */
 static inline __attribute__((always_inline)) sb32
 ndsRendererAppendWhispyPacketQuad(u32 color,
                                   const v16 vertex[4][3],
                                   u32 texture_w, u32 texture_h,
-                                  u32 texture_slot, u32 poly_alpha)
+                                  u32 poly_alpha)
 {
-    u32 *out = ndsRendererWhispyPacketReserve(16u);
+    const u32 st[4] = {
+        TEXTURE_PACK((t16)0, (t16)(texture_h << 4)),
+        TEXTURE_PACK((t16)(texture_w << 4), (t16)(texture_h << 4)),
+        TEXTURE_PACK((t16)(texture_w << 4), (t16)0),
+        TEXTURE_PACK((t16)0, (t16)0)
+    };
+    u32 *out = ndsRendererWhispyPacketReserve(
+        NDS_RENDERER_PARTICLE_HEAD_WORDS + NDS_RENDERER_PARTICLE_QUAD_WORDS);
 
     if (out == NULL)
     {
         return FALSE;
     }
-    out[0] = FIFO_COMMAND_PACK(
-        FIFO_COLOR, FIFO_TEX_COORD, FIFO_VERTEX16, FIFO_TEX_COORD);
-    out[1] = color;
-    out[2] = TEXTURE_PACK((t16)0, (t16)(texture_h << 4));
-    out[3] = (u32)(u16)vertex[0][0] |
-             ((u32)(u16)vertex[0][1] << 16);
-    out[4] = (u32)(s32)vertex[0][2];
-    out[5] = TEXTURE_PACK((t16)(texture_w << 4),
-                          (t16)(texture_h << 4));
-
-    out[6] = FIFO_COMMAND_PACK(
-        FIFO_VERTEX16, FIFO_TEX_COORD, FIFO_VERTEX16, FIFO_TEX_COORD);
-    out[7] = (u32)(u16)vertex[1][0] |
-             ((u32)(u16)vertex[1][1] << 16);
-    out[8] = (u32)(s32)vertex[1][2];
-    out[9] = TEXTURE_PACK((t16)(texture_w << 4), (t16)0);
-    out[10] = (u32)(u16)vertex[2][0] |
-              ((u32)(u16)vertex[2][1] << 16);
-    out[11] = (u32)(s32)vertex[2][2];
-    out[12] = TEXTURE_PACK((t16)0, (t16)0);
-
-    out[13] = FIFO_COMMAND_PACK(
-        FIFO_VERTEX16, FIFO_NOP, FIFO_NOP, FIFO_NOP);
-    out[14] = (u32)(u16)vertex[3][0] |
-              ((u32)(u16)vertex[3][1] << 16);
-    out[15] = (u32)(s32)vertex[3][2];
-
-    (void)texture_slot;
-    sNdsRendererWhispyPacket.final_poly_alpha = poly_alpha;
+    ndsRendererParticleQuadWords(
+        ndsRendererParticleHead(out, color, poly_alpha), vertex, st);
     if (sNdsRendererWhispyPacket.lean_counters != FALSE)
     {
         sNdsRendererWhispyPacket.lean_quads++;
@@ -2590,41 +2647,22 @@ static sb32 ndsRendererParticlePacketBindingFor(
 
 static inline __attribute__((always_inline)) sb32
 ndsRendererAppendParticlePacketQuad(
-    u32 color, const v16 vertex[4][3],
-    const u32 s_uv_q4[4], const u32 t_uv_q4[4])
+    const v16 vertex[4][3], const u32 s_uv_q4[4], const u32 t_uv_q4[4])
 {
-    u32 *out = ndsRendererWhispyPacketReserve(16u);
+    const u32 st[4] = {
+        TEXTURE_PACK((t16)s_uv_q4[0], (t16)t_uv_q4[0]),
+        TEXTURE_PACK((t16)s_uv_q4[1], (t16)t_uv_q4[1]),
+        TEXTURE_PACK((t16)s_uv_q4[2], (t16)t_uv_q4[2]),
+        TEXTURE_PACK((t16)s_uv_q4[3], (t16)t_uv_q4[3])
+    };
+    u32 *out = ndsRendererWhispyPacketReserve(NDS_RENDERER_PARTICLE_QUAD_WORDS);
 
     if (out == NULL)
     {
         return FALSE;
     }
-    out[0] = FIFO_COMMAND_PACK(
-        FIFO_COLOR, FIFO_TEX_COORD, FIFO_VERTEX16, FIFO_TEX_COORD);
-    out[1] = color;
-    out[2] = TEXTURE_PACK((t16)s_uv_q4[0], (t16)t_uv_q4[0]);
-    out[3] = (u32)(u16)vertex[0][0] |
-             ((u32)(u16)vertex[0][1] << 16);
-    out[4] = (u32)(s32)vertex[0][2];
-    out[5] = TEXTURE_PACK((t16)s_uv_q4[1], (t16)t_uv_q4[1]);
-
-    out[6] = FIFO_COMMAND_PACK(
-        FIFO_VERTEX16, FIFO_TEX_COORD, FIFO_VERTEX16, FIFO_TEX_COORD);
-    out[7] = (u32)(u16)vertex[1][0] |
-             ((u32)(u16)vertex[1][1] << 16);
-    out[8] = (u32)(s32)vertex[1][2];
-    out[9] = TEXTURE_PACK((t16)s_uv_q4[2], (t16)t_uv_q4[2]);
-    out[10] = (u32)(u16)vertex[2][0] |
-              ((u32)(u16)vertex[2][1] << 16);
-    out[11] = (u32)(s32)vertex[2][2];
-    out[12] = TEXTURE_PACK((t16)s_uv_q4[3], (t16)t_uv_q4[3]);
-
-    out[13] = FIFO_COMMAND_PACK(
-        FIFO_VERTEX16, FIFO_NOP, FIFO_NOP, FIFO_NOP);
-    out[14] = (u32)(u16)vertex[3][0] |
-              ((u32)(u16)vertex[3][1] << 16);
-    out[15] = (u32)(s32)vertex[3][2];
-    sNdsRendererWhispyPacket.generic_words += 16u;
+    ndsRendererParticleQuadWords(out, vertex, st);
+    sNdsRendererWhispyPacket.generic_words += NDS_RENDERER_PARTICLE_QUAD_WORDS;
     NDS_DIAG(gNdsParticlePacketQuads++);
     return TRUE;
 }
@@ -2643,6 +2681,7 @@ static s32 ndsRendererSubmitParticleQuadPacket(
     u32 extent_q8;
     u32 needed;
     u32 shift;
+    u32 *head;
 
     if (ndsRendererParticlePacketBindingFor(
             texture_name, env_palette_name, &binding) == FALSE)
@@ -2701,7 +2740,8 @@ static s32 ndsRendererSubmitParticleQuadPacket(
     if (ndsRendererAppendParticlePacketStateRaw(
                  binding.texture_name, binding.texture_format,
                  binding.palette_format, binding.palette_name,
-                 env_palette_name, poly_alpha, FALSE) == FALSE)
+                 env_palette_name, NDS_RENDERER_PARTICLE_POLY_OWN,
+                 FALSE) == FALSE)
     {
         gNdsParticlePacketFallbacks++;
         return FALSE;
@@ -2710,6 +2750,14 @@ static s32 ndsRendererSubmitParticleQuadPacket(
     {
         color = NDS_PARTICLE_ENV_VARIANT_WHITE;
     }
+    head = ndsRendererWhispyPacketReserve(NDS_RENDERER_PARTICLE_HEAD_WORDS);
+    if (head == NULL)
+    {
+        gNdsParticlePacketFallbacks++;
+        return FALSE;
+    }
+    (void)ndsRendererParticleHead(head, color, poly_alpha);
+    sNdsRendererWhispyPacket.generic_words += NDS_RENDERER_PARTICLE_HEAD_WORDS;
 
     shift = sNdsRendererParticleScaleShift;
     mirror_mask &= 3u;
@@ -2762,7 +2810,7 @@ static s32 ndsRendererSubmitParticleQuadPacket(
                 (atlas_y + ((corner < 2u) ? atlas_h : 0u)) << 4;
         }
         if (ndsRendererAppendParticlePacketQuad(
-                     color, vertex, s_uv_q4, t_uv_q4) == FALSE)
+                     vertex, s_uv_q4, t_uv_q4) == FALSE)
         {
             gNdsParticlePacketFallbacks++;
             return FALSE;
@@ -2877,7 +2925,7 @@ static s32 ndsRendererSubmitParticleQuadPacket(
                 };
 
                 if (ndsRendererAppendParticlePacketQuad(
-                             color, vertex, s_uv_q4, t_uv_q4) == FALSE)
+                             vertex, s_uv_q4, t_uv_q4) == FALSE)
                 {
                     gNdsParticlePacketFallbacks++;
                     return FALSE;
@@ -2927,7 +2975,8 @@ ndsRendererParticleEnvFind(u32 sheet, u32 color, u32 envcolor)
     return variant;
 }
 
-/* A view quad's material, when the open batch does not already have it. */
+/* A view quad's material, when the open batch does not already have it. (A
+ * poly_alpha of its own: NDS_RENDERER_PARTICLE_POLY_OWN.) */
 static s32 __attribute__((noinline))
 ndsRendererParticleViewMaterial(const NDSRendererWhispyNativeBinding *binding,
                                 const NDSParticleEnvVariant *variant,
@@ -2936,8 +2985,10 @@ ndsRendererParticleViewMaterial(const NDSRendererWhispyNativeBinding *binding,
     if (sNdsRendererParticleQuadOpen == 0u)
     {
         NDS_FIGHTER_PACKET_DMA_WAIT();
-        ndsRendererPrepareWhispyQuadState(binding->texture_name, poly_alpha,
-                                          0u, 2u);
+        ndsRendererPrepareWhispyQuadState(
+            binding->texture_name,
+            (poly_alpha == NDS_RENDERER_PARTICLE_POLY_OWN) ? 31u : poly_alpha,
+            0u, 2u);
         sNdsRendererParticlePacketStateDirty = TRUE;
     }
     return (variant != NULL) ?
@@ -3027,6 +3078,7 @@ ndsRendererSubmitParticleViewQuad(const NDSParticleViewQuad *quad)
     u32 extent;
     u32 row;
     u32 column;
+    u32 words;
     u32 *out;
 
     if ((binding->valid == FALSE) ||
@@ -3077,10 +3129,9 @@ ndsRendererSubmitParticleViewQuad(const NDSParticleViewQuad *quad)
     if (((sNdsRendererParticleQuadOpen == 0u) ||
          (sNdsRendererParticlePacketStateDirty != FALSE) ||
          (sNdsRendererParticleQuadTexture != binding->texture_name) ||
-         (sNdsRendererParticleQuadPalette != env_palette_name) ||
-         (sNdsRendererParticleQuadAlpha != poly_alpha)) &&
-        (ndsRendererParticleViewMaterial(binding, variant, poly_alpha) ==
-         FALSE))
+         (sNdsRendererParticleQuadPalette != env_palette_name)) &&
+        (ndsRendererParticleViewMaterial(
+             binding, variant, NDS_RENDERER_PARTICLE_POLY_OWN) == FALSE))
     {
         return FALSE;
     }
@@ -3114,13 +3165,16 @@ ndsRendererSubmitParticleViewQuad(const NDSParticleViewQuad *quad)
         edge_t[1] = edge_t[2];
     }
 
-    out = ndsRendererWhispyPacketReserve(16u * columns * rows);
+    words = NDS_RENDERER_PARTICLE_HEAD_WORDS +
+            (NDS_RENDERER_PARTICLE_QUAD_WORDS * columns * rows);
+    out = ndsRendererWhispyPacketReserve(words);
     if (out == NULL)
     {
         gNdsParticlePacketFallbacks++;
         return FALSE;
     }
-    packet->generic_words += 16u * columns * rows;
+    packet->generic_words += words;
+    out = ndsRendererParticleHead(out, color, poly_alpha);
     for (row = 0u; row < rows; row++)
     {
         const u32 y0 = (u32)edge_y[row] << 16;
@@ -3135,26 +3189,22 @@ ndsRendererSubmitParticleViewQuad(const NDSParticleViewQuad *quad)
             const u32 s0 = edge_s[column] & 0xffffu;
             const u32 s1 = edge_s[column + 1u] & 0xffffu;
 
-            out[0] = FIFO_COMMAND_PACK(
-                FIFO_COLOR, FIFO_TEX_COORD, FIFO_VERTEX16, FIFO_TEX_COORD);
-            out[1] = color;
-            out[2] = s0 | t0;
-            out[3] = x0 | y0;
-            out[4] = (u32)z;
-            out[5] = s1 | t0;
-            out[6] = FIFO_COMMAND_PACK(
-                FIFO_VERTEX16, FIFO_TEX_COORD, FIFO_VERTEX16, FIFO_TEX_COORD);
-            out[7] = x1 | y0;
-            out[8] = (u32)z;
-            out[9] = s1 | t1;
-            out[10] = x1 | y1;
-            out[11] = (u32)z;
-            out[12] = s0 | t1;
-            out[13] = FIFO_COMMAND_PACK(
-                FIFO_VERTEX16, FIFO_NOP, FIFO_NOP, FIFO_NOP);
-            out[14] = x0 | y1;
-            out[15] = (u32)z;
-            out += 16;
+            /* ndsRendererParticleQuadWords's, from the four edges. */
+            out[0] = NDS_RENDERER_PARTICLE_QUAD_COMMANDS;
+            out[1] = s0 | t0;
+            out[2] = x0 | y0;
+            out[3] = (u32)z;
+            out[4] = s1 | t0;
+            out[5] = x1 | y0;
+            out[6] = (u32)z;
+            out[7] = NDS_RENDERER_PARTICLE_QUAD_COMMANDS;
+            out[8] = s1 | t1;
+            out[9] = x1 | y1;
+            out[10] = (u32)z;
+            out[11] = s0 | t1;
+            out[12] = x0 | y1;
+            out[13] = (u32)z;
+            out += NDS_RENDERER_PARTICLE_QUAD_WORDS;
         }
     }
     NDS_DIAG(gNdsParticlePacketQuads += columns * rows);
