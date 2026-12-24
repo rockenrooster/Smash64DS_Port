@@ -178,16 +178,23 @@ static u32 ndsBattleHudDisplaySeconds(void)
     return remain / 60u;
 }
 
+/* What goes to the sprites' memory by DMA, one part of it at a time. Not on the stack:
+ * DMA does not see the ARM9's own memory, where some of the stacks are
+ * (scripts/3d_vfx/test_dma_sources.py). */
+static u32 sNdsBattleHudCopied[
+    (NDS_BATTLE_HUD_EMBLEM_CELL * NDS_BATTLE_HUD_EMBLEM_CELL) / 8u]
+    __attribute__((aligned(32)));
+
 static u16 *ndsBattleHudAlloc(FILE *file, SpriteSize size, u32 bytes)
 {
-    u32 buffer[128];
+    u32 *const buffer = sNdsBattleHudCopied;
     u32 copied = 0u;
     u16 *gfx = oamAllocateGfx(&oamSub, size, SpriteColorFormat_16Color);
     if ((gfx == NULL) || ((bytes & 3u) != 0u)) return NULL;
     while (copied < bytes)
     {
         u32 chunk = bytes - copied;
-        if (chunk > sizeof(buffer)) chunk = sizeof(buffer);
+        if (chunk > sizeof(sNdsBattleHudCopied)) chunk = sizeof(sNdsBattleHudCopied);
         if (fread(buffer, 1u, chunk, file) != chunk) return NULL;
         /* fread dirties CPU cache; DMA must see these bytes before reuse. */
         DC_FlushRange(buffer, chunk);
@@ -713,7 +720,7 @@ static u32 ndsBattleHudEmblemTexel(const NDSBattleHudEmblemState *emblem,
 static void ndsBattleHudBakeEmblem(u32 player,
                                    const NDSBattleHudEmblemState *emblem)
 {
-    u32 cell[(NDS_BATTLE_HUD_EMBLEM_CELL * NDS_BATTLE_HUD_EMBLEM_CELL) / 8u];
+    u32 *const cell = sNdsBattleHudCopied;
     u8 *bytes = (u8 *)cell;
     u16 *palette = &SPRITE_PALETTE_SUB[
         (NDS_BATTLE_HUD_EMBLEM_PALETTE_BASE + player) * 16u];
@@ -725,7 +732,7 @@ static void ndsBattleHudBakeEmblem(u32 player,
 
     if (out_w > NDS_BATTLE_HUD_EMBLEM_CELL) out_w = NDS_BATTLE_HUD_EMBLEM_CELL;
     if (out_h > NDS_BATTLE_HUD_EMBLEM_CELL) out_h = NDS_BATTLE_HUD_EMBLEM_CELL;
-    memset(cell, 0, sizeof(cell));
+    memset(cell, 0, sizeof(sNdsBattleHudCopied));
     for (oy = 0u; oy < out_h; oy++)
     {
         /* Output pixel o covers source [1.25 o, 1.25 (o + 1)): in quarter
@@ -768,8 +775,8 @@ static void ndsBattleHudBakeEmblem(u32 player,
             }
         }
     }
-    DC_FlushRange(cell, sizeof(cell));
-    dmaCopy(cell, sNdsBattleHudEmblemGfx[player], sizeof(cell));
+    DC_FlushRange(cell, sizeof(sNdsBattleHudCopied));
+    dmaCopy(cell, sNdsBattleHudEmblemGfx[player], sizeof(sNdsBattleHudCopied));
     palette[0] = 0u;
     for (i = 1u; i < 16u; i++)
     {
