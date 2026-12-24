@@ -55,6 +55,9 @@ u32 ndsHostBattleTickOverdue(void);
 u32 ndsHostBattleSpareTicks(void);  /* what the frame could give to work that may wait */
 u32 ndsHostBattleUpdateMax(void);
 
+/* ... and what is left of its own refreshes, without the queue's room. */
+u32 ndsHostBattleOwnTicks(void);
+
 #endif /* NDS_PATH */
 
 #endif /* NDS_BATTLE_H */

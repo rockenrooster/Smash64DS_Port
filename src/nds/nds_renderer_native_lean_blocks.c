@@ -567,58 +567,91 @@ static u32 ndsFtrLeanLookApply(u32 *words, u32 count,
 
 /* ---- a held list that shows other looks ---------------------------------- */
 
-/* Can the slot's active list show the state of `key` with other looks alone? The
- * plan is the instance's, so every key word but the materials' is the same.
- * Returns the roots whose look is not kept yet (ndsFtrLeanWalkLooks walks them,
- * with their material rows), or NDS_FTR_LEAN_NO_LOOKS. */
+static u32 ndsFtrLeanEntryMatch(u32 battle_slot, u32 e, const u32 *key,
+                                u32 fence);
+
+/* The slot's list that is the state of `key` but for the pictures of its materials:
+ * the one on the screen, or another. (Until 2026-12-23 only that one was asked: a hand
+ * he had had before, with an eye shut now, was a list of its own, 160K ticks for
+ * 70K.) */
+static u32 NDS_FIGHTER_PACKET_COLD_CODE
+ndsFtrLeanLooksEntry(u32 battle_slot, const u32 *key)
+{
+    const NDSFtrLeanSlotState *const s = &sNdsFtrLeanSlots[battle_slot];
+    const u32 fence = sNdsRendererHardwareTextureKeyGeneration ^
+        (sNdsRendererRuntimeTextureCacheEvictCount << 16);
+    u32 pass;
+
+    for (pass = 0u; pass <= NDS_FTR_LEAN_SPARE; pass++)
+    {
+        const u32 e = (pass < NDS_FTR_LEAN_ENTRIES) ? (s->active ^ pass) :
+            NDS_FTR_LEAN_SPARE;
+        const NDSFtrLeanEntryState *const es = &s->entry[e];
+        const u32 *base_key;
+        u32 i;
+
+        if ((es->valid == 0u) || (es->variant_max < 2u) ||
+            ((es->tint_folds != 0u) &&
+             (es->tint_set_generation != gNdsFighterTintSetGeneration)) ||
+            ((es->fence_needed != 0u) && (es->fence != fence)) ||
+            ((e == NDS_FTR_LEAN_SPARE) &&
+             ((s->spare_buf == NULL) ||
+              (s->spare_gen != gNdsTaskmanHeapGeneration) ||
+              ((s->entry[s->active].valid & NDS_FTR_LEAN_VALID_WIDE) != 0u) ||
+              /* (That is the state itself: ndsFtrLeanSpareTake.) */
+              (ndsFtrLeanEntryMatch(battle_slot, e, key, fence) !=
+               NDS_FTR_LEAN_ENTRY_NONE))) ||
+            /* (One not shown for a while may have lost a texture.) */
+            ((es->all_pinned == 0u) &&
+             (ndsFighterPacketTexturesResident(
+                  ndsFtrLeanEntryPacket(battle_slot, e)) == FALSE)))
+        {
+            continue;
+        }
+        base_key = (es->variant_count != 0u) ?
+            ndsFtrLeanVariantRecord(battle_slot, e, 0u)->key : es->key;
+        for (i = 1u; (i < NDS_FTR_LEAN_KEY_WORDS) && (base_key[i] == key[i]);
+             i++)
+        {
+        }
+        if (i == NDS_FTR_LEAN_KEY_WORDS)
+        {
+            return e;
+        }
+    }
+    return NDS_FTR_LEAN_ENTRY_NONE;
+}
+
+/* Can a list of the slot show the state of `key` with other looks alone? Returns the
+ * roots whose look is not kept yet (ndsFtrLeanWalkLooks walks them, with their
+ * material rows), or NDS_FTR_LEAN_NO_LOOKS. */
 u32 NDS_FIGHTER_PACKET_COLD_CODE
 ndsFtrLeanPlanLooks(u32 battle_slot, const u32 *key,
                     const NDSRendererNativeFighterRoot *inputs, u32 input_count,
                     u32 owner_slot, u32 use_low_detail, const void *asset_base,
                     NDSRendererStats *stats)
 {
-    const NDSFtrLeanSlotState *s;
-    const NDSFtrLeanEntryState *es;
     const NDSFtrLeanRootRec *recs;
-    const u32 *base_key;
     NDSFighterPacket *packet;
     u32 missing = 0u;
+    u32 vtx10;
+    u32 e;
     u32 i;
 
-    if (battle_slot >= NDS_FIGHTER_PACKET_SLOTS)
-    {
-        return NDS_FTR_LEAN_NO_LOOKS;
-    }
-    s = &sNdsFtrLeanSlots[battle_slot];
-    if ((s->active >= NDS_FTR_LEAN_ENTRIES) || (gNdsFtrLeanRootCopyOff != 0u)
+    if ((battle_slot >= NDS_FIGHTER_PACKET_SLOTS) ||
+        (sNdsFtrLeanSlots[battle_slot].active >= NDS_FTR_LEAN_ENTRIES) ||
+        (gNdsFtrLeanRootCopyOff != 0u) ||
 #if NDS_TICK_HUD
-        || (gNdsFtrLeanBlocksVerify == 1u)
+        (gNdsFtrLeanBlocksVerify == 1u) ||
 #endif
-        )
+        (ndsFtrLeanBlocksReady() == FALSE) ||
+        ((e = ndsFtrLeanLooksEntry(battle_slot, key)) ==
+         NDS_FTR_LEAN_ENTRY_NONE))
     {
         return NDS_FTR_LEAN_NO_LOOKS;
     }
-    es = &s->entry[s->active];
-    if ((es->valid == 0u) || (es->variant_max < 2u) ||
-        ((es->tint_folds != 0u) &&
-         (es->tint_set_generation != gNdsFighterTintSetGeneration)) ||
-        ((es->fence_needed != 0u) &&
-         (es->fence != (sNdsRendererHardwareTextureKeyGeneration ^
-                        (sNdsRendererRuntimeTextureCacheEvictCount << 16)))) ||
-        (ndsFtrLeanBlocksReady() == FALSE))
-    {
-        return NDS_FTR_LEAN_NO_LOOKS;
-    }
-    base_key = (es->variant_count != 0u) ?
-        ndsFtrLeanVariantRecord(battle_slot, s->active, 0u)->key : es->key;
-    for (i = 1u; i < NDS_FTR_LEAN_KEY_WORDS; i++)
-    {
-        if (base_key[i] != key[i])
-        {
-            return NDS_FTR_LEAN_NO_LOOKS;
-        }
-    }
-    packet = ndsFtrLeanEntryPacket(battle_slot, s->active);
+    vtx10 = sNdsFtrLeanSlots[battle_slot].entry[e].vtx10;
+    packet = ndsFtrLeanEntryPacket(battle_slot, e);
     recs = ndsFtrLeanRootRecs(packet);
     if (((u32)packet->root_rec_count != input_count) ||
         (ndsFtrLeanPlanResolve(battle_slot, inputs, input_count, owner_slot,
@@ -629,10 +662,11 @@ ndsFtrLeanPlanLooks(u32 battle_slot, const u32 *key,
     sNdsFtrLeanPlan.for_slot = battle_slot;
     sNdsFtrLeanPlan.for_entry = 0xffffffffu;    /* no list's plan */
     sNdsFtrLeanPlan.any_blend = 0u;
+    sNdsFtrLeanPlan.changed_in = e;
     sNdsFtrLeanPlan.changed = 0u;
     for (i = 0u; i < input_count; i++)
     {
-        ndsFtrLeanPlanKey(inputs, i, asset_base, es->vtx10);
+        ndsFtrLeanPlanKey(inputs, i, asset_base, vtx10);
         if (recs[i].key == sNdsFtrLeanPlan.key[i])
         {
             continue;
