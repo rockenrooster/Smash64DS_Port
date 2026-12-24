@@ -2250,7 +2250,7 @@ const NdsAudioStorageHealth *ndsAudioStorageHealth(void);
  *   SD 310+180us WHOLE         what the card's driver takes to start a read (it
  *                              is capped at two sectors) and for a sector, and
  *                              whether clips are read in parts
- *   MEM CODE 23.0/10.5 DATA 11.4/5.2   a cache line in ticks, from main memory and
+ *   MEM C 23.0/10.5 D 11.4/5.2         a cache line in ticks, from main memory and
  *                              from shared WRAM, asked at the start
  *                              (nds_playtest_memory.c)
  *   NET DELAY 2 WAITS 14 MAX 3 in its place a wireless match: this console's input delay in
@@ -2529,7 +2529,7 @@ static void ndsBattlePlaytestLines(void)
         extern u32 gNdsPlaytestMemory[4];
         const u32 *const m = gNdsPlaytestMemory;
 
-        ndsNetUiLine(6u, "MEM CODE %lu.%lu/%lu.%lu DATA %lu.%lu/%lu.%lu",
+        ndsNetUiLine(6u, "MEM C %lu.%lu/%lu.%lu D %lu.%lu/%lu.%lu",
                      (unsigned long)(m[0] / 10u), (unsigned long)(m[0] % 10u),
                      (unsigned long)(m[1] / 10u), (unsigned long)(m[1] % 10u),
                      (unsigned long)(m[2] / 10u), (unsigned long)(m[2] % 10u),
