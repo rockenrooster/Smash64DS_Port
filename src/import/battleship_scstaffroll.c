@@ -156,10 +156,14 @@ extern void scStaffrollMakeTextBoxGObj(void);
  * alpha over an XLU blend (:1499-1525). On the DS that is one textured
  * parallelogram per glyph through the particle quad path, whose texture is
  * A3I5: alpha I*7/15, a grey ramp index I*31/15, tinted by the PRIMITIVE vertex
- * colour. One texture per glyph, made on first use; the scene's textures are
- * released when a new staff roll loads its file. */
+ * colour. One texture per glyph, made on first use and kept until a battle resets
+ * texture memory. Its names are dead then, or somebody else's already: they are
+ * forgotten, not deleted. (Until 2026-12-24 they went by the file's address,
+ * which is the same in every staff roll: the second one of a session, after
+ * another 1P game, showed no names.) */
 static u32 sNdsStaffrollGlyphNames[ARRAY_COUNT(dSCStaffrollNameAndJobSpriteInfo)];
-static const void *sNdsStaffrollGlyphFile = NULL;
+/* gNdsRendererSceneTextureVramResetCount when they were made. */
+static u32 sNdsStaffrollGlyphReset;
 volatile u32 gNdsStaffrollGlyphDraws;
 volatile u32 gNdsStaffrollGlyphFailures;
 
@@ -218,27 +222,17 @@ static s32 ndsStaffrollGlyphFillTexels(u8 *pixels, u32 bytes, void *user_data)
     return TRUE;
 }
 
-static void ndsStaffrollReleaseGlyphs(void)
-{
-    u32 i;
-
-    for (i = 0u; i < ARRAY_COUNT(sNdsStaffrollGlyphNames); i++)
-    {
-        if (sNdsStaffrollGlyphNames[i] != 0u)
-        {
-            ndsRendererHardwareReleaseIFCommonCloudAtlas(
-                &sNdsStaffrollGlyphNames[i]);
-            sNdsStaffrollGlyphNames[i] = 0u;
-        }
-    }
-}
-
 static u32 ndsStaffrollGlyphTexture(u32 glyph)
 {
     static u16 ramp[32];
     NDSStaffrollGlyphFill fill;
     u32 i;
 
+    if (sNdsStaffrollGlyphReset != gNdsRendererSceneTextureVramResetCount)
+    {
+        memset(sNdsStaffrollGlyphNames, 0, sizeof(sNdsStaffrollGlyphNames));
+        sNdsStaffrollGlyphReset = gNdsRendererSceneTextureVramResetCount;
+    }
     if (sNdsStaffrollGlyphNames[glyph] != 0u)
     {
         return sNdsStaffrollGlyphNames[glyph];
@@ -291,11 +285,6 @@ static void ndsStaffrollDrawGObjGlyphs(struct GObj *gobj)
     if ((gobj->obj_kind != nGCCommonAppendDObj) || (gobj->obj == NULL))
     {
         return;
-    }
-    if (sNdsStaffrollGlyphFile != sSCStaffrollFiles[0])
-    {
-        ndsStaffrollReleaseGlyphs();
-        sNdsStaffrollGlyphFile = sSCStaffrollFiles[0];
     }
     root = (DObj *)gobj->obj;
     if ((root->flags & DOBJ_FLAG_HIDDEN) != 0u)
