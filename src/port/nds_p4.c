@@ -1688,6 +1688,17 @@ const NDSP4TablesHeader *ndsP4LoadTables(u32 content)
     sNdsP4Tables[content] = t;
     sNdsP4TablesGeneration[content] = gNdsTaskmanHeapGeneration;
     f->data->mainmotion = (FTMotionDescArray *)(void *)((u8 *)t + t->motion_off);
+    if (ndsSceneIsVSBattle() != FALSE)
+    {
+        const FTMotionDesc *motion = (const FTMotionDesc *)(const void *)
+            ((const u8 *)t + t->motion_off);
+        u32 left;
+
+        for (left = t->motion_count; left != 0u; left--, motion++)
+        {
+            ndsRelocAssetFighterStreamKnow((u32)motion->anim_file_id);
+        }
+    }
 
     return t;
 }

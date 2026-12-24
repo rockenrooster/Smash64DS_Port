@@ -2327,6 +2327,21 @@ static s32 ndsRelocAssetOpenP4Stream(void)
     return TRUE;
 }
 
+/* While a VS battle loads: this motion's page of the directory is read now. In the match
+ * it was a read of its own, waited for in the middle of a tick, at the first motion of
+ * each sector (17K ticks with an ideal card, 2026-12-24). */
+void ndsRelocAssetFighterStreamKnow(u32 asset_id)
+{
+    const NDSFtAnimStreamHeader *header = &sNdsFtAnimP4StreamHeader;
+
+    if ((ndsRelocAssetOpenP4Stream() != FALSE) &&
+        (asset_id >= header->first_id) && (asset_id <= header->last_id))
+    {
+        (void)ndsRelocAssetP4StreamPageRow(header->dir_off +
+            ((asset_id - header->first_id) * (u32)sizeof(NDSFtAnimStreamEntry)));
+    }
+}
+
 /* The P4 pack's row for `asset_id`: FALSE outside its range, or for an empty
  * or malformed row. */
 static s32 ndsRelocAssetP4StreamEntry(u32 asset_id,

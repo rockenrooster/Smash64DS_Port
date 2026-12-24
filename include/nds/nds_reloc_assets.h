@@ -177,6 +177,7 @@ typedef struct NDSFtAnimStreamSpan
     u32 size;
     u32 image;
 } NDSFtAnimStreamSpan;
+void ndsRelocAssetFighterStreamKnow(u32 asset_id);
 s32 ndsRelocAssetFighterStreamClipSpan(u32 asset_id,
                                        NDSFtAnimStreamSpan *out);
 s32 ndsRelocAssetReadFighterStreamClipSpan(u32 asset_id, void *dst, u32 span);
