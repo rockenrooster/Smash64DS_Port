@@ -235,6 +235,77 @@ ndsMPBracketUnits(f32 x, s32 *lo, s32 *hi)
     return TRUE;
 }
 
+/* A point beside a line, which the source still puts on its end when it is less than
+ * 0.001 past it (mpcollision.c:246-262, mpCollisionGetFCCommon). A line that rides a
+ * platform needs that: its end in the world is a rounded sum, and taking the platform's
+ * place off again may land a hair outside. Without it a fighter who is to stop at the
+ * edge of a platform going sideways fell off (mpCommonCheckSetFighterEdge asks for the
+ * floor at the very end): on single platforms of the boards in up to one tick of six. */
+static NDS_COLD __attribute__((noinline)) sb32
+ndsMPLineEndPoint(s32 line_id, f32 object_x, f32 object_y, f32 *dist, u32 *flags,
+                  Vec3f *angle, s32 ud)
+{
+    const MPGeometryData *const geometry = gMPCollisionGeometry;
+    const u32 first = ndsMPVertexLinkFirst(geometry->vertex_links, (u32)line_id);
+    const u32 last = first + ndsMPVertexLinkCount(geometry->vertex_links, (u32)line_id) - 1u;
+    const s32 x_first = ndsMPVertexX(geometry->vertex_data, ndsMPVertexID(geometry->vertex_id, first));
+    const s32 x_last = ndsMPVertexX(geometry->vertex_data, ndsMPVertexID(geometry->vertex_id, last));
+    const s32 x_low = (x_last < x_first) ? x_last : x_first;
+    const s32 x_high = (x_last < x_first) ? x_first : x_last;
+    u32 at;
+    s32 x;
+    s32 x1;
+    s32 y1;
+    s32 x2;
+    s32 y2;
+
+    if (object_x <= (f32)x_low)
+    {
+        if (object_x <= ((f32)x_low - 0.001F))
+        {
+            return FALSE;
+        }
+        x = x_low;
+    }
+    else
+    {
+        if (((f32)x_high + 0.001F) <= object_x)
+        {
+            return FALSE;
+        }
+        x = x_high;
+    }
+    /* The source's first segment to reach that end. */
+    for (at = first; at < last; at++)
+    {
+        const u32 v1_id = ndsMPVertexID(geometry->vertex_id, at);
+        const u32 v2_id = ndsMPVertexID(geometry->vertex_id, at + 1u);
+
+        x1 = ndsMPVertexX(geometry->vertex_data, v1_id);
+        x2 = ndsMPVertexX(geometry->vertex_data, v2_id);
+        if ((x1 != x) && (x2 != x))
+        {
+            continue;
+        }
+        y1 = ndsMPVertexY(geometry->vertex_data, v1_id);
+        y2 = ndsMPVertexY(geometry->vertex_data, v2_id);
+        if (dist != NULL)
+        {
+            *dist = (f32)((x1 == x) ? y1 : y2) - object_y;
+        }
+        if (flags != NULL)
+        {
+            *flags = ndsMPVertexFlags(geometry->vertex_data, v1_id);
+        }
+        if (angle != NULL)
+        {
+            ndsMPGetFCAngle(angle, x1, y1, x2, y2, ud);
+        }
+        return TRUE;
+    }
+    return FALSE;
+}
+
 /* ITCM (2026-09-27): second in the four-CPU census admission table after
  * the wall sweep (~7.1K ticks/frame non-memory stall at 1,484 B). ARM state
  * and whole-number brackets (2026-12-21): the vertices are the map's s16s, so
@@ -280,9 +351,9 @@ mpCollisionGetFCCommonFloor(s32 line_id, Vec3f *object_pos, f32 *floor_dist,
         angle->y = 1.0F;
         angle->z = 0.0F;
     }
+    /* Of a floor only a stage whose geometry is there knows (the kind asks for it). */
     if ((object_pos == NULL) || (line_id < 0) ||
-        (ndsMPLineIDIsFloor(line_id) == FALSE) ||
-        (ndsStageCollisionLoopGeometryReady() == FALSE))
+        (ndsMPLineIDIsFloor(line_id) == FALSE))
     {
         return FALSE;
     }
@@ -323,7 +394,7 @@ mpCollisionGetFCCommonFloor(s32 line_id, Vec3f *object_pos, f32 *floor_dist,
         if (ndsMPLineExtentRejects(ids, verts, (u32)line_id, vertex_first,
                                    vertex_count, object_x) != 0)
         {
-            return FALSE;
+            goto beside;
         }
         v += ndsMPLinePointSegmentStart(ids, verts, line_id, vertex_first,
                                         vertex_count, object_x);
@@ -334,7 +405,7 @@ mpCollisionGetFCCommonFloor(s32 line_id, Vec3f *object_pos, f32 *floor_dist,
     {
         if (v >= v_last)
         {
-            return FALSE;
+            goto beside;
         }
         v++;
         v1_id = v2_id;
@@ -365,6 +436,10 @@ mpCollisionGetFCCommonFloor(s32 line_id, Vec3f *object_pos, f32 *floor_dist,
         ndsMPGetFCAngle(angle, x1, y1, x2, y2, +1);
     }
     return TRUE;
+
+beside:
+    return ndsMPLineEndPoint(line_id, object_x, object_y, floor_dist, floor_flags,
+                             angle, +1);
 }
 
 static NDS_COLD u32 ndsMPLineExtentStateFill(u32 line_id)
@@ -502,7 +577,7 @@ sb32 mpCollisionGetFCCommonCeil(s32 line_id, Vec3f *object_pos,
     if (ndsMPLineExtentRejects(ids, verts, (u32)line_id, vertex_first,
                                vertex_count, object_local.x) != 0)
     {
-        return FALSE;
+        goto beside;
     }
     for (j = ndsMPLinePointSegmentStart(ids, verts, line_id, vertex_first,
                                         vertex_count, object_local.x);
@@ -550,7 +625,9 @@ sb32 mpCollisionGetFCCommonCeil(s32 line_id, Vec3f *object_pos,
         ndsMPGetFCAngle(angle, x1, y1, x2, y2, -1);
         return TRUE;
     }
-    return FALSE;
+beside:
+    return ndsMPLineEndPoint(line_id, object_local.x, object_local.y, ceil_dist,
+                             ceil_flags, angle, -1);
 }
 
 static s32 ndsMPTopologyLineCount(void)

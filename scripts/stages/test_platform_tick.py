@@ -103,21 +103,10 @@ u32 hundred_ticks(void)
 
 def build(folder):
     ours = '\n'.join(function(SHIMS, n) for n in ('mpCollisionAdvanceUpdateTic', 'mpCollisionSetYakumonoPosID',
-                                                  'mpCollisionSetYakumonoOnID', 'mpCollisionSetYakumonoOffID'))
-    flag = 'static sb32 sNdsMPPlatformsByCode;\n'
-    whole = near.console_unit
-    near.console_unit = lambda change=None: whole(change) + flag + ours + DRIVER
-    source = near.source_unit
-    # The source's tic is its own: the bridge's and the source's step must not count for each other.
-    near.source_unit = lambda: '#include <gr/ground.h>\nu16 source_gMPCollisionUpdateTic;\n' + source().replace(
-        'float sqrtf(float);', 'float sqrtf(float);\n#define gMPCollisionUpdateTic source_gMPCollisionUpdateTic', 1)
-    try:
-        roots = near.run
-        keep = [f'-Wl,-u,{n}' for n in ('falls', 'told_apart', 'new_ground', 'hundred_ticks', 'switch_on')]
-        near.run = lambda *c: roots(*(x for a in c for x in ((a, *keep) if a == '-Wl,--gc-sections' else (a,))))
-        return near.build(folder)
-    finally:
-        near.console_unit, near.source_unit, near.run = whole, source, roots
+                                                  'mpCollisionSetYakumonoOnID'))
+    # The two tics count apart: the source's step must not see ours, nor ours the source's.
+    return near.build(folder, more='static sb32 sNdsMPPlatformsByCode;\n' + ours + DRIVER, own=(('u16', 'gMPCollisionUpdateTic'),),
+                      keep=('falls', 'told_apart', 'new_ground', 'hundred_ticks', 'switch_on'))
 
 
 @pytest.fixture(autouse=True, scope='module')
