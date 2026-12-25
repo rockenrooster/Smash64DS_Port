@@ -60,6 +60,37 @@ This file is the cursor: the first row that is not done is the next job.
 | Palutena: three glow masks | Ultimate effect images from a download | extract from `data.arc` |
 | Portraits, congratulations stills | the owner's art | check they are original, then commit |
 
+## Release of 2026-12-24: 60 pictures a second (branch `dev`)
+
+The owner, 2026-12-24: this release goes to `dev`; `master` keeps the version of
+2026-12-19 until they say otherwise. What is new for players is in the README, the way
+to 60 in [P8/SIXTY_FPS.md](../P8/SIXTY_FPS.md).
+
+| | Version A | Version B |
+|---|---|---|
+| Size | 124,147,712 B | 131,177,472 B |
+| SHA-256 | `a4fcfcab662a34fb1ad0677c37d053690db411249ba9658a73d2d1ffb26e0249` | `6633c10ad725248d621ec2dd1d472689fbf333dd18d9070b03f90653644969c2` |
+| Build id | `8fa817474a2ca675` | `c58e0647aaa5bcd1` |
+| This PC (Windows 11, 6 of its cores) | 18 min | 30 min |
+| The miniserver (Windows Server 2022) | 24 min | 37 min |
+
+- Both PCs built them from the commit's ZIP (`git archive`, what GitHub's **Download ZIP**
+  gives) in an empty folder with `build.cmd -Yes`: the same ROMs, byte for byte. The tools were
+  there from earlier builds; every address they come from still answered that day.
+- **Two steps were broken in `dev` where only a fresh download shows it,** because every
+  working tree still had the files of an earlier build: every opponent in the 1P Game's
+  intro pictures was Link (the debugger's words were overwritten by the data cache,
+  `93a29c86b30`), and Version B stopped at Palutena's export (`38982f9cfa6`). So a fresh
+  download is built before every release, on two PCs.
+- The figures on the lower screen that test ROMs show (pictures a second and the like) are
+  not in the release: `build.ps1` sets `NDS_BATTLE_FPS_HUD_DRAW=0`.
+- **Saves** of the version before go on: nothing in the save's code or layout has changed
+  since `344a07131f0`.
+- **Checked before it:** 1,027 host tests; the stability run and the linked consoles
+  ([STABILITY_AUDIT.md](../STABILITY_AUDIT.md)); the owner's DS with the state before the
+  last mends (ROM 1224d: "plays good enough for me").
+- **Not checked:** wireless between real consoles, and any console but the owner's DS.
+
 ## Decisions and findings (2026-12-17)
 
 - **Torch, MSVC and splat leave the build.** `scripts/release/rom_assets.py`
@@ -169,8 +200,8 @@ Version A by `build.ps1` from the ROM, intro stills baked (2026-12-17, 27 min):
 122,670,080 B, SHA-256 `4b4c8c63...1774`, build id `88fcab03fcb9145c`
 (`expected.json` `rom_A`).
 
-**Current references:** Version A (2026-12-18, with the corrected rebirth
-halo): 122,670,080 B, SHA-256 `00786f3c...3440d`, build id
+**The references of 2026-12-19** (`master`; today's are at the top): Version A
+(2026-12-18, with the corrected rebirth halo): 122,670,080 B, SHA-256 `00786f3c...3440d`, build id
 `0e178bde9cafba9c`. Version B (2026-12-19, Ike's and Palutena's maths alike
 on every PC): 129,394,688 B, SHA-256 `e9ba987e...7e73`, build id
 `22e82a09200e376b`. Both come out the same on this PC and on another (Same
@@ -549,3 +580,4 @@ Left for the owner:
 | 11 | README, credits, owner actions list (licence, Remix/EXTRA permission) | done (README: both versions, prerequisites, dumps, credits) |
 | 12 | One script (`build.cmd`): wizard, checks, the toolchain installed and pinned | done: fresh clones, `build.cmd -Yes`, the tools installed from the internet into an empty folder: Version A gives `rom_A` (through a PC crash: rerunning `build.cmd` went on from step 6; four missed pictures then led to the bake's own retries) and Version B gives `rom_B` (115 min, two melonDS). Round seven's B stopped mid-bake when its session ended; `build.cmd` again kept the 50 finished pictures and gave `rom_B`. The plan lists only what is missing (the Python packages are stamped too, 2026-12-18), and a finished build run again keeps its intro captures (the bake ROM leaves the pictures out, 2026-12-18) |
 | 13 | Build time (owner, 2026-12-19: "reduce compile time as much as possible without changing final ROM bytes and overloading PC") | done on `dev` (see Build time): `rom_A` and `rom_B` unchanged; from fresh downloads the owner's PC builds A in 13 min and B in 22 min, the miniserver A in 27 min and B in 55 min (150 before) |
+| 14 | The release at 60 pictures a second, on `dev` (owner, 2026-12-24) | done: both versions built from the commit's ZIP on two PCs, identical (top of this page) |

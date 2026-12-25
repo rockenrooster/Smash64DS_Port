@@ -113,7 +113,7 @@ Copy them from games you own. The build checks each one and tells you if it is n
    Then press **Enter** at *Start?*
 3. **Wait.** You can keep using your PC. Two melonDS windows open minimized for a while: leave them alone. If the
    build stops, run `build.cmd` again and it carries on where it left off.
-4. **Play.** Your game is `builds\release-A\smash64ds.nds` (117 MB), or `builds\release-B\smash64ds.nds` (123 MB) for
+4. **Play.** Your game is `builds\release-A\smash64ds.nds` (118 MB), or `builds\release-B\smash64ds.nds` (125 MB) for
    Version B. Copy it to a DS flashcart, or open it in [melonDS](https://melonds.kuribo64.net/): turn on **Config >
    Emu settings > DLDI > Enable DLDI** first, so the game can save.
 
@@ -356,8 +356,8 @@ A build that matches these plays wirelessly with every other matching build of i
 
 | Version | Size | SHA-256 |
 | --- | --- | --- |
-| A | 122,670,080 bytes | `00786f3c91b23f461c9048ad9359d50ed9f494e9e6849c42f65402275663440d` |
-| B | 129,394,688 bytes | `e9ba987e2216286c34b5ac5821360c1b5f7a7b54ff4e17ec2105e8e13c3b7e73` |
+| A | 124,147,712 bytes | `a4fcfcab662a34fb1ad0677c37d053690db411249ba9658a73d2d1ffb26e0249` |
+| B | 131,177,472 bytes | `6633c10ad725248d621ec2dd1d472689fbf333dd18d9070b03f90653644969c2` |
 
 Two different PCs (Windows 11 and Windows Server 2022) built exactly these ROMs.
 
