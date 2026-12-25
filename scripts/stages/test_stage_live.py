@@ -59,7 +59,7 @@ typedef struct NDSRelocLoadedFile NDSRelocLoadedFile;
 typedef u32 __attribute__((may_alias)) NDSStageLiveBits;
 typedef struct { s32 l1_q30, l2_q30; u32 zero; } NDSRendererAdapterMvpMod1Q;
 enum { nGCMatrixKindTra = 18, nGCMatrixKindRotRpyR = 26, nGCMatrixKindTraRotRpyR = 27, nGCMatrixKindTraRotRpyRSca = 28,
-       nGCMatrixKind46 = 46, nGCMatrixKind48 = 48 };
+       nGCMatrixKindRecalcRotRpyRSca = 44, nGCMatrixKind46 = 46, nGCMatrixKind48 = 48 };
 #define DOBJ_FLAG_HIDDEN 1
 #define DOBJ_FLAG_NOTEXTURE 2
 #define DOBJ_PARENT_NULL ((DObj *)1)
@@ -227,8 +227,10 @@ int main(void)
         d.parent = &root;
         parent_scale_x = kind >= NDS_STAGE_LIVE_YAW ? (f32)real(0.5, 2) : 1.0F;
         if (kind >= NDS_STAGE_LIVE_YAW) {
-            /* Every other screen billboard is 0x46, a plant's after a blow. */
-            second.kind = kind == NDS_STAGE_LIVE_YAW ? nGCMatrixKind48 : (trial / 6) & 1 ? 0x46 : nGCMatrixKind46;
+            /* A screen billboard is 46, 0x46 (a plant's after a blow) or 44, which
+             * never turns: the Great Fox's lights and thrusters, Saffron City's one. */
+            static const u32 screens[] = { nGCMatrixKind46, 0x46, nGCMatrixKindRecalcRotRpyRSca };
+            second.kind = kind == NDS_STAGE_LIVE_YAW ? nGCMatrixKind48 : screens[(trial / 6) % 3];
             if (second.kind == 0x46) d.scale.vec.f = (Vec3f){ 3, 5, 7 };    /* which it does not read */
             d.xobjs_num = 2; d.xobjs[1] = &second;
         } else if (kind == NDS_STAGE_LIVE_EYE) {
@@ -251,7 +253,8 @@ int main(void)
         if (kind == NDS_STAGE_LIVE_EYE) source_eye(&d, &cam, world);
         if (kind >= NDS_STAGE_LIVE_YAW) {
             const double sx = second.kind == 0x46 ? 1 : parent_scale_x * d.scale.vec.f.x,
-                         sy = second.kind == 0x46 ? 1 : parent_scale_x * d.scale.vec.f.y, z = d.rotate.vec.f.z;
+                         sy = second.kind == 0x46 ? 1 : parent_scale_x * d.scale.vec.f.y,
+                         z = second.kind == nGCMatrixKindRecalcRotRpyRSca ? 0 : d.rotate.vec.f.z;
             const double dy = cam.vec.eye.y - cam.vec.at.y, e = hypot(cam.vec.eye.x - cam.vec.at.x, cam.vec.eye.z - cam.vec.at.z);
             const double m = hypot(dy, e), l1 = dy / m, l2 = e / m;
             /* The source's rows, in view space (objdisplay.c:876-1080). */
@@ -618,7 +621,6 @@ def test_ground_actors_are_found_and_shown(tmp_path):
         [LIVE[LIVE.index('static const struct\n{\n    u8 gkind, gobjs'):LIVE.index('static GObj *ndsStageLiveActorGObj')]] +
         [_host(LIVE, n) for n in ('ndsStageLiveActorGObj', 'ndsStageLiveFindActors', 'ndsStageLiveShowPlant',
                                   'ndsStageLiveShowActors')]))
-    code = code.replace('enum { nGCMatrixKindTra = 18,', 'enum { nGCMatrixKindRecalcRotRpyRSca = 44, nGCMatrixKindTra = 18,')
     path = tmp_path / 'actors.c'
     path.write_text(code)
     binary = tmp_path / 'actors.exe'
