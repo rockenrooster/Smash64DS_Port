@@ -32,26 +32,34 @@ def s16(value):
     return struct.unpack('<h', struct.pack('<H', value & 0xFFFF))[0]
 
 
-def run_program(segment, bindings, run_words, patches, words):
+def run_program(segment, bindings, run_words, patches, words, flows=()):
     """The corners one segment submits: (run, binding, x, y, z, depth step,
-    colour, texture coordinate), the position in the engine's 1/4096 units and
-    the attributes as ('baked', word) or ('patch', dense index). A small model
-    of the engine: matrix mode, both current matrices as symbols, the stack
-    levels, and the position, colour and coordinate registers."""
+    colour, texture coordinate, texture matrix), the position in the engine's
+    1/4096 units and the attributes as ('baked', word) or ('patch', dense
+    index). A flow's second layer is the run ('second', r); the texture matrix
+    is None for the identity, else the word of its shift. A small model of the
+    engine: matrix mode, the current matrices as symbols, the stack levels, and
+    the position, colour and coordinate registers."""
     first, count, camera_word, depth_word = segment[:4]
     worlds = {row[0]: b for b, row in enumerate(bindings)}
     runs = {word: r for r, word in enumerate(run_words)}
+    runs.update({flow[1]: ('second', flow[0]) for flow in flows if first <= flow[1] < first + count})
     patch_at = dict(patches)
-    mode, projection, position, levels = None, None, None, {}
+    mode, projection, position, levels, texture = None, None, None, {}, None
     at, colour, coordinate, run, begun, corners = None, None, None, None, False, []
     for op, where, args in gx.commands(words[first:first + count]):
         where += first
         if op == 0x10:
-            assert args[0] in (0, 1, 2)
+            assert args[0] in (0, 1, 2, 3)
             mode = args[0]
+        elif op == 0x15 and mode == 3:
+            texture, coordinate = None, 'of an older matrix'
         elif op == 0x15:
             assert mode == 0
             projection = 0  # painter depths stepped since the segment's base
+        elif op == 0x1C and mode == 3:
+            assert texture is None and not any(args)
+            texture, coordinate = where, 'of an older matrix'
         elif op == 0x1C:
             assert mode == 0 and args[:2] == (0, 0) and projection is not None
             if where + 2 == depth_word:
@@ -98,10 +106,10 @@ def run_program(segment, bindings, run_words, patches, words):
                 x, y, z = at
                 at = {0x25: (a, b, z), 0x26: (a, y, b), 0x27: (x, a, b)}[op]
             assert begun and isinstance(position, int) and projection is not None
-            corners.append((run, position) + at + (projection, colour, coordinate))
+            corners.append((run, position) + at + (projection, colour, coordinate, texture))
         else:
             assert op == 0
-    assert mode == 2  # what every other owner expects
+    assert mode == 2 and texture is None  # what every other owner expects
     return corners, set(worlds.values()), set(runs.values())
 
 
@@ -110,6 +118,7 @@ def test_program_draws_every_source_corner(name):
     packet = gx.stage.generate(gx.stage._paths.REPO_ROOT, name)
     blob = gx.compile_packet(packet, name)
     header, segments, bindings, runs, patches, words = gx.decode(blob)
+    flows = gx.decode_flows(blob)
     assert header[2] == gx.stage.blob_gkind(name) and header[3] == gx.signature(packet)
     # The ground actors with packets of their own come last: a segment a
     # display GObj, a binding and a run a drawable.
@@ -137,14 +146,14 @@ def test_program_draws_every_source_corner(name):
         corners, no_world, no_run = run_program(
             segment, [row if in_segment(row[0]) else (-1 - b, row[1]) for b, row in enumerate(bindings)],
             [word if in_segment(word) else -1 - r for r, word in enumerate(runs)],
-            [p for p in patches if in_segment(p[0])], words)
+            [p for p in patches if in_segment(p[0])], words, flows)
         unplaced -= set(range(len(bindings))) - no_world
         undrawn -= set(range(len(runs))) - no_run
         if segment_id >= counts[0]:
             count = drawables[segment_id - counts[0]]
             assert segment[3] == gx.NO_WORD and segment[4] * 3 == len(corners)
             assert [c[:2] + tuple(v * bindings[c[1]][1] for v in c[2:5]) + c[5:] for c in corners] == [
-                (actor_run + k, actor_binding + k) + position + (0, ('baked', colour), ('baked', uv))
+                (actor_run + k, actor_binding + k) + position + (0, ('baked', colour), ('baked', uv), None)
                 for k in range(count) for position, colour, uv in gx.actor_corners(name)]
             actor_binding, actor_run = actor_binding + count, actor_run + count
             continue
@@ -156,7 +165,16 @@ def test_program_draws_every_source_corner(name):
         # from the segment's first; its three corners share it.
         assert [c[5] for c in corners] == [(i // 3 + 1 if painter else 0) for i in range(len(corners))]
         assert segment[4] * 3 == len(corners) and segment[5] == 0
+        # A flow's second layer comes right behind its first and is the same
+        # triangles; each has a texture matrix of its own, and no other run one.
         drawn = list(dict.fromkeys(c[0] for c in corners))
+        for run, _, shifts, *_ in flows:
+            if run in ids:
+                assert drawn.pop(drawn.index(run) + 1) == ('second', run)
+                layers = [[c for c in corners if c[0] == r] for r in (run, ('second', run))]
+                assert [{c[8] for c in layer} for layer in layers] == [{shifts[0]}, {shifts[1]}]
+                assert [c[1:5] + c[6:8] for c in layers[0]] == [c[1:5] + c[6:8] for c in layers[1]]
+        assert all(c[8] is None for c in corners if c[0] in ids and c[0] not in [flow[0] for flow in flows])
         heads = packet.binding_heads
         assert drawn == (sorted(ids, key=lambda r: ((0, 2, 1, 3).index(heads[packet.runs[r].binding_index]), r))
                          if heads else list(ids))
@@ -303,6 +321,7 @@ typedef uint32_t u32; typedef uint16_t u16; typedef uint8_t u8; typedef int32_t 
 #define NDS_RENDERER_HW_PROJECTED_DEPTH_STEP 6
 #define NDS_FTR_LEAN_FRONT_DEPTH_BAND 32
 static struct { u32 gkind; } packet = {6}, *sNdsNativeStagePacketActive = &packet;
+#define POLY_ALPHA(n) ((n) << 16)
 #define POLY_CULL_NONE 0xc0u
 #define POLY_CULL_BACK 0x80u
 #define NDS_RENDERER_GX_STATE_ALL 7u
@@ -333,9 +352,12 @@ static void ndsRendererHardwareInvalidateGXState(u32 mask) { assert(mask==7); }
 static void ndsRendererHardwareEndBatch(void) { ended++; }
 u32 gNdsStageHookBits;
 static u32 words[400];
+static const struct { u32 submit_class; } sNdsNativeStageRuns[] = { {0}, {3} };
+static NDSNativeStagePreparedRun second;
+static NDSNativeStagePreparedRun *ndsRendererNativeStageSecondLayer(u32 run) { return run == 1 ? &second : NULL; }
 ''' + '\n'.join([function(depth, 'ndsRendererHardwareNextProjectedDepth'),
                   function(depth, 'ndsRendererHardwareEnterProjectedForeground')] +
-                 [function(source, name) for name in ('ndsStageGxMaterial', 'ndsStageGxKick', 'ndsStageGxCommit')]) + r'''
+                 [function(source, name) for name in ('ndsStageGxMaterial', 'ndsStageGxSecondLayer', 'ndsStageGxKick', 'ndsStageGxCommit')]) + r'''
 static void counter(s32 depth, u32 background) {
     sNdsRendererHardwareProjectedDepth = depth; sNdsRendererHardwareProjectedBackground = background;
 }
@@ -357,6 +379,16 @@ int main(void) {
     p.texture_name=3; assert(!ndsStageGxMaterial(w,&p,3,0));
     p.texture_name=2; assert(!ndsStageGxMaterial(w,&p,3,0));
     p.textured=0; assert(ndsStageGxMaterial(w,&p,3,0) && w[1]==0 && w[2]==0);
+
+    /* A flow's second layer: its words, and its polygon for the frame's opacity;
+     * hidden, it shows neither face. A run without one is refused. */
+    NDSStageGxFlow flow = { .run=1, .second=350 };
+    gNdsStageGxProgram.words = words;
+    second = (NDSNativeStagePreparedRun){ 0x021f00c0, 1, 1, 0xc00a0000u, 1, 3 };
+    assert(ndsStageGxSecondLayer(&flow,0,FALSE) && words[350]==0x021f0080 && words[351]==0xd23a5678 && words[352]==0);
+    assert(flow.polygon==0x02000080);
+    assert(ndsStageGxSecondLayer(&flow,0,TRUE) && words[350]==0x021f0000 && flow.polygon==0x02000000);
+    flow.run=0; assert(!ndsStageGxSecondLayer(&flow,0,FALSE));
 
     static const NDSStageGxSegment segments[] = {
         { .first_word=0,   .word_count=100, .depth_word=5,   .triangles=40, .alpha=0x107 },
@@ -453,6 +485,7 @@ typedef int32_t s32; typedef int sb32;
 #define NDS_RENDERER_COLD
 #define NDS_STAGE_GX_MAX_SEGMENTS 8u
 #define NDS_STAGE_GX_MAX_WORDS 16384u
+#define NDS_NATIVE_STAGE_SECOND_LAYER_MAX 2u
 #define NDS_STAGE_GX_CACHE_LINE 32u
 ''' + f'''
 #define NDS_NATIVE_STAGE_SEGMENT_COUNT {len(packet.segments)}u
@@ -527,6 +560,20 @@ int main(int argc, char **argv) {
             assert(gNdsStageGxProgram.bindings[b].world_word == at ? in || at == NDS_STAGE_GX_NO_WORD
                                                                   : gNdsStageGxProgram.bindings[b].world_word == NDS_STAGE_GX_NO_WORD && !in);
             assert(gNdsStageGxProgram.bindings[b].scale == binds[b].scale);
+        }
+        /* The flows and their keys: the tables' last rows. A flow whose layer
+         * stayed out has none. */
+        const NDSStageGxFlowKey *keys = (const void *)((const u8 *)words - ((h->flow_key_count * sizeof(*keys) + 3u) & ~3u));
+        const NDSStageGxFlow *flows = (const void *)((const u8 *)keys - h->flow_count * sizeof(*flows));
+        assert(gNdsStageGxProgram.flow_count == h->flow_count &&
+               !memcmp(gNdsStageGxProgram.flow_keys, keys, h->flow_key_count * sizeof(*keys)));
+        for (u32 i = 0; i < h->flow_count; i++) {
+            NDSStageGxFlow want_flow = flows[i];
+            u32 in = 0;
+            for (u32 s = 0; s < h->segment_count; s++)
+                if ((mask >> s & 1) && (u32)flows[i].second - rows[s].first_word < rows[s].word_count) in = 1;
+            if (!in) want_flow.second = NDS_STAGE_GX_NO_WORD;
+            assert(!memcmp(&gNdsStageGxProgram.flows[i], &want_flow, sizeof(want_flow)));
         }
     }
     /* A wrong byte in the tables or in a layer's words: read once more. Wrong
@@ -621,6 +668,35 @@ int main(void) {
             assert color_mode != -1
             assert baked == (packed if color_mode else 0x7FFF)
         assert gx.texture_used(policy) == bool(texture)
+
+
+def test_the_ponds_flow_as_on_the_n64():
+    """Between two keys a layer is where the source's material script has its
+    tile, and the second covers as much as the source mixes in."""
+    packet = gx.stage.generate(gx.stage._paths.REPO_ROOT, 'dreamland')
+    flows = gx.decode_flows(gx.compile_packet(packet, 'dreamland'))
+    assert [flow[0] for flow in flows] == [
+        i for i, run in enumerate(packet.runs) if packet.policies[run.state_policy].combine_w0 == 0xFC272C04]
+    specs = {k: gx.stage.InputSpec(**v) for k, v in gx.stage._resolve_stage('dreamland').o2r_inputs.items()}
+    resources = {spec.file_id: gx.stage.load_o2r(gx.stage._paths.REPO_ROOT, spec) for spec in specs.values()}
+    scripts = gx.material_scripts(resources, specs['stage_map'].file_id)
+    for run, _, _, period, slot, keys in flows:
+        event = packet.materials[slot]
+        assert packet.runs[run].binding_index == event.binding_index and period == 216
+        mobj = (packet.assets[event.asset_index].asset_id, event.mobj_offset)
+        sub, ticks = gx.motion.loop(resources, mobj, scripts[mobj])
+        assert len(ticks) == period and len(keys) == -(-period // gx.FLOW_STEP) + 1
+        rest = sub.origins(ticks[0])[0]
+        for tick, values in enumerate(ticks):
+            (sa, ta), (sb, tb) = sub.origins(values)
+            a, b, part = *keys[tick // gx.FLOW_STEP:tick // gx.FLOW_STEP + 2], tick % gx.FLOW_STEP
+            have = [x + (y - x) * part / gx.FLOW_STEP for x, y in zip(a, b)]
+            for shift, origin, first in ((have[0], sa, rest[0]), (have[1], sb, rest[0]),
+                                         (have[2], ta, rest[1]), (have[3], tb, rest[1])):
+                # The source cuts to quarters of a texel, 4 of our 16ths.
+                assert abs(shift - 4 * (first - origin)) <= 5, (run, tick)
+            assert abs((have[4] / 256 + 1) / 32 - values['lfrac']) < 0.012, (run, tick)
+        assert (keys[-1][3], keys[0][3]) == (-32 * 16, 0)  # a whole picture on: the loop has no seam
 
 
 def _combiner_corner(policy, shade, prim, env):

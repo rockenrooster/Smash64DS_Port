@@ -1,4 +1,4 @@
-/* The stage GX program, format 12: a stage as a constant geometry command
+/* The stage GX program, format 13: a stage as a constant geometry command
  * list. scripts/stages/compile_nds_stage_gx.py writes it (read its header
  * first), src/nds/nds_stage_gx.exec.inc loads and sends it, and
  * src/port/renderer_adapter_stage_live.c keeps its camera and moving worlds
@@ -10,13 +10,14 @@
 #include <stdint.h>
 
 #define NDS_STAGE_GX_MAGIC 0x31505847u
-#define NDS_STAGE_GX_VERSION 12u
+#define NDS_STAGE_GX_VERSION 13u
 #define NDS_STAGE_GX_NO_WORD 0xffffu
 /* NDSStageGxPatch.dense: the corner's colour, else its texture coordinate. */
 #define NDS_STAGE_GX_PATCH_COLOR 0x8000u
 
 /* The file: this header, table_bytes of tables (the segment rows, the
- * binding rows, one u16 a run), the command words, the patches. Each sum is
+ * binding rows, one u16 a run, the flows and their keys), the command words,
+ * the patches. Each sum is
  * nds_word_sum.h's; source_sum is the packet's it was compiled from
  * (ndsStageGxSourceSum). */
 typedef struct NDSStageGxHeader {
@@ -24,7 +25,8 @@ typedef struct NDSStageGxHeader {
     uint16_t segment_count, binding_count, run_count;
     uint16_t actor_segments;    /* the last ones: a ground actor each, a
                                  * binding and a run a drawable */
-    uint32_t word_count, patch_count, table_bytes, table_sum, patch_sum, reserved2;
+    uint32_t word_count, patch_count, table_bytes, table_sum, patch_sum;
+    uint16_t flow_count, flow_key_count;
 } NDSStageGxHeader;
 typedef struct NDSStageGxSegment {
     uint16_t first_word, word_count; /* none: a layer that draws nothing */
@@ -40,6 +42,26 @@ typedef struct NDSStageGxBinding {
     uint16_t world_word;    /* the twelve words of its MTX_MULT_4x3 */
     uint16_t scale;         /* what its corners were divided by */
 } NDSStageGxBinding;
+/* A run that mixes two pictures, as two layers: the run's own words draw the
+ * first, `second` the one over it, whose opacity is the mix. The source's
+ * material script moves both; its keys stand NDS_STAGE_GX_FLOW_STEP ticks
+ * apart, one more for the loop's end. */
+#define NDS_STAGE_GX_FLOW_STEP 8u
+typedef struct NDSStageGxFlow {
+    uint16_t run;
+    uint16_t second;            /* the second layer's POLYGON_ATTR,
+                                 * TEXIMAGE_PARAM and PLTT_BASE words */
+    uint16_t shift[2];          /* each layer's MTX_TRANS: S, T */
+    uint16_t period;            /* ticks */
+    uint8_t material;           /* the packet's, whose frame it is at */
+    uint8_t first_key;
+    uint32_t polygon;           /* written at the load: the second layer's
+                                 * POLYGON_ATTR without its opacity */
+} NDSStageGxFlow;
+typedef struct NDSStageGxFlowKey {
+    int16_t s[2], t[2];         /* each layer's shift, 1/16 texels */
+    int16_t cover;              /* the second's POLY_ALPHA x 256 */
+} NDSStageGxFlowKey;
 /* A colour or texture coordinate only the prepared stage knows (a material's
  * tile, an alpha ramp): written once, at the load. */
 typedef struct NDSStageGxPatch {
@@ -55,6 +77,9 @@ typedef struct NDSStageGxProgram {
     const NDSStageGxBinding *bindings;
     const uint16_t *run_words;  /* per run: its POLYGON_ATTR, TEXIMAGE_PARAM
                                  * and PLTT_BASE words */
+    const NDSStageGxFlow *flows;
+    const NDSStageGxFlowKey *flow_keys;
+    uint32_t flow_count;
     uint32_t segment_mask;      /* the segments loaded and drawable */
     uint32_t whole;             /* every segment that draws is in the mask */
     uint32_t texture_serial;    /* gNdsStageTextureSerial its materials hold */

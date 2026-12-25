@@ -1433,6 +1433,148 @@ static void ndsRendererNativeStageHoldAlpha(u32 held)
     sNdsRendererHardwareSoftEdges = held;
 }
 
+/* The texture of the state at hand, resident. Dream Land's textures are pinned
+ * by the P1 static set, so its preflight (a pure resident lookup) always hits.
+ * A blob stage has no pin set and nothing else uploads its textures before the
+ * owner runs, so every blob stage declined here forever (Sector Z, Yoshi's
+ * Island, Saffron City, Planet Zebes, 2026-09-07). Until each packet carries its
+ * own pin set, the first prepare after a blob load may upload through the live
+ * path once and retry the lookup. */
+static s32 ndsRendererNativeStageResolveTexture(
+    const NDSRendererNativeStageFrame *frame, NDSRendererStats *stats,
+    NDSRendererTraversalState *state,
+    NDSRendererHardwareResolvedTexture *resolved)
+{
+    if (ndsRendererHardwareResolveStageSourceFrameTexture(
+            stats, frame->config, state, resolved) != FALSE)
+    {
+        return TRUE;
+    }
+    if (gNdsNativeStageWarmUploads == 0u)
+    {
+        return FALSE;
+    }
+    ndsRendererHardwareEndBatch();
+    gNdsNativeStageWarmUploadCount++;
+    return ((ndsRendererHardwareResolveOrBindTexture(
+                 stats, frame->config, state, NULL, TRUE) != FALSE) &&
+            (ndsRendererHardwareResolveStageSourceFrameTexture(
+                 stats, frame->config, state, resolved) != FALSE)) ? TRUE : FALSE;
+}
+
+/* A RUN OF TWO PICTURES, (TEXEL1 - TEXEL0) * PRIM_LOD_FRAC + TEXEL0: Dream
+ * Land's ponds, whose second picture flows over the first. Mixed by the CPU each
+ * state was a texture of its own, up to 128 x 128 texels, and the ponds stood
+ * still from July to December 2026. The DS blends by itself: the run draws the
+ * first picture and the stage's program a second layer of the same triangles,
+ * whose opacity is the mix (scripts/stages/compile_nds_stage_gx.py, FLOWS). Both
+ * are uploaded with every texel opaque -- the N64 mixes the colour behind a
+ * clear texel like any other -- and as one period of their masks, not as the
+ * window it repeats in, so that a layer moves without an end. The per-run path
+ * draws the first layer alone. */
+#define NDS_NATIVE_STAGE_MIX_W0 0xfc272c04u
+#define NDS_NATIVE_STAGE_MIX_W1 0x1f0c93ffu
+#define NDS_NATIVE_STAGE_LAYER_W0 0xfc127e24u   /* TEXEL0 * SHADE, opaque */
+#define NDS_NATIVE_STAGE_LAYER_W1 0xfffffdfeu
+#define NDS_NATIVE_STAGE_SECOND_LAYER_MAX 2u
+/* By the place of its run among the packet's mixed ones. */
+static NDSNativeStagePreparedRun
+    sNdsNativeStageSecondLayers[NDS_NATIVE_STAGE_SECOND_LAYER_MAX];
+
+static NDSNativeStagePreparedRun *ndsRendererNativeStageSecondLayer(u32 run_index)
+{
+    u32 layer = 0u;
+    u32 i;
+
+    for (i = 0u; i <= run_index; i++)
+    {
+        const NDSNativeStageStatePolicy *policy =
+            &sNdsNativeStageStatePolicies[sNdsNativeStageRuns[i].state_policy];
+
+        if ((policy->combine_w0 != NDS_NATIVE_STAGE_MIX_W0) ||
+            (policy->combine_w1 != NDS_NATIVE_STAGE_MIX_W1))
+        {
+            continue;
+        }
+        if (i == run_index)
+        {
+            return (layer < NDS_NATIVE_STAGE_SECOND_LAYER_MAX) ?
+                &sNdsNativeStageSecondLayers[layer] : NULL;
+        }
+        layer++;
+    }
+    return NULL;
+}
+
+static s32 ndsRendererNativeStageResolveLayer(
+    u32 tile_index, const NDSRendererNativeStageFrame *frame,
+    NDSRendererStats *stats, NDSRendererTraversalState *state,
+    NDSRendererHardwareResolvedTexture *resolved)
+{
+    NDSRendererTileState *tile = &stats->texture_tiles[tile_index];
+    const NDSRendererTileState window = *tile;
+    const u32 combine_w0 = stats->texture_combine_w0;
+    const u32 combine_w1 = stats->texture_combine_w1;
+    const u32 othermode_h = stats->othermode_h;
+    const u32 othermode_l = stats->othermode_l;
+    const u32 active = stats->texture_tile;
+    s32 found;
+
+    stats->texture_combine_w0 = NDS_NATIVE_STAGE_LAYER_W0;
+    stats->texture_combine_w1 = NDS_NATIVE_STAGE_LAYER_W1;
+    stats->othermode_h &= ~NDS_RENDERER_CYCLETYPE_MASK;
+    stats->othermode_l &= ~NDS_RENDERER_ALPHA_COMPARE_MASK;
+    stats->texture_tile = tile_index;
+    tile->cms = 0u;
+    tile->cmt = 0u;
+    tile->uls = 0u;
+    tile->ult = 0u;
+    tile->width = 1u << tile->masks;
+    tile->height = 1u << tile->maskt;
+    tile->lrs = (tile->width - 1u) << 2;
+    tile->lrt = (tile->height - 1u) << 2;
+    tile->flags = ndsRendererTileFlags(0u, 0u, tile->masks, tile->maskt);
+    stats->texture_tile_write_serial++;
+    found = ndsRendererNativeStageResolveTexture(frame, stats, state, resolved);
+    *tile = window;
+    stats->texture_combine_w0 = combine_w0;
+    stats->texture_combine_w1 = combine_w1;
+    stats->othermode_h = othermode_h;
+    stats->othermode_l = othermode_l;
+    stats->texture_tile = active;
+    stats->texture_tile_write_serial++;
+    resolved->params |=
+        (((window.cms & NDS_RENDERER_TX_MIRROR) != 0u) ? GL_TEXTURE_FLIP_S : 0u) |
+        (((window.cmt & NDS_RENDERER_TX_MIRROR) != 0u) ? GL_TEXTURE_FLIP_T : 0u);
+    return found;
+}
+
+/* Both layers of a mixed run: the first as its own texture. */
+static s32 ndsRendererNativeStageResolveMixed(
+    NDSNativeStagePreparedRun *second, const NDSRendererNativeStageFrame *frame,
+    NDSRendererStats *stats, NDSRendererTraversalState *state,
+    NDSRendererHardwareResolvedTexture *resolved)
+{
+    const u32 tile_index = ndsRendererActiveTextureTile(stats);
+
+    if (ndsRendererNativeStageResolveLayer(
+            (tile_index + 1u) & 7u, frame, stats, state, resolved) == FALSE)
+    {
+        return FALSE;
+    }
+    memset(second, 0, sizeof(*second));
+    second->texture_entry = resolved->entry;
+    second->texture_name = resolved->name;
+    second->texture_params = resolved->params;
+    second->textured = TRUE;
+    if (resolved->entry != NULL)
+    {
+        resolved->entry->stage_warm = TRUE;
+    }
+    return ndsRendererNativeStageResolveLayer(tile_index, frame, stats, state,
+                                              resolved);
+}
+
 static s32 ndsRendererNativeStagePrepareRun(
     u32 run_index,
     const NDSRendererNativeStageFrame *frame,
@@ -1440,6 +1582,8 @@ static s32 ndsRendererNativeStagePrepareRun(
     NDSRendererTraversalState *state,
     u64 *epoch_mask)
 {
+    NDSNativeStagePreparedRun *const second =
+        ndsRendererNativeStageSecondLayer(run_index);
     const NDSNativeStageRun *run = &sNdsNativeStageRuns[run_index];
     const NDSNativeStageTextureEpoch *epoch;
     const NDSNativeStageStatePolicy *policy;
@@ -1554,22 +1698,11 @@ static s32 ndsRendererNativeStagePrepareRun(
         NDS_DIAG(gNdsNativeStageAlphaRampRunCount++);
     }
     else if ((use_texture != FALSE) &&
-        (ndsRendererHardwareResolveStageSourceFrameTexture(
-             stats, frame->config, state, &resolved) == FALSE) &&
-        /* Dream Land's textures are pinned by the P1 static set, so its
-         * preflight (a pure resident lookup) always hits. A blob stage has
-         * no pin set and nothing else uploads its textures before the owner
-         * runs, so every blob stage declined here forever (Sector Z, Yoshi's
-         * Island, Saffron City, Planet Zebes, 2026-09-07). Until each packet
-         * carries its own pin set, the first prepare after a blob load may
-         * upload through the live path once and retry the lookup. */
-        ((gNdsNativeStageWarmUploads == 0u) ||
-         (ndsRendererHardwareEndBatch(),
-          gNdsNativeStageWarmUploadCount++,
-          ndsRendererHardwareResolveOrBindTexture(
-              stats, frame->config, state, NULL, TRUE) == FALSE) ||
-         (ndsRendererHardwareResolveStageSourceFrameTexture(
-              stats, frame->config, state, &resolved) == FALSE)))
+             (((second != NULL) ?
+                   ndsRendererNativeStageResolveMixed(
+                       second, frame, stats, state, &resolved) :
+                   ndsRendererNativeStageResolveTexture(
+                       frame, stats, state, &resolved)) == FALSE))
     {
         gNdsNativeStagePrepareRunFailStep = 2u;
         gNdsNativeStagePrepareRunFailRun = run_index;
@@ -1773,6 +1906,10 @@ static s32 ndsRendererNativeStagePrepareRun(
         prepared->poly_fmt =
             (prepared->poly_fmt & ~(u32)POLY_ID(NDS_RENDERER_POLY_ID_MASK)) |
             POLY_ID(NDS_NATIVE_STAGE_BACKDROP_POLY_ID);
+    }
+    if (second != NULL)
+    {
+        second->poly_fmt = prepared->poly_fmt;
     }
     gNdsNativeStageRoofSnapGiven[run_index] = run->triangle_count;
     *epoch_mask |= (u64)1u << run->texture_epoch;

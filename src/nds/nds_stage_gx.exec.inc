@@ -1,4 +1,4 @@
-/* The stage GX program (format 12: scripts/stages/compile_nds_stage_gx.py),
+/* The stage GX program (format 13: scripts/stages/compile_nds_stage_gx.py),
  * the renderer's half: the load, the words only the prepared stage knows
  * (textures, a material's colours and coordinates), and the DMA that sends a
  * segment. The camera and the moving worlds are the adapter's
@@ -10,6 +10,8 @@ _Static_assert(sizeof(NDSStageGxHeader) == 48, "stage GX header ABI");
 _Static_assert(sizeof(NDSStageGxSegment) == 16, "stage GX segment ABI");
 _Static_assert(sizeof(NDSStageGxBinding) == 4, "stage GX binding ABI");
 _Static_assert(sizeof(NDSStageGxPatch) == 4, "stage GX patch ABI");
+_Static_assert(sizeof(NDSStageGxFlow) == 16, "stage GX flow ABI");
+_Static_assert(sizeof(NDSStageGxFlowKey) == 10, "stage GX flow key ABI");
 
 /* The program loads at the first stage draw. What the match allocates after
  * that is draw caches that check their own floors and decline, so the
@@ -163,6 +165,22 @@ NDS_RENDERER_COLD static sb32 ndsStageGxMaterial(u32 *dst, const NDSNativeStageP
     return TRUE;
 }
 
+/* A flow's second layer, shown or hidden: its material words, the polygon's for
+ * the frame to complete (ndsStageLiveFlow). */
+NDS_RENDERER_COLD static sb32 ndsStageGxSecondLayer(NDSStageGxFlow *flow, u32 owner, s32 hidden)
+{
+    const NDSNativeStagePreparedRun *second = ndsRendererNativeStageSecondLayer(flow->run);
+    u32 *words = &gNdsStageGxProgram.words[flow->second];
+    u32 material[3];
+
+    if ((second == NULL) ||
+        !ndsStageGxMaterial(material, second, sNdsNativeStageRuns[flow->run].submit_class, owner)) { return FALSE; }
+    if (hidden != FALSE) { material[0] &= ~(u32)POLY_CULL_NONE; }
+    words[0] = material[0]; words[1] = material[1]; words[2] = material[2];
+    flow->polygon = material[0] & ~(u32)POLY_ALPHA(31);
+    return TRUE;
+}
+
 /* The words the prepared stage decides: every run's material, and the
  * colours and coordinates a material or an alpha ramp drives. They hold for
  * the battle: the runs' textures are kept (stage_warm), and a release of one
@@ -189,6 +207,13 @@ NDS_RENDERER_COLD static sb32 ndsStageGxWriteMaterials(NdsRelocAssetStream *stre
             if (!ndsStageGxMaterial(&words[gNdsStageGxProgram.run_words[r]], prepared,
                                     sNdsNativeStageRuns[r].submit_class, s->owner)) { return FALSE; }
             if (prepared->texture_entry != NULL) { prepared->texture_entry->stage_warm = TRUE; }
+        }
+        for (r = 0u; r < gNdsStageGxProgram.flow_count; r++)
+        {
+            NDSStageGxFlow *flow = (NDSStageGxFlow *)&gNdsStageGxProgram.flows[r];
+
+            if ((u32)flow->run - s->first_run >= s->run_count) { continue; }
+            if (!ndsStageGxSecondLayer(flow, s->owner, FALSE)) { return FALSE; }
         }
         /* The alpha test is a register the frame samples once: the last
          * run's setting is the segment's (ndsStageGxCommit). */
@@ -329,8 +354,11 @@ NDS_RENDERER_COLD u32 ndsStageGxLoad(u32 extra_bytes, void **extra)
         (u32)h.run_count - NDS_NATIVE_STAGE_RUN_COUNT !=
             (u32)h.binding_count - NDS_NATIVE_STAGE_BINDING_COUNT ||
         h.word_count > NDS_STAGE_GX_MAX_WORDS ||
-        h.table_bytes != ((count * sizeof(NDSStageGxSegment) +
-                           h.binding_count * sizeof(NDSStageGxBinding) + h.run_count * 2u + 3u) & ~3u) ||
+        h.flow_count > NDS_NATIVE_STAGE_SECOND_LAYER_MAX ||
+        h.table_bytes != ((((count * sizeof(NDSStageGxSegment) +
+                             h.binding_count * sizeof(NDSStageGxBinding) + h.run_count * 2u + 3u) & ~3u) +
+                           h.flow_count * sizeof(NDSStageGxFlow) +
+                           h.flow_key_count * sizeof(NDSStageGxFlowKey) + 3u) & ~3u) ||
         h.source_sum != ndsStageGxSourceSum() ||
         !ndsRelocAssetStreamRead(&stream, sizeof(h), segments, count * sizeof(segments[0]))) { goto failed; }
     for (i = 0u; i < count; i++)
@@ -378,6 +406,11 @@ NDS_RENDERER_COLD u32 ndsStageGxLoad(u32 extra_bytes, void **extra)
             (gNdsStageGxProgram.segments + count);
         gNdsStageGxProgram.run_words = (const u16 *)(void *)
             (gNdsStageGxProgram.bindings + h.binding_count);
+        gNdsStageGxProgram.flows = (const NDSStageGxFlow *)(void *)
+            (gNdsStageGxProgram.run_words + ((h.run_count + 1u) & ~1u));
+        gNdsStageGxProgram.flow_keys = (const NDSStageGxFlowKey *)(void *)
+            (gNdsStageGxProgram.flows + h.flow_count);
+        gNdsStageGxProgram.flow_count = h.flow_count;
         /* Indexed as the whole program's; only the loaded segments' words
          * are ever reached. */
         gNdsStageGxProgram.words = (u32 *)(void *)body - word_lo;
@@ -392,6 +425,13 @@ NDS_RENDERER_COLD u32 ndsStageGxLoad(u32 extra_bytes, void **extra)
 
             if ((row->world_word < word_lo) || (row->world_word >= word_hi))
             { row->world_word = NDS_STAGE_GX_NO_WORD; }
+        }
+        for (i = 0u; i < h.flow_count; i++)
+        {
+            NDSStageGxFlow *row = (NDSStageGxFlow *)&gNdsStageGxProgram.flows[i];
+
+            if ((row->second < word_lo) || (row->second >= word_hi))
+            { row->second = NDS_STAGE_GX_NO_WORD; }
         }
     }
     sNdsStageGxPatchCount = h.patch_count;
@@ -510,7 +550,7 @@ NDS_RENDERER_COLD void ndsStageGxSetBindingHidden(u32 binding, s32 hidden)
     if (gNdsStageGxProgram.bindings[binding].world_word == NDS_STAGE_GX_NO_WORD) { return; }
     for (r = b->first_run; r < (u32)b->first_run + b->run_count; r++)
     {
-        u32 segment_index, material[3];
+        u32 segment_index, material[3], i;
 
         for (segment_index = 0u; segment_index < NDS_NATIVE_STAGE_SEGMENT_COUNT; segment_index++)
         {
@@ -526,6 +566,13 @@ NDS_RENDERER_COLD void ndsStageGxSetBindingHidden(u32 binding, s32 hidden)
          * keeps its place in the painter's depths. */
         gNdsStageGxProgram.words[gNdsStageGxProgram.run_words[r]] =
             (hidden != FALSE) ? (material[0] & ~(u32)POLY_CULL_NONE) : material[0];
+        for (i = 0u; i < gNdsStageGxProgram.flow_count; i++)
+        {
+            NDSStageGxFlow *flow = (NDSStageGxFlow *)&gNdsStageGxProgram.flows[i];
+
+            if (flow->run == r)
+            { (void)ndsStageGxSecondLayer(flow, sNdsNativeStageSegments[segment_index].owner, hidden); }
+        }
     }
 }
 

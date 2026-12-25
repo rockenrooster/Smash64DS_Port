@@ -43,6 +43,14 @@ depth (one) and the worlds that moved.
 
 FORMAT 12 (2026-12-23): the sums of the tables, of each segment's words, of the
 patches and of the packet are nds_word_sum's, in place of FNV-1a.
+
+FORMAT 13 (2026-12-25): FLOWS. A run whose combiner mixes two pictures (Dream
+Land's ponds) is drawn as two layers, the first picture and over it the second,
+its opacity the mix. Each layer has a texture matrix of its own, which moves it;
+the matrix is the identity again behind them. Behind the run words stand a row a
+flow and its keys: where the layers are and how much the second covers, one key
+every FLOW_STEP ticks of the source's material script (stage_material_motion.py)
+and one for the loop's end. A frame writes four shifts and one POLYGON_ATTR.
 """
 import argparse
 import math
@@ -51,16 +59,21 @@ import sys
 from pathlib import Path
 
 import generate_nds_native_stage as stage
+import stage_material_motion as motion
 from nds_word_sum import word_sum, words as words_of
 
 MAGIC = 0x31505847  # GXP1
-VERSION = 12
+VERSION = 13
 CAMERA_LEVEL = 30       # matrix stack level of the segment's camera
 NO_WORD = 0xFFFF
 MATRIX_SHIFT = 4        # corners in source units: world rows x 16
 SCALE_MAX = 1024        # largest common divisor a binding's corners drop
 LOWEST_LEVEL = 24       # a segment's own stack levels: 24-29
 G_TEXTURE_GEN = 1 << 18
+# (TEXEL1 - TEXEL0) * PRIM_LOD_FRAC + TEXEL0, then x SHADE, opaque. Mirror of
+# NDS_NATIVE_STAGE_MIX_W0/W1, src/nds/nds_renderer_native_owners.c.
+MIX_COMBINE = (0xFC272C04, 0x1F0C93FF)
+FLOW_STEP = 8           # ticks between a flow's keys
 VS_STAGES = ('castle', 'sector', 'jungle', 'zebes', 'hyrule', 'yoster',
              'dreamland', 'yamabuki', 'inishie')
 # P2-6: the 1P campaign's own venues (team stages, Metal, Polygon, Final
@@ -79,10 +92,12 @@ def body_max(name):
     return BODY_MAX
 
 
-HEADER = struct.Struct('<4I4H6I')
+HEADER = struct.Struct('<4I4H5I2H')
 SEGMENT = struct.Struct('<6HI')
 BINDING = struct.Struct('<2H')
 PATCH = struct.Struct('<2H')
+FLOW = struct.Struct('<5H2BI')
+FLOW_KEY = struct.Struct('<5h')
 PATCH_COLOR = 0x8000    # PATCH's dense index: the corner's colour, else its UV
 PARAMS = {0: 0, 0x10: 1, 0x13: 1, 0x14: 1, 0x15: 0, 0x16: 16, 0x19: 12, 0x1C: 3,
           0x20: 1, 0x22: 1, 0x23: 2, 0x25: 1, 0x26: 1, 0x27: 1, 0x28: 1,
@@ -301,6 +316,8 @@ class _Stream:
         """Append one command; the index of its first parameter word."""
         if len(args) != PARAMS[op]:
             raise ValueError('Wrong GX parameter count')
+        if self.lane == 3 and not args:
+            self.align()    # a word's last command must have a parameter
         if self.lane == 0:
             self.command = len(self.words)
             self.words.append(0)
@@ -339,9 +356,85 @@ def run_order(packet, segment):
     return sorted(ids, key=lambda r: rank.get(packet.binding_heads[packet.runs[r].binding_index], 4))
 
 
-def compile_packet(packet, name='dreamland'):
+def material_scripts(resources, map_id):
+    """{(asset, MObjSub offset): (asset, script offset)} of the ground's four
+    layers (MPGroundDesc: DObjDesc, joint scripts, MObjSub lists, their
+    scripts)."""
+    ground, found = resources[map_id], {}
+
+    def table(ref):
+        out = []
+        while (row := resources[ref.asset_id].pointer_at(ref.offset + 4 * len(out))) is not None:
+            out.append(row)
+        return out
+
+    for layer in range(4):
+        joints, _, mobjs, scripts = (ground.pointer_at(0x14 + 16 * layer + 4 * i) for i in range(4))
+        if None in (joints, mobjs, scripts):
+            continue
+        payload, count = resources[joints.asset_id].payload, 0
+        while struct.unpack_from('>I', payload, joints.offset + 44 * count)[0] != 18:
+            count += 1
+        for joint in range(count):
+            rows = [resources[t.asset_id].pointer_at(t.offset + 4 * joint) for t in (mobjs, scripts)]
+            if None not in rows:
+                for mobj, script in zip(table(rows[0]), table(rows[1])):
+                    found[mobj.asset_id, mobj.offset] = (script.asset_id, script.offset)
+    return found
+
+
+def flow_keys(sub, ticks):
+    """A mixed material's keys: each layer's shift from where the program's
+    coordinates have it (both start from the first tile as the loop starts),
+    1/16 texels, and the second layer's POLY_ALPHA x 256. The DS blends by
+    (alpha + 1) / 32."""
+    origins = [sub.origins(values) for values in ticks]
+    rest = origins[0][0]
+    rows = [[4 * (rest[axis] - tile[layer][axis]) for axis in (0, 1) for layer in (0, 1)] +
+            [round((32.0 * values['lfrac'] - 1.0) * 256.0)] for tile, values in zip(origins, ticks)]
+    # The loop's end is its start, but for whole pictures that a layer has gone.
+    end, period = list(rows[0]), len(rows)
+    for column in range(4):
+        ahead = 2 * rows[-1][column] - rows[-2][column]
+        size = 32 * 16
+        end[column] += round((ahead - end[column]) / size) * size
+    rows.append(end)
+    if any(values['picture'] != ticks[0]['picture'] or values['next'] != ticks[0]['next'] for values in ticks):
+        raise ValueError('A flow whose pictures change')
+    if any(abs(b[c] - a[c]) > 64 for a, b in zip(rows, rows[1:]) for c in range(4)):
+        raise ValueError('A flow that jumps')
+    keys = [rows[at] for at in range(0, period, FLOW_STEP)]
+    at = (len(keys) - 1) * FLOW_STEP
+    keys.append([k + (e - k) * FLOW_STEP // (period - at) for k, e in zip(keys[-1], end)])
+    return keys
+
+
+def stage_flows(packet, name):
+    """{run: (material slot, period, keys)} of the runs that mix two pictures."""
+    mixed = [i for i, run in enumerate(packet.runs)
+             if (packet.policies[run.state_policy].combine_w0,
+                 packet.policies[run.state_policy].combine_w1) == MIX_COMBINE]
+    if not mixed:
+        return {}
+    desc = stage._resolve_stage(name)
+    specs = {key: stage.InputSpec(**{k: v for k, v in spec.items() if k in stage.InputSpec.__dataclass_fields__})
+             for key, spec in desc.o2r_inputs.items()}
+    resources = {spec.file_id: stage.load_o2r(stage._paths.REPO_ROOT, spec) for spec in specs.values()}
+    scripts = material_scripts(resources, specs['stage_map'].file_id)
+    flows = {}
+    for run in mixed:
+        slot, = [m.material_slot for m in packet.materials if m.binding_index == packet.runs[run].binding_index]
+        event = packet.materials[slot]
+        mobj = (packet.assets[event.asset_index].asset_id, event.mobj_offset)
+        sub, ticks = motion.loop(resources, mobj, scripts[mobj])
+        flows[run] = (slot, len(ticks), flow_keys(sub, ticks))
+    return flows
+
+
+def compile_packet(packet, name='dreamland', flows=None):
     if name not in STAGES:
         raise ValueError('Only the native stage venues are admitted')
+    flows = stage_flows(packet, name) if flows is None else flows
     if any(run.submit_class not in (stage.SUBMIT_RAW_CURRENT, stage.SUBMIT_PROJECTED_NO_Z,
                                     stage.SUBMIT_PROJECTED_RANGE_OR_MATRIX) for run in packet.runs):
         raise ValueError('Unsupported stage run class')
@@ -369,6 +462,7 @@ def compile_packet(packet, name='dreamland'):
     segment_rows = [None] * len(segments)
     binding_rows = [(NO_WORD, s) for s in scale]
     run_rows = [NO_WORD] * len(corners)
+    flow_rows, flow_keys_at = [], []
     for _, segment_id, order in sorted(segments):
         if not order:  # a layer that draws nothing (Bowser's Stadium's last)
             segment_rows[segment_id] = (len(out.words), 0, NO_WORD, NO_WORD, 0, 0)
@@ -418,18 +512,22 @@ def compile_packet(packet, name='dreamland'):
                 out.emit(0x13, levels[binding])
             current = binding
 
-        for run_id in order:
-            for binding in sorted({c[0] for c in corners[run_id]}):
-                place(binding)
-            if run_id not in cross and current != run_binding[run_id]:
-                set_mode(1)
-                out.emit(0x14, levels[run_binding[run_id]])
-                current = run_binding[run_id]
+        def shift():
+            """The texture matrix of what follows, a shift the frame writes.
+            The coordinate register holds what an older matrix made of it."""
+            set_mode(3)
+            out.emit(0x15)
+            held.pop(0x22, None)
+            return out.emit(0x1C, 0, 0, 0)
+
+        def draw(run_id):
+            """The run's three material words and its triangles."""
+            nonlocal current, last
             # The material's words are the texture cache's, known when the
             # battle loads the program: one command word, so they are
             # neighbours.
             out.align()
-            run_rows[run_id] = out.emit(0x29, 0)
+            material = out.emit(0x29, 0)
             out.emit(0x2A, 0)
             out.emit(0x2B, 0)
             out.emit(0x40, 0)  # triangles
@@ -452,9 +550,31 @@ def compile_packet(packet, name='dreamland'):
                 op, args = vertex_command(position, last)
                 out.emit(op, *args)
                 last = position
+            return material
+
+        for run_id in order:
+            for binding in sorted({c[0] for c in corners[run_id]}):
+                place(binding)
+            if run_id not in cross and current != run_binding[run_id]:
+                set_mode(1)
+                out.emit(0x14, levels[run_binding[run_id]])
+                current = run_binding[run_id]
+            if run_id not in flows:
+                run_rows[run_id] = draw(run_id)
+                continue
+            slot, period, keys = flows[run_id]
+            first = shift()
+            run_rows[run_id] = draw(run_id)
+            second = shift()
+            flow_rows.append((run_id, draw(run_id), first, second, period, slot, len(flow_keys_at), 0))
+            flow_keys_at += keys
+            set_mode(3)
+            out.emit(0x15)
+            held.pop(0x22, None)
+            set_mode(2)
         set_mode(2)
         segment_rows[segment_id] = (first_word, len(out.words) - first_word, camera_word, depth_word,
-                                    sum(len(corners[r]) for r in order) // 3, 0)
+                                    sum(len(corners[r]) * (2 if r in flows else 1) for r in order) // 3, 0)
     words = out.words
     for _ in commands(words):
         pass
@@ -466,25 +586,30 @@ def compile_packet(packet, name='dreamland'):
     tables += b''.join(BINDING.pack(*row) for row in binding_rows)
     tables += struct.pack(f'<{len(run_rows)}H', *run_rows)
     tables += bytes(-len(tables) % 4)
+    tables += b''.join(FLOW.pack(*row) for row in flow_rows)
+    tables += b''.join(FLOW_KEY.pack(*key) for key in flow_keys_at)
+    tables += bytes(-len(tables) % 4)
     if len(tables) + len(word_bytes) > body_max(name):
         raise ValueError('GX program exceeds the stage body heap ceiling')
     patch_bytes = b''.join(PATCH.pack(*row) for row in patches)
     return HEADER.pack(MAGIC, VERSION, stage.blob_gkind(name), signature(packet),
                        len(segment_rows), len(binding_rows), len(run_rows), actors,
                        len(words), len(patches), len(tables), bytes_sum(tables),
-                       bytes_sum(patch_bytes), 0) + tables + word_bytes + patch_bytes
+                       bytes_sum(patch_bytes), len(flow_rows), len(flow_keys_at)) + (
+                           tables + word_bytes + patch_bytes)
 
 
 def decode(blob):
     """(header, segments, bindings, runs, patches, words), sums checked."""
     header = HEADER.unpack_from(blob)
-    magic, version, _, _, ns, nb, nr, _, nw, np, table_bytes, table_sum, patch_sum, _ = header
+    magic, version, _, _, ns, nb, nr, _, nw, np, table_bytes, table_sum, patch_sum, nf, nk = header
     if (magic, version) != (MAGIC, VERSION) or len(blob) != HEADER.size + table_bytes + nw * 4 + np * PATCH.size:
         raise ValueError('Invalid GX header/length')
     at = HEADER.size
     tables, words, patches = (blob[at:at + table_bytes], blob[at + table_bytes:at + table_bytes + nw * 4],
                               blob[at + table_bytes + nw * 4:])
     size = ns * SEGMENT.size + nb * BINDING.size + nr * 2
+    size += -size % 4 + nf * FLOW.size + nk * FLOW_KEY.size
     if table_bytes != size + -size % 4 or bytes_sum(tables) != table_sum or (
             bytes_sum(patches) != patch_sum):
         raise ValueError('Invalid GX tables')
@@ -496,6 +621,18 @@ def decode(blob):
         raise ValueError('Invalid GX segment words')
     return (header, segments, bindings, runs,
             [PATCH.unpack_from(patches, i * PATCH.size) for i in range(np)], struct.unpack(f'<{nw}I', words))
+
+
+def decode_flows(blob):
+    """[(run, second layer's words, its shifts, period, material slot, keys)]"""
+    *_, ns, nb, nr, _, _, _, _, _, _, nf, nk = HEADER.unpack_from(blob)
+    at = ns * SEGMENT.size + nb * BINDING.size + nr * 2
+    at += HEADER.size + -at % 4
+    rows = [FLOW.unpack_from(blob, at + i * FLOW.size) for i in range(nf)]
+    keys = [FLOW_KEY.unpack_from(blob, at + nf * FLOW.size + i * FLOW_KEY.size) for i in range(nk)]
+    ends = [row[6] for row in rows[1:]] + [nk]
+    return [(run, second, (a, b), period, slot, keys[first:end])
+            for (run, second, a, b, period, slot, first, _), end in zip(rows, ends)]
 
 
 def commands(words):

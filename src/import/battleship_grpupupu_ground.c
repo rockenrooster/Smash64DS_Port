@@ -280,6 +280,34 @@ static void ndsGRPupupuRecordAfter(void)
     }
 }
 
+/* THE PONDS FLOW IN THE DRAW (2026-12-25; from July on they stood still, since
+ * every state of theirs was a texture of its own to mix and upload). The
+ * stage's program holds their material scripts' loop (nds_stage_gx.h,
+ * NDSStageGxFlow) and asks only for the frame they are at, so a tick counts that
+ * and does not play them. Their layer holds nothing else that moves. */
+#define NDS_PUPUPU_WATER_LOOP 216u  /* ticks: 104_StagePupupuFile2.c, 0x2540 and 0x2620 */
+extern volatile u32 gNdsMObjTickMul;
+static MObj *sNdsPupupuWater[2];
+static u32 sNdsPupupuWaterFrame;
+
+static void ndsGRPupupuWaterProcUpdate(GObj *ground_gobj)
+{
+    /* 0 on a batch's earlier ticks, like every material's. */
+    const u32 ticks = gNdsMObjTickMul;
+
+    (void)ground_gobj;
+    if (ticks != 0u)
+    {
+        sNdsPupupuWaterFrame += ticks;
+        if (sNdsPupupuWaterFrame >= NDS_PUPUPU_WATER_LOOP)
+        {
+            sNdsPupupuWaterFrame -= NDS_PUPUPU_WATER_LOOP;
+        }
+        sNdsPupupuWater[0]->anim_frame = (f32)sNdsPupupuWaterFrame;
+        sNdsPupupuWater[1]->anim_frame = sNdsPupupuWater[0]->anim_frame;
+    }
+}
+
 static void ndsGRPupupuFreezeSourceInitialWater(void)
 {
     MObj *water[2] = { NULL, NULL };
@@ -374,6 +402,13 @@ static void ndsGRPupupuFreezeSourceInitialWater(void)
     for (i = 0u; i < 2u; i++)
     {
         water[i]->anim_speed = 0.0F;
+        sNdsPupupuWater[i] = water[i];
+    }
+    sNdsPupupuWaterFrame = 0u;
+    if ((gGRCommonLayerGObjs[2]->gobjproc_head != NULL) &&
+        (gGRCommonLayerGObjs[2]->gobjproc_head->exec.func == gcPlayAnimAll))
+    {
+        gGRCommonLayerGObjs[2]->gobjproc_head->exec.func = ndsGRPupupuWaterProcUpdate;
     }
     gNdsPupupuWaterStillFreezeResult = TRUE;
 }
