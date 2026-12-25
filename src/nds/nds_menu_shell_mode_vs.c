@@ -570,7 +570,8 @@ static void ndsMenuShellVsLoadRules(void)
         sMenuVsButtonSurface[i] = NDS_MENU_VS_SURFACE_NONE;
     }
     sMenuVsArrowsShown = TRUE;
-    sMenuVsCursor = NDS_MENU_VS_START;
+    sMenuVsCursor = (gSCManagerSceneData.scene_prev == nSCKindVSOptions) ?
+        NDS_MENU_VS_OPTIONS : NDS_MENU_VS_START;
     sMenuVsSelected = NDS_MENU_VS_ENTRIES;
     if (gSCManagerTransferBattleState.is_team_battle == FALSE)
     {
