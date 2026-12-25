@@ -779,6 +779,17 @@ typedef struct NDSRendererNativeStageDObj
 /* Mode-9 Dream Land owner input. Preflight consumes all fields synchronously,
  * but successful execution retains binding_composed through the eight later
  * display-link commits; the adapter workspace must remain live until finish. */
+/* A stage material whose picture or palette turns in a battle: the addresses of
+ * all it shows, in the source's order. */
+#define NDS_RENDERER_NATIVE_STAGE_TURN_COUNT 19u    /* Planet Zebes */
+typedef struct NDSRendererNativeStageTurn
+{
+    const u32 *images;
+    u8 count;                   /* 0: it stands */
+    u8 kind;                    /* NDS_STAGE_GX_TURN_* */
+    u8 pad[2];
+} NDSRendererNativeStageTurn;
+
 typedef struct NDSRendererNativeStageFrame
 {
     const void *asset_bases[NDS_RENDERER_NATIVE_STAGE_ASSET_COUNT];
@@ -1470,8 +1481,10 @@ u32 ndsRendererNativeFighterSelectRootProgram(
     u32 slot, u32 use_low_detail, const u32 *root_offsets, u32 root_count,
     u32 *programs_tried);
 const u8 *ndsRendererNativeFighterCrossPaletteSlots(u32 slot, u32 *count);
+/* `turns`: by material, what each of the first shows in turn. */
 s32 ndsRendererPrepareNativeStageOwner(
     const NDSRendererNativeStageFrame *frame,
+    const NDSRendererNativeStageTurn *turns,
     NDSRendererStats *stats);
 s32 ndsRendererCommitNativeStageSegment(u32 segment_index);
 /* P2-4n1 step 6: per-stage facts the adapter's capture side used to carry as

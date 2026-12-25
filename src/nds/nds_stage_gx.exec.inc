@@ -181,6 +181,68 @@ NDS_RENDERER_COLD static sb32 ndsStageGxSecondLayer(NDSStageGxFlow *flow, u32 ow
     return TRUE;
 }
 
+/* The segment that draws a run, NO_WORD when its words stayed out. */
+NDS_RENDERER_COLD static u32 ndsStageGxRunSegment(u32 run)
+{
+    u32 i;
+
+    for (i = 0u; i < NDS_NATIVE_STAGE_SEGMENT_COUNT; i++)
+    {
+        if (run - sNdsNativeStageSegments[i].first_run < sNdsNativeStageSegments[i].run_count)
+        { return ((gNdsStageGxProgram.segment_mask & (1u << i)) != 0u) ? i : NDS_STAGE_GX_NO_WORD; }
+    }
+    return NDS_STAGE_GX_NO_WORD;
+}
+
+NDS_RENDERER_COLD u32 ndsStageGxTurnCount(u32 *shown)
+{
+    u32 i;
+
+    *shown = 0u;
+    for (i = 0u; i < sNdsNativeStageTurns.row_count; i++) { *shown += sNdsNativeStageTurns.rows[i].count; }
+    return sNdsNativeStageTurns.row_count;
+}
+
+NDS_RENDERER_COLD u32 ndsStageGxTurns(NDSStageGxTurn *turns, NDSStageGxTurnWords *words)
+{
+    u32 count = 0u, i, n;
+
+    for (i = 0u; i < sNdsNativeStageTurns.row_count; i++)
+    {
+        const NDSNativeStageTurnRow *row = &sNdsNativeStageTurns.rows[i];
+        const u16 *names = &sNdsNativeStageTurns.names[row->first];
+        const u32 segment = ndsStageGxRunSegment(row->run);
+        NDSStageGxTurn *turn = &turns[count];
+
+        if (segment == NDS_STAGE_GX_NO_WORD) { continue; }
+        turn->words = &gNdsStageGxProgram.words[gNdsStageGxProgram.run_words[row->run] + 1u];
+        turn->shown = words;
+        turn->seen = 0xffffu;
+        turn->material = row->material;
+        turn->kind = row->kind;
+        turn->count = row->count;
+        for (n = 0u; n < row->count; n++)
+        {
+            NDSNativeStagePreparedRun one = sNdsNativeStageWs.runs[row->run];
+            NDSNativeStagePreparedRun other = one;
+            u32 material[3], palette[3];
+
+            /* A palette is a name's without an image; a picture is all the
+             * name's. What could not be made shows the first. */
+            if ((n != 0u) && (names[n] != 0u)) { other.texture_name = names[n]; }
+            if (!ndsStageGxMaterial(material, (row->kind == NDS_STAGE_GX_TURN_PALETTE) ? &one : &other,
+                                    sNdsNativeStageRuns[row->run].submit_class, 0u) ||
+                !ndsStageGxMaterial(palette, &other, sNdsNativeStageRuns[row->run].submit_class, 0u)) { break; }
+            words[n].texture = material[1];
+            words[n].palette = palette[2];
+        }
+        if (n != row->count) { continue; }
+        words += row->count;
+        count++;
+    }
+    return count;
+}
+
 /* The words the prepared stage decides: every run's material, and the
  * colours and coordinates a material or an alpha ramp drives. They hold for
  * the battle: the runs' textures are kept (stage_warm), and a release of one

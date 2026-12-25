@@ -317,14 +317,28 @@ def test_live_words_match_the_source_matrices(tmp_path):
 
 TREE = r'''
 typedef struct { u16 parent_index; } NDSRendererNativeStageDObj;
+typedef struct { u16 texture_id_curr, texture_id_next; f32 lfrac, palette_id; } MObj;
 typedef struct { u32 dobj_count, binding_count; DObj *dobjs[24]; NDSRendererNativeStageDObj live_dobjs[24];
-                 DObj *binding_dobjs[48]; } NDSRendererAdapterNativeStageWorkspace;
+                 DObj *binding_dobjs[48]; MObj *material_mobjs[4]; } NDSRendererAdapterNativeStageWorkspace;
 static NDSRendererAdapterNativeStageWorkspace stage;
 static u32 hidden[48]; static u8 storage[8192] __attribute__((aligned(32)));
 static void ndsStageGxSetBindingHidden_(u32 b, sb32 on) { hidden[b] = on; }
 #define ndsStageGxSetBindingHidden ndsStageGxSetBindingHidden_
-static u32 loaded(u32 bytes, void **extra) { assert(bytes <= sizeof(storage)); memset(storage, 0xEE, sizeof(storage)); *extra = storage; return 1; }
+static u32 room;
+static u32 loaded(u32 bytes, void **extra) { assert(bytes <= sizeof(storage)); room = bytes; memset(storage, 0xEE, sizeof(storage)); *extra = storage; return 1; }
 #define ndsStageGxLoad loaded
+/* A picture and a palette that turn, five shown in all: the last of the storage. */
+static u32 turning(u32 *shown) { *shown = 5; return 2; }
+static u32 turns(NDSStageGxTurn *rows, NDSStageGxTurnWords *words)
+{
+    assert((u8 *)(void *)(words + 5) == storage + room);
+    memset(rows, 0xAB, 2 * sizeof(*rows)); memset(words, 0xAB, 5 * sizeof(*words));
+    rows[0].material = 3; rows[0].kind = NDS_STAGE_GX_TURN_PICTURE;
+    rows[1].material = 1; rows[1].kind = NDS_STAGE_GX_TURN_PALETTE;
+    return 2;
+}
+#define ndsStageGxTurnCount turning
+#define ndsStageGxTurns turns
 #define NDS_TICK_HUD 1
 #define AOBJ_ANIM_NULL (-1.0F)
 #define NDS_FCMP_EQ_C(x, c) ((x) == (c))
@@ -400,8 +414,12 @@ int main(void)
         stage.dobj_count = count; stage.binding_count = b;
         gNdsStageGxProgram = (NDSStageGxProgram){ .words = live, .segments = &segment, .bindings = rows, .segment_mask = 1 };
         memset(live, 0x11, sizeof(live));
+        static MObj mobjs[4];
+        for (u32 i = 0; i < 4; i++) stage.material_mobjs[i] = &mobjs[i];
         ndsStageLiveArm(&stage);
         assert(sNdsStageLive.segments == 1);
+        assert(sNdsStageLive.turn_count == 2 && sNdsStageLive.turns[0].watch == &mobjs[3].texture_id_curr &&
+               sNdsStageLive.turns[1].watch == (const u16 *)(const void *)&mobjs[1].palette_id + 1);
         for (u32 frame = 0; frame < 60; frame++) {
             CObj cam = { .vec = { .eye = { 900, 700 + 40.f * frame, 4000 }, .at = { 30.f * frame, 300, 0 }, .up = { 0, 1, 0 } } };
             Mat view; NDSRendererMatrix20p12 look; const u32 before = gNdsStageLiveMoves;
@@ -472,7 +490,7 @@ def test_watched_trees_follow_every_motion(tmp_path):
     packet = (ROOT / 'src/port/renderer_adapter_stage_packet.c').read_text()
     live = [_host(LIVE, n) for n in re.findall(r'^(?:[A-Za-z_].*[ *])?(ndsStageLive(?:Kind|SinCos|Compose|FaceEye|Q12|Local|'
             r'ChainWorld|WriteWorld|BoardScale|ApplyHidden|Mark|TurnMark|MoveNode|WatchRows|ScriptsEnded|Watch|FaceBoards|Watched|'
-            r'Driven|GroupFor|Upright|Bind|Arm))\(',
+            r'Driven|GroupFor|Upright|Bind|TakeTurns|Arm))\(',
             LIVE, re.M)]
     math = [_host(MATH, n) for n in ('ndsRendererAdapterFighterSinFromIndex', 'ndsRendererAdapterFighterCosFromIndex')]
     code = CODE[:CODE.index('static u32 words[64];')].replace('@TYPES@', '\n'.join(_type(n) for n in (

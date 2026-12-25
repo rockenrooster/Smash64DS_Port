@@ -547,12 +547,14 @@ SOURCE_CLOSURE_POLICIES = (
                 FIELD_CLASS_IMMUTABLE,
                 """
                 dense.matrix_binding dense.rgba dense.s dense.t
+                epoch.material_event
                 frame.rigid_binding_mask
                 policy.combine_w0 policy.combine_w1 policy.geometry_mode
                 policy.othermode_h policy.othermode_l
                 run.first_corner run.flags run.state_policy run.submit_class
                 run.texture_epoch
                 run.triangle_count
+                turn.kind
                 """,
             ),
             **_classified(FIELD_CLASS_CAMERA, "frame.binding_composed"),

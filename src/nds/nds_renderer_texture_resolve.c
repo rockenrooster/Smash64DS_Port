@@ -78,10 +78,12 @@ static s32 ndsRendererHardwareResolveOrBindTexture(
     s32 intensity_white = FALSE;
     s32 blendpe_coverage = FALSE;
     s32 ia_graded_alpha = FALSE;
+    s32 index_texels = FALSE;
     s32 texel1_origin_delta_s = 0;
     s32 texel1_origin_delta_t = 0;
     const NDSRendererTileState *render_tile;
     u16 resident_palette[16];
+    u16 value_colors[16];
     u32 resident_palette_entries = 0u;
     u32 resident_color0_transparent = FALSE;
     GL_TEXTURE_TYPE_ENUM resident_texture_type = GL_RGBA;
@@ -541,6 +543,13 @@ static s32 ndsRendererHardwareResolveOrBindTexture(
              ((stats->blend_color & 0xffu) <= 0x11u))))) &&
          (ndsRendererHardwareBlenderReadsAlpha(stats) != FALSE)) ? TRUE : FALSE;
 
+    index_texels =
+        ((sNdsRendererHardwareIndexTexels != 0u) &&
+         (use_texel1 == FALSE) &&
+         (format == NDS_RENDERER_HW_TEXTURE_FMT_CI) &&
+         (size == NDS_RENDERER_HW_TEXTURE_SIZ_4B) &&
+         (prim_env_blend_mode == NDS_RENDERER_PRIM_ENV_BLEND_NONE)) ? TRUE : FALSE;
+
     memset(&key, 0, sizeof(key));
     key.image = primary_image;
     key.image_format = primary_image_format;
@@ -625,6 +634,10 @@ static s32 ndsRendererHardwareResolveOrBindTexture(
     if (ia_graded_alpha != FALSE)
     {
         key.flags |= NDS_RENDERER_HW_TEXTURE_KEY_IA_GRADED_ALPHA;
+    }
+    if (index_texels != FALSE)
+    {
+        key.flags |= NDS_RENDERER_HW_TEXTURE_KEY_INDEX_TEXELS;
     }
     if (use_texel1 != FALSE)
     {
@@ -1052,6 +1065,10 @@ static s32 ndsRendererHardwareResolveOrBindTexture(
         value_lut_count =
             (size == NDS_RENDERER_HW_TEXTURE_SIZ_4B) ? 16u : 256u;
         ndsRendererHardwareFillValueTable(&table, value_lut_count);
+        if (index_texels != FALSE)
+        {
+            ndsRendererHardwareMarkValues(value_colors);
+        }
     }
     pairs = ((use_texel1 != FALSE) &&
              (size == NDS_RENDERER_HW_TEXTURE_SIZ_4B) &&
@@ -1300,6 +1317,22 @@ static s32 ndsRendererHardwareResolveOrBindTexture(
                 upload_width * upload_height,
                 NDS_RENDERER_HW_TEXTURE_MAX_TEXELS,
                 resident_palette, &resident_color0_transparent);
+        }
+        if ((index_texels != FALSE) && (resident_palette_entries != 0u))
+        {
+            u32 value;
+
+            ndsRendererHardwareRenumberTexels(
+                (u8 *)sNdsRendererHardwareTextureScratch,
+                (upload_width * upload_height + 1u) >> 1, value_colors,
+                resident_palette, resident_palette_entries);
+            resident_palette_entries = 16u;
+            resident_color0_transparent = FALSE;
+            for (value = 0u; value < 16u; value++)
+            {
+                resident_color0_transparent |=
+                    ((value_colors[value] & 0x8000u) == 0u) ? TRUE : FALSE;
+            }
         }
         if (resident_palette_entries != 0u)
         {

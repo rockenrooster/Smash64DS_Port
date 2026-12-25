@@ -84,23 +84,31 @@ DS_FORMAT_RGBA = 8
 DS_PALETTE16_ENTRIES = 16
 DS_PALETTE256_ENTRIES = 256
 
-EXPECTED_KEY_COUNT = 45
-EXPECTED_OUTPUT_COUNT = 43
+# The pictures that the mouth's scripts show in turn, with their output.
+WHISPY_MOUTH_PICTURES = (
+    (0x0C20, "f66ad1991b31c42e215f2f0c1cf90c6873d53082732603572e07d632286d2aaa"),
+    (0x0AF0, "3ea5e0b7e5361f0b960f8dc66680c99d6a931b1bb3b216d280a442b0d2b2304a"),
+    (0x0D50, "a3ad683b8840129bf5c771a9f2137bc2396ceaca29bacbcd6fb77ba6b84a722e"),
+)
+
+EXPECTED_KEY_COUNT = 47
+EXPECTED_OUTPUT_COUNT = 45
 # 136,192 / 132,096 until 2026-08-03, when repack_paletted put 22 of the 24
 # textures back into the DS's sixteen-colour format their N64 sources were
 # already in. The remaining two exact Dream Land outputs use 84/88 colours and
 # now use lossless PAL256 rather than 16-bit direct colour. The canonical
 # RGB555+A1 oracle remains unchanged while texture VRAM drops another 18,432 B.
 # 2026-12-25: those two were the ponds' mixtures (128x128 and 32x64). The stage
-# blends the two pictures itself now: 1,024 B for 18,432.
-EXPECTED_RESIDENCY_BYTES = 50048
-EXPECTED_PAYLOAD_BYTES = 49036
-EXPECTED_ORACLE_PIXELS = 96000
+# blends the two pictures itself now: 1,024 B for 18,432. And the two pictures of
+# Whispy's mouth that nothing had asked for while he kept his first one: 512 B.
+EXPECTED_RESIDENCY_BYTES = 50560
+EXPECTED_PAYLOAD_BYTES = 49548
+EXPECTED_ORACLE_PIXELS = 97024
 EXPECTED_PAYLOAD_SHA256 = (
-    "ee3e04881e04243b09fcb5526d5feed955363ee152244accf9f5dce7a9469022"
+    "88e62db4bd6962a343e6b137ed2baafbb6d44075285e0d063c6262ed8fddf14b"
 )
 EXPECTED_METADATA_SHA256 = (
-    "553b6adecafd7220e987f5910586878a83c295fdb2c3b8d3b1ba2e0b06627912"
+    "792c82c434b625f7b76236427c293fc2e9835b240b38db539cea53cb8e08e670"
 )
 EXPECTED_INCLUDE_SHA256 = (
     # RE-PINNED 2026-08-05, and it is PURE PROVENANCE. The include stamps the
@@ -128,7 +136,7 @@ EXPECTED_INCLUDE_SHA256 = (
     # 2026-09-23 (P2-2p8 Phase 1 slice 2c): texture-cache contract census
     # provenance only. Replacing the dfbc08e0 census stamp with eed79afb
     # reproduces the previous include hash 5f3faf15 exactly.
-    "da6abf1ec57b6973fce6bf3df92637b13a811e23d2e35eda890e8b2ee704fe91"
+    "3bfe0e2af06d79463c184e3f075e62dc4b20008319a66486d05be2319e22f037"
 )
 
 G_SETTIMG = 0xFD
@@ -1096,14 +1104,16 @@ def build_water_records(
 
 
 def build_runtime_qualified_whispy_record(
-    repo_root: Path, blocks: Sequence[dict[str, object]]
+    repo_root: Path, blocks: Sequence[dict[str, object]],
+    image: int, output_sha: str,
 ) -> PreparedRecord:
     """Build the exact Whispy-mouth key captured in the lifecycle.
 
     The complete 59-word key was captured at profile frame 699 in stage display
     list 0x1630. Pointer provenance resolved it to actor asset 152. Running the
     capture through the normal conversion and slow oracle binds the retained
-    entry to source texture 0x0c20 and palette 0x0998.
+    entry to source texture 0x0c20 and palette 0x0998. The mouth's sprite table
+    at 0x13c8 has two more, 0x0af0 and 0x0d50, for the mouth that looks left.
     """
     actors = census.load_o2r(repo_root, census.O2R_INPUTS["stage_actors"])
     state = DisplayState(
@@ -1137,7 +1147,7 @@ def build_runtime_qualified_whispy_record(
     state.tiles[LOAD_TILE] = TileState(set_seen=True)
     state.loads = [
         LoadState(
-            image=census.PointerRef(actors.file_id, 0x0C20),
+            image=census.PointerRef(actors.file_id, image),
             image_format=FMT_CI,
             image_size=SIZ_16B,
             image_width=1,
@@ -1155,7 +1165,7 @@ def build_runtime_qualified_whispy_record(
         WHISPY_MOUTH_OWNER_MASK, 0x16B0, state, actors, blocks
     )
     expected_key = (
-        0x00000C20, 0x00000002, 0x00000002, 0x00000001,
+        image, 0x00000002, 0x00000002, 0x00000001,
         0x00000998, 0x00000010, 0x00000001, 0x00000002,
         0x00000000, 0x00000010, 0x00000020, 0x00000000,
         0x00000000, 0x00000000, 0x00000002, 0x00000002,
@@ -1166,12 +1176,12 @@ def build_runtime_qualified_whispy_record(
     ) + (0,) * 27
     if record.key_words != expected_key:
         raise falsify("runtime-qualified Whispy key no longer matches its capture")
-    if record.output_sha256 != (
-        "f66ad1991b31c42e215f2f0c1cf90c6873d53082732603572e07d632286d2aaa"
-    ):
-        raise falsify("runtime-qualified Whispy output changed")
+    if record.output_sha256 != output_sha:
+        raise falsify(
+            f"runtime-qualified Whispy output changed: {record.output_sha256}"
+        )
     if (
-        record.image != census.PointerRef(152, 0x0C20)
+        record.image != census.PointerRef(152, image)
         or record.tlut_image != census.PointerRef(152, 0x0998)
         or record.logical_width != 16
         or record.logical_height != 32
@@ -2483,8 +2493,11 @@ def generate(repo_root: Path) -> GeneratedArtifacts:
     dynamic_blocks = dynamic["source_blocks"]
     if not isinstance(dynamic_blocks, list):
         raise falsify("source census lost dynamic source blocks")
-    records.append(
-        build_runtime_qualified_whispy_record(repo_root, dynamic_blocks)
+    records.extend(
+        build_runtime_qualified_whispy_record(
+            repo_root, dynamic_blocks, image, output_sha
+        )
+        for image, output_sha in WHISPY_MOUTH_PICTURES
     )
     records.append(
         build_runtime_qualified_whispy_initial_mouth_record(

@@ -110,8 +110,8 @@ turns 13
 1 reloc/reloc_extern_data/ExternDataBank104
 1 reloc/reloc_extern_data/ExternDataBank103
 1 reloc/reloc_extern_data/MiscDataBank152
-7 renderer/battle_static_textures.rgb5a1.bin 47104 1932
-7 renderer/battle_static_textures.rgb5a1.bin 0 45056
+7 renderer/battle_static_textures.rgb5a1.bin 48128 1420
+7 renderer/battle_static_textures.rgb5a1.bin 0 46080
 9 p4/entry_texels.bin 8192 512
 13 stages/dreamland.gxp
 15 lower/pupupu.bin

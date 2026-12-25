@@ -488,6 +488,11 @@ static u32 sNdsRendererHardwareTexelAlphaGraded;
  * N64 had a hard rim in the ENV colour: Ness's PK Fire and Psychic Magnet, Starmie's
  * Swift, Venusaur's leaves, the spark on Link's bomb, Sector Z's lights. */
 static u32 sNdsRendererHardwareSoftEdges;
+/* Set by the stage's owner around the resolve of a CI4 run whose palette turns
+ * (Planet Zebes' lamps): the texels keep the numbers the source gives its
+ * colours, so that every palette of the material fits under them. Without it a
+ * colour is numbered when the converter meets it, and equal ones share one. */
+static u32 sNdsRendererHardwareIndexTexels;
 
 static s32 ndsRendererHardwareBlendModeKeepsTexelCoverage(u32 mode)
 {
