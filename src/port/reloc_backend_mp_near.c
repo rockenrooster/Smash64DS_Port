@@ -784,18 +784,79 @@ sb32 ndsMPProcessCheckTestWallCollisionAdjNew(MPCollData *coll_data,
     return is_collide;
 }
 
+/* func_ovl2_800F8FFC's question to one floor line (mpcollision.c:2606-2640). It lays
+ * every segment of a line that has several off to the point's place, past the segment's
+ * own ends too, and one that passes under the point there is a yes. So a point below a
+ * sloped floor can count as over it: a CPU player who has dropped under the floor of
+ * Planet Zebes or Congo Jungle finds that out only below the floor's lowest vertex.
+ * Until 2026-12-25 only the segment over the point was asked. In Q12: which side of a
+ * segment's line the point is on is the sign of a cross product. */
+static sb32 __attribute__((noinline, optimize("Os"), target("arm")))
+ndsMPLineUnder(s32 line_id, const Vec3f *position)
+{
+    const MPGeometryData *const geometry = gMPCollisionGeometry;
+    const u32 first = NDS_MP_HALF(geometry->vertex_links, (u32)line_id * 2u);
+    u32 count = NDS_MP_HALF(geometry->vertex_links, ((u32)line_id * 2u) + 1u) - 1u;
+    const NDSMPHalf *id = (const NDSMPHalf *)geometry->vertex_id;
+    const NDSMPHalf *const verts = (const NDSMPHalf *)geometry->vertex_data;
+    Vec3f at;
+    u32 vertex = first;
+    s32 x;
+    s32 y;
+    s32 x1;
+    s32 y1;
+    s32 x2;
+
+    if (ndsMPLinePositionWorldToLocal(line_id, position, &at) == FALSE)
+    {
+        return FALSE;
+    }
+    x = ndsCollisionF32ToFixed(at.x, 12u);
+    y = ndsCollisionF32ToFixed(at.y, 12u);
+    if ((x == NDS_COLLISION_F32_OVERFLOW) || (y == NDS_COLLISION_F32_OVERFLOW))
+    {
+        return FALSE;       /* a hundred times beyond any stage's bounds */
+    }
+    y += 4;                 /* the source's 0.001 */
+    x1 = (s16)verts[(id[vertex ^ 1u] * 3u) ^ 1u] << 12;
+    y1 = (s16)verts[((id[vertex ^ 1u] * 3u) + 1u) ^ 1u] << 12;
+    x2 = (s16)verts[(id[(vertex + count) ^ 1u] * 3u) ^ 1u] << 12;
+    if ((((s32)gMPCollisionVertexInfo->vertex_info[line_id].coll_pos_prev << 12) > y) ||
+        (((x1 > x) || (x2 < x)) && ((x2 > x) || (x1 < x))))
+    {
+        return FALSE;
+    }
+    for (; count != 0u; count--)
+    {
+        const s32 x0 = x1;
+        const s32 y0 = y1;
+        s64 side;
+
+        vertex++;
+        x1 = (s16)verts[(id[vertex ^ 1u] * 3u) ^ 1u] << 12;
+        y1 = (s16)verts[((id[vertex ^ 1u] * 3u) + 1u) ^ 1u] << 12;
+        side = ((s64)(x - x0) * ((y1 - y0) >> 12)) - ((s64)(y - y0) * ((x1 - x0) >> 12));
+        if ((x1 > x0) ? (side < 0) : (side > 0))
+        {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
 /* The floor query of a stage without boxes, or past their range. */
 static sb32 __attribute__((noinline)) ndsMPFloorUnderAll(Vec3f *position)
 {
     const MPLineGroup *floors = &gMPCollisionLineGroups[nMPLineKindFloor];
-    f32 floor_dist;
     u32 i;
 
+    if (gMPCollisionVertexInfo == NULL)
+    {
+        return FALSE;
+    }
     for (i = 0u; i < floors->line_count; i++)
     {
-        if ((mpCollisionGetFCCommonFloor(floors->line_id[i], position,
-                 &floor_dist, NULL, NULL) != FALSE) &&
-            NDS_FCMP_LT_C(floor_dist, 0.001F))
+        if (ndsMPLineUnder(floors->line_id[i], position) != FALSE)
         {
             return TRUE;
         }
@@ -806,7 +867,7 @@ static sb32 __attribute__((noinline)) ndsMPFloorUnderAll(Vec3f *position)
 /* "Is there floor under this point, or within 0.001 above it?" -- the CPU
  * players ask it of every target they weigh and every place they might go
  * (ftcomputer.c), ~16 times a tick with four of them, and the source asks
- * mpCollisionGetFCCommonFloor of each floor line in turn. Any line's yes is the
+ * each floor line in turn (ndsMPLineUnder). Any line's yes is the
  * answer. A line whose box lies beside the point or above it says no. One whose
  * ends lie well to either side of the point spans it -- a line's vertices are
  * joined, so one of its segments brackets any x between its ends -- and says
@@ -822,7 +883,6 @@ ndsMPFloorUnder(Vec3f *position)
     const MPVertexInfo *infos;
     s32 asked[8];
     u32 asked_count = 0u;
-    f32 floor_dist;
     s32 at[2];
     u32 i;
 
@@ -898,9 +958,7 @@ ndsMPFloorUnder(Vec3f *position)
             {
                 asked[asked_count++] = line_id;
             }
-            else if ((mpCollisionGetFCCommonFloor(line_id, position,
-                          &floor_dist, NULL, NULL) != FALSE) &&
-                     NDS_FCMP_LT_C(floor_dist, 0.001F))
+            else if (ndsMPLineUnder(line_id, position) != FALSE)
             {
                 return TRUE;
             }
@@ -908,9 +966,7 @@ ndsMPFloorUnder(Vec3f *position)
     }
     for (i = 0u; i < asked_count; i++)
     {
-        if ((mpCollisionGetFCCommonFloor(asked[i], position, &floor_dist,
-                 NULL, NULL) != FALSE) &&
-            NDS_FCMP_LT_C(floor_dist, 0.001F))
+        if (ndsMPLineUnder(asked[i], position) != FALSE)
         {
             return TRUE;
         }

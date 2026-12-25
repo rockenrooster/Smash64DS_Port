@@ -50,7 +50,7 @@ SOURCE = {
                          'mpCollisionCheckLWallLineCollisionDiff', 'mpCollisionGetLineTypeID',
                          'mpCollisionGetEdgeUnderRLineID', 'mpCollisionGetEdgeUnderLLineID', 'mpCollisionGetEdgeUpperRLineID',
                          'mpCollisionGetEdgeUpperLLineID', 'mpCollisionGetEdgeRightULineID', 'mpCollisionGetEdgeRightDLineID',
-                         'mpCollisionGetEdgeLeftULineID', 'mpCollisionGetEdgeLeftDLineID'),
+                         'mpCollisionGetEdgeLeftULineID', 'mpCollisionGetEdgeLeftDLineID', 'func_ovl2_800F8FFC'),
     'mp/mpprocess.c': ('mpProcessResetMultiWallCount', 'mpProcessSetMultiWallLineID', 'mpProcessUpdateMain',
                        'mpProcessCheckTestLWallCollisionAdjNew', 'mpProcessCheckTestRWallCollisionAdjNew',
                        'mpProcessCheckTestCeilCollisionAdjNew', 'mpProcessCheckTestFloorCollisionAdjNew',
