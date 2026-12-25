@@ -71,13 +71,15 @@ typedef struct NDSFxItem
     u8 variant;                         /* a record's: ndsFxListAlpha */
 } NDSFxItem;
 
-/* The colours and the blend mode a list inherits
- * (ndsRendererAdapterEntryEffectSeedStats). */
-static inline u32 ndsFxOtherMode(u32 head)
+/* The colours and the blend mode a list of `owner`'s inherits
+ * (ndsRendererAdapterEntryEffectSeedStats). Until 2026-12-25 a weapon's had none
+ * and was solid: Kirby's Final Cutter wave, 80 % on the N64, and the blade of
+ * Link's spin, whose colours fade. */
+static inline u32 ndsFxOtherMode(const GObj *owner, u32 head)
 {
     if (sNdsRendererAdapterEffectSubmitActive == FALSE)
     {
-        return 0u;
+        return ndsRendererAdapterOwnerMode(owner, head);
     }
     /* A list-1 draw whose proc set no mode inherits the battle camera's own
      * XLU head (gmcamera.c:1055), not the last effect's. */
@@ -328,8 +330,8 @@ NDS_COLD static sb32 ndsRendererAdapterFxLearnAhead(DObj *dobj, u32 kind,
         }
         else if ((known == FALSE) && (ndsRendererEntryPartsRoom() != FALSE))
         {
-            (void)ndsRendererAdapterEntryPartLearn(dobj, dl, ndsFxOtherMode(head),
-                                                   geometry_mode);
+            (void)ndsRendererAdapterEntryPartLearn(
+                dobj, dl, ndsFxOtherMode(dobj->parent_gobj, head), geometry_mode);
             learned = TRUE;
         }
     }
@@ -584,7 +586,7 @@ ndsRendererAdapterFxTreeOnHotStack(void *arg)
                         return NDS_FX_DECLINED; /* its owner draws or records it */
                     }
                 }
-                othermode_l = ndsFxOtherMode(head);
+                othermode_l = ndsFxOtherMode(dobj->parent_gobj, head);
                 if ((part == NULL) || (part->owner_kind != dobj->parent_gobj->id) ||
                     (part->geometry_mode != tree->geometry_mode) ||
                     (((part->othermode_l ^ othermode_l) & part->othermode_in) != 0u))
@@ -797,7 +799,8 @@ static sb32 ndsFxTreeDraw(NDSFxTree *tree)
         if ((answer == NDS_FX_DECLINED) || (ndsFxLightValid() == FALSE) ||
             (ndsRendererAdapterEntryPartLearn(
                  tree->unknown_dobj, tree->unknown_dl,
-                 ndsFxOtherMode(tree->unknown_head), tree->geometry_mode) == NULL))
+                 ndsFxOtherMode(tree->unknown_dobj->parent_gobj, tree->unknown_head),
+                 tree->geometry_mode) == NULL))
         {
             return FALSE;
         }
@@ -958,8 +961,8 @@ static sb32 ndsRendererAdapterTryEntryPart(DObj *dobj, const Gfx *dl,
                                            GObj *camera_gobj,
                                            u32 initial_geometry_mode)
 {
-    const u32 othermode_l = ndsFxOtherMode(sNdsRendererAdapterEffectSubmitHead);
     const GObj *const owner = dobj->parent_gobj;
+    const u32 othermode_l = ndsFxOtherMode(owner, sNdsRendererAdapterEffectSubmitHead);
     NDSFxPartCall call;
     u32 known;
 

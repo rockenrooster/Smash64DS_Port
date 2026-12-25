@@ -69,6 +69,8 @@ int main(int argc, char **argv)
         ndsRendererAdapterCaptureItemDisplayProcState(); items();
     } else if (!strcmp(argv[1], "skip")) {  /* without its proc: colour animation, translucent */
         ndsRendererAdapterSkipItemDisplayProc(atoi(argv[2]), atoi(argv[3]), 0u); items();
+    } else if (!strcmp(argv[1], "owner")) {
+        owner.id = atoi(argv[2]); printf("%08x\n", ndsRendererAdapterOwnerMode(owner.id ? &owner : NULL, atoi(argv[3])));
     } else if (!strcmp(argv[1], "weapon")) {
         owner.id = atoi(argv[2]); sNdsRendererAdapterEffectSubmitHead = atoi(argv[3]); sNdsRendererAdapterItemSubmitActive = atoi(argv[4]);
         ndsRendererAdapterSeedWeapon(&owner, &stats); say(&stats);
@@ -100,7 +102,7 @@ def ask(tmp_path_factory):
     text = source(STAGE)
     defines = '\n'.join(re.findall(r'^#define G_(?:RM_\w+|CYC_\w+) .*$', (ROOT / 'include/PR/gbi.h').read_text(encoding='utf-8'), re.M))
     parts = '\n'.join(function(text, 'ndsRendererAdapter' + n) for n in (
-        'HeadMode', 'SeedEffect', 'SeedWeapon', 'FoldItemOtherMode', 'CaptureItemDisplayProcState', 'SkipItemDisplayProc'))
+        'HeadMode', 'SeedEffect', 'OwnerMode', 'SeedWeapon', 'FoldItemOtherMode', 'CaptureItemDisplayProcState', 'SkipItemDisplayProc'))
     (folder / 'modes.c').write_text(defines + STUB + parts + MAIN, encoding='utf-8')
     cc = shutil.which('gcc') or 'C:/devkitPro/msys2/mingw64/bin/gcc.exe'
     built = subprocess.run([cc, '-std=gnu11', '-w', folder / 'modes.c', '-o', folder / 'modes.exe'], capture_output=True, text=True)
@@ -133,6 +135,9 @@ def test_a_weapon(ask):
     normal = re.search(r'void wpDisplayDrawNormal\(void\)\n\{(.*?)\n\}', display, re.S)[1]
     names = re.search(r'gDPSetRenderMode\(gSYTaskmanDLHeads\[1\]\+\+, (\w+), (\w+)\)', normal)
     assert ask('weapon', 1, 1, 0)[0] == f'{mode(names[1], names[2]):08x}'
+    # The short way asks by the owner: a weapon, an item, an effect whose proc is not known, a ground, none.
+    assert [ask('owner', o, 1)[0] for o in (1, 2, 3, 4, 0)] == [f'{mode(names[1], names[2]):08x}', f'{XLU:08x}'] + ['00000000'] * 3
+    assert {ask('owner', o, 0)[0] for o in (1, 2, 3, 4, 0)} == {'00000000'}
     # Not on the first head, not for a ground's list, not while an item is drawn.
     assert [ask('weapon', *a)[0] for a in ((1, 0, 0), (4, 1, 0), (1, 1, 1))] == ['11111111'] * 3
 

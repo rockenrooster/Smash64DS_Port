@@ -86,6 +86,11 @@ ndsRendererAdapterEntryEffectSeedStats(DObj *dobj, NDSRendererStats *stats)
     {
         ndsRendererAdapterSeedEffect(stats);
     }
+    else
+    {
+        stats->othermode_l = ndsRendererAdapterOwnerMode(
+            dobj->parent_gobj, sNdsRendererAdapterEffectSubmitHead);
+    }
 }
 
 static inline __attribute__((always_inline)) void

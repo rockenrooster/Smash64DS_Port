@@ -477,15 +477,25 @@ static void ndsRendererAdapterSeedEffect(NDSRendererStats *stats)
     }
 }
 
-/* And in front of a weapon's: every weapon's display proc sets the second head
- * translucent (wpdisplay.c, wpDisplayDrawNormal). */
+/* And in front of a weapon's or an item's: every weapon's display proc sets the
+ * second head translucent (wpdisplay.c, wpDisplayDrawNormal). */
+static u32 ndsRendererAdapterOwnerMode(const GObj *owner, u32 head)
+{
+    if ((owner != NULL) && (owner->id == nGCCommonKindWeapon))
+    {
+        return (head == 1u) ? (G_RM_AA_XLU_SURF | G_RM_AA_XLU_SURF2) : 0u;
+    }
+    return ((owner != NULL) && (owner->id == nGCCommonKindItem)) ?
+        ndsRendererAdapterHeadMode(head) : 0u;
+}
+
 static void ndsRendererAdapterSeedWeapon(const GObj *owner, NDSRendererStats *stats)
 {
     if ((owner != NULL) && (owner->id == nGCCommonKindWeapon) &&
         (sNdsRendererAdapterItemSubmitActive == FALSE) &&
         (sNdsRendererAdapterEffectSubmitHead == 1u))
     {
-        stats->othermode_l = G_RM_AA_XLU_SURF | G_RM_AA_XLU_SURF2;
+        stats->othermode_l = ndsRendererAdapterOwnerMode(owner, 1u);
     }
 }
 
