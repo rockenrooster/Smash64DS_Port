@@ -12,8 +12,8 @@ What is missing, different from the N64 or untested, as of December 25, 2026. Bu
   material counts 0, 2 ... 14, 16 and misses it. Play the stick and its spark at the source's rate, as
   `battleship_efmanager.c` does for the small electric spark.
 - The Characters screen under Data. Its row is there and does not open.
-- **The bones of a fighter hit by electricity.** On the N64 all twelve show them for two or three ticks out of every
-  five or six. Here only Mario and Fox do, if their pictures were loaded; the others flash.
+- **The bones of an added fighter hit by electricity.** The twelve of the N64 show theirs. Smash Remix has bones for 18
+  of the 19 added ones as well; here those flash.
 
 ## Different from the N64, on purpose
 

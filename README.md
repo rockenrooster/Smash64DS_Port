@@ -69,6 +69,7 @@ All 20 fighters this port adds, Metal Mario included, as the character select sh
 - **Drawn as on the N64:** Captain Falcon's car, Jigglypuff's Sing (its notes were missing), PK Fire, Starmie's stars,
   Thunder Shock, Kirby's warp star and Final Cutter, capsules, Chansey's egg and the ships behind Sector Z. Bombs and
   the hammer flash before their time is up.
+- **Bones:** all twelve fighters of the N64 show their skeleton when electricity hits them. Only Mario and Fox did.
 - **Throws and shots:** a caught fighter hangs right in the hand, and up to 32 shots fly at once. It was 10.
 - **Stages:** nobody falls through a rising platform any more, and Sector Z's Arwing keeps to its path.
 - **Sound:** the crowd shouts every fighter's own name, and busy fights crackle less.
