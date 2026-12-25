@@ -615,6 +615,14 @@ Koffing's smog for its size, at an address outside the RAM that differs between 
 different cards. No run parted by it; what a DS reads there is not known. Both take the offset
 now, and `scripts/fighters/test_file_offsets.py` finds such a sum.
 
+Three more linked matches and a sudden death with the mend (`8e670ebf4df`), two Nesses who
+swing at Mario's fireballs and Fox's lasers while a ball with Koffing in it falls beside
+them every 150 ticks: 7,955 ticks, 3,981 compares, 0 desyncs, 48 shots sent back, each in
+the same tick on both. The digest does not see how large a smog's hit area is, so its
+size, scale and place and the offset of its attributes were compared word for word, every
+cloud in every tick: 24,704, all the same, in the third match with one console held at 30
+pictures a second.
+
 **Sudden Death's letters** (`77fe4d908e3`), with one console's heap cut to 57,024 free bytes
 as the match goes over into it: A ends at its first digest, "The consoles' setups differ";
 B plays its 754 ticks to the end, whichever console it is.
@@ -646,6 +654,16 @@ before the match; a slow card with every fighter and stage.
   25 KB for new GObjs (`ifCommonSetMaxNumGObj`) and 8 KB for effects
   (`gcMakeGObjSPAfter`). They stay as they are: the least that a measured match had
   left was 108 KB (Ike, Palutena, Fox and Mario on Sector Z).
+- A battle's first picture has to stand behind the same number of ticks on every console.
+  Its draw can take the stage's program from the battle's heap (`ndsStageGxAllocBody`,
+  8,848 to 16,824 B in the runs), and the first digest holds what is taken behind the
+  second tick. With one console held at 30 pictures and the other at 60 (`gNdsBattlePace`,
+  a switch of the lab) one has drawn by then and the other has not: "The consoles' setups
+  differ", 3 of 3. The automatic pace does not get there. A battle is made ready in 3 to
+  14 refreshes after its pacing starts, so its first picture has none of its own left and
+  gets a second tick, on both consoles in all of 20 linked battles, also with two fighters
+  only, with a slow card on one console and 3 % of the packets lost, and in a sudden
+  death. The next version makes that a rule: two ticks, whatever the pace.
 - Reproducible builds, so players who build the same commit from their own
   N64 ROM get the same build identity. The binary holds no repository path,
   but libnds's inline asserts embedded the devkitPro install path
