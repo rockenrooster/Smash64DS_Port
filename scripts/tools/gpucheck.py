@@ -11,9 +11,12 @@
   python scripts/tools/gpucheck.py compare OLD NEW PNG       the textures that only NEW has
   python scripts/tools/gpucheck.py halves FILE [PNG]         textures that look like an image half as wide, misread
   python scripts/tools/gpucheck.py tiles                     tiles of the generated owners larger than their image
+  python scripts/tools/gpucheck.py stopped FILE              what became of the game when its 3D engine stopped (--stop)
 
 run and env take --checks words,banks,textures,alpha (all of them by default) and --shots (pictures around polygons
-without a bank). run, words and banks end with 1 when they found a fault."""
+without a bank). With --stop HOW,PICTURE[,COMMANDS] they let the 3D engine stop instead (melonds-gpustop.patch), and
+with --scene N of env the PICTURE counts from the entry into that scene. run, words, banks and stopped end with 1 when
+they found a fault."""
 import argparse
 import bisect
 import collections
@@ -30,6 +33,7 @@ NM = 'C:/devkitPro/devkitARM/bin/arm-none-eabi-nm.exe'
 CHECKS = ('words', 'banks', 'textures', 'alpha')
 SCENE, PICTURE = 'gSCManagerSceneData', 'gNdsBattlePlayablePacingPresentedFrames'
 MAGIC = 0x58545847          # 'GXTX'
+STOPS = ('dead', 'empties', 'clear', 'shifted', 'power', 'halves')
 KINDS = {1: 'A3I5', 2: '4 colours', 3: '16 colours', 4: '256 colours', 5: 'compressed', 6: 'A5I3', 7: 'direct'}
 
 
@@ -38,9 +42,13 @@ def symbols(elf):
     return [(int(p[0], 16), p[1], p[2]) for p in (line.split() for line in out.splitlines()) if len(p) == 3]
 
 
-def variables(elf, base, checks, shots):
+def variables(elf, base, checks, shots, stop='', scene=0):
     """The checkers' variables for one run: the files BASE.words, .banks and so on, and the two addresses."""
     where = {name: address for address, _, name in symbols(elf)}
+    if stop:
+        return {'MELONDS_GXSTOP': stop, 'MELONDS_GXSTOP_LOG': f'{base}.stop', 'MELONDS_GXSTOP_QUEUE': f'{base}.queue',
+                'MELONDS_GXSTOP_COUNTER': f'{where[PICTURE]:08X}',
+                'MELONDS_GXSTOP_SCENE': f'{where[SCENE]:08X}' + (f',{scene}' if scene else '')}
     env = {f'MELONDS_GXCHECK_{c.upper()}': f'{base}.{c}' for c in checks}
     if shots:
         env['MELONDS_GXCHECK_BANKS_SHOTS'] = f'{base}-shot'
@@ -248,6 +256,50 @@ def tiles(root=ROOT):
     return found
 
 
+# ---------------------------------------------------------------- an engine that stops
+
+def stopped(path):
+    """The log of melonds-gpustop.patch -> what the game did before and behind the stop, and whether the processor halted."""
+    lines, part, halted = [], None, False
+    line = re.compile(r'(.+) refresh=(\d+) swaps=(\d+) picture=(\d+) scene=(\d+) queue=(\d+)$')
+
+    def close():
+        if part and part['r1'] > part['r0'] and part['p1'] > part['p0']:
+            speed = (part['p1'] - part['p0']) * 59.83 / (part['r1'] - part['r0'])
+            lines.append(f"{part['what']}, scene {part['scene']}: {speed:.1f} pictures a second, {part['p0']} to {part['p1']}")
+
+    for text in open(path, encoding='utf-8'):
+        found = line.match(text.strip())
+        if not found:
+            continue
+        what, refresh, _, picture, scene, queue = found[1], *map(int, found.groups()[1:])
+        if what not in ('runs', 'stopped', 'halted'):
+            close()
+            part = None
+            lines.append(f'{what} at picture {picture} of scene {scene}, refresh {refresh}, {queue} places taken')
+            halted |= what == 'HALTS THE PROCESSOR'
+        elif part and part['what'] == what and part['scene'] == scene and picture >= part['p1']:
+            part.update(r1=refresh, p1=picture)
+        else:
+            close()
+            part = dict(what=what, scene=scene, r0=refresh, r1=refresh, p0=picture, p1=picture)
+    close()
+    return lines, halted
+
+
+def queue(path, elf=None):
+    """By scene, how full a dead engine's queue would have been when the program noticed, and who wrote the last word."""
+    names = [(a, n) for a, kind, n in symbols(elf) if kind in 'tT'] if elf else []
+    starts = [a for a, _ in names]
+    lines, over = [], 0
+    for scene, places, pc, words in re.findall(r'scene=(\d+) places=(\d+) pc=(\w+) over=(\d+)', open(path, encoding='utf-8').read()):
+        i = bisect.bisect(starts, int(pc, 16)) - 1
+        lines.append(f'scene {scene}: at most {places} of 256 places, by {names[i][1] if i >= 0 else pc}'
+                     + (f'; {words} WORDS WOULD HAVE HALTED THE PROCESSOR' if words != '0' else ''))
+        over += int(words)
+    return lines, over
+
+
 # ---------------------------------------------------------------- a run
 
 def frame(path):
@@ -269,7 +321,8 @@ def run(args):
     out = f'{ROOT}/builds/gpucheck'
     os.makedirs(out, exist_ok=True)
     base = f'{out}/{args.tag}'
-    sums = [f'{base}.{name}' for check, name in (('words', 'words.sum'), ('banks', 'banks')) if check in args.checks]
+    sums = [f'{base}.{name}' for check, name in (('words', 'words.sum'), ('banks', 'banks'))
+            if check in args.checks and not args.stop]
     for old in glob.glob(glob.escape(base) + '.*') + glob.glob(glob.escape(base) + '-shot-*'):
         os.remove(old)
     names, stage = args.run.split(':')
@@ -281,7 +334,7 @@ def run(args):
         home = bench.emulator(place, port, exe)
         bench.need_rom(rom)
         e = subprocess.Popen([home + 'melonDS.exe', rom], cwd=home, startupinfo=bench.HIDE,
-                             env=dict(os.environ, **variables(elf, base, args.checks, args.shots)),
+                             env=dict(os.environ, **variables(elf, base, args.checks, args.shots, args.stop)),
                              creationflags=subprocess.BELOW_NORMAL_PRIORITY_CLASS,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
@@ -308,6 +361,11 @@ def run(args):
             if e.poll() is None:
                 e.kill()
             e.wait()
+    if args.stop:
+        lines, halted = stopped(f'{base}.stop')
+        places, over = queue(f'{base}.queue', elf) if os.path.exists(f'{base}.queue') else ([], 0)
+        print('\n'.join(lines + places))
+        return int(halted or over != 0)
     return report(base, elf, args.checks)
 
 
@@ -345,6 +403,11 @@ def main():
             raise argparse.ArgumentTypeError(f'the checks are {",".join(CHECKS)}')
         return [c for c in CHECKS if c in text.split(',')]
 
+    def stop(text):
+        if not re.fullmatch(f'({"|".join(STOPS)}),\\d+(,\\d+)?', text):
+            raise argparse.ArgumentTypeError(f'HOW,PICTURE[,COMMANDS], and HOW is one of {", ".join(STOPS)}')
+        return text
+
     r = sub.add_parser('run')
     for a in ('build', 'tag', 'run'):
         r.add_argument(a)
@@ -355,9 +418,11 @@ def main():
     v = sub.add_parser('env')
     v.add_argument('elf')
     v.add_argument('folder')
+    v.add_argument('--scene', type=int, default=0)
     for q in (r, v):
         q.add_argument('--checks', type=checks, default=list(CHECKS))
         q.add_argument('--shots', action='store_true')
+        q.add_argument('--stop', type=stop, default='')
     q = sub.add_parser('words')
     q.add_argument('file')
     q.add_argument('elf', nargs='?')
@@ -375,13 +440,19 @@ def main():
     q.add_argument('file')
     q.add_argument('png', nargs='?')
     sub.add_parser('tiles')
+    sub.add_parser('stopped').add_argument('file')
     args = p.parse_args()
     if args.what == 'run':
         return run(args)
     if args.what == 'env':
         base = os.path.abspath(args.folder).replace('\\', '/') + '/gpucheck'
         os.makedirs(args.folder, exist_ok=True)
-        print('\n'.join(f"$env:{k} = '{v}'" for k, v in variables(args.elf, base, args.checks, args.shots).items()))
+        env = variables(args.elf, base, args.checks, args.shots, args.stop, args.scene)
+        print('\n'.join(f"$env:{k} = '{v}'" for k, v in env.items()))
+    elif args.what == 'stopped':
+        lines, halted = stopped(args.file)
+        print('\n'.join(lines))
+        return int(halted)
     elif args.what in ('words', 'banks'):
         lines, faults = words(args.file, args.elf) if args.what == 'words' else banks(args.file)
         print('\n'.join(lines))
