@@ -29,7 +29,7 @@ SHIMS = (ROOT / 'src/port/reloc_backend_shims_map_collision.c').read_text(encodi
 DRIVER = r'''
 typedef struct { f32 x, height, fall, from, rise; s32 yakumono; } Fall;
 typedef struct { s32 tick[2], line[2]; f32 y[2]; } Held;
-u16 source_gMPCollisionUpdateTic;
+extern u16 source_gMPCollisionUpdateTic;
 
 /* `n` falls on a platform that rises from `from`: the tick, the line and the height at which the console's step and the
  * source's hold what falls, -1 when it falls through. The stage has switched its platforms on, as it does when made. */
@@ -105,7 +105,7 @@ def build(folder):
     ours = '\n'.join(function(SHIMS, n) for n in ('mpCollisionAdvanceUpdateTic', 'mpCollisionSetYakumonoPosID',
                                                   'mpCollisionSetYakumonoOnID'))
     # The two tics count apart: the source's step must not see ours, nor ours the source's.
-    return near.build(folder, more='static sb32 sNdsMPPlatformsByCode;\n' + ours + DRIVER, own=('gMPCollisionUpdateTic',),
+    return near.build(folder, more='static sb32 sNdsMPPlatformsByCode;\n' + ours + DRIVER, own=(('u16', 'gMPCollisionUpdateTic'),),
                       keep=('falls', 'told_apart', 'new_ground', 'hundred_ticks', 'switch_on'))
 
 

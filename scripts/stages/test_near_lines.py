@@ -245,14 +245,15 @@ def run(*command):
 
 
 def source_unit(own=()):
-    """The source's functions and the words they keep, each named source_... `own`: words it shall not share with ours."""
-    names = [n for group in SOURCE.values() for n in group] + list(DATA) + list(own)
+    """The source's functions and the words they keep, each named source_... `own`: (type, name) of words it shall not
+    share with ours."""
+    names = [n for group in SOURCE.values() for n in group] + list(DATA) + [n for _, n in own]
     head = ['#include <ft/fighter.h>', '#include <mp/map.h>', '#include <wp/weapon.h>', '#include <macros.h>',
             '#include <nds/nds_mpprocess_source.h>', 'void scManagerRunPrintGObjStatus(void);', 'void syDebugPrintf(const char *, ...);',
             'float sqrtf(float);'] + [f'#define {n} source_{n}' for n in names]
     head += ['MPGeometryData *gMPCollisionGeometry; MPVertexPosContainer *gMPCollisionVertexData;',
              'MPVertexArray *gMPCollisionVertexIDs; MPVertexLinks *gMPCollisionVertexLinks;',
-             's32 sMPProcessMultiWallCollidesNum, sMPProcessMultiWallCollideLineIDs[5];']
+             's32 sMPProcessMultiWallCollidesNum, sMPProcessMultiWallCollideLineIDs[5];', *(f'{t} {n};' for t, n in own)]
     body = []
     for file, wanted in SOURCE.items():
         text = (DECOMP / file).read_text(encoding='utf-8', errors='replace')
