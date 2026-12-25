@@ -313,7 +313,7 @@ def frame(path):
 def run(args):
     sys.path.insert(0, f'{ROOT}/scripts/tools')
     import bench
-    exe = args.exe or f'{bench.MAIN}/emulators/melonds-gpucheck/melonDS.exe'
+    exe = args.exe or bench.CHECKING
     if not os.path.exists(exe):
         sys.exit(f'{exe} is missing: scripts/tools/gpucheck/README.md')
     folder = bench.build_dir(args.build)
@@ -414,7 +414,7 @@ def main():
     r.add_argument('--frames', type=int, default=1500)
     r.add_argument('--set', action='append', default=[])
     r.add_argument('--timeout', type=int, default=900)
-    r.add_argument('--exe', help='the patched melonDS, if it is not in emulators/melonds-gpucheck')
+    r.add_argument('--exe', help='the patched melonDS, if it is not where bench.py looks (CHECKING)')
     v = sub.add_parser('env')
     v.add_argument('elf')
     v.add_argument('folder')

@@ -72,7 +72,9 @@ All 20 fighters this port adds, Metal Mario included, as the character select sh
 - **Bones:** every fighter shows his skeleton when electricity hits him, the added ones too. Only Mario and Fox did.
   Mr. Game & Watch and Meta Knight have none.
 - **Throws and shots:** a caught fighter hangs right in the hand, and up to 32 shots fly at once. It was 10.
-- **Stages:** nobody falls through a rising platform any more, and Sector Z's Arwing keeps to its path.
+- **Stages:** Dream Land's water flows again, Whispy makes his faces, and the Koopas, lamps and whirls of five more
+  stages move, which stood still in the last version. Nobody falls through a rising platform any more, and Sector Z's
+  Arwing keeps to its path.
 - **Sound:** the crowd shouts every fighter's own name, and busy fights crackle less.
 - **If the DS stops its 3D chip,** the match goes on with its sound and the lower screen, and the game tries to wake
   the chip up. So far this is tested in the emulator only.

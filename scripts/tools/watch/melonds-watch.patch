@@ -1,5 +1,5 @@
 diff --git a/src/ARMInterpreter.cpp b/src/ARMInterpreter.cpp
-index dcc1dae..299eb7a 100644
+index dcc1dae2..299eb7a7 100644
 --- a/src/ARMInterpreter.cpp
 +++ b/src/ARMInterpreter.cpp
 @@ -19,6 +19,7 @@
@@ -27,7 +27,7 @@ index dcc1dae..299eb7a 100644
      cpu->AddCycles_C();
      Log(LogLevel::Warn, "undefined THUMB%d instruction %04X @ %08X\n", cpu->Num?7:9, cpu->CurInstr, cpu->R[15]-4);
 diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
-index 9f75e14..3daab7d 100644
+index 9f75e147..3daab7d4 100644
 --- a/src/CMakeLists.txt
 +++ b/src/CMakeLists.txt
 @@ -32,6 +32,7 @@ add_library(core STATIC
@@ -44,7 +44,7 @@ index 9f75e14..3daab7d 100644
  #endif()
 -
 diff --git a/src/GPU.cpp b/src/GPU.cpp
-index 585f0be..cd54bcd 100644
+index 585f0bea..cd54bcd7 100644
 --- a/src/GPU.cpp
 +++ b/src/GPU.cpp
 @@ -18,6 +18,7 @@
@@ -72,7 +72,7 @@ index 585f0be..cd54bcd 100644
  
              NDS.CheckDMAs(0, 0x01);
 diff --git a/src/GPU2D_Soft.cpp b/src/GPU2D_Soft.cpp
-index 01dade2..1d9b76b 100644
+index 01dade2b..1d9b76b9 100644
 --- a/src/GPU2D_Soft.cpp
 +++ b/src/GPU2D_Soft.cpp
 @@ -17,6 +17,7 @@
@@ -114,8 +114,315 @@ index 01dade2..1d9b76b 100644
      CurUnit = unit;
  
      if (line == 0)
+diff --git a/src/NDS.cpp b/src/NDS.cpp
+index bed385d1..88fc4c9e 100644
+--- a/src/NDS.cpp
++++ b/src/NDS.cpp
+@@ -21,6 +21,7 @@
+ #include <string.h>
+ #include <inttypes.h>
+ #include "NDS.h"
++#include "Watch.h"
+ #include "ARM.h"
+ #include "NDSCart.h"
+ #include "GBACart.h"
+@@ -464,8 +465,7 @@ void NDS::Reset()
+     }
+     else
+     {
+-        { const char* shift = getenv("MELONDS_ARM9_SHIFT"); /* 2: a DSi's 134 MHz */
+-          ARM9ClockShift = ((shift != nullptr) && (*shift == '2')) ? 2 : 1; }
++        ARM9ClockShift = 1;
+         MainRAMMask = 0x3FFFFF;
+     }
+     // has to be called before InitTimings
+@@ -3016,6 +3016,7 @@ void NDS::ARM9Write8(u32 addr, u8 val)
+     case 0x05000000:
+     case 0x06000000:
+     case 0x07000000:
++        WatchByteStore(*this, addr, val);
+         return;
+ 
+     case 0x08000000:
+diff --git a/src/Watch.cpp b/src/Watch.cpp
+new file mode 100644
+index 00000000..f80976cd
+--- /dev/null
++++ b/src/Watch.cpp
+@@ -0,0 +1,251 @@
++/* A game that is watched without a debugger (Smash64DS, 2026-12-25).
++ *
++ * With a debugger attached every instruction asks whether it has a breakpoint, and a match runs at 0.6 times the
++ * console's speed; without one, as exact, at 1.5. So the emulator does itself what the test tools asked gdb for.
++ *
++ * MELONDS_WATCH=FILE has a line each, numbers in hexadecimal; a # in the name is the console's number among linked ones:
++ *   trap ADDRESS NAME WORD             stands at a function's first instruction (odd: Thumb), at no cost elsewhere;
++ *                                      WORD is that instruction, as the ELF has it;
++ *                                      it logs "FRAME trap NAME pc lr", and does in their order
++ *   at NAME poke ADDRESS BYTES VALUE       write a word
++ *   at NAME say ADDRESS BYTES LABEL        "LABEL=value" on its log line, decimal
++ *   at NAME pokevia, sayvia POINTER OFFSET BYTES VALUE or LABEL    the same in what a pointer in memory points to
++ *   at NAME regs                           r0 to r3, sp, lr and 160 words of the stack; in an exception those of
++ *                                          the code it came from, with that code's mode
++ *   at NAME after OTHER                    only the first time after the trap OTHER was met, silent otherwise
++ *   at NAME dump ADDRESS LENGTH FILE       FILE0, FILE1 ...: that memory
++ *   at NAME stop TIMES                     the console is done, the TIMES-th time
++ *   poke FRAME ADDRESS BYTES VALUE     as that VBlank begins
++ *   watch ADDRESS BYTES LABEL          once a VBlank: "FRAME LABEL value" whenever it is another value
++ *   tell ADDRESS BYTES LABEL           "LABEL=value" behind each of those lines
++ *   every FRAMES                       "FRAME every" with what is to be told, this often
++ *   bytes                              "FRAME bytes pc lr addr val was": a byte written to palette, picture or sprite
++ *                                      memory, which the hardware ignores; three times a place, 200 if it changes one
++ *   end ADDRESS BYTES VALUE            done when it has this value ...
++ *   limit FRAMES                       ... or after so many VBlanks
++ * The log is MELONDS_WATCH_LOG (# as above). The program ends when every watched console is done.
++ *
++ * A trap is an undefined instruction in place of the function's first; A_UNK and T_UNK ask WatchTrap before they
++ * raise anything. The start-up code moves the program and fills the ITCM, so they are laid line by line of the
++ * screen, wherever the ELF's instruction has come to stand, until the trap called main is met; "FRAME unlaid NAME"
++ * then names the ones that found no place. With traps, watch, every and end begin at main, too. */
++#include <cstdio>
++#include <cstdlib>
++#include <map>
++#include <mutex>
++#include <string>
++#include <vector>
++#include "NDS.h"
++#include "ARMInterpreter.h"
++#include "Watch.h"
++
++namespace melonDS
++{
++namespace
++{
++struct Act { char kind; u32 a, b, c, d; std::string text; };
++struct Trap { bool thumb; u32 was, times; std::string name, after; bool open; std::vector<Act> acts; };
++struct Poke { u32 frame, addr, size, value; };
++struct Look { u32 addr, size; std::string name; u32 last; bool seen; };
++struct State
++{
++    std::map<u32, Trap> traps;
++    std::vector<Poke> pokes;
++    std::vector<Look> looks, tells, ends;
++    FILE* log = nullptr;
++    std::map<std::pair<u32, u32>, u32> bytes;
++    u32 frame = 0, limit = 0, every = 0;
++    bool laying = true, over = false, stores = false;
++};
++std::map<NDS*, State*> States;
++std::mutex Lock;
++int Watched, Done;
++
++std::string Numbered(const char* name, int number)
++{
++    std::string s = name ? name : "";
++    const size_t at = s.find('#');
++    return (at == std::string::npos) ? s : s.replace(at, 1, std::to_string(number));
++}
++
++State* Get(NDS& nds)
++{
++    static const bool any = getenv("MELONDS_WATCH") && getenv("MELONDS_WATCH_LOG");
++    if (!any) return nullptr;
++    std::lock_guard<std::mutex> hold(Lock);
++    const auto known = States.find(&nds);
++    if (known != States.end()) return known->second;
++    const int number = (int)States.size();
++    State* s = nullptr;
++    if (FILE* f = fopen(Numbered(getenv("MELONDS_WATCH"), number).c_str(), "r"))
++    {
++        char line[512], name[128], text[384];
++        u32 a, b, c, d;
++        s = new State;
++        s->log = fopen(Numbered(getenv("MELONDS_WATCH_LOG"), number).c_str(), "w");
++        while (fgets(line, sizeof(line), f))
++        {
++            const auto trap = [&]() -> Trap* { for (auto& t : s->traps) if (t.second.name == name) return &t.second; return nullptr; };
++            if (sscanf(line, "trap %x %127s %x", &a, name, &b) == 3) s->traps[a & ~1u] = {(a & 1) != 0, b, 0, name, "", false, {}};
++            else if (sscanf(line, "at %127s poke %x %x %x", name, &a, &b, &c) == 4 && trap()) trap()->acts.push_back({'p', a, b, c, 0, ""});
++            else if (sscanf(line, "at %127s pokevia %x %x %x %x", name, &a, &b, &c, &d) == 5 && trap()) trap()->acts.push_back({'P', a, b, c, d, ""});
++            else if (sscanf(line, "at %127s sayvia %x %x %x %383s", name, &a, &b, &c, text) == 5 && trap()) trap()->acts.push_back({'S', a, b, c, 0, text});
++            else if (sscanf(line, "at %127s after %383s", name, text) == 2 && trap()) trap()->after = text;
++            else if (sscanf(line, "at %127s say %x %x %383s", name, &a, &b, text) == 4 && trap()) trap()->acts.push_back({'s', a, b, 0, 0, text});
++            else if (sscanf(line, "at %127s dump %x %x %383s", name, &a, &b, text) == 4 && trap()) trap()->acts.push_back({'d', a, b, 0, 0, text});
++            else if (sscanf(line, "at %127s stop %x", name, &a) == 2 && trap()) trap()->acts.push_back({'x', a, 0, 0, 0, ""});
++            else if (sscanf(line, "at %127s %383s", name, text) == 2 && !std::string("regs").compare(text) && trap()) trap()->acts.push_back({'r', 0, 0, 0, 0, ""});
++            else if (sscanf(line, "poke %x %x %x %x", &a, &b, &c, &d) == 4) s->pokes.push_back({a, b, c, d});
++            else if (sscanf(line, "watch %x %x %127s", &a, &b, name) == 3) s->looks.push_back({a, b, name, 0, false});
++            else if (sscanf(line, "tell %x %x %127s", &a, &b, name) == 3) s->tells.push_back({a, b, name, 0, false});
++            else if (sscanf(line, "end %x %x %x", &a, &b, &c) == 3) s->ends.push_back({a, b, "", c, false});
++            else if (sscanf(line, "limit %x", &a) == 1) s->limit = a;
++            else if (sscanf(line, "every %x", &a) == 1) s->every = a;
++            else if (std::string(line).compare(0, 5, "bytes") == 0) s->stores = true;
++        }
++        fclose(f);
++        if (s->log) Watched++; else { delete s; s = nullptr; }
++    }
++    States[&nds] = s;
++    return s;
++}
++
++u32 Read(NDS& nds, u32 addr, u32 size) { return nds.ARM9.ReadMem(addr, (int)size * 8); }
++
++void Lay(NDS& nds, State* s, bool last)
++{
++    for (auto& t : s->traps)
++    {
++        const int bits = t.second.thumb ? 16 : 32;
++        const u32 mark = t.second.thumb ? 0xDE00 : 0xE7F000F0, now = nds.ARM9.ReadMem(t.first, bits);
++        if (now == t.second.was) nds.ARM9.WriteMem(t.first, bits, mark);
++        else if (last && now != mark) fprintf(s->log, "%u unlaid %s\n", s->frame, t.second.name.c_str());
++    }
++}
++
++void Registers(ARM* cpu, FILE* log)
++{
++    const u32 mode = cpu->CPSR & 0x1F;
++    const u32* bank = (mode == 0x17) ? cpu->R_ABT : (mode == 0x1B) ? cpu->R_UND : nullptr;
++    u32 sp = cpu->R[13], lr = cpu->R[14], from = mode;
++    if (bank)
++    {
++        from = bank[2] & 0x1F;
++        const u32* held = (from == 0x12) ? cpu->R_IRQ : (from == 0x13) ? cpu->R_SVC : bank;
++        sp = held[0];
++        lr = held[1];
++    }
++    fprintf(log, " r0=%08x r1=%08x r2=%08x r3=%08x mode=%x sp=%08x ra=%08x stack", cpu->R[0], cpu->R[1], cpu->R[2], cpu->R[3], from, sp, lr);
++    for (u32 i = 0; i < 160; i++) fprintf(log, " %08x", Read(cpu->NDS, (sp & ~3u) + 4 * i, 4));
++}
++
++void Finish(State* s)
++{
++    if (s->over) return;
++    s->over = true;
++    fprintf(s->log, "%u over\n", s->frame);
++    fflush(s->log);
++    std::lock_guard<std::mutex> hold(Lock);
++    if (++Done >= Watched) _Exit(0);
++}
++}
++
++void WatchLine(NDS& nds)
++{
++    static const bool any = getenv("MELONDS_WATCH") != nullptr;
++    State* s = any ? Get(nds) : nullptr;
++    if (s && s->laying && !s->traps.empty()) Lay(nds, s, false);
++}
++
++void WatchByteStore(NDS& nds, u32 addr, u32 val)
++{
++    static const bool any = getenv("MELONDS_WATCH") != nullptr;
++    State* s = any ? Get(nds) : nullptr;
++    if (!s || !s->stores || s->over) return;
++    const u32 pc = nds.ARM9.R[15], lr = nds.ARM9.R[14], was = nds.ARM9Read8(addr), n = ++s->bytes[{pc, lr}];
++    if (n > 3 && (was == val || n > 200)) return;
++    fprintf(s->log, "%u bytes pc=%08x lr=%08x addr=%08x val=%02x was=%02x\n", s->frame, pc, lr, addr, val, was);
++    fflush(s->log);
++}
++
++bool WatchTrap(ARM* cpu, bool thumb)
++{
++    if (cpu->Num != 0) return false;
++    State* s = Get(cpu->NDS);
++    if (!s) return false;
++    const u32 at = cpu->R[15] - (thumb ? 4 : 8);
++    const auto found = s->traps.find(at);
++    if (found == s->traps.end()) return false;
++    Trap& t = found->second;
++    const bool now = !s->over && (t.after.empty() || t.open);
++    t.open = false;
++    if (now)
++    {
++        bool stop = false;
++        t.times++;
++        for (auto& o : s->traps) if (o.second.after == t.name) o.second.open = true;
++        if (t.name == "main") { Lay(cpu->NDS, s, true); s->laying = false; }
++        fprintf(s->log, "%u trap %s pc=%08x lr=%08x", s->frame, t.name.c_str(), at, cpu->R[14]);
++        for (Act& a : t.acts)
++        {
++            if (a.kind == 'p') cpu->NDS.ARM9.WriteMem(a.a, (int)a.b * 8, a.c);
++            else if (a.kind == 's') fprintf(s->log, " %s=%u", a.text.c_str(), Read(cpu->NDS, a.a, a.b));
++            else if (a.kind == 'P') cpu->NDS.ARM9.WriteMem(Read(cpu->NDS, a.a, 4) + a.b, (int)a.c * 8, a.d);
++            else if (a.kind == 'S') fprintf(s->log, " %s=%u", a.text.c_str(), Read(cpu->NDS, Read(cpu->NDS, a.a, 4) + a.b, a.c));
++            else if (a.kind == 'r') Registers(cpu, s->log);
++            else if (a.kind == 'd')
++            {
++                if (FILE* f = fopen((a.text + std::to_string(a.c++)).c_str(), "wb"))
++                {
++                    for (u32 i = 0; i < a.b; i += 4) { const u32 v = Read(cpu->NDS, a.a + i, 4); fwrite(&v, 4, 1, f); }
++                    fclose(f);
++                }
++            }
++            else if (a.kind == 'x') stop = t.times >= a.a;
++        }
++        fputc('\n', s->log);
++        fflush(s->log);
++        if (stop) Finish(s);
++    }
++    // The instruction that belongs here, in both of its calls: this one, for its interlocks, and the next.
++    cpu->CurInstr = t.was;
++    if (thumb) ARMInterpreter::THUMBInstrTable[(t.was >> 6) & 0x3FF](cpu);
++    else ARMInterpreter::ARMInstrTable[((t.was >> 4) & 0xF) | ((t.was >> 16) & 0xFF0)](cpu);
++    return true;
++}
++
++void WatchVBlank(NDS& nds)
++{
++    State* s = Get(nds);
++    if (!s || s->over) return;
++    const u32 frame = ++s->frame;
++    bool said = false;
++    for (const Poke& p : s->pokes)
++        if (p.frame == frame) nds.ARM9.WriteMem(p.addr, (int)p.size * 8, p.value);
++    // Before main the start-up code has not cleared the program's variables.
++    const bool running = !s->laying || s->traps.empty();
++    if (running) for (Look& l : s->looks)
++    {
++        const u32 v = Read(nds, l.addr, l.size);
++        if (l.seen && v == l.last) continue;
++        l.seen = true;
++        l.last = v;
++        fprintf(s->log, "%u %s %u", frame, l.name.c_str(), v);
++        for (const Look& t : s->tells) fprintf(s->log, " %s=%u", t.name.c_str(), Read(nds, t.addr, t.size));
++        fputc('\n', s->log);
++        said = true;
++    }
++    if (running && s->every && (frame % s->every) == 0)
++    {
++        fprintf(s->log, "%u every", frame);
++        for (const Look& t : s->tells) fprintf(s->log, " %s=%u", t.name.c_str(), Read(nds, t.addr, t.size));
++        fputc('\n', s->log);
++        said = true;
++    }
++    if (said || (frame % 600) == 0) fflush(s->log);
++    bool over = s->limit && frame >= s->limit;
++    if (running) for (const Look& e : s->ends)
++        if (Read(nds, e.addr, e.size) == e.last) over = true;
++    if (over) Finish(s);
++}
++}
+diff --git a/src/Watch.h b/src/Watch.h
+new file mode 100644
+index 00000000..6c4fe314
+--- /dev/null
++++ b/src/Watch.h
+@@ -0,0 +1,14 @@
++#ifndef WATCH_H
++#define WATCH_H
++#include "types.h"
++namespace melonDS
++{
++class NDS;
++class ARM;
++// Watch.cpp: a game that is watched without a debugger. Nothing without MELONDS_WATCH.
++void WatchLine(NDS& nds);
++void WatchVBlank(NDS& nds);
++bool WatchTrap(ARM* cpu, bool thumb);
++void WatchByteStore(NDS& nds, u32 addr, u32 val);
++}
++#endif
 diff --git a/src/debug/GdbStub.cpp b/src/debug/GdbStub.cpp
-index 7ce7693..b0588d7 100644
+index 7ce7693b..b0588d74 100644
 --- a/src/debug/GdbStub.cpp
 +++ b/src/debug/GdbStub.cpp
 @@ -553,6 +553,7 @@ void GdbStub::AddBkpt(u32 addr, int kind)
@@ -151,7 +458,7 @@ index 7ce7693..b0588d7 100644
  	if (search == BpList.end()) return StubState::CheckNoHit;
  
 diff --git a/src/debug/GdbStub.h b/src/debug/GdbStub.h
-index 8593432..602cb08 100644
+index 85934327..602cb088 100644
 --- a/src/debug/GdbStub.h
 +++ b/src/debug/GdbStub.h
 @@ -192,6 +192,8 @@ private:
@@ -163,227 +470,3 @@ index 8593432..602cb08 100644
  	std::vector<BpWp> WpList;
  
  	static SubcmdHandler Handlers_v[];
-diff --git b/src/Watch.cpp b/src/Watch.cpp
-new file mode 100644
-index 0000000..fa40d60
---- /dev/null
-+++ b/src/Watch.cpp
-@@ -0,0 +1,200 @@
-+/* A game that is watched without a debugger (Smash64DS, 2026-12-25).
-+ *
-+ * With a debugger attached every instruction asks whether it has a breakpoint, and a match runs at 0.6 times the
-+ * console's speed; without one, as exact, at 1.5. So the emulator does itself what the test tools asked gdb for.
-+ *
-+ * MELONDS_WATCH=FILE has a line each, numbers in hexadecimal; a # in the name is the console's number among linked ones:
-+ *   trap ADDRESS NAME WORD             stands at a function's first instruction (odd: Thumb), at no cost elsewhere;
-+ *                                      WORD is that instruction, as the ELF has it;
-+ *                                      it logs "FRAME trap NAME pc lr", and does in their order
-+ *   at NAME poke ADDRESS BYTES VALUE       write a word
-+ *   at NAME say ADDRESS BYTES LABEL        "LABEL=value" on its log line, decimal
-+ *   at NAME regs                           r0 to r3, sp and 64 words of the stack
-+ *   at NAME dump ADDRESS LENGTH FILE       FILE0, FILE1 ...: that memory
-+ *   at NAME stop TIMES                     the console is done, the TIMES-th time
-+ *   poke FRAME ADDRESS BYTES VALUE     as that VBlank begins
-+ *   watch ADDRESS BYTES LABEL          once a VBlank: "FRAME LABEL value" whenever it is another value
-+ *   tell ADDRESS BYTES LABEL           "LABEL=value" behind each of those lines
-+ *   end ADDRESS BYTES VALUE            done when it has this value ...
-+ *   limit FRAMES                       ... or after so many VBlanks
-+ * The log is MELONDS_WATCH_LOG (# as above). The program ends when every watched console is done.
-+ *
-+ * A trap is an undefined instruction in place of the function's first; A_UNK and T_UNK ask WatchTrap before they
-+ * raise anything. The start-up code moves the program and fills the ITCM, so they are laid line by line of the
-+ * screen, wherever the ELF's instruction has come to stand, until the trap called main is met. */
-+#include <cstdio>
-+#include <cstdlib>
-+#include <map>
-+#include <mutex>
-+#include <string>
-+#include <vector>
-+#include "NDS.h"
-+#include "ARMInterpreter.h"
-+#include "Watch.h"
-+
-+namespace melonDS
-+{
-+namespace
-+{
-+struct Act { char kind; u32 a, b, c; std::string text; };
-+struct Trap { bool thumb; u32 was, times; std::string name; std::vector<Act> acts; };
-+struct Poke { u32 frame, addr, size, value; };
-+struct Look { u32 addr, size; std::string name; u32 last; bool seen; };
-+struct State
-+{
-+    std::map<u32, Trap> traps;
-+    std::vector<Poke> pokes;
-+    std::vector<Look> looks, tells, ends;
-+    FILE* log = nullptr;
-+    u32 frame = 0, limit = 0;
-+    bool laying = true, over = false;
-+};
-+std::map<NDS*, State*> States;
-+std::mutex Lock;
-+int Watched, Done;
-+
-+std::string Numbered(const char* name, int number)
-+{
-+    std::string s = name ? name : "";
-+    const size_t at = s.find('#');
-+    return (at == std::string::npos) ? s : s.replace(at, 1, std::to_string(number));
-+}
-+
-+State* Get(NDS& nds)
-+{
-+    static const bool any = getenv("MELONDS_WATCH") && getenv("MELONDS_WATCH_LOG");
-+    if (!any) return nullptr;
-+    std::lock_guard<std::mutex> hold(Lock);
-+    const auto known = States.find(&nds);
-+    if (known != States.end()) return known->second;
-+    const int number = (int)States.size();
-+    State* s = nullptr;
-+    if (FILE* f = fopen(Numbered(getenv("MELONDS_WATCH"), number).c_str(), "r"))
-+    {
-+        char line[512], name[128], text[384];
-+        u32 a, b, c, d;
-+        s = new State;
-+        s->log = fopen(Numbered(getenv("MELONDS_WATCH_LOG"), number).c_str(), "w");
-+        while (fgets(line, sizeof(line), f))
-+        {
-+            const auto trap = [&]() -> Trap* { for (auto& t : s->traps) if (t.second.name == name) return &t.second; return nullptr; };
-+            if (sscanf(line, "trap %x %127s %x", &a, name, &b) == 3) s->traps[a & ~1u] = {(a & 1) != 0, b, 0, name, {}};
-+            else if (sscanf(line, "at %127s poke %x %x %x", name, &a, &b, &c) == 4 && trap()) trap()->acts.push_back({'p', a, b, c, ""});
-+            else if (sscanf(line, "at %127s say %x %x %383s", name, &a, &b, text) == 4 && trap()) trap()->acts.push_back({'s', a, b, 0, text});
-+            else if (sscanf(line, "at %127s dump %x %x %383s", name, &a, &b, text) == 4 && trap()) trap()->acts.push_back({'d', a, b, 0, text});
-+            else if (sscanf(line, "at %127s stop %x", name, &a) == 2 && trap()) trap()->acts.push_back({'x', a, 0, 0, ""});
-+            else if (sscanf(line, "at %127s %383s", name, text) == 2 && !std::string("regs").compare(text) && trap()) trap()->acts.push_back({'r', 0, 0, 0, ""});
-+            else if (sscanf(line, "poke %x %x %x %x", &a, &b, &c, &d) == 4) s->pokes.push_back({a, b, c, d});
-+            else if (sscanf(line, "watch %x %x %127s", &a, &b, name) == 3) s->looks.push_back({a, b, name, 0, false});
-+            else if (sscanf(line, "tell %x %x %127s", &a, &b, name) == 3) s->tells.push_back({a, b, name, 0, false});
-+            else if (sscanf(line, "end %x %x %x", &a, &b, &c) == 3) s->ends.push_back({a, b, "", c, false});
-+            else if (sscanf(line, "limit %x", &a) == 1) s->limit = a;
-+        }
-+        fclose(f);
-+        if (s->log) Watched++; else { delete s; s = nullptr; }
-+    }
-+    States[&nds] = s;
-+    return s;
-+}
-+
-+u32 Read(NDS& nds, u32 addr, u32 size) { return nds.ARM9.ReadMem(addr, (int)size * 8); }
-+
-+void Lay(NDS& nds, State* s)
-+{
-+    for (auto& t : s->traps)
-+    {
-+        const int bits = t.second.thumb ? 16 : 32;
-+        if (nds.ARM9.ReadMem(t.first, bits) == t.second.was)
-+            nds.ARM9.WriteMem(t.first, bits, t.second.thumb ? 0xDE00 : 0xE7F000F0);
-+    }
-+}
-+
-+void Finish(State* s)
-+{
-+    if (s->over) return;
-+    s->over = true;
-+    fprintf(s->log, "%u over\n", s->frame);
-+    fflush(s->log);
-+    std::lock_guard<std::mutex> hold(Lock);
-+    if (++Done >= Watched) _Exit(0);
-+}
-+}
-+
-+void WatchLine(NDS& nds)
-+{
-+    static const bool any = getenv("MELONDS_WATCH") != nullptr;
-+    State* s = any ? Get(nds) : nullptr;
-+    if (s && s->laying && !s->traps.empty()) Lay(nds, s);
-+}
-+
-+bool WatchTrap(ARM* cpu, bool thumb)
-+{
-+    if (cpu->Num != 0) return false;
-+    State* s = Get(cpu->NDS);
-+    if (!s) return false;
-+    const u32 at = cpu->R[15] - (thumb ? 4 : 8);
-+    const auto found = s->traps.find(at);
-+    if (found == s->traps.end()) return false;
-+    Trap& t = found->second;
-+    t.times++;
-+    if (!s->over)
-+    {
-+        bool stop = false;
-+        if (t.name == "main") { Lay(cpu->NDS, s); s->laying = false; }
-+        fprintf(s->log, "%u trap %s pc=%08x lr=%08x", s->frame, t.name.c_str(), at, cpu->R[14]);
-+        for (Act& a : t.acts)
-+        {
-+            if (a.kind == 'p') cpu->NDS.ARM9.WriteMem(a.a, (int)a.b * 8, a.c);
-+            else if (a.kind == 's') fprintf(s->log, " %s=%u", a.text.c_str(), Read(cpu->NDS, a.a, a.b));
-+            else if (a.kind == 'r')
-+            {
-+                fprintf(s->log, " r0=%08x r1=%08x r2=%08x r3=%08x sp=%08x stack", cpu->R[0], cpu->R[1], cpu->R[2], cpu->R[3], cpu->R[13]);
-+                for (u32 i = 0; i < 64; i++) fprintf(s->log, " %08x", Read(cpu->NDS, (cpu->R[13] & ~3u) + 4 * i, 4));
-+            }
-+            else if (a.kind == 'd')
-+            {
-+                if (FILE* f = fopen((a.text + std::to_string(a.c++)).c_str(), "wb"))
-+                {
-+                    for (u32 i = 0; i < a.b; i += 4) { const u32 v = Read(cpu->NDS, a.a + i, 4); fwrite(&v, 4, 1, f); }
-+                    fclose(f);
-+                }
-+            }
-+            else if (a.kind == 'x') stop = t.times >= a.a;
-+        }
-+        fputc('\n', s->log);
-+        fflush(s->log);
-+        if (stop) Finish(s);
-+    }
-+    // The instruction that belongs here, in both of its calls: this one, for its interlocks, and the next.
-+    cpu->CurInstr = t.was;
-+    if (thumb) ARMInterpreter::THUMBInstrTable[(t.was >> 6) & 0x3FF](cpu);
-+    else ARMInterpreter::ARMInstrTable[((t.was >> 4) & 0xF) | ((t.was >> 16) & 0xFF0)](cpu);
-+    return true;
-+}
-+
-+void WatchVBlank(NDS& nds)
-+{
-+    State* s = Get(nds);
-+    if (!s || s->over) return;
-+    const u32 frame = ++s->frame;
-+    bool said = false;
-+    for (const Poke& p : s->pokes)
-+        if (p.frame == frame) nds.ARM9.WriteMem(p.addr, (int)p.size * 8, p.value);
-+    for (Look& l : s->looks)
-+    {
-+        const u32 v = Read(nds, l.addr, l.size);
-+        if (l.seen && v == l.last) continue;
-+        l.seen = true;
-+        l.last = v;
-+        fprintf(s->log, "%u %s %u", frame, l.name.c_str(), v);
-+        for (const Look& t : s->tells) fprintf(s->log, " %s=%u", t.name.c_str(), Read(nds, t.addr, t.size));
-+        fputc('\n', s->log);
-+        said = true;
-+    }
-+    if (said || (frame % 600) == 0) fflush(s->log);
-+    bool over = s->limit && frame >= s->limit;
-+    for (const Look& e : s->ends)
-+        if (Read(nds, e.addr, e.size) == e.last) over = true;
-+    if (over) Finish(s);
-+}
-+}
-diff --git b/src/Watch.h b/src/Watch.h
-new file mode 100644
-index 0000000..815f8d8
---- /dev/null
-+++ b/src/Watch.h
-@@ -0,0 +1,12 @@
-+#ifndef WATCH_H
-+#define WATCH_H
-+namespace melonDS
-+{
-+class NDS;
-+class ARM;
-+// Watch.cpp: a game that is watched without a debugger. Nothing without MELONDS_WATCH.
-+void WatchLine(NDS& nds);
-+void WatchVBlank(NDS& nds);
-+bool WatchTrap(ARM* cpu, bool thumb);
-+}
-+#endif

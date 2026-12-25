@@ -33,7 +33,7 @@ hands on its environment:
 
 ```powershell
 python scripts\tools\gpucheck.py env builds\walk-u16\smash64ds.elf builds\gpucheck\menus | Invoke-Expression
-scripts\tools\probe_session.ps1 -Build walk-u16 -Tag menus -Seconds 600 -MelonPath emulators\melonds-gpucheck\melonDS.exe
+scripts\tools\probe_session.ps1 -Build walk-u16 -Tag menus -Seconds 600 -MelonPath D:\Stuff\DevFolder\Recomps_DS\melonDS-gpucheck\release\melonDS.exe
 python scripts\tools\gpucheck.py words builds\gpucheck\menus\gpucheck.words.sum builds\walk-u16\smash64ds.elf
 ```
 
@@ -133,7 +133,7 @@ cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_STATIC=ON -DUSE_QT6=O
 cmake --build build -j 8
 ```
 
-Copy `build\melonDS.exe` to `emulators\melonds-gpucheck\` of the main checkout when the
+Copy `build\melonDS.exe` to `D:\Stuff\DevFolder\Recomps_DS\melonDS-gpucheck\release\` when the
 build has ended, or name it to `gpucheck.py run` with `--exe`.
 
 `test_gpucheck.py` takes `GXCheck.h` out of the patch, compiles it with stand-ins for the

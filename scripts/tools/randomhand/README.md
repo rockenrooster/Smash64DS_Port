@@ -55,5 +55,5 @@ another's. So it believes a word when two of the last three readings agree.
 ## Making it
 
 The patch goes on top of `../gpucheck/`'s two (the README there has the commands), and the finished exe to
-`emulators\melonds-gpucheck\`; without `MELONDS_HAND` in the environment it is the emulator of those two.
+`D:\Stuff\DevFolder\Recomps_DS\melonDS-gpucheck\release\`; without `MELONDS_HAND` in the environment it is the emulator of those two.
 `test_random_hand.py` takes `Hand.h` out of the patch and lets it play a console of a few words of memory (`player.cpp`).

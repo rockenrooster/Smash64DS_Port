@@ -420,7 +420,7 @@ def play(folder, rom, log, plan, seed, refreshes, limit):
 def run(args):
     sys.path.insert(0, f'{ROOT}/scripts/tools')
     import bench
-    exe = args.exe or f'{bench.MAIN}/emulators/melonds-gpucheck/melonDS.exe'
+    exe = args.exe or bench.CHECKING
     if not os.path.exists(exe):
         sys.exit(f'{exe} is missing: scripts/tools/randomhand/README.md')
     folder = args.build if os.path.isdir(args.build) else f'{ROOT}/builds/{args.build}'

@@ -15,8 +15,7 @@ RUNS    comma list of ROSTER:STAGE, e.g. "cast:7,duo:6,mixA:5". A roster is a na
         that differ from BASETAG's and writes a side-by-side for each that does. They
         are the emulator's own finished frame, read through the debugger; taking them
         moves no timing.
---gdb   the debugger's way, which runs with --shots take anyway: half as fast, the same
-        numbers. Without it the emulator saves the records itself (watch/README.md).
+--gdb   the debugger's way, which runs with --shots take anyway: slower. Without it the emulator saves the records itself (watch/README.md).
 --jobs  runs side by side. Whatever is asked, at most EMULATORS emulators run on this
         PC at once, every tree counted: three, five in the full test before a release
         (the owner's limits; ask before raising them).
@@ -59,9 +58,13 @@ SLOT = MAIN + '/emulators/melonds-runners/slot1/'
 # `monitor screens FILE`: scripts/tools/calltree/README.md. A finished build is put
 # here by a rename; the build's own output is half a file for the minutes it links.
 PATCHED = 'D:/Stuff/DevFolder/Recomps_DS/melonDS-calltree/release/melonDS.exe'
-# The same emulator, which saves the frame records by itself (scripts/tools/watch/README.md): the same numbers, to the
-# tick, in less than half the time. For runs without pictures; --gdb takes the debugger's way for them, too.
+# The one that saves the frame records by itself (scripts/tools/watch/README.md), for runs without pictures; --gdb takes
+# the debugger's way for them, too. The game plays the same on both, but since it holds linkclock's patch, too, its
+# ticks lie some 0.3 % beside PATCHED's: the EMU column names the emulator, and --compare refuses to mix them.
 WATCHING = os.environ.get('S64_WATCHING', 'D:/Stuff/DevFolder/Recomps_DS/melonDS-watch/release/melonDS.exe')
+
+# The one that checks what the program sends the 3D chip, and has the random hand (gpucheck/ and randomhand/README.md).
+CHECKING = 'D:/Stuff/DevFolder/Recomps_DS/melonDS-gpucheck/release/melonDS.exe'
 
 BUCKETS = ['ALL', 'FTR', 'STG', 'BG', 'AUD', 'HUD', 'SRC', 'MISC', 'OTHR', 'WAIT', 'WORK',
            'SHDT', 'SWRM', 'GCRA', 'SCPU', 'SCAT', 'SPRM', 'SINT', 'SPHD', 'SPHC', 'MWPN',
@@ -437,9 +440,9 @@ def rows_of(d, text):
     return rows
 
 
-def write_csv(path, rows):
+def write_csv(path, rows, exe):
     work, hud = BUCKETS.index('WORK'), BUCKETS.index('HUD')
-    emu = int(os.path.getmtime(PATCHED))
+    emu = int(os.path.getmtime(exe))
     with open(path, 'w', newline='\n') as f:
         f.write('frame,' + ','.join(BUCKETS) + ',WORK-H,WRAPFIX,EMU\n')
         for x in sorted(rows):
@@ -584,7 +587,7 @@ def main():
                         continue
                     rows = rows_of(folder, text)
                     develop(args, run)
-                write_csv(f'{args.out}/{name}.csv', rows)
+                write_csv(f'{args.out}/{name}.csv', rows, PATCHED if slow else WATCHING)
                 print(summary(name, rows, text, time.time() - t0), flush=True)
 
         threads = [threading.Thread(target=worker) for _ in range(max(1, args.jobs))]
