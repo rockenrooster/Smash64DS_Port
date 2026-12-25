@@ -567,6 +567,64 @@ moved by 3 to 70 KB every word of the fighters, their joints, items and weapons 
 the same in the three ticks compared of each first match (up to 7,567 words a tick),
 pointers and handles aside.
 
+## Evidence (2026-12-24, consoles with different pasts)
+
+Two linked consoles need not have lived the same: one may be in its first match and the
+other in its tenth, after other modes, with another card, other settings and another
+picture rate. In these runs the debugger leads each console through a past of its own to
+the lobby, where they link: two humans on scripted pads, two level-9 CPUs, items mostly at
+the highest rate, 1,386 to 2,886 ticks a match. Besides the digests every word of the
+fighters, their joints, items, weapons and the ground was compared in some ticks of most
+matches, 6,500 to 9,500 words a tick.
+
+61 matches and 36 sudden deaths, 156,506 ticks and 78,340 digest compares, with all twelve
+original and all 19 added fighters: 0 desyncs, 0 aborts. A is `c04e8fc8c63`, B
+`b0f58d0e47f`, C `2108ae1257f`. "Heap 3 KB on" is another card on one console.
+
+| Past and difference | Then linked | ROM | Matches | Ticks | Compares |
+| --- | --- | --- | --- | --- | --- |
+| five matches on one console, none on the other | all 19 added fighters | A | 5 + 3 | 13,711 | 6,862 |
+| the same, heap 3 KB on | Kirby and the powers of 15 added fighters | A | 5 + 1 | 11,916 | 5,964 |
+| all joints of one console on one slot of the hit code's table | nine added and seven original fighters | A | 4 + 3 | 12,103 | 6,057 |
+| the five matches again, every allocation logged | Falco to Peach (eight) | B | 2 + 2 | 6,568 | 3,287 |
+| one match and two, heaps 50 KB apart | mixed, Kirby's powers | B | 2 + 2 | 6,856 | 3,432 |
+| two matches on one, heap 3 KB on | four Palutenas; Kirby with her power | B | 3 + 1 | 7,415 | 3,711 |
+| one match on one, heap 50 KB on | the same, 37 ledges caught | B | 3 + 1 | 7,424 | 3,716 |
+| 60 pictures a second against 30, heap 3 KB on | seven original and nine added fighters | B | 4 | 8,544 | 4,276 |
+| three and two matches, heap 3 KB on | Kirby and the powers of the eleven other original and of four added fighters | C | 6 + 3 | 15,744 | 7,880 |
+| one console: a team match with handicaps, mono sound, a slow card (a read is done only in a quarter of each picture's time); both: 3 % of the packets lost; heaps 50 KB apart | eight fighters, handicap on and automatic | C | 3 + 2 | 7,019 | 3,514 |
+| one console's heap full of 0xA5A5A5A5 before each battle's load | 15 added fighters, Kirby with the powers of nine | C | 6 + 5 | 15,288 | 7,654 |
+| 1P stage and Break the Targets on one; Training, a match, Board the Platforms on the other | Bowser, Sonic, Kirby, Palutena; Wolf, Snake, Ike, Peach | C | 2 + 2 | 5,635 | 2,821 |
+| the same five matches on one, heap 3 KB on | the four added stages and the small Yoshi's Island, all twelve original and eight added fighters | C | 5 + 5 | 12,037 | 6,027 |
+| none, heap 3 KB on | four Palutenas at 120 %, 11 ledges by the slow clips | C | 1 | 2,886 | 1,444 |
+| none, heaps 50 KB apart | all 19 added fighters, 49 ledges | C | 5 + 2 | 11,325 | 5,669 |
+| as the row with the slow card | automatic handicap, then two team matches | C | 3 + 2 | 6,633 | 3,321 |
+| two matches left by pause on one, heap 3 KB on | Meta Knight, Mr. Game & Watch, Link, Ness; Kirby, Bowser, Sonic, Palutena | C | 2 + 2 | 5,402 | 2,705 |
+
+**Found and mended.** The hit code's table of joint worlds went by addresses, and a picture
+wrote into it as well (`3a3a584f0cc`, `897a3c12919`); no match was seen to part by it. The
+read-ahead of motion clips took a page from the battle's heap in idle time, for what an
+earlier match had taught it: after a match with Ike one console's heap lay 0x220 bytes
+further on from tick 482 of a match without him (`58f1b3954b7`); no tick went by that
+either. As a counter-test the runs found the fault that `5b5704a4f3d` mends in a ROM from
+before it: Kirby's copied tornado, tick 580.
+
+**Sudden Death's letters** (`77fe4d908e3`), with one console's heap cut to 57,024 free bytes
+as the match goes over into it: A ends at its first digest, "The consoles' setups differ";
+B plays its 754 ticks to the end, whichever console it is.
+
+**What differs without harm:** where the magnifying glass is drawn, the unused half of the
+turn's button mask, and fields of new objects that nobody sets or reads.
+
+**Only the debugger gets there:** with the screen flash off (`is_allow_screenflash`, which no
+menu switches) a console makes one object less and the match ends at its first digest; and in
+the lab ROM the sweep applies its match after the handicaps are in the START packet, so a
+match without handicap parts after one with automatic handicap. The stage select applies it
+first.
+
+**Not covered:** real consoles; three and four consoles with different pasts; hours of play
+before the match; a slow card with every fighter and stage.
+
 ## Open
 
 - Hardware validation: an original DS and a DS Lite play through (owner,
@@ -590,8 +648,13 @@ pointers and handles aside.
   compiler now maps that prefix to `devkitPro` (`-ffile-prefix-map`). A
   second build of the same commit on another machine is still to be
   compared.
-- Perturbation runs (plan 7.4): different boot environments, menu histories,
-  poisoned arenas, storage delays.
+- Perturbation runs (plan 7.4) on hardware: other cards, menu histories, a poisoned
+  heap and a slow card are done on the emulator (above).
+- Ness's side smash looks for its reflector at an address outside the RAM, another one on a
+  console with another card (`ftcommonattacks4.c:125` adds the address of
+  `llNessMainMotionAttackS4ReflectorFTSpecialColl`; `battleship_ness.c` has the way around it
+  for his magnet). By the code no shot that meets the bat comes back; it was not watched.
+  The runs with him agreed in every tick; what a DS reads there is not known.
 - The net digest folds no AI state (plan 7.3 adds it only if a divergence
   ever escapes the current fields).
 - The lifecycle soak ran 2 h 15 min and 107 rooms in the harness (`soak5`,
