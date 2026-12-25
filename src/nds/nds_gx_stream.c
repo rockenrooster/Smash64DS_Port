@@ -5,6 +5,7 @@
 
 #include <nds.h>
 #include <nds/nds_gx_dma.h>
+#include <nds/nds_gx_engine.h>
 #include <nds/nds_gx_stream.h>
 #include <nds/nds_platform.h>
 
@@ -18,10 +19,13 @@
  * a texture and polygon state, a few corners. */
 #define NDS_GXS_SLACK 256u
 
-#define NDS_GXS_NO_LIMIT ((volatile uint32_t *)0xfffffffcu)
+/* Outside a recorded frame every address is past the limit: the look that a corner takes
+ * at the buffer's room is then one at the engine's queue (ndsGxsSpill), and a recorded
+ * frame has nothing to pay for it. */
+#define NDS_GXS_DIRECT_LIMIT ((volatile uint32_t *)0u)
 
 NDSGxStream gNdsGxs __attribute__((section(".dtcm"))) = {
-    NDS_GXS_FIFO, 0u, NDS_GXS_NO_LIMIT
+    NDS_GXS_FIFO, 0u, NDS_GXS_DIRECT_LIMIT
 };
 volatile uint32_t gNdsGxsCount[8];
 volatile uint32_t gNdsGxsRests __attribute__((used));   /* chains that stood still */
@@ -121,6 +125,11 @@ static void ndsGxsSwap(void)
             tickTaskStart(&sGxsSwapTask[sGxsSwapTurn], ndsGxsSwapTimer,
                           (NDS_GXS_LINES - line) * NDS_GXS_LINE_TICKS, 0u);
         }
+        return;
+    }
+    if (NDS_GX_QUEUED(GFX_STATUS) > 250u)
+    {
+        /* Far behind, or stopped: the next retrace asks again (ndsGxsOverdue). */
         return;
     }
     *NDS_GXS_FIFO = NDS_GX_CMD_SWAP;
@@ -331,7 +340,7 @@ void ndsGxsRecordEnd(void)
 #endif
     gNdsGxs.step = 0u;
     gNdsGxs.at = &sGxsStray;
-    gNdsGxs.limit = NDS_GXS_NO_LIMIT;
+    gNdsGxs.limit = NDS_GXS_DIRECT_LIMIT;
 }
 
 void ndsGxsDirect(void)
@@ -339,8 +348,40 @@ void ndsGxsDirect(void)
     if (gNdsGxs.step == 0u)
     {
         ndsGxsWaitSwap();
-        gNdsGxs.at = NDS_GXS_FIFO;
+        gNdsGxs.at = (gNdsGxEngineOff == 0u) ? NDS_GXS_FIFO : &sGxsStray;
     }
+}
+
+void ndsGxsLoseFrame(void)
+{
+    if (gNdsGxs.at == NDS_GXS_FIFO)
+    {
+        gNdsGxs.at = &sGxsStray;
+    }
+}
+
+uint32_t ndsGxsLook(uint32_t most)
+{
+    uint32_t start;
+
+    if (gNdsGxEngineOff != 0u)
+    {
+        return 0u;
+    }
+    if (NDS_GX_QUEUED(GFX_STATUS) <= most)
+    {
+        return 1u;
+    }
+    start = (uint32_t)tickGetCount();
+    while (NDS_GX_QUEUED(GFX_STATUS) > most)
+    {
+        if (((uint32_t)tickGetCount() - start) >= NDS_GX_ENGINE_PATIENCE)
+        {
+            ndsGxEngineStopped(NDS_GX_SITE_LOOK);
+            break;
+        }
+    }
+    return gNdsGxEngineOff ^ 1u;
 }
 
 void ndsGxsSend(void)
@@ -352,6 +393,12 @@ void ndsGxsSend(void)
     if (sGxsHeld != 0u)
     {
         sGxsDue = 1u;
+        return;
+    }
+    if (gNdsGxEngineOff != 0u)
+    {
+        /* Nobody takes it: the frame has been sent, and its swap carried out. */
+        sGxs.swap_after = 0u;
         return;
     }
     /* The buffer's last words may still be in the write buffer. */
@@ -394,9 +441,17 @@ void ndsGxsOverdue(void)
         tickTaskStop(&sGxsSwapTask[0]);
         tickTaskStop(&sGxsSwapTask[1]);
         sGxsSwapTimed = 0u;
-        DMA_CR(0) = 0u;
         sGxs.sending = 0u;
         sGxs.swap = 0u;
+        ndsGxEngineStopped(NDS_GX_SITE_CHAIN);
+    }
+    else if (sGxs.sending == 0u)
+    {
+        /* Its swap found no room. */
+        const IrqState st = irqLock();
+
+        ndsGxsSwap();
+        irqUnlock(st);
     }
 }
 
@@ -444,6 +499,8 @@ void ndsGxsHold(void)
     sGxsHeld++;
     ndsGxsWaitSent();
     NDS_GX_DMA0_WAIT(9u);
+    /* (libnds's words are a few.) */
+    (void)ndsGxsLook(224u);
 }
 
 void ndsGxsRelease(void)
@@ -479,8 +536,28 @@ void ndsGxsFlush(void)
     GFX_ALPHA_TEST = (uint16_t)sGxs.alpha_ref;
 }
 
+/* Between two looks a direct frame's corners write forty words and what is set between
+ * them: that fits the half of the queue which a look finds free. */
+#define NDS_GXS_CORNERS 8u
+#define NDS_GXS_HALF 128u
+
+static void ndsGxsLookSometimes(void)
+{
+    static uint32_t corners;
+
+    if ((++corners % NDS_GXS_CORNERS) == 0u)
+    {
+        (void)ndsGxsLook(NDS_GXS_HALF);
+    }
+}
+
 void ndsGxsSpill(void)
 {
+    if (gNdsGxs.step == 0u)
+    {
+        ndsGxsLookSometimes();
+        return;
+    }
     ndsGxsCloseRun();
     /* The frame before is shown first: the engine stands still until its swap,
      * and whoever commits it looks for a chain that has ended. */
@@ -552,6 +629,11 @@ void ndsGxsCopy(const uint32_t *words, uint32_t count)
             room = (uint32_t)(gNdsGxs.limit - gNdsGxs.at);
             n = (n < room) ? n : room;
         }
+        else
+        {
+            (void)ndsGxsLook(NDS_GXS_HALF);
+            n = (n < 96u) ? n : 96u;
+        }
         p = gNdsGxs.at;
         count -= n;
         if (step == sizeof(uint32_t))
@@ -585,6 +667,10 @@ void ndsGxsCall(const uint32_t *words, uint32_t count)
         if ((DMA_CR(0) & DMA_BUSY) != 0u)
         {
             ndsGxDma0WaitSlow(6u);
+            if (gNdsGxs.at != NDS_GXS_FIFO)
+            {
+                return;
+            }
         }
         armDrainWriteBuffer();
         DMA_SRC(0) = (uint32_t)(uintptr_t)words;

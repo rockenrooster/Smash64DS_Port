@@ -21,6 +21,7 @@
 #include <nds/nds_reloc_assets.h>
 #include <nds/nds_renderer.h>
 #include <nds/nds_gx_dma.h>
+#include <nds/nds_gx_engine.h>
 #include <nds/nds_startup.h>
 #include <nds/nds_itcm_placement.h>
 #include <nds/renderer_fighter_lean.h>
@@ -275,6 +276,7 @@ static inline void ndsRendererGxFifoFree(void)
     if (ndsGxsIsDirect() != 0u)
     {
         NDS_GX_DMA0_WAIT(10u);
+        (void)ndsGxsLook(128u);
     }
 }
 
@@ -1250,40 +1252,17 @@ typedef struct NDSFighterPacket
  * 148 commands queued and its busy bit set -- left the next FIFO writer
  * spinning on DMA0 for good (ndsFighterPacketDmaWait under the stage
  * commit). Every DMA0 wait in the renderer goes through NDS_GX_DMA0_WAIT:
- * unchanged while transfers complete; after four frames the stall is
- * recorded (the registers the freeze report prints) and cleared -- DMA0
- * stopped, the command FIFO cleared as libnds glInit clears it (GXSTAT bit
- * 29), a matrix stack error acknowledged (bit 15) -- so a frame's 3D is lost
- * instead of the console. */
-volatile u32 gNdsGxStallCount;
-volatile u32 gNdsGxStallSite;
-volatile u32 gNdsGxStallGxstat;
-volatile u32 gNdsGxStallDmaCnt;
-volatile u32 gNdsGxStallPowcnt;
-volatile u32 gNdsGxStallDisp3dcnt;
-volatile u32 gNdsGxStallDispcnt;
-volatile u32 gNdsGxStallVcount;
-#define NDS_GX_DMA0_STALL_TICKS ticksFromUsec(67000u)
-
+ * unchanged while transfers complete; after four frames the engine has
+ * stopped, and nds_gx_engine.c has the rest. */
 void __attribute__((noinline, cold)) ndsGxDma0WaitSlow(u32 site)
 {
     const u32 start = (u32)tickGetCount();
 
     while ((DMA_CR(0) & DMA_BUSY) != 0u)
     {
-        if (((u32)tickGetCount() - start) >= NDS_GX_DMA0_STALL_TICKS)
+        if (((u32)tickGetCount() - start) >= NDS_GX_ENGINE_PATIENCE)
         {
-            gNdsGxStallGxstat = GFX_STATUS;
-            gNdsGxStallDmaCnt = DMA_CR(0);
-            gNdsGxStallPowcnt = REG_POWERCNT;
-            gNdsGxStallDisp3dcnt = GFX_CONTROL;
-            gNdsGxStallDispcnt = REG_DISPCNT;
-            gNdsGxStallVcount = REG_VCOUNT;
-            gNdsGxStallSite = site;
-            gNdsGxStallCount++;
-            DMA_CR(0) = 0u;
-            GFX_STATUS |= (1u << 29);
-            GFX_STATUS |= (1u << 15);
+            ndsGxEngineStopped(site);
             return;
         }
     }
@@ -1309,6 +1288,11 @@ static void __attribute__((noinline)) ndsFighterPacketDmaDrain(void)
         NDS_FTR_LEAN_CTR(gNdsFtrLean.packet_dma_wait_ticks +=
                              cpuGetTiming() - wait_start);
         (void)wait_start;
+    }
+    if (gNdsGxs.step == 0u)
+    {
+        /* The list has left the engine's queue as full as it may be. */
+        (void)ndsGxsLook(128u);
     }
     sNdsFighterPacketDmaPending = 0u;
 }

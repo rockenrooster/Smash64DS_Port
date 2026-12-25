@@ -111,6 +111,11 @@ separate native surfaces. The HUD is game content, not just developer text.
 recorded frame, `ndsGxsAwaitScreen` before a direct flush), and every vertex list ends
 with `END`. A real DS showed black lines before both held; no emulator does.
 
+The processor looks at the 3D engine's queue before it writes there (`ndsGxsLook`): a word
+that finds it full halts the ARM9 on the bus, and behind an engine that has stopped, for
+good. No wait for the engine is without a limit: one that runs out calls
+`ndsGxEngineStopped` (`src/nds/nds_gx_engine.c`), and the game goes on without it.
+
 ## Assets, compact data and residency
 
 Convert immutable assets offline and prepare scene-specific resources at explicit

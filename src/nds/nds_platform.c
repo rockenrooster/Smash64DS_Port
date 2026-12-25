@@ -25,6 +25,7 @@
 #include <nds/nds_ui_kit.h>
 #include <nds/nds_platform.h>
 #include <nds/nds_gx_dma.h>
+#include <nds/nds_gx_engine.h>
 #include <nds/nds_gx_stream.h>
 #include <nds/nds_reloc_assets.h>
 #include <nds/nds_renderer.h>
@@ -1742,7 +1743,10 @@ static void ndsPlatformTransitionCover(s32 retire_list)
          * scene's first frame, whose build list it must not swap in half
          * built -- hiding BG0 alone retires the old list there.) */
         ndsGxsAwaitScreen();
-        glFlush(GL_TRANS_MANUALSORT);
+        if (ndsGxsLook(250u) != 0u)
+        {
+            glFlush(GL_TRANS_MANUALSORT);
+        }
     }
     /* A scene-boundary wait, with no extra logic tick or gameplay present. */
     swiWaitForVBlank();
@@ -3642,6 +3646,7 @@ static NDSQueuedFrame sNdsQueue[2];
 static volatile u32 sNdsQueueShown;     /* frames swapped in */
 static volatile u32 sNdsQueueCount;     /* frames sealed */
 static volatile u32 sNdsQueueShownAt[4];    /* their VBlanks, by number */
+static u32 sNdsQueueSentAt;             /* the last chain's */
 static u32 sNdsQueueRecording;
 /* Lab: 1 draws into the engine as before. */
 volatile u32 gNdsQueueOff __attribute__((used));
@@ -3724,11 +3729,14 @@ static void ndsPlatformQueueAdvance(u32 retrace)
             ndsGxsOverdue();
             return;
         }
-        /* (Ten retraces without a swap: it was given up.) */
-        if ((ndsPlatformEngineIdle() == FALSE) &&
-            ((s32)(sVBlankCount - frame->target) < 10))
+        /* (One that is off has no say: the frame is shown without its 3D.) */
+        if ((gNdsGxEngineOff == 0u) && (ndsPlatformEngineIdle() == FALSE))
         {
-            return;
+            if ((sVBlankCount - sNdsQueueSentAt) < 10u)
+            {
+                return;
+            }
+            ndsGxEngineStopped(NDS_GX_SITE_SWAP);
         }
         ndsPlatformQueueCommit(frame);
         sNdsQueueShownAt[shown & 3u] = sVBlankCount;
@@ -3745,6 +3753,7 @@ static void ndsPlatformQueueAdvance(u32 retrace)
     if ((s32)((sVBlankCount + 1u) - frame->target) >= 0)
     {
         frame->sent = 1u;
+        sNdsQueueSentAt = sVBlankCount;
         ndsGxsSend();
     }
 }
@@ -4240,6 +4249,7 @@ void ndsPlatformEndFrame(void)
     /* The scene's own frame: its load (the long freeze budget) is over. */
     NDS_FREEZE_DIAGNOSTICS_FRAME();
     ndsCardPictureShown();
+    ndsGxEnginePictureShown();
     /* A present path that releases its cover without the explicit call
      * still starts the music its scene asked for during the load. */
     if (ndsPlatformSceneLoading() == FALSE)
@@ -4373,16 +4383,20 @@ void ndsPlatformEndFrame(void)
 #endif
         ndsResultsOamEndFrame();
         ndsGxsAwaitScreen();
-        glFlush(GL_TRANS_MANUALSORT);
-        /* NO GX WRITER EMITS SPECULAR_EMISSION, so the engine would keep
-         * whatever a stray FIFO command left there for every later lit
-         * polygon: emission is added before the texture multiply, a flat
-         * colour over every fighter that lasts through Results and the
-         * character select until a restart, the stage (unlit) untouched
-         * (owner 2026-10-26 red, 2026-10-28 green; one poked write in the lab
-         * draws exactly that). Rewritten each frame -- no specular, no
-         * emission, no shininess table -- so such a write lasts one frame. */
-        GFX_SPECULAR_EMISSION = 0u;
+        if (ndsGxsLook(250u) != 0u)
+        {
+            glFlush(GL_TRANS_MANUALSORT);
+            /* NO GX WRITER EMITS SPECULAR_EMISSION, so the engine would keep
+             * whatever a stray FIFO command left there for every later lit
+             * polygon: emission is added before the texture multiply, a flat
+             * colour over every fighter that lasts through Results and the
+             * character select until a restart, the stage (unlit) untouched
+             * (owner 2026-10-26 red, 2026-10-28 green; one poked write in the
+             * lab draws exactly that). Rewritten each frame -- no specular, no
+             * emission, no shininess table -- so such a write lasts one
+             * frame. */
+            GFX_SPECULAR_EMISSION = 0u;
+        }
 #if NDS_PRESENT_LEAD_LIVE
         lead_flush_vblank = sVBlankCount;
 #endif
@@ -4426,9 +4440,13 @@ void ndsPlatformEndFrame(void)
     {
         /* The swap retrace starts rasterizing the new GX list. Keep BG0
          * hidden until the following retrace can display that completed list.
-         * Only a hidden -> visible ownership change pays this wait. */
-        swiWaitForVBlank();
-        REG_DISPCNT |= DISPLAY_BG0_ACTIVE;
+         * Only a hidden -> visible ownership change pays this wait. (An engine
+         * that is off still has the last scene's list.) */
+        if (gNdsGxEngineOff == 0u)
+        {
+            swiWaitForVBlank();
+            REG_DISPCNT |= DISPLAY_BG0_ACTIVE;
+        }
         s3dLayerEnableOnNextPresent = FALSE;
     }
     /* P2-2p8 Phase 1 slice 2b: a battle's pending bank D return lands here,

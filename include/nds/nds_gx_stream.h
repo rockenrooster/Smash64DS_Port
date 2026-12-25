@@ -61,7 +61,8 @@ typedef struct NDSGxStream
 } NDSGxStream;
 extern NDSGxStream gNdsGxs;
 /* The buffer is full: what it holds goes ahead of its frame's end, and the
- * recording goes on from its start. */
+ * recording goes on from its start. Without a recording every corner comes here, and
+ * now and then it is a look at the engine's queue (ndsGxsLook). */
 void ndsGxsSpill(void);
 
 static inline __attribute__((always_inline)) volatile uint32_t *
@@ -240,6 +241,13 @@ void ndsGxsRecordSwap(void);
 void ndsGxsAwaitScreen(void);
 /* The FIFO again, once the last chain has been sent. */
 void ndsGxsDirect(void);
+/* The engine has stopped (nds_gx_engine.c). The rest of a frame that is written to it goes
+ * nowhere, until ndsGxsDirect: it lacks the words before, even if it is back. */
+void ndsGxsLoseFrame(void);
+/* Before the processor writes to the engine itself: a word that finds the queue full halts
+ * it on the bus, for good if the engine has stopped. Waits until at most `most` of the
+ * queue's 256 places are taken. FALSE: the engine is off, and wants no words. */
+uint32_t ndsGxsLook(uint32_t most);
 /* Start the chain; TRUE while it is still on its way; while it or its frame's swap is;
  * wait for its end. */
 void ndsGxsSend(void);

@@ -76,6 +76,12 @@ The last command of a frame, the swap, is no part of that chain. It follows by i
 Sent in the gap in which the console had just made the last one, it was the likely cause of black lines that a real DS
 showed in a match's first seconds, and that no emulator shows.
 
+**The 3D engine of a real console can stop.** The owner's DS did it twice in October 2026, in a match: it took no more
+commands, and nothing but a restart helps then if a polygon was left unfinished. The game waits for it a sixth of a
+second and tries what may bring it back. If nothing does, it switches the engine's geometry half off and goes on under a
+picture that stands still, with sound, damage and a wireless partner, and each new scene tries again. The lower screen
+says `3D CHIP STOPPED` and what a photo has to tell (`src/nds/nds_gx_engine.c`).
+
 The recording takes 32 KB of the heap. A match whose fighters leave no room for that draws its entrances the old way and
 starts to queue once GO! has gone from the screen: the sprite tiles of its letters, and those of TIME UP and GAME SET
 until they are needed, then hold the recording. Since the code that only menus use left the memory a battle needs

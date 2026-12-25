@@ -8,6 +8,7 @@
 /* Who has something on it that must be seen at once. */
 #define NDS_LOWER_NOTICE_CARD 1u
 #define NDS_LOWER_NOTICE_NET 2u
+#define NDS_LOWER_NOTICE_ENGINE 4u      /* nds_gx_engine.c */
 
 #if NDS_LOWER_PICTURE
 
