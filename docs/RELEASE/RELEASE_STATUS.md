@@ -82,8 +82,11 @@ to 60 in [P8/SIXTY_FPS.md](../P8/SIXTY_FPS.md).
   intro pictures was Link (the debugger's words were overwritten by the data cache,
   `93a29c86b30`), and Version B stopped at Palutena's export (`38982f9cfa6`). So a fresh
   download is built before every release, on two PCs.
-- The figures on the lower screen that test ROMs show (pictures a second and the like) are
-  not in the release: `build.ps1` sets `NDS_BATTLE_FPS_HUD_DRAW=0`.
+- The figures on the lower screen (pictures a second, a battle's lowest and average, the
+  card, a wireless match's delay) are off when the game starts; SELECT on the title screen
+  turns them on and off (the owner, 2026-12-24). `build.ps1` sets their start with
+  `NDS_BATTLE_FPS_HUD_DRAW=0`; test ROMs start with them and have more rows and switches of
+  their own (`NDS_PLAYTEST_LINES`), which the release has not.
 - **Saves** of the version before go on: nothing in the save's code or layout has changed
   since `344a07131f0`.
 - **Checked before it:** 1,027 host tests; the stability run and the linked consoles

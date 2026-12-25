@@ -1727,6 +1727,12 @@ static void ndsMenuShellUpdateTitle(u32 held, u32 taps)
          * The snap at tic 220 is therefore elapsed 50, pose 51. */
         ndsUiKitTitleAnimDraw(tic + 1u);
     }
+    if ((taps & NDS_INPUT_SELECT) != 0u)
+    {
+        /* The port's own (owner, 2026-12-24): the debug text, on or off. */
+        ndsUiKitSfx(NDS_UI_KIT_SFX_VALUE);
+        ndsPlatformDebugTextTurn();
+    }
     if ((taps & (NDS_INPUT_A | NDS_INPUT_START)) != 0u)
     {
         ndsUiKitSfx(NDS_UI_KIT_SFX_START);

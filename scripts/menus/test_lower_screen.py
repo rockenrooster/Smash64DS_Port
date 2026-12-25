@@ -129,6 +129,7 @@ extern struct { u8 spgame_stage; } gSCManagerSceneData;
 """,
     "nds/nds_card_errors.h": 'extern u32 gNdsCardOptional;\n#define NDS_CARD_LINE "CARD READ ERROR"\n',
     "nds/nds_load_ahead.h": "void *ndsTaskmanFreeBytes(uint32_t bytes);\n",
+    "nds/nds_platform.h": "extern u32 gNdsDebugText;\n",
     "nds/nds_cold.h": "#define NDS_COLD\n",
     "nds/nds_native_wallpaper.h": "const char *ndsSObjBattleBackdropFile(void);\n",
     "nds/nds_reloc_assets.h": r"""
@@ -154,7 +155,7 @@ PROGRAM = r"""
 #include "module.c"
 #include <stdlib.h>
 u32 REG_DISPCNT_SUB; u16 REG_BG3CNT_SUB, REG_BG3HOFS_SUB, REG_BG3VOFS_SUB, REG_BG0HOFS_SUB, REG_BG0VOFS_SUB, REG_BLDCNT_SUB, REG_BLDY_SUB, BG_PALETTE_SUB[256];
-u8 vram[32768] __attribute__((aligned(32))); u32 gNdsCardOptional; __typeof__(gSCManagerSceneData) gSCManagerSceneData;
+u8 vram[32768] __attribute__((aligned(32))); u32 gNdsCardOptional, gNdsDebugText; __typeof__(gSCManagerSceneData) gSCManagerSceneData;
 const u8 default_font_bin[2048] = { [65 * 8] = 0x81 };
 static PrintConsole console = { (u16 *)(void *)(vram + 0x7800), 0, 15u << 12 }, *current = &console;
 PrintConsole *consoleSelect(PrintConsole *next) { PrintConsole *was = current; current = next; return was; }
@@ -224,6 +225,9 @@ int main(int argc, char **argv) {
     ndsLowerScreenPlain(); assert(!shown() && REG_BG0HOFS_SUB == 0u && REG_BG0VOFS_SUB == 0u && BG_PALETTE_SUB[0] == 0u && BG_PALETTE_SUB[255] == 0x7fffu);
     assert(*(u32 *)(void *)(vram + 65 * 32) == 0xf000000fu && *(u32 *)(void *)(vram + 65 * 32 + 4) == 0u);
     ndsLowerScreenShowStage(); assert(shown() && REG_BG0HOFS_SUB == 508u && memcmp(vram, f + 1888, sizes[1] - 1888u) == 0);
+    /* Under the debug text it is darker, at once, and as before when that goes. */
+    assert(REG_BLDY_SUB == f[6]); gNdsDebugText = 1u; ndsLowerScreenDebugText(); assert(shown() && REG_BLDY_SUB == f[7]);
+    gNdsDebugText = 0u; ndsLowerScreenDebugText(); assert(shown() && REG_BLDY_SUB == f[6]);
     /* The room's rows in another colour, their letters as they were. */
     text[16 * 32 + 2] = 768u + 48u; ndsLowerScreenInk(16u, 2u, 2u, 5u); assert(text[16 * 32 + 2] == ((768u + 48u) | 5u << 12) && text[16 * 32 + 4] >> 12 == 0u);
     /* Each picture there is by its whole name, and once. */

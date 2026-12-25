@@ -82,13 +82,17 @@ extern volatile u32 gNdsFrameCounter;
  * counters and the tick ring, never the console. NDS_BATTLE_FPS_HUD_DRAW=0
  * (the four-CPU gate target) keeps the sampling, the published FPS group and
  * the one clear at match start, and skips the periodic console writes. So does
- * the release (build.ps1, 2026-12-24): its lower screen shows the game, the
- * menus' two rows are off with it. */
-#if NDS_BATTLE_FPS_HUD_DRAW
-#define NDS_BATTLE_FPS_HUD_PRINT(...) ndsPlatformPrintDebugLine(__VA_ARGS__)
-#else
-#define NDS_BATTLE_FPS_HUD_PRINT(...) ((void)0)
-#endif
+ * the release (build.ps1, 2026-12-24) until its player asks for them: SELECT on
+ * the title screen turns gNdsDebugText (the owner, 2026-12-24). */
+u32 gNdsDebugText = NDS_BATTLE_FPS_HUD_DRAW;
+#define NDS_BATTLE_FPS_HUD_PRINT(...) \
+    do \
+    { \
+        if (gNdsDebugText != 0u) \
+        { \
+            ndsPlatformPrintDebugLine(__VA_ARGS__); \
+        } \
+    } while (0)
 static u32 sTicks;
 static u32 sHeldKeys;
 static volatile u32 sVBlankCount;
@@ -2620,8 +2624,7 @@ void ndsPlatformCommitOriginalDLPreview(void)
  * See the comment in nds_reloc_assets.c: it costs 31,555 bytes of image, which
  * is seven taskman arena steps on a target where eight decide whether the
  * battle boots at all. */
-static void __attribute__((unused))
-ndsPlatformPrintDebugLine(u32 row, const char *format, ...)
+void ndsPlatformPrintDebugLine(u32 row, const char *format, ...)
 {
     char line[32];
     va_list args;
@@ -2947,7 +2950,8 @@ static void ndsPlatformRenderBattleFpsHud(void)
         gNdsBattlePlayableHudFpsTickWindow = 0u;
         ndsPlatformPublishBattleFpsHudGroup();
         consoleClear();
-        NDS_BATTLE_FPS_HUD_PRINT(0u, "FPS --.-  UP --.-");
+        /* (The first number comes in half a second, and none where no battle is
+         * drawn: Results comes by here as well.) */
 #if NDS_TICK_HUD
         /* Ring lifetime is owned by ndsBattlePlayablePacingStart(), before the
          * first sample can be written.  Do not clear it here: this HUD path is
@@ -3109,7 +3113,11 @@ static void ndsPlatformRenderBattleFpsHud(void)
         sBattleFpsHudPrintedUpdatesX10 = updates_x10;
         sBattleFpsHudPrintedGx3dFaults =
             gNdsGx3dUnderflowFrames + gNdsGx3dRamOverflowFrames;
-        if (sBattleFpsHudPrintedGx3dFaults == 0u)
+        if ((fps_x10 | updates_x10) == 0u)
+        {
+            NDS_BATTLE_FPS_HUD_PRINT(0u, "%s", "");
+        }
+        else if (sBattleFpsHudPrintedGx3dFaults == 0u)
         {
             NDS_BATTLE_FPS_HUD_PRINT(0u, "FPS %lu.%lu  UP %lu.%lu",
                                       (unsigned long)(fps_x10 / 10u),
@@ -3383,6 +3391,19 @@ void ndsPlatformClearBattleTextHud(void)
     sBattleTextHudFingerprint = 0xffffffffu;
 }
 
+
+/* SELECT on the title screen. The menus' rows come at the next picture, as on
+ * entering a screen, and a battle finds the word as it is. */
+NDS_COLD void ndsPlatformDebugTextTurn(void)
+{
+    gNdsDebugText ^= 1u;
+    ndsPlatformPrintDebugLine(0u, "%s", "");
+    ndsPlatformPrintDebugLine(1u, "%s", "");
+#if NDS_MENU_SHELL
+    sMenuFpsHudScreen = 0xffffffffu;
+#endif
+    ndsLowerScreenDebugText();
+}
 
 /* nds_battle.h, which this file stays out of: the logic ticks of this frame. */
 extern volatile u32 gNdsBattleFrameTicks;

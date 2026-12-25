@@ -34,6 +34,8 @@ void ndsLowerScreenInk(uint32_t row, uint32_t column, uint32_t count, uint32_t i
 /* Black, and the letters that the program brings along where they were: for a
  * report, whatever has happened before. The next picture ends it. */
 void ndsLowerScreenPlain(void);
+/* The debug text has come or gone (gNdsDebugText, nds_platform.h). */
+void ndsLowerScreenDebugText(void);
 /* A playtest ROM's, to compare: with `turn` the picture goes off, or on again. TRUE: it
  * is off. */
 uint32_t ndsLowerScreenPlaytestTurn(uint32_t turn);
@@ -48,6 +50,7 @@ uint32_t ndsLowerScreenPlaytestTurn(uint32_t turn);
 #define ndsLowerScreenCardLetter(column_, tile_) (tile_)
 #define ndsLowerScreenInk(row_, column_, count_, ink_) ((void)0)
 #define ndsLowerScreenPlain() ((void)0)
+#define ndsLowerScreenDebugText() ((void)0)
 
 #endif
 

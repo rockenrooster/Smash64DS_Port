@@ -35,7 +35,8 @@ NDS_TICK_HUD_DRAW ?= 1
 NDS_TICK_HUD_WINDOW ?= 128
 # P2-2p8 (2026-10-04): the developer FPS console's periodic rows (FPS/UP, SLIP,
 # VBI, GIT) beside it, same reasoning: the sampler reads the counters, never
-# the console text (src/nds/nds_platform.c).
+# the console text (src/nds/nds_platform.c). It is what gNdsDebugText starts with:
+# SELECT on the title screen turns the text on and off in every ROM with menus.
 NDS_BATTLE_FPS_HUD_DRAW ?= 1
 # P2-2p8 (2026-10-04, owner ruling D12a): boot value of gNdsTickHudSpans, the
 # tick HUD's fine per-bucket span clocks (include/nds/nds_startup.h). 0 leaves

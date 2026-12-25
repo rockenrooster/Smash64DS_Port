@@ -209,6 +209,13 @@ extern volatile u32 gNdsBattlePlayableHudFpsSampleCount;
 extern volatile u32 gNdsBattlePlayableHudFpsFrameWindow;
 extern volatile u32 gNdsBattlePlayableHudFpsTickWindow;
 extern volatile u32 gNdsMenuFpsHudRefreshCount;
+/* The debug text on the lower screen: the frame rate, a battle's lowest and average, the
+ * card, a wireless match's delay. SELECT on the title screen turns it on and off; a test
+ * ROM starts with it (NDS_BATTLE_FPS_HUD_DRAW), the release without. Only what draws
+ * reads it. */
+extern u32 gNdsDebugText;
+void ndsPlatformDebugTextTurn(void);
+void ndsPlatformPrintDebugLine(u32 row, const char *format, ...);
 extern volatile u32 gNdsBattleTextHudRenderCount;
 extern volatile u32 gNdsBattleTextHudChangeCount;
 extern volatile u32 gNdsBattleTextHudFingerprint;

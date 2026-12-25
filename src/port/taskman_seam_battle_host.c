@@ -2222,17 +2222,123 @@ u32 ndsHostBattleUpdateOnce(u32 update_index)
     return (sSYTaskmanStatus == nSYTaskmanStatusLoadScene) ? 1u : 0u;
 }
 
-#if NDS_PLAYTEST_LINES
 #include <nds/nds_audio_storage.h>
-#include <nds/nds_net_ui.h>
 
 const NdsAudioStorageHealth *ndsAudioStorageHealth(void);
+extern volatile u32 gNdsNetSessionState;
 
-/* Playtest ROMs (make NDS_PLAYTEST_LINES=1), on the lower screen once a second,
- * under the play build's own FPS row:
+/* The debug text of a battle (gNdsDebugText: SELECT on the title screen), under the FPS
+ * row, once a second:
  *
  *   LOW 41  AVG 58.7           frames shown in the slowest second and on average
  *                              since GO, pauses left out
+ *   SD 310+180us WHOLE         what the card's driver takes to start a read (it
+ *                              is capped at two sectors) and for a sector, and
+ *                              whether clips are read in parts
+ *   NET DELAY 2 WAITS 14 MAX 3 a wireless match: this console's input delay in
+ *                              ticks, the ticks that found a record missing, and
+ *                              the longest wait in VBlanks
+ *
+ * A playtest ROM has rows of its own between them (ndsBattlePlaytestLines). */
+#define NDS_BATTLE_DEBUG_ROW_CARD ((NDS_PLAYTEST_LINES != 0) ? 5u : 2u)
+#define NDS_BATTLE_DEBUG_ROW_NET ((NDS_PLAYTEST_LINES != 0) ? 6u : 5u)
+static struct
+{
+    u32 on;
+    u32 held;                   /* 1: paused or over */
+    u32 vblank;                 /* the running second's start */
+    u32 frames;
+    u32 vblanks_all;
+    u32 frames_all;
+    u32 low;
+} sNdsBattleDebug;
+
+static u32 ndsBattleDebugStatus(void)
+{
+    return (gSCManagerBattleState != NULL) ?
+        (u32)gSCManagerBattleState->game_status : (u32)nSCBattleGameStatusWait;
+}
+
+/* TRUE: a second is full and its rows are written. */
+static u32 ndsBattleDebugRows(void)
+{
+    extern volatile u32 gNdsNetWaits;
+    extern volatile u32 gNdsNetStallMaxVBlanks;
+    const u32 now = ndsPlatformVBlankCount();
+    const u32 frames = gNdsBattlePlayablePacingPresentedFrames;
+    const u32 status = ndsBattleDebugStatus();
+    const NdsAudioStorageHealth *card;
+    u32 vblanks;
+    u32 fps;
+    u32 average;
+
+    if ((status == (u32)nSCBattleGameStatusWait) ||
+        (frames < sNdsBattleDebug.frames))
+    {
+        sNdsBattleDebug.on = 0u;
+        sNdsBattleDebug.frames = 0u;
+        return FALSE;
+    }
+    if ((status != (u32)nSCBattleGameStatusGo) || (sNdsBattleDebug.on == 0u) ||
+        (sNdsBattleDebug.held != 0u))
+    {
+        if (sNdsBattleDebug.on == 0u)
+        {
+            sNdsBattleDebug.on = 1u;
+            sNdsBattleDebug.vblanks_all = 0u;
+            sNdsBattleDebug.frames_all = 0u;
+            sNdsBattleDebug.low = 60u;
+        }
+        sNdsBattleDebug.held = (status != (u32)nSCBattleGameStatusGo) ? 1u : 0u;
+        sNdsBattleDebug.vblank = now;
+        sNdsBattleDebug.frames = frames;
+        return FALSE;
+    }
+    vblanks = now - sNdsBattleDebug.vblank;
+    if (vblanks < 60u)
+    {
+        return FALSE;
+    }
+    sNdsBattleDebug.vblanks_all += vblanks;
+    sNdsBattleDebug.frames_all += frames - sNdsBattleDebug.frames;
+    fps = (((frames - sNdsBattleDebug.frames) * 60u) + (vblanks >> 1)) / vblanks;
+    sNdsBattleDebug.vblank = now;
+    sNdsBattleDebug.frames = frames;
+    if (fps < sNdsBattleDebug.low)
+    {
+        sNdsBattleDebug.low = fps;
+    }
+    average = ((sNdsBattleDebug.frames_all * 600u) +
+               (sNdsBattleDebug.vblanks_all >> 1)) / sNdsBattleDebug.vblanks_all;
+    ndsPlatformPrintDebugLine(1u, "LOW %lu  AVG %lu.%lu",
+                              (unsigned long)sNdsBattleDebug.low,
+                              (unsigned long)(average / 10u),
+                              (unsigned long)(average % 10u));
+    /* (Eighths of a tick of 1.91 us.) */
+    card = ndsAudioStorageHealth();
+    ndsPlatformPrintDebugLine(NDS_BATTLE_DEBUG_ROW_CARD, "SD %lu+%luus %s",
+                              (unsigned long)((card->start_ticks8 * 61u) >> 8),
+                              (unsigned long)((card->sector_ticks8 * 61u) >> 8),
+                              ((card->start_ticks8 != 0u) &&
+                               (card->start_ticks8 <= card->sector_ticks8 + 8u)) ?
+                                  "PARTS" : "WHOLE");
+    if (gNdsNetSessionState == NDS_NET_SESSION_RUNNING)
+    {
+        ndsPlatformPrintDebugLine(NDS_BATTLE_DEBUG_ROW_NET,
+                                  "NET DELAY %lu WAITS %lu MAX %lu",
+                                  (unsigned long)gNdsNetDelay,
+                                  (unsigned long)gNdsNetWaits,
+                                  (unsigned long)gNdsNetStallMaxVBlanks);
+    }
+    return TRUE;
+}
+
+#if NDS_PLAYTEST_LINES
+#include <nds/nds_net_ui.h>
+
+/* Playtest ROMs (make NDS_PLAYTEST_LINES=1), on the lower screen besides the rows
+ * above, whose places are 1, 5 and 6 here:
+ *
  *   3D<5S 12 AT 143 DRY 3      the lines the 3D engine had in hand, 46 at the most, at
  *                              the worst of the match's first 330 pictures, which one
  *                              that was, and how many ran dry (black lines); the row
@@ -2247,15 +2353,10 @@ const NdsAudioStorageHealth *ndsAudioStorageHealth(void);
  *   SWAP 198 WAIT 222 WAIT 100 WAIT   whether the engine waited for the next retrace
  *                              with a swap it got on that line, asked at the start; ONCE:
  *                              it changed over there and then
- *   SD 310+180us WHOLE         what the card's driver takes to start a read (it
- *                              is capped at two sectors) and for a sector, and
- *                              whether clips are read in parts
  *   MEM C 23.0/10.5 D 11.4/5.2         a cache line in ticks, from main memory and
  *                              from shared WRAM, asked at the start
- *                              (nds_playtest_memory.c)
- *   NET DELAY 2 WAITS 14 MAX 3 in its place a wireless match: this console's input delay in
- *                              ticks, the ticks that found a record missing, and
- *                              the longest wait in VBlanks
+ *                              (nds_playtest_memory.c); a wireless match has its
+ *                              NET row there
  *   QUEUE ON                   whether frames wait in the queue (nds_platform.c);
  *                              SELECT switches it while the game is paused (ON; ON 2:
  *                              a chain rests while the 3D engine draws ahead; ON AS IN
@@ -2375,36 +2476,20 @@ static void ndsBattlePlaytestLoad(u32 first)
 static void ndsBattlePlaytestLines(void)
 {
     extern volatile u32 gNdsNetSessionState;
-    extern volatile u32 gNdsNetWaits;
-    extern volatile u32 gNdsNetStallMaxVBlanks;
     static struct
     {
-        u32 on;
-        u32 held;               /* 1: paused or over */
-        u32 vblank;             /* the running second's start */
-        u32 frames;
-        u32 vblanks_all;
-        u32 frames_all;
-        u32 low;
         /* The first 330 pictures, and those after them: the worst of the 3D engine's
          * lines in hand and of a retrace's copies, and the pictures' numbers. */
         NDSPlaytestRetraces retraces[2];
         u32 least_at[2];
         u32 behind_at[2];
     } s;
-    const u32 now = ndsPlatformVBlankCount();
     const u32 frames = gNdsBattlePlayablePacingPresentedFrames;
-    const u32 status = (gSCManagerBattleState != NULL) ?
-        (u32)gSCManagerBattleState->game_status : (u32)nSCBattleGameStatusWait;
-    const NdsAudioStorageHealth *card;
-    u32 vblanks;
-    u32 fps;
-    u32 average;
 
     if (ndsBattlePlaytestQueueSwitch(
-            (status == (u32)nSCBattleGameStatusPause) ? 1u : 0u) != 0u)
+            (ndsBattleDebugStatus() == (u32)nSCBattleGameStatusPause) ? 1u : 0u) != 0u)
     {
-        s.on = 0u;
+        sNdsBattleDebug.on = 0u;
     }
     if (frames == 0u)
     {
@@ -2470,61 +2555,13 @@ static void ndsBattlePlaytestLines(void)
             }
         }
     }
-    if ((status == (u32)nSCBattleGameStatusWait) || (frames < s.frames))
-    {
-        s.on = 0u;
-        s.frames = 0u;
-        return;
-    }
-    if ((status != (u32)nSCBattleGameStatusGo) || (s.on == 0u) ||
-        (s.held != 0u))
-    {
-        if (s.on == 0u)
-        {
-            s.on = 1u;
-            s.vblanks_all = 0u;
-            s.frames_all = 0u;
-            s.low = 60u;
-        }
-        s.held = (status != (u32)nSCBattleGameStatusGo) ? 1u : 0u;
-        s.vblank = now;
-        s.frames = frames;
-        return;
-    }
-    vblanks = now - s.vblank;
-    if (vblanks < 60u)
+    if (ndsBattleDebugRows() == FALSE)
     {
         return;
     }
-    s.vblanks_all += vblanks;
-    s.frames_all += frames - s.frames;
-    fps = (((frames - s.frames) * 60u) + (vblanks >> 1)) / vblanks;
-    s.vblank = now;
-    s.frames = frames;
-    if (fps < s.low)
-    {
-        s.low = fps;
-    }
-    average = ((s.frames_all * 600u) + (s.vblanks_all >> 1)) / s.vblanks_all;
-    ndsNetUiLine(1u, "LOW %lu  AVG %lu.%lu", (unsigned long)s.low,
-                 (unsigned long)(average / 10u), (unsigned long)(average % 10u));
     ndsBattlePlaytestQueueLine(sNdsBattleQueueLive);
     ndsBattlePlaytestPictureLine(0u);
-    /* (Eighths of a tick of 1.91 us.) */
-    card = ndsAudioStorageHealth();
-    ndsNetUiLine(5u, "SD %lu+%luus %s",
-                 (unsigned long)((card->start_ticks8 * 61u) >> 8),
-                 (unsigned long)((card->sector_ticks8 * 61u) >> 8),
-                 ((card->start_ticks8 != 0u) &&
-                  (card->start_ticks8 <= card->sector_ticks8 + 8u)) ?
-                     "PARTS" : "WHOLE");
-    if (gNdsNetSessionState == NDS_NET_SESSION_RUNNING)
-    {
-        ndsNetUiLine(6u, "NET DELAY %lu WAITS %lu MAX %lu",
-                     (unsigned long)gNdsNetDelay, (unsigned long)gNdsNetWaits,
-                     (unsigned long)gNdsNetStallMaxVBlanks);
-    }
-    else
+    if (gNdsNetSessionState != NDS_NET_SESSION_RUNNING)
     {
         extern u32 gNdsPlaytestMemory[4];
         const u32 *const m = gNdsPlaytestMemory;
@@ -2592,8 +2629,16 @@ static void ndsBattlePlaytestSlowly(void)
 void ndsHostBattlePresent(void)
 {
 #if NDS_PLAYTEST_LINES
-    ndsBattlePlaytestLines();
+    if (gNdsDebugText != 0u)
+    {
+        ndsBattlePlaytestLines();
+    }
     ndsBattlePlaytestSlowly();
+#else
+    if (gNdsDebugText != 0u)
+    {
+        (void)ndsBattleDebugRows();
+    }
 #endif
     ndsBattlePlayablePresentRealtimeFrame();
     /* Count only updates committed to a presented frame; the source-faithful
@@ -2624,6 +2669,13 @@ NDS_COLD void ndsHostBattleFinish(void)
         ndsNetUiLine(5u, "");
         ndsNetUiLine(6u, "");
         ndsNetUiLine(7u, "");
+    }
+#else
+    if (gNdsDebugText != 0u)
+    {
+        ndsPlatformPrintDebugLine(1u, "%s", "");
+        ndsPlatformPrintDebugLine(NDS_BATTLE_DEBUG_ROW_CARD, "%s", "");
+        ndsPlatformPrintDebugLine(NDS_BATTLE_DEBUG_ROW_NET, "%s", "");
     }
 #endif
     ndsBattlePlayableRecordLifecycleTaskmanExit();

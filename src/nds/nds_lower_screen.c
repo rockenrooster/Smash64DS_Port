@@ -40,6 +40,7 @@
 #include <nds/nds_load_ahead.h>
 #include <nds/nds_lower_screen.h>
 #include <nds/nds_native_wallpaper.h>
+#include <nds/nds_platform.h>
 #include <nds/nds_reloc_assets.h>
 
 #define NDS_LOWER_TILES 768u
@@ -207,7 +208,7 @@ static void ndsLowerScreenSettle(void)
     const u32 card = sNdsLowerNotice & NDS_LOWER_NOTICE_CARD;
 
     REG_BLDY_SUB = sNdsLowerDark[(sNdsLowerNotice != 0u) ? NDS_LOWER_DARK_NOTICE :
-                                                           (NDS_PLAYTEST_LINES != 0)];
+                                                           (gNdsDebugText != 0u)];
     REG_BG0HOFS_SUB = (card != 0u) ? 0u : 512u - NDS_LOWER_TEXT_X;
     REG_BG0VOFS_SUB = (card != 0u) ? 0u : 512u - NDS_LOWER_TEXT_Y;
     if ((sNdsLowerHere != 0u) && (sNdsLowerOff == 0u) && (card == 0u))
@@ -328,6 +329,12 @@ NDS_COLD void ndsLowerScreenEnterScene(u32 kind)
         break;
     }
     ndsLowerScreenShow(name);
+}
+
+/* The debug text has come or gone (gNdsDebugText): the picture is darker under it. */
+NDS_COLD void ndsLowerScreenDebugText(void)
+{
+    if (sNdsLowerLetters != 0u) ndsLowerScreenSettle();
 }
 
 #if NDS_PLAYTEST_LINES

@@ -496,7 +496,8 @@ if ($Version -eq 'B') {
     $ContentIds += @(19, 20)
     $ContentNames += @('IKE', 'PALUTENA')
 }
-# No frame rate on a player's lower screen (NDS_BATTLE_FPS_HUD_DRAW).
+# The frame rate on the lower screen starts switched off: SELECT on the title screen
+# shows it (gNdsDebugText, src/nds/nds_platform.c).
 $Flags = @($ContentNames | ForEach-Object { "NDS_P4_$_=1" }) + @('NDS_P5=1', 'NDS_BATTLE_FPS_HUD_DRAW=0')
 
 # -- 1. the tools ----------------------------------------------------------------

@@ -148,6 +148,9 @@ with other copies of the same version.
 **Tips:** the D-pad has no half-press, so left and right always dash (there is no walking). For a smash attack,
 press a direction and A at the same time.
 
+**Frame rate:** press **Select** once on the title screen, and the lower screen shows the frame rate and the speed of
+your SD card. Press it again to hide them. They are off each time you start the game.
+
 ## Playing together
 
 - Everyone needs their own DS (or melonDS window) running the **same version** of the game. Version A and Version B
