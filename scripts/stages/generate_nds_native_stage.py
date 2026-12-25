@@ -955,9 +955,9 @@ SOURCE_CLOSURE_POLICIES = (
                 dobj.scale.vec.f.y dobj.xobjs dobj.xobjs_num
                 """,
             ),
-            # The parent-scale walk this closure performs -- the same one
-            # ndsRendererAdapterMvpParentScaleX classifies under the name
-            # `cursor`. It reached this closure without its reads being
+            # The scale walk this closure performs, from the DObj itself up --
+            # much the one ndsRendererAdapterMvpParentScaleX classifies under
+            # the name `cursor`. It reached this closure without its reads being
             # classified here, so the falsifier had been failing every stage
             # whose owner include was rebuilt; it only stayed quiet while that
             # generated file was up to date. Same classes as the sibling:
@@ -966,7 +966,7 @@ SOURCE_CLOSURE_POLICIES = (
             **_classified(
                 FIELD_CLASS_IMMUTABLE,
                 """
-                dobj.parent scale_ancestor.parent scale_ancestor.xobjs
+                scale_ancestor.parent scale_ancestor.xobjs
                 scale_ancestor.xobjs_num xobj.kind
                 """,
             ),

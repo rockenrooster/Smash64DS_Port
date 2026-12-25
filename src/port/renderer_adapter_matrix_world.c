@@ -392,16 +392,61 @@ static void ndsRendererAdapterApplyMvpRecalc(
             ndsRendererAdapterMvpPerspectiveF(cobj, local_perspective_f);
         }
     }
+    if ((kind == NDS_RENDERER_ADAPTER_MVP_RECALC_PERSP_SCA_KIND) ||
+        (kind == nGCMatrixKind46) ||
+        (kind == NDS_RENDERER_ADAPTER_EF_GROUND_BILLBOARD_KIND))
+    {
+        /* gGCScaleX is a TREE accumulator in the source: every matrix with a
+         * scale multiplies it (objdisplay.c:590-1122, lbcommon.c:1877) before
+         * this billboard reads it, those of the parents and those the DObj has
+         * in front of its billboard. So a { TraRotRpyRSca, 46 } is scale.x
+         * squared wide and scale.x * scale.y high. The port resets it per DObj
+         * and only the joint attach raises it. Until 2026-12-25 the DObj's own
+         * matrix was left out, and the parents for all but kind 46: eggs,
+         * coins and whatever else has a scale stood there at the wrong size. */
+        const DObj *scale_ancestor;
+
+        for (scale_ancestor = dobj;
+             (scale_ancestor != NULL) &&
+             (scale_ancestor != DOBJ_PARENT_NULL);
+             scale_ancestor = scale_ancestor->parent)
+        {
+            u32 xobj_index;
+
+            for (xobj_index = 0u;
+                 xobj_index < (u32)scale_ancestor->xobjs_num;
+                 xobj_index++)
+            {
+                const XObj *xobj = scale_ancestor->xobjs[xobj_index];
+
+                if (xobj == NULL)
+                {
+                    continue;
+                }
+                if ((scale_ancestor == dobj) && (xobj->kind == kind))
+                {
+                    break;
+                }
+                if ((xobj->kind == nGCMatrixKindTraRotRSca) ||
+                    (xobj->kind == nGCMatrixKindTraRotRpyRSca) ||
+                    (xobj->kind == nGCMatrixKindTraRotPyrRSca) ||
+                    (xobj->kind == nGCMatrixKindSca) ||
+                    ((xobj->kind >= nGCMatrixKindRecalcRotPyrRSca) &&
+                     (xobj->kind <= nGCMatrixKind50)) ||
+                    (xobj->kind ==
+                        NDS_RENDERER_ADAPTER_EF_GROUND_BILLBOARD_KIND))
+                {
+                    sNdsRendererAdapterMvpRecalcScaleX *=
+                        scale_ancestor->scale.vec.f.x;
+                }
+            }
+        }
+    }
     if (kind == NDS_RENDERER_ADAPTER_MVP_RECALC_PERSP_SCA_KIND)
     {
         /* objdisplay.c:876. Only four elements of the perspective block
-         * survive, each scaled: [0][0] and [2][2]/[2][3] by gGCScaleX, [1][1]
-         * by gGCScaleX * scale.y. gGCScaleX is 1.0 at
-         * gcDrawDObjTreeDLLinksForGObj and is multiplied by scale.x HERE, so
-         * for a tree with one recalc node -- which is what the shield desc
-         * builds -- gGCScaleX is exactly this DObj's scale.x. A chain with two
-         * recalc nodes would accumulate; none exists in the P1 scene, and the
-         * apply counter below is what would show one appearing.
+         * survive, each scaled: [0][0] and [2][2]/[2][3] by gGCScaleX *
+         * scale.x, [1][1] by gGCScaleX * scale.y.
          *
          * diag(sx, sy, sx) * Persp reproduces those four writes and nothing
          * else, because syMatrixPerspFast leaves every off-diagonal of rows 0-2
@@ -514,40 +559,6 @@ static void ndsRendererAdapterApplyMvpRecalc(
              * drawables reach this arm with the same threading the kind72
              * drawables use. */
             float ef_ground_kind46_rows[3][4];
-            const DObj *scale_ancestor;
-
-            /* gGCScaleX is a TREE accumulator in the source: every
-             * scale-bearing matrix kind an ancestor owns multiplies it
-             * (objdisplay.c:590/627/664/670) before this billboard reads it.
-             * The port resets it per DObj and only the joint attach raised
-             * it, so a billboard under scaled parents drew at the wrong size:
-             * Yoshi's Egg Lay root carries the captive's effect_size
-             * (efManagerYoshiEggLayMakeEffect) and its child a
-             * TraRotRpyRSca, and the egg came out far too small. */
-            for (scale_ancestor = dobj->parent;
-                 (scale_ancestor != NULL) &&
-                 (scale_ancestor != DOBJ_PARENT_NULL);
-                 scale_ancestor = scale_ancestor->parent)
-            {
-                u32 xobj_index;
-
-                for (xobj_index = 0u;
-                     xobj_index < (u32)scale_ancestor->xobjs_num;
-                     xobj_index++)
-                {
-                    const XObj *xobj = scale_ancestor->xobjs[xobj_index];
-
-                    if ((xobj != NULL) &&
-                        ((xobj->kind == nGCMatrixKindTraRotRSca) ||
-                         (xobj->kind == nGCMatrixKindTraRotRpyRSca) ||
-                         (xobj->kind == nGCMatrixKindTraRotPyrRSca) ||
-                         (xobj->kind == nGCMatrixKindSca)))
-                    {
-                        sNdsRendererAdapterMvpRecalcScaleX *=
-                            scale_ancestor->scale.vec.f.x;
-                    }
-                }
-            }
 
             {
                 const u32 key[4] = {
