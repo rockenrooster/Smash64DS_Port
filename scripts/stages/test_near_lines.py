@@ -244,9 +244,9 @@ def run(*command):
     return r.stdout
 
 
-def source_unit():
-    """The source's functions and the words they keep, each named source_..."""
-    names = [n for group in SOURCE.values() for n in group] + list(DATA)
+def source_unit(own=()):
+    """The source's functions and the words they keep, each named source_... `own`: words it shall not share with ours."""
+    names = [n for group in SOURCE.values() for n in group] + list(DATA) + list(own)
     head = ['#include <ft/fighter.h>', '#include <mp/map.h>', '#include <wp/weapon.h>', '#include <macros.h>',
             '#include <nds/nds_mpprocess_source.h>', 'void scManagerRunPrintGObjStatus(void);', 'void syDebugPrintf(const char *, ...);',
             'float sqrtf(float);'] + [f'#define {n} source_{n}' for n in names]
@@ -279,9 +279,10 @@ def console_unit(change=None):
     return unit + DRIVER
 
 
-def build(folder, change=None):
+def build(folder, change=None, more='', keep=(), own=()):
+    """`more`: further C behind the driver, with the functions of it to `keep`; `own`: see source_unit."""
     folder.mkdir(parents=True, exist_ok=True)
-    for name, text in {'console.c': console_unit(change), 'source.c': source_unit(), 'nds_build_config.h': CONFIG,
+    for name, text in {'console.c': console_unit(change) + more, 'source.c': source_unit(own), 'nds_build_config.h': CONFIG,
                        'nds_scene_harness_config.h': '', 'nds_p4_contents.generated.h': '#define NDS_P4_CONTENT_ROWS(X)\n',
                        'layout.ld': LAYOUT}.items():
         (folder / name).write_text(text, encoding='utf-8')
@@ -297,7 +298,7 @@ def build(folder, change=None):
         run(GCC + 'gcc', *flags, '-c', unit, '-o', objects[-1])
     elf = folder / 't.elf'
     run(GCC + 'gcc', '-march=armv5te', '-mthumb', '-nostartfiles', '-T', folder / 'layout.ld', '-Wl,--gc-sections',
-        *(f'-Wl,-u,{n}' for n in ('set_stage', 'set_platforms', 'steps')), '-Wl,--no-warn-rwx-segments', *objects, '-o', elf, '-lgcc', '-lc', '-lm', '-lgcc')
+        *(f'-Wl,-u,{n}' for n in ('set_stage', 'set_platforms', 'steps', *keep)), '-Wl,--no-warn-rwx-segments', *objects, '-o', elf, '-lgcc', '-lc', '-lm', '-lgcc')
     names = {l.split()[2]: int(l.split()[0], 16) for l in run(GCC + 'nm', elf).splitlines() if len(l.split()) == 3}
     return elf.read_bytes(), names
 
