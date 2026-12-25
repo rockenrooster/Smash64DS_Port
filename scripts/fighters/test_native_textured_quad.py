@@ -116,7 +116,10 @@ u32 sNdsRendererHardwareFrameSerial;
 #define ndsRendererHardwarePolyFmt(s,a) (poly_geom=(s)->geometry_mode)
 #define ndsRendererHardwareBeginTriangleBatch(a,b,c,d,e,f) ((void)(d))
 #define ndsRendererHardwareNextProjectedDepth() (test_depth++)
-#define ndsRendererHardwarePackedVertexColor(a,b,c,d,e,f,g,h) 0u
+u32 test_mix=1u, test_shade;
+#define ndsRendererHardwarePackedVertexColor(a,b,c,d,e,f,g,h) test_shade
+#define NDS_RENDERER_PRIM_ENV_BLEND_NONE 0u
+#define ndsRendererHardwarePrimEnvTexel0BlendMode(s) (test_mix)
 #define ndsRendererHardwareTexCoord(a,b,c,d) (a)
 #define TEXTURE_PACK(u,v) (((u32)(u) & 0xffffu) | ((u32)(v) << 16))
 #define ndsRendererTransformVertex20p12(m,v,c) ((c)->x=(v)->x*2)
@@ -202,6 +205,15 @@ int main(void) {
       gx_words=0u; assert(ndsRendererNativeTexturedQuadIa8(v,indices,ia8,&cfg,&g,&state)==-1);
       fail_bind=0;
       gx_words=0u; assert(ndsRendererNativeTexturedQuadIa8(v,indices,ia8,&cfg,&g,&state)==31); }
+    /* Thunder Shock's bolt: TEXEL0 * SHADE, no PRIM, no ENV. The ramp is the
+     * plain intensity and the corners bring the colour. */
+    { static const u8 bolt[16] = {0xff,0xf4,0x80,0x01}; NDSRendererStats g={0};
+      g.texture_tiles[0].width=4; g.texture_tiles[0].height=4; test_mix=0u; test_shade=0x5678u;
+      gNdsRendererSceneTextureVramResetCount++; fail_graded=0; fail_bind=0; test_alpha=31;
+      gx_words=0u; assert(ndsRendererNativeTexturedQuadIa8(v,indices,bolt,&cfg,&g,&state)==31);
+      for (u32 i=0;i<32u;i++) assert(build_pal[i]==(i|(i<<5)|(i<<10)));
+      assert(gx_color==0x5678u && graded_pixels[0]==0xff && graded_pixels[1]==0x5f);
+      test_mix=1u; test_shade=0u; }
     /* The lane. An O2R word-swapped file keeps logical byte i at i ^ 3, so the
      * same four source bytes must land mirrored; and CI4 over a one-bit TLUT
      * becomes a coverage ramp: interior 7/7, opaque edge 5/7, clear fringe 2/7
