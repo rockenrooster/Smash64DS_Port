@@ -623,6 +623,72 @@ int main(void) {
         assert gx.texture_used(policy) == bool(texture)
 
 
+def _combiner_corner(policy, shade, prim, env):
+    """The N64's colour combiner on one corner under a white texel, its first
+    cycle (one-cycle runs only): (A - B) * C + D, 0-255. None where an input
+    is not known from the list, or where the texel is more than a factor."""
+    w0, w1 = policy.combine_w0, policy.combine_w1
+    a, b, c, d = (w0 >> 20) & 15, (w1 >> 28) & 15, (w0 >> 15) & 31, (w1 >> 15) & 7
+    names = {1: 'texel', 3: prim, 4: shade, 5: env}
+    inputs = [names.get(a, 255 if a == 6 else 0 if a >= 8 else None),
+              names.get(b, 0 if b >= 8 else None),
+              names.get(c, 0 if c >= 16 else None),
+              names.get(d, 255 if d == 6 else 0 if d == 7 else None)]
+    if None in inputs or 'texel' in (inputs[1], inputs[3]):
+        return None
+    if 'texel' in inputs and (inputs[1] != 0 or inputs[3] != 0):
+        return None
+    channels = []
+    for shift in (24, 16, 8):
+        a, b, c, d = (255 if v == 'texel' else v >> shift & 255 if v > 255 else v for v in inputs)
+        channels.append(min(255, max(0, (a - b) * c / 255 + d)))
+    return channels
+
+
+@pytest.mark.parametrize('name', gx.VS_STAGES)
+def test_unlit_corners_have_the_combiners_colour(name):
+    """The Great Fox's black and yellow parts, PRIM x SHADE without a light,
+    stood there in the plain shade's grey until 2026-12-25."""
+    stage = gx.stage
+    packet = stage.generate(stage._paths.REPO_ROOT, name)
+    attributes = gx.vertex_attributes(packet, name)
+    checked, wrong = 0, []
+    for segment in packet.segments:
+        colours = {}
+
+        def apply(span):
+            for pos in range(span.first_state, span.first_state + span.state_count):
+                delta = packet.state_deltas[packet.state_sequence[pos]]
+                if delta.w0 >> 24 in (stage.OP_SETPRIMCOLOR, stage.OP_SETENVCOLOR):
+                    # A marker bit keeps a black with alpha 0 apart from the constant 0.
+                    colours[delta.w0 >> 24] = (delta.w1 | 1 << 32
+                                               if delta.material_event == stage.INVALID_U8 else None)
+
+        for index in range(segment.first_binding, segment.first_binding + segment.binding_count):
+            binding = packet.bindings[index]
+            for i in range(binding.first_run, binding.first_run + binding.run_count):
+                run = packet.runs[i]
+                apply(packet.state_spans[i])
+                policy = packet.policies[run.state_policy]
+                if policy.geometry_mode & 0x20000 or (policy.othermode_h >> 20) & 3:
+                    continue
+                for dense in packet.corners[run.first_corner:run.first_corner + 3 * run.triangle_count]:
+                    want = _combiner_corner(policy, packet.vertices[dense].rgba | 1 << 32,
+                                            colours.get(stage.OP_SETPRIMCOLOR),
+                                            colours.get(stage.OP_SETENVCOLOR))
+                    have = attributes[dense][0]
+                    if want is None or have is None:
+                        continue
+                    checked += 1
+                    have = [(have >> shift & 31) * 255 / 31 for shift in (0, 5, 10)]
+                    if max(abs(x - y) for x, y in zip(have, want)) > 9:
+                        wrong.append((i, dense, [round(x) for x in have], [round(x) for x in want]))
+            apply(packet.state_spans[len(packet.runs) + index])
+    assert checked
+    if wrong:
+        pytest.fail(f'{name}: {len(wrong)} of {checked} corners, run/corner/ours/N64: {wrong[:6]}', pytrace=False)
+
+
 def test_cross_binding_preserves_source_depth_mode():
     sys.path.insert(0, str(gx.stage._paths.REPO_ROOT / 'scripts/menus'))
     from source_test_helpers import function, braced

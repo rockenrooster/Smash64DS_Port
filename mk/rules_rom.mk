@@ -248,10 +248,14 @@ $(NITROFS_DIR)/audio/%: $(BATTLESHIP_O2R)/audio/%
 
 # A killed compiler can leave its .d file before ERROR_FILTER gets a chance to
 # repair Windows drive paths. Sanitize existing dependency files before make
-# parses them so the next incremental build can recover without a clean.
+# parses them so the next incremental build can recover without a clean. Only
+# those that need it: sed writes all 368 anew, whether it changes them or not.
 NDS_EXISTING_DEPENDS := $(wildcard $(DEPENDS))
 ifneq ($(strip $(NDS_EXISTING_DEPENDS)),)
-$(shell sed -i -e 's!\([A-Za-z]\):devkitPro!\1:/devkitPro!g' $(NDS_EXISTING_DEPENDS))
+NDS_BROKEN_DEPENDS := $(shell grep -l '[A-Za-z]:devkitPro' $(NDS_EXISTING_DEPENDS))
+ifneq ($(strip $(NDS_BROKEN_DEPENDS)),)
+$(shell sed -i -e 's!\([A-Za-z]\):devkitPro!\1:/devkitPro!g' $(NDS_BROKEN_DEPENDS))
+endif
 endif
 
 -include $(DEPENDS)

@@ -877,6 +877,165 @@ void ndsRendererAdapterSubmitWeaponDObjTree(void *dobj_ptr, u32 kind,
                                                initial_geometry_mode, 0u);
 }
 
+/* A weapon, an item or an effect gave no triangle: a fault, or meant so? Most
+ * are meant: a flame is particles alone, a burst egg's list is taken away, the
+ * blade of a spin is hidden at first and at last, a swarm and a stage's birds
+ * come in from beyond the edge. The three RejectedDrawCounts count the others:
+ * a list that draws something, on a node that is not hidden nor faded, whose
+ * origin lies in the picture (as PK Fire's bolt was, 2026-12-25). In a lab
+ * build alone: the release neither asks nor counts. */
+#if defined(NDS_TICK_HUD) && NDS_TICK_HUD
+#define NDS_COUNT_REFUSED(count) ((count)++)
+#define NDS_COUNT_MISSED(count, root, kind, camera_gobj)                       \
+    do                                                                         \
+    {                                                                          \
+        if (ndsRendererAdapterTreeIsMissed(root, kind, camera_gobj) != FALSE)  \
+        {                                                                      \
+            (count)++;                                                         \
+        }                                                                      \
+    } while (0)
+
+static sb32 ndsRendererAdapterNodeHasLook(DObj *dobj, u32 kind)
+{
+    const sb32 links = ((kind == NDS_OPENING_ROOM_DRAW_CALLBACK_DOBJ_TREE_DLLINKS) ||
+                        (kind == NDS_OPENING_ROOM_DRAW_CALLBACK_DOBJ_DLLINKS)) ?
+        TRUE : FALSE;
+    const DObjDLLink *link = dobj->dl_link;
+    const MObj *mobj;
+    u32 i;
+
+    if ((dobj->dv == NULL) ||
+        (ndsRendererAdapterStageDObjDrawable(dobj, kind) == FALSE) ||
+        (ndsFxVanishes(dobj) != FALSE))
+    {
+        return FALSE;
+    }
+    for (mobj = dobj->mobj; mobj != NULL; mobj = mobj->next)
+    {
+        if (((mobj->sub.flags & MOBJ_FLAG_PRIMCOLOR) != 0u) &&
+            ((mobj->sub.primcolor.s.a >> 3) == 0u))
+        {
+            return FALSE;
+        }
+    }
+    for (i = 0u; i < ((links != FALSE) ? (u32)GC_COMMON_MAX_DLLINKS : 1u); i++)
+    {
+        const Gfx *dl = dobj->dl;
+        const NDSEntryPart *part;
+        u32 known;
+
+        if (links != FALSE)
+        {
+            if (link[i].list_id == (s32)NDS_RENDERER_STAGE_DL_HEADS)
+            {
+                break;
+            }
+            dl = link[i].dl;
+        }
+        part = (dl != NULL) ? ndsRendererEntryPartFind(dl, &known) : NULL;
+        /* (A part without a group only loads state.) */
+        if ((dl != NULL) && ((part == NULL) || (part->group_count != 0u)))
+        {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+static sb32 ndsRendererAdapterNodeInPicture(DObj *dobj, CObj *cobj)
+{
+    NDSRendererMatrix20p12 projection;
+    NDSRendererMatrix20p12 modelview;
+    NDSRendererMatrix20p12 world;
+    NDSRendererMatrix20p12 m;
+    const f32 scale_x = sNdsRendererAdapterMvpRecalcScaleX;
+    u32 projection_valid = FALSE;
+    u32 modelview_valid = FALSE;
+    sb32 placed;
+    u32 plane;
+
+    ndsRendererAdapterGetFrameCameraMatrices(cobj, &projection,
+                                             &projection_valid, &modelview,
+                                             &modelview_valid, NULL, NULL,
+                                             NULL);
+    placed = ndsRendererAdapterBuildDObjWorldMatrix(dobj, &world);
+    sNdsRendererAdapterMvpRecalcScaleX = scale_x;
+    if ((projection_valid == FALSE) || (placed == FALSE))
+    {
+        return FALSE;
+    }
+    if (modelview_valid != FALSE)
+    {
+        ndsRendererMtxMul20p12(&modelview, &projection, &m);
+    }
+    else
+    {
+        m = projection;
+    }
+    for (plane = 0u; plane < 4u; plane++)
+    {
+        const u32 col = plane >> 1;
+        const s64 sign = ((plane & 1u) != 0u) ? 1 : -1;
+        s64 d = ((s64)m.m[3][3] + (sign * (s64)m.m[3][col])) * 4096;
+        u32 axis;
+
+        for (axis = 0u; axis < 3u; axis++)
+        {
+            d += ((s64)m.m[axis][3] + (sign * (s64)m.m[axis][col])) *
+                 (s64)world.m[3][axis];
+        }
+        if (d < 0)
+        {
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+NDS_COLD static sb32 ndsRendererAdapterTreeIsMissed(DObj *root, u32 kind,
+                                                    GObj *camera_gobj)
+{
+    CObj *const cobj = CObjGetStruct(camera_gobj);
+    const sb32 tree = ((kind == NDS_OPENING_ROOM_DRAW_CALLBACK_DOBJ_TREE) ||
+                       (kind == NDS_OPENING_ROOM_DRAW_CALLBACK_DOBJ_TREE_DLLINKS)) ?
+        TRUE : FALSE;
+    DObj *dobj = root;
+    u32 depth = 0u;
+
+    for (;;)
+    {
+        if ((ndsRendererAdapterNodeHasLook(dobj, kind) != FALSE) &&
+            (ndsRendererAdapterNodeInPicture(dobj, cobj) != FALSE))
+        {
+            return TRUE;
+        }
+        if (tree == FALSE)
+        {
+            return FALSE;
+        }
+        if (((dobj->flags & DOBJ_FLAG_HIDDEN) == 0u) && (dobj->child != NULL))
+        {
+            dobj = dobj->child;
+            depth++;
+            continue;
+        }
+        while ((dobj->sib_next == NULL) && (depth != 0u))
+        {
+            dobj = dobj->parent;
+            depth--;
+        }
+        dobj = dobj->sib_next;
+        if (dobj == NULL)
+        {
+            return FALSE;
+        }
+    }
+}
+#else
+#define NDS_COUNT_REFUSED(count) ((void)0)
+#define NDS_COUNT_MISSED(count, root, kind, camera_gobj) ((void)0)
+#endif
+
 void ndsRendererAdapterSubmitStageDObj(void *dobj_ptr, u32 kind,
                                        void *camera_gobj_ptr,
                                        u32 initial_geometry_mode)

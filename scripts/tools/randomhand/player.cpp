@@ -1,7 +1,8 @@
 // Hand.h without the emulator: a console of a few words of memory, a picture of one colour and sixteen sound channels, moved
 // by the lines of standard input (test_random_hand.py writes them): "REFRESH set ADDRESS VALUE" (hexadecimal),
-// "REFRESH store ADDRESS VALUE" (by the program, with its registers: "REFRESH registers PC LR SP"), "REFRESH picture COLOUR"
-// (0: another one each refresh), "REFRESH sound CHANNEL SOURCE" (0: silent), "REFRESH end".
+// "REFRESH store ADDRESS VALUE" (by the program, with its registers: "REFRESH registers PC LR SP"), "REFRESH step . CLOCK" (it
+// comes to the instruction at that PC), "REFRESH picture COLOUR" (0: another one each refresh), "REFRESH sound CHANNEL SOURCE"
+// (0: silent), "REFRESH end".
 // Every change of the keys goes to standard output: the refresh and the mask.
 #include <array>
 #include <cstdint>
@@ -58,6 +59,7 @@ int main()
             if (e[0] == "set" || e[0] == "store") nds.ARM9.Words[one] = two;
             if (e[0] == "store" && Hand::Marked(one)) Hand::Play().Stored(nds, one, nds.ARM9.R[15], nds.ARM9.R[14]);
             if (e[0] == "registers") { nds.ARM9.R[15] = one; nds.ARM9.R[14] = two; nds.ARM9.R[13] = strtoul(e[3].c_str(), nullptr, 16); }
+            if (e[0] == "step") Hand::Next(nds, nds.ARM9.R[15], nds.ARM9.R, two);
             if (e[0] == "picture") colour = one;
             if (e[0] == "sound") { auto& c = nds.SPU.Channels[atoi(e[1].c_str())]; c.SrcAddr = two; c.Cnt = two ? 0x80000000 : 0; }
         }

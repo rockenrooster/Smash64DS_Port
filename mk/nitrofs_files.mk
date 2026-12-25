@@ -1077,10 +1077,10 @@ export NDS_P4_CONTENTS_HEADER := $(NDS_P4_GEN)/nds_p4_contents.generated.h
 NDS_NITROFS_P4_FILES += $(foreach row,$(NDS_P4_ENABLED_ROWS), \
 	$(NITROFS_DIR)/fighters/$(call nds_p4_field,$(row),1)_high.bin \
 	$(NITROFS_DIR)/fighters/$(call nds_p4_field,$(row),1)_low.bin \
-	$(NITROFS_DIR)/fighters/preview/$(shell echo $$((64 + $(call nds_p4_field,$(row),4)))).fpc \
-	$(NITROFS_DIR)/fighters/preview/$(shell echo $$((64 + $(call nds_p4_field,$(row),4)))).ext \
-	$(NITROFS_DIR)/fighters/battle/$(shell echo $$((64 + $(call nds_p4_field,$(row),4)))).fpc \
-	$(NITROFS_DIR)/fighters/shield_pose/$(shell echo $$((64 + $(call nds_p4_field,$(row),4)))).bin \
+	$(NITROFS_DIR)/fighters/preview/$(call nds_p4_select,$(row)).fpc \
+	$(NITROFS_DIR)/fighters/preview/$(call nds_p4_select,$(row)).ext \
+	$(NITROFS_DIR)/fighters/battle/$(call nds_p4_select,$(row)).fpc \
+	$(NITROFS_DIR)/fighters/shield_pose/$(call nds_p4_select,$(row)).bin \
 	$(NITROFS_DIR)/p4/$(call nds_p4_field,$(row),1).tab)
 # The contents' Remix sounds as a second FGM pack (scripts/p4/p4_audio.py).
 ifeq ($(NDS_P4),1)

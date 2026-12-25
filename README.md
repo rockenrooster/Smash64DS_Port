@@ -63,6 +63,18 @@ All 20 fighters this port adds, Metal Mario included, as the character select sh
 
 ## What's new
 
+**End of December 2026**
+
+- **Steadier:** fewer frames come late, most of all with many items on the stage.
+- **Drawn as on the N64:** Captain Falcon's car, Jigglypuff's Sing (its notes were missing), PK Fire, Starmie's stars,
+  Thunder Shock, Kirby's warp star and Final Cutter, capsules, Chansey's egg and the ships behind Sector Z. Bombs and
+  the hammer flash before their time is up.
+- **Throws and shots:** a caught fighter hangs right in the hand, and up to 32 shots fly at once. It was 10.
+- **Stages:** nobody falls through a rising platform any more, and Sector Z's Arwing keeps to its path.
+- **Sound:** the crowd shouts every fighter's own name, and busy fights crackle less.
+- **If the DS stops its 3D chip,** the match goes on with its sound and the lower screen, and the game tries to wake
+  the chip up. So far this is tested in the emulator only.
+
 **December 2026**
 
 - **60 frames per second:** matches run as smoothly as on the N64, also with four players. The version before showed 30.
@@ -252,7 +264,7 @@ your save keeps them.
 - **Loading** between screens takes a little longer than on the N64, and longer still from a slow SD card.
 - **Known bugs:** menu sounds on the character and stage selects lag a little; hit sounds can crackle in busy
   matches. The full list is in [docs/BUGS.md](docs/BUGS.md).
-- **One report is still open:** on a DSi, the version before this one crashed in Break the Targets with some fighters.
+- **One report is still open:** on a DSi, the version of December 18 crashed in Break the Targets with some fighters.
   We could not make it happen here. If you see a crash, please open an issue: say which console and card you use and
   what you played, and add a photo of both screens.
 

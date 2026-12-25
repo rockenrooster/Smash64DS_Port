@@ -21,8 +21,10 @@
  * canonical file is retained as .sav.bak through promotion. Boot validates
  * the source's checksum/signature in .sav, .sav.bak and .sav.tmp before any
  * write probe, so interrupted promotion can recover a complete image.
- * Automated/forced harness builds use smash64ds-diagnostic.sav and the same
- * recovery suffixes; normal human-input builds use smash64ds.sav.
+ * The file is smash64ds-diagnostic.sav in every build, the players' too (the
+ * name of the old harness builds, whose conditions went with 5f636579e8c on
+ * 2026-10-22). Players have saves of that name: whoever renames it must go on
+ * reading the old one, and its siblings -vs.sav and -1p.sav likewise.
  * With no writable volume the image still works for the session and the
  * source's own defaults apply, exactly as a fresh cartridge would.
  *

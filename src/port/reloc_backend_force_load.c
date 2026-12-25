@@ -60,16 +60,17 @@ static void *ndsRelocForceLoadFighterAObj16File(u32 token, u32 asset_id,
      * import/compat seam records this function's return and substitutes it when
      * lbCommonAddFighterPartsFigatree receives that heap pointer.
      *
-     * The three status writes stay. They are a table store each, they are what
-     * `lbRelocGetStatusBufferFile` answers from, and pointing them at the pack
-     * keeps every existing reader correct. What goes is the memcpy, the alias
-     * strip, the loaded-file registration and the whole finalize chain --
-     * internal fixups, AObj16 normalization, attribute/weapon normalization,
-     * external fixups and the sprite pass. */
+     * The entry in the force status buffer stays: the source makes that one
+     * (lbreloc.c:153), and no other. A clip had two in the scene's status buffer
+     * as well until 2026-12-25. Nothing asks that list for a clip, the clips of
+     * this pack were never taken out of it again, and after 37 of them it was
+     * full, a hundred entries that every later status change went through four
+     * times. What goes is the memcpy, the alias strip, the loaded-file
+     * registration and the whole finalize chain -- internal fixups, AObj16
+     * normalization, attribute/weapon normalization, external fixups and the
+     * sprite pass. */
     if (packed != NULL)
     {
-        ndsRelocSetStatusBufferFile(token, packed);
-        ndsRelocSetStatusBufferFile(asset_id, packed);
         ndsRelocSetForceStatusBufferFile(token, packed);
         gNdsBattlePackHits++;
         NDS_K0_MARK(gNdsK0AfterGoPackHits, asset_id);
@@ -232,8 +233,6 @@ static void *ndsRelocForceLoadFighterAObj16File(u32 token, u32 asset_id,
                     gNdsAnimCacheHits++;
                 }
                 ndsFighterManagerRecordExternToken(token, heap);
-                ndsRelocSetStatusBufferFile(token, heap);
-                ndsRelocSetStatusBufferFile(asset_id, heap);
                 ndsRelocSetForceStatusBufferFile(token, heap);
                 return heap;
             }
@@ -263,8 +262,6 @@ static void *ndsRelocForceLoadFighterAObj16File(u32 token, u32 asset_id,
                 gNdsAnimCacheHits++;
             }
             ndsFighterManagerRecordExternToken(token, heap);
-            ndsRelocSetStatusBufferFile(token, heap);
-            ndsRelocSetStatusBufferFile(asset_id, heap);
             ndsRelocSetForceStatusBufferFile(token, heap);
             return heap;
         }
@@ -290,8 +287,6 @@ static void *ndsRelocForceLoadFighterAObj16File(u32 token, u32 asset_id,
             }
             ndsRelocMarkLoadedFileRelativeOffsets(loaded);
             ndsFighterManagerRecordExternToken(token, heap);
-            ndsRelocSetStatusBufferFile(token, heap);
-            ndsRelocSetStatusBufferFile(asset_id, heap);
             ndsRelocSetForceStatusBufferFile(token, heap);
             return heap;
         }
@@ -368,8 +363,6 @@ static void *ndsRelocForceLoadFighterAObj16File(u32 token, u32 asset_id,
     gNdsRelocForceFighterAnimFallbackStep = 0u;
 
     ndsFighterManagerRecordExternToken(token, heap);
-    ndsRelocSetStatusBufferFile(token, heap);
-    ndsRelocSetStatusBufferFile(asset_id, heap);
     ndsRelocSetForceStatusBufferFile(token, heap);
     return heap;
 

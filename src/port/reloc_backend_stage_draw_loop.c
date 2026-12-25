@@ -428,15 +428,18 @@ static void ndsStageGCDrawAllLoopSubmitWeaponDObj(GObj *weapon_gobj,
     NDS_DIAG(gNdsWeaponRendererDObjDrawCount++);
     gNdsWeaponRendererCallbackKind = callback_kind;
     root = DObjGetStruct(weapon_gobj);
-    if ((root == NULL) || ((root->dv == NULL) && (root->child == NULL)) ||
-        (sNdsStageGCDrawAllLoopCurrentCameraGObj == NULL) ||
+    if ((root == NULL) || ((root->dv == NULL) && (root->child == NULL)))
+    {
+        return; /* particles alone, or it has burst */
+    }
+    if ((sNdsStageGCDrawAllLoopCurrentCameraGObj == NULL) ||
         ((callback_kind != NDS_OPENING_ROOM_DRAW_CALLBACK_DOBJ_DLLINKS) &&
          (callback_kind != NDS_OPENING_ROOM_DRAW_CALLBACK_DOBJ_DLHEAD1) &&
          (callback_kind != NDS_OPENING_ROOM_DRAW_CALLBACK_DOBJ_TREE) &&
          (callback_kind !=
              NDS_OPENING_ROOM_DRAW_CALLBACK_DOBJ_TREE_DLLINKS)))
     {
-        gNdsWeaponRendererRejectedDrawCount++;
+        NDS_COUNT_REFUSED(gNdsWeaponRendererRejectedDrawCount);
         return;
     }
 
@@ -552,7 +555,8 @@ static void ndsStageGCDrawAllLoopSubmitWeaponDObj(GObj *weapon_gobj,
 
     if (triangle_delta == 0u)
     {
-        gNdsWeaponRendererRejectedDrawCount++;
+        NDS_COUNT_MISSED(gNdsWeaponRendererRejectedDrawCount, root, callback_kind,
+                         sNdsStageGCDrawAllLoopCurrentCameraGObj);
         return;
     }
 
@@ -776,13 +780,15 @@ static void ndsStageGCDrawAllLoopSubmitItemDObj(GObj *item_gobj,
     NDS_DIAG(gNdsItemRendererDObjDrawCount++);
     root = DObjGetStruct(item_gobj);
     ip = item_gobj->user_data.p;
-    if ((root == NULL) || (ip == NULL) ||
-        ((root->dv == NULL) && (root->child == NULL)) ||
-        (sNdsStageGCDrawAllLoopCurrentCameraGObj == NULL) ||
+    if ((root == NULL) || ((root->dv == NULL) && (root->child == NULL)))
+    {
+        return; /* it has burst */
+    }
+    if ((ip == NULL) || (sNdsStageGCDrawAllLoopCurrentCameraGObj == NULL) ||
         ((callback_kind != NDS_OPENING_ROOM_DRAW_CALLBACK_DOBJ_TREE) &&
          (callback_kind != NDS_OPENING_ROOM_DRAW_CALLBACK_DOBJ_TREE_DLLINKS)))
     {
-        gNdsItemRendererRejectedDrawCount++;
+        NDS_COUNT_REFUSED(gNdsItemRendererRejectedDrawCount);
         return;
     }
 
@@ -837,7 +843,8 @@ static void ndsStageGCDrawAllLoopSubmitItemDObj(GObj *item_gobj,
     NDS_DIAG(gNdsItemRendererTextureRejectCount += texture_reject_delta);
     if (triangle_delta == 0u)
     {
-        gNdsItemRendererRejectedDrawCount++;
+        NDS_COUNT_MISSED(gNdsItemRendererRejectedDrawCount, root, callback_kind,
+                         sNdsStageGCDrawAllLoopCurrentCameraGObj);
         return;
     }
     NDS_DIAG(gNdsItemRendererSubmitCount++);
@@ -939,7 +946,11 @@ s32 ndsStageGCDrawAllLoopSubmitNdlItem(void *camera_gobj_ptr,
     }
     else
     {
-        gNdsItemRendererRejectedDrawCount++;
+        NDS_COUNT_MISSED(gNdsItemRendererRejectedDrawCount, root,
+                         (xlu != FALSE) ?
+                             NDS_OPENING_ROOM_DRAW_CALLBACK_DOBJ_TREE_DLLINKS :
+                             NDS_OPENING_ROOM_DRAW_CALLBACK_DOBJ_TREE,
+                         sNdsStageGCDrawAllLoopCurrentCameraGObj);
     }
 #if NDS_TICK_HUD
     gNdsMiscItemDrawTicks += NDS_TICK_HUD_SPAN_CLOCK() - start;
@@ -1056,14 +1067,16 @@ static void ndsStageGCDrawAllLoopSubmitEffectDObj(GObj *effect_gobj,
      * the tree walker still ran 6 times, because a source desc tree's id==0
      * root carries no display list. A root with a child is a tree; the walk
      * below declines individual nodes that have nothing to draw. */
-    if ((root == NULL) ||
-        ((root->dv == NULL) && (root->child == NULL)) ||
-        (sNdsStageGCDrawAllLoopCurrentCameraGObj == NULL) ||
+    if ((root == NULL) || ((root->dv == NULL) && (root->child == NULL)))
+    {
+        return; /* nothing of it is left to see */
+    }
+    if ((sNdsStageGCDrawAllLoopCurrentCameraGObj == NULL) ||
         (ndsStageGCDrawAllLoopEffectKindAccepted(callback_kind) == FALSE))
     {
         gNdsEffectRendererRejectedKindMask |=
             ndsStageGCDrawAllLoopCallbackKindBit(callback_kind);
-        gNdsEffectRendererRejectedDrawCount++;
+        NDS_COUNT_REFUSED(gNdsEffectRendererRejectedDrawCount);
         return;
     }
     /* The efground actors (Castle's Lakitu, Dream Land's Bronto Burt and
@@ -1135,7 +1148,8 @@ static void ndsStageGCDrawAllLoopSubmitEffectDObj(GObj *effect_gobj,
     NDS_DIAG(gNdsEffectRendererTextureRejectCount += texture_reject_delta);
     if (triangle_delta == 0u)
     {
-        gNdsEffectRendererRejectedDrawCount++;
+        NDS_COUNT_MISSED(gNdsEffectRendererRejectedDrawCount, root, callback_kind,
+                         sNdsStageGCDrawAllLoopCurrentCameraGObj);
         return;
     }
     /* "A LINK-15 SOURCE EFFECT DREW TRIANGLES THIS FRAME", which is the arming

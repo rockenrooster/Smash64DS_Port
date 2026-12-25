@@ -5,6 +5,7 @@ This checks linked symbols AND compiler dependency inputs. Removing the rejected
 code and completing its native callers remain separate implementation work.
 """
 import argparse
+import functools
 import re
 import shlex
 import struct
@@ -37,6 +38,9 @@ SDK_OBJECTS = frozenset(stem + suffix for stem in (
 ) for suffix in (".itcm.o", ".mainram.o"))
 
 
+# The objects name the same few thousand files 180,000 times over, and each
+# resolve asks the file system: 15 seconds a build without the memory.
+@functools.lru_cache(maxsize=None)
 def resolve_path(value, base):
     if re.match(r"^/[A-Za-z]/", value):
         value = value[1] + ":" + value[2:]

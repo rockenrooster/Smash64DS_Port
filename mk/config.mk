@@ -567,6 +567,11 @@ NDS_NFOX ?= 0
 # NDS_P4_<NAME>=1 compiles one (NDS_P4_FALCO=1, ...).
 NDS_P4_REGISTRY := $(shell env -u NDS_NITROFS_RELOC_FILES python "$(PROJECT_ROOT)/scripts/p4/p4_contents.py" --list)
 nds_p4_field = $(word $(2),$(subst :, ,$(1)))
+# A row's place in the character select, 64 + its id. By a shell it took ten
+# seconds of every build: 95 of them, in the outer make and again in the inner.
+nds_p4_select = $(word $(call nds_p4_field,$(1),4),$(NDS_P4_SELECT_PLACES))
+NDS_P4_SELECT_PLACES := 65 66 67 68 69 70 71 72 73 74 75 76 77 78 79 80 81 \
+	82 83 84 85 86 87 88 89 90 91 92 93 94 95 96 97 98 99 100 101 102 103 104
 $(foreach row,$(NDS_P4_REGISTRY),$(eval NDS_P4_$(call nds_p4_field,$(row),2) ?= 0))
 NDS_P4_ENABLED_ROWS := $(foreach row,$(NDS_P4_REGISTRY),$(if $(filter 1,$(NDS_P4_$(call nds_p4_field,$(row),2))),$(row)))
 NDS_P4_ENABLED := $(foreach row,$(NDS_P4_ENABLED_ROWS),$(call nds_p4_field,$(row),1))

@@ -287,6 +287,7 @@ def test_sing_uses_live_guard_camera_bias(tmp_path):
     body = text[start:end]
     for owner in ("nds_native_purin_sing.exec.inc", "nds_native_samus_chargeshot.exec.inc"):
         assert "ndsRendererNativeQuadGuardDepth(&front_view," in (root / "src/nds" / owner).read_text()
+    assert "sNdsNativePurinSingVerts[0] + ((s32)root_index * 16)" in (root / "src/nds/nds_native_purin_sing.exec.inc").read_text()
     source = r'''
 #include <assert.h>
 #include <stdint.h>
@@ -309,7 +310,17 @@ int main(void) {
     v.m[0][0]=v.m[1][1]=4096; v.m[3][0]=600*4096; v.m[3][2]=-800*4096;
     ndsRendererNativeQuadGuardDepth(&v,75);
     assert(v.m[3][0] == 510*4096 && v.m[3][2] == -680*4096);
-    v.m[3][0]=v.m[3][2]=0;
+    /* A billboard's: composed, the distance last. Its place in the picture stays. */
+    v.m[3][0]=600*4096; v.m[3][1]=-300*4096; v.m[3][2]=-800*4096; v.m[3][3]=1000*4096;
+    ndsRendererNativeQuadGuardDepth(&v,75);
+    assert(v.m[3][0] == 600*4096 && v.m[3][1] == -300*4096 && v.m[3][3] == 1000*4096);
+    assert(v.m[3][2] > -800*4096 && v.m[3][2] < -670*4096);
+    /* Sing's notes: each nearer than the one before it, and all than the rings. */
+    { s32 last = -800*4096;
+      for (s32 root=0;root<4;root++) {
+          v.m[3][2]=-800*4096; ndsRendererNativeQuadGuardDepth(&v,300+root*16);
+          assert(v.m[3][2] > last + 4*4096); last=v.m[3][2]; } }
+    v.m[3][0]=v.m[3][1]=v.m[3][2]=0;
     ndsRendererNativeQuadGuardDepth(&v,300);
     assert(v.m[3][0] == 0 && v.m[3][2] == 0);
     return 0;

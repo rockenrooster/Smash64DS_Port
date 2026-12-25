@@ -1,8 +1,10 @@
 """A random hand at the buttons of a play ROM, for hours (scripts/tools/randomhand/README.md).
 
-  python scripts/tools/random_hand.py run BUILD SEED[-SEED] [--minutes N] [--round vs] [--exe MELONDS] [--card IMAGE] [--keep]
+  python scripts/tools/random_hand.py run BUILD SEED[-SEED] [--minutes N] [--round vs] [--time FUNCTION,...] [--exe MELONDS]
+                                          [--card IMAGE] [--keep]
       a session of N minutes of the console's time (60) for each seed; files in builds/randomhand/SEED.*, and what they found
       --round vs: a player's evening, one match after the other; without it everything there is
+      --time: what these functions of the program cost, scene by scene
   python scripts/tools/random_hand.py report LOG... [--elf ELF]
       what the hand has reached, and what it has found, over all these sessions; with the ELF the names of scenes and functions
   python scripts/tools/random_hand.py habits ELF            the habits, as the emulator reads them
@@ -47,20 +49,42 @@ do 2 mash A:2-3,-:2-3 x3-12
 do 1 hold_b B:50-120,-:4-10
 do 4 wait -:30-240
 '''
+UNLOCK = 'do 5 unlock E:2-4,-:6-40\n'          # SELECT there gives every fighter, stage and menu
+# The hand of a select goes 4 units a refresh and stops at the edges, 75 refreshes from left to right, 58 from top to bottom: from
+# a corner it finds a portrait (11 to a row, three rows from the top), or the cards of the players along the bottom. B calls the
+# token back (in the 1P selects it leaves when none is placed), A takes the one under the hand and lets it go again.
 SELECT = '''
-do 45 move ?:6-40,-:2-8
-do 26 pick A:2-4,-:6-24
+do 26 move ?:6-40,-:2-8
+do 16 pick A:2-4,-:6-24
+do 8 place ul:75-80,d:11-32,r:1-75,A:2-4,-:4-20
+do 8 place_go ul:75-80,d:11-32,r:1-75,A:2-4,-:12-24,S:2-4,-:10-40
+do 5 card dl:75-80,u:18-23,r:1-75,A:2-4,-:4-20 x1-2
 do 14 go S:2-4,-:10-40
-do 4 back B:2-4,-:6-20
+do 3 back B:2-4,-:6-20
 do 1 leave B:60-90,-:10-30
 do 2 shoulder_l L:2-4,-:6-20
 do 2 shoulder_r R:2-4,-:6-20
 do 2 x X:2-4,-:6-20
 do 2 y Y:2-4,-:6-20
 do 1 select E:2-4,-:6-20
-do 3 two ?A:2-6,-:4-10
+do 2 two ?A:2-6,-:4-10
 do 1 mash A:2-3,-:2-3 x3-10
 do 3 wait -:30-240
+'''
+CAST = SELECT + '''
+do 12 change B:2-4,-:3-6,ul:75-80,d:11-32,r:1-75,A:2-4,-:4-20
+do 8 change_go B:2-4,-:3-6,ul:75-80,d:11-32,r:1-75,A:2-4,-:12-24,S:2-4,-:10-40
+do 4 carry A:2-4,-:4-10,?:6-40,?:4-30,A:2-4,-:4-20
+'''
+STAGES = '''
+do 40 move ?:3-5,-:3-8 x1-6
+do 5 hold ?:20-70,-:2-8
+do 20 pick A:2-4,-:6-24
+do 4 go S:2-4,-:10-40
+do 4 back B:2-4,-:6-20
+do 2 two ?A:2-6,-:4-10
+do 1 other LREXY:2-4,-:6-20
+do 5 wait -:30-240
 '''
 FIGHT = '''
 do 88 walk ?:8-50
@@ -94,8 +118,8 @@ do 21 wait -:60-400
 VERSUS = {
     'Title': 'do 60 start S:2-4,-:20-90\ndo 10 select E:2-4,-:20-60\ndo 10 wait -:60-400\ndo 5 any ?A:2-4,-:10-30\n',
     'ModeSelect': 'do 40 vs d:3-4,-:12-24,A:3-4,-:30-60\ndo 40 ok A:3-4,-:30-60\ndo 8 move ?:3-5,-:8-20\ndo 4 back B:3-4,-:20-60\ndo 6 wait -:30-200\n',
-    'VSMode': 'do 60 ok A:3-4,-:20-60\ndo 10 up u:3-4,-:8-20\ndo 10 down d:3-4,-:8-20\ndo 6 left l:3-4,-:8-20 x1-3\ndo 6 right r:3-4,-:8-20 x1-3\n'
-              'do 5 back B:3-4,-:20-60\ndo 4 wait -:30-200\n',
+    'VSMode': 'do 30 ok A:3-4,-:20-60\ndo 10 up u:3-4,-:8-20\ndo 10 down d:3-4,-:8-20\ndo 6 left l:3-4,-:8-20 x1-3\ndo 6 right r:3-4,-:8-20 x1-3\n'
+              'do 30 next d:3-4,-:8-20,A:3-4,-:20-60\ndo 5 back B:3-4,-:20-60\ndo 4 wait -:30-200\n',
 }
 VERSUS.update(dict.fromkeys(('1PMode', 'Option', 'Data', 'VSOptions', 'VSItemSwitch', 'SoundTest', 'VSRecord', 'Characters', 'BackupClear',
                              '1PGamePlayers', 'Players1PTraining', '1PBonus1Players', '1PBonus2Players'),
@@ -104,12 +128,12 @@ VERSUS.update(dict.fromkeys(('1PMode', 'Option', 'Data', 'VSOptions', 'VSItemSwi
 # What the scenes are to the hand: its habits there, for how many seconds a picture may stand still (0: as long as it
 # likes), and for how many it may stay. A menu gets no "still": it waits for the hand.
 SCENES = {
-    '1PMode': (MENU, 0, 900), 'VSMode': (MENU, 0, 900), 'VSOptions': (MENU, 0, 900), 'VSItemSwitch': (MENU, 0, 900),
+    '1PMode': (MENU, 0, 900), 'VSMode': (MENU, 0, 900), 'VSOptions': (MENU + UNLOCK, 0, 900), 'VSItemSwitch': (MENU, 0, 900),
     'ModeSelect': (MENU, 0, 900), 'Title': (MENU, 0, 900), 'Option': (MENU, 0, 900), 'Data': (MENU, 0, 900),
     'SoundTest': (MENU, 0, 900), 'VSRecord': (MENU, 0, 900), 'Characters': (MENU, 0, 900), 'BackupClear': (MENU, 0, 900),
     'ScreenAdjust': (MENU, 0, 900), '1PContinue': (MENU, 0, 900),
-    'PlayersVS': (SELECT, 0, 1200), '1PGamePlayers': (SELECT, 0, 1200), 'Players1PTraining': (SELECT, 0, 1200),
-    '1PBonus1Players': (SELECT, 0, 1200), '1PBonus2Players': (SELECT, 0, 1200), 'Maps': (SELECT, 0, 900),
+    'PlayersVS': (CAST, 0, 1200), '1PGamePlayers': (SELECT, 0, 1200), 'Players1PTraining': (SELECT, 0, 1200),
+    '1PBonus1Players': (SELECT, 0, 1200), '1PBonus2Players': (SELECT, 0, 1200), 'Maps': (STAGES, 0, 900),
     'VSBattle': (FIGHT, 15, 7200), '1PGame': (FIGHT, 15, 3600), '1PBonusStage': (FIGHT, 15, 1800),
     '1PTrainingMode': (FIGHT, 15, 3600), 'AutoDemo': (FIGHT, 15, 900), 'Explain': (FIGHT, 15, 900),
     'VSResults': (SCREENS, 0, 900), 'Message': (SCREENS, 0, 900), '1PIntro': (SCREENS, 0, 600), '1PChallenger': (SCREENS, 0, 600),
@@ -130,6 +154,7 @@ WATCHES = {
     'bgm': 'gNdsAudioBgmTrackID', 'playing': 'gNdsAudioBgmPlaying', 'streamed': 'gNdsAudioBgmStreamedBytes',
     'scenes': 'gNdsSceneManagerEnterCount', 'heapmin': 'gNdsTaskmanGeneralHeapFreeMin', 'topmin': 'gNdsTaskmanLibcTopChunkMin',
     'stalls': 'gNdsGxStallCount', 'beat': 'gNdsFreezeDiagnosticsHeartbeat', 'file': 'gNdsRelocAssetOpenFailAsset',
+    'shots': 'gNdsWeaponRendererKindMask',
 }
 ALARMS = {                      # name: (word, op, value)
     'freeze': ('gNdsFreezeDiagnosticsReportKind', '!', 0), 'engine': ('gNdsGxStallCount', '>', 0), 'card': ('gNdsCardRefusals', '>', 0),
@@ -140,9 +165,8 @@ COUNTERS = re.compile(r'gNds\w*(Fail(s|ed|ure|ures|Count|ureCount)?|Reject(s|ed|
                       r'|PanicCount|ErrorStopCount|SeamMissCount|PoolExhaustCount|EventDropCount|AbortCount|ThreadsDropped|PacketsBad|StillsMissing'
                       r'|FileMissingCount|BadIdCount|BadDescKind|P4\w+Misses)$')
 # They count what is no fault: a row that is refused with a sound, a clip that the full animation cache reads from the card,
-# a particle that has faded out, an item outside the picture, the arena's search for its size at the start; and what an alarm
-# has already.
-KNOWN = {'gNdsParticleSubmitFailCount', 'gNdsItemRendererRejectedDrawCount', 'gNdsAnimCacheRejects', 'gNdsAnimCacheArenaOverflows', 'gNdsAnimCacheRejectedUniqueCount',
+# a particle that has faded out, the arena's search for its size at the start; and what an alarm has already.
+KNOWN = {'gNdsParticleSubmitFailCount', 'gNdsAnimCacheRejects', 'gNdsAnimCacheArenaOverflows', 'gNdsAnimCacheRejectedUniqueCount',
          'gNdsMenuShellDeniedCount', 'gNdsMenuShellCssDropRefuseCount', 'gNdsMenuShellCssStartDeniedCount', 'gNdsCardRefusals',
          'gNdsSyMallocOverflowCount', 'gNdsBackupWriteFailCount', 'gNdsFastTimingMismatch', 'gNdsTaskmanArenaAllocFailCount'}
 
@@ -150,12 +174,13 @@ KNOWN = {'gNdsParticleSubmitFailCount', 'gNdsItemRendererRejectedDrawCount', 'gN
 HARMLESS = {
     'gNdsAudioFgmReadFailCount': 'ndsAudioFgmPrefetch',             # a menu's sound finds no room ahead of its time
     'gNdsRelocAssetOpenFailCount': 'ndsRelocAddStatusNode',         # the scene's list of files is full, of motions
+    'gNdsSceneManagerUnregisteredEnterCount': 'mnStartupStartScene',    # the logo, at a start and after GAME OVER
 }
 
 
-def symbols(elf):
+def symbols(elf, kinds='bBdD'):
     out = subprocess.run([BIN + 'nm', '-S', elf], capture_output=True, text=True, check=True).stdout
-    return {p[3]: (int(p[0], 16), int(p[1], 16)) for p in (line.split() for line in out.splitlines()) if len(p) == 4 and p[2] in 'bBdD'}
+    return {p[3]: (int(p[0], 16), int(p[1], 16)) for p in (line.split() for line in out.splitlines()) if len(p) == 4 and p[2] in kinds}
 
 
 def ask(elf, questions):
@@ -168,7 +193,14 @@ def ask(elf, questions):
     return found
 
 
-def habits(elf, versus=False):
+def kinds(elf, enum):
+    """{number: name} of one of the game's enumerations, as far as a mask of 32 bits goes"""
+    args = [x for k in range(32) for x in ('-ex', f'output (enum {enum}){k}', '-ex', 'echo \\n')]
+    out = subprocess.run([BIN + 'gdb', '-batch', '-nx', *args, elf], capture_output=True, text=True).stdout
+    return {k: m[1] for k, line in enumerate(out.splitlines()) if (m := re.search(rf'n{enum}(\w+)$', line.strip()))}
+
+
+def habits(elf, versus=False, times=()):
     """-> the habits' text and {number: name} of the scenes"""
     where = symbols(elf)
     kinds = ask(elf, {f'k_{n}': f'nSCKind{n}' for n in SCENES})
@@ -204,6 +236,10 @@ def habits(elf, versus=False):
                 lines.append(f"count {name}.content{i} {where['gNdsP4PlayerContent'][0] + i * size:X} {size} {here}")
     lines.append(f"count 1PGame.stage {scene + at['stage']:X} 1 {scene:X} 1 {kinds['1PGame']}")
     lines += [f'alarm {name} {where[word][0]:X} 4 {op} {value}' for name, (word, op, value) in ALARMS.items() if word in where]
+    code = symbols(elf, 'tT') if times else {}
+    if missing := set(times) - set(code):
+        sys.exit(f'{elf} has no function {", ".join(sorted(missing))} (part of another one?)')
+    lines += [f'time {n} {code[n][0]:X}' for n in times]
     lines += [f'rise {n} {a:X} 4' for n, (a, size) in sorted(where.items()) if size == 4 and COUNTERS.match(n) and n not in KNOWN]
     return '\n'.join(lines) + '\n', {v: n for n, v in kinds.items()}
 
@@ -212,6 +248,7 @@ def habits(elf, versus=False):
 
 FIND = re.compile(r'^FIND (\S+) value=(\d+) refresh=(\d+) step=(\d+) place=(\d+)(.*)$')
 PLACE = re.compile(r'^PLACE (\d+) from=(\d+) refresh=(\d+) step=(\d+) stayed=(\d+)(.*)$')
+TIME = re.compile(r'^TIME (\S+) refresh=(\d+) place=(\d+) calls=(\d+) cycles=(\d+) longest=(\d+) busiest=(\d+)$')
 SOUND = re.compile(r'^SOUND channel=(\d+) source=(\w+) since=(\d+) refresh=(\d+) place=(\d+) control=(\w+)$')
 
 
@@ -240,46 +277,70 @@ def first_steps(chain):
 def report(logs, names, elf=None):
     """The sessions' logs -> lines, and how many finds there are."""
     finds, places, steps, refreshes, ended = [], collections.Counter(), 0, 0, 0
-    seen, sounds, trends = collections.defaultdict(collections.Counter), [], []
+    seen, sounds, trends, stayed, costs = collections.defaultdict(collections.Counter), [], [], collections.Counter(), collections.defaultdict(list)
     who = lambda n: names.get(int(n), str(n))
     for path in logs:
-        tops = collections.defaultdict(list)
-        last = 0
+        tops = []
+        last, here, music = 0, None, None
         for line in open(path, encoding='utf-8', errors='replace'):
             if m := FIND.match(line):
                 by = re.search(r' by=([0-9A-F,]+)', m[6])
                 finds.append((path, m[1], int(m[2]), int(m[3]), int(m[4]), who(m[5]), tuple(by[1].split(',')) if by else ()))
+            elif m := TIME.match(line):
+                costs[m[1], who(m[3])].append(tuple(map(int, m.groups()[3:])))
+            elif line.startswith('WATCH '):
+                v = values(line)
+                now = tuple(v.get(n) for n in ('playing', 'bgm', 'streamed'))
+                if now == music and now[0] == 1:
+                    trends.append(f"{os.path.basename(path)}: music {now[1]} plays without new data at refresh {v['refresh']} in {who(v['place'])}")
+                music = now
             elif m := PLACE.match(line):
+                music = None
                 places[who(m[1])] += 1
                 v = values(m[6])
-                last = int(m[3])
+                stayed[here] += int(m[3]) - last
+                last, here = int(m[3]), who(m[1])
                 if v.get('top', ~0 & 0xFFFFFFFF) != 0xFFFFFFFF:
-                    tops[who(m[1])].append((last, v['top'] & ~3))
+                    tops.append((last, v['top'] & ~3))
             elif m := SOUND.match(line):
                 sounds.append((path, *m.groups()))
             elif line.startswith('END '):
                 ended += 1
                 steps += int(re.search(r'step=(\d+)', line)[1])
+                stayed[here] += int(re.search(r'refresh=(\d+)', line)[1]) - last
                 last = int(re.search(r'refresh=(\d+)', line)[1])
         refreshes += last
-        # The room at the end of libc's heap where a scene begins: what is lost for good is missing at the best of the later
-        # visits too. (The first two still build what stays.)
-        for name, row in tops.items():
-            half = len(row) // 2 + 1
-            early, late = max(row[2:half], key=lambda x: x[1], default=None), max(row[half:], key=lambda x: x[1], default=None)
-            if len(row) >= 6 and early[1] - late[1] > 1024:
-                trends.append(f'{os.path.basename(path)}: at the start of {name} {early[1]} bytes at refresh {early[0]}, not more than {late[1]} from {row[half][0]} on')
+        # The room at the end of libc's heap where scenes begin, in the middle of the session and at its end: what is lost for good
+        # is missing at the best of the later ones too. (Right after a match it is always small, and at the start it is not yet used.)
+        third = len(tops) // 3
+        if third >= 4:
+            early, late = max(tops[third:2 * third], key=lambda x: x[1]), max(tops[2 * third:], key=lambda x: x[1])
+            if early[1] - late[1] > 1024:
+                trends.append(f'{os.path.basename(path)}: {early[1]} bytes at refresh {early[0]}, not more than {late[1]} from {tops[2 * third][0]} on')
         if os.path.exists(path + '.count'):
             for line in open(path + '.count', encoding='utf-8'):
                 _, name, value, n = line.split()
                 seen[name][int(value)] += int(n)
+    drawn = 0                                           # a bit for each kind of shot, all scenes together
+    for path in logs:
+        for word in re.findall(r' shots=(\d+)', open(path, encoding='utf-8', errors='replace').read()):
+            drawn |= int(word)
     lines = [f'{len(logs)} sessions ({ended} to their end), {refreshes / 59.83 / 3600:.1f} hours of the console, {steps} deeds, '
              f'{sum(places.values())} scenes, {len(places)} of {len(names)} kinds']
     lines.append('scenes: ' + ', '.join(f'{n} {c}' for n, c in places.most_common()))
+    lines.append('time spent: ' + ', '.join(f'{n} {100 * c / max(1, sum(stayed.values())):.0f}%' for n, c in stayed.most_common(8) if n))
+    for (name, place), rows in sorted(costs.items()):
+        calls, cycles, longest, busiest = sum(r[0] for r in rows), sum(r[1] for r in rows), max(r[2] for r in rows), max(r[3] for r in rows)
+        lines.append(f'{name} in {place}: {calls} calls, {cycles / 2 / calls:.0f} ticks each, at most {longest / 2:.0f}, {busiest / 2:.0f} in one refresh, '
+                     f'{cycles / 2 / max(1, stayed[place]):.2f} a refresh')
     missing = [n for n in names.values() if n not in places]
     lines.append('never seen: ' + (', '.join(missing) or 'none'))
+    shots = kinds(elf, 'WPKind') if elf and drawn else {}
+    if shots:
+        lines.append(f'shots drawn, {bin(drawn).count("1")} of {len(shots)} kinds: ' + ', '.join(n for k, n in shots.items() if drawn >> k & 1)
+                     + '; not: ' + ', '.join(n for k, n in shots.items() if not drawn >> k & 1))
     lines += [f'{name}: {len(c)} values, ' + ' '.join(f'{v}' for v in sorted(c)) for name, c in sorted(seen.items())]
-    lines += [f'SHRINKS {t}' for t in trends]
+    lines += [('' if 'music' in t else 'SHRINKS ') + t for t in trends]
     for path, channel, source, since, refresh, place, control in sounds:
         lines.append(f'sound: {os.path.basename(path)} channel {channel} plays {source} since refresh {since}, still at {refresh} in {who(place)} ({control})')
     ways = {first_steps(f[6]): f[6] for f in reversed(finds) if f[6]} if elf else {}
@@ -366,7 +427,7 @@ def run(args):
     rom, elf = f'{folder}/{TARGET}.nds'.replace('\\', '/'), f'{folder}/{TARGET}.elf'
     out = f'{ROOT}/builds/randomhand'
     os.makedirs(out, exist_ok=True)
-    text, names = habits(elf, args.round == 'vs')
+    text, names = habits(elf, args.round == 'vs', [f for f in args.time.split(',') if f])
     first, _, last = args.seeds.partition('-')
     logs, worst = [], 0
     for seed in range(int(first), int(last or first) + 1):
@@ -408,6 +469,7 @@ def main():
     r.add_argument('seeds')
     r.add_argument('--minutes', type=int, default=60)
     r.add_argument('--round', choices=('all', 'vs'), default='all')
+    r.add_argument('--time', default='')
     r.add_argument('--exe')
     r.add_argument('--card')
     r.add_argument('--keep', action='store_true', help='the card stays, as SEED.img')

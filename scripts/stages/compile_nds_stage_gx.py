@@ -173,21 +173,27 @@ def run_corners(packet, run):
     return out
 
 
-def vertex_colour(policy, rgba):
+def vertex_colour(policy, rgba, prim=None):
     """Fold the vertex/white cases of the renderer's colour selector.
 
     Material-dependent colour keeps its live patch. Stage config starts from
     zero (renderer_adapter_stage.c), so fighter flash modulation is absent.
+    `prim`: the primitive colour the list itself has set, None if a material
+    sets it or nothing has.
     """
     w0, w1 = policy.combine_w0, policy.combine_w1
     first = ((w0 >> 20) & 15, (w1 >> 28) & 15, (w0 >> 15) & 31, (w1 >> 15) & 7)
     second = ((w0 >> 5) & 15, (w1 >> 24) & 15, w0 & 31, (w1 >> 6) & 7)
     shade = 4 in first + second
     lit = bool(policy.geometry_mode & 0x20000) and shade
-    if lit:
-        if first[1] == 15 and first[3] == 7 and (first[0], first[2]) in ((3, 4), (4, 3)):
-            return None
-    else:
+    painted = first[1] == 15 and first[3] == 7 and (first[0], first[2]) in ((3, 4), (4, 3))
+    if painted and (lit or prim is None):
+        return None
+    if painted:
+        # PRIM x SHADE, the corner's own colour: the Great Fox's black and
+        # yellow parts, which were plain grey until 2026-12-25.
+        rgba = sum((((rgba >> s & 255) * (prim >> s & 255) + 127) // 255) << s for s in (24, 16, 8))
+    elif not lit:
         used = first[2:] if policy.othermode_h & (3 << 20) != 1 << 20 else second[2:]
         if policy.othermode_h & (3 << 20) == 1 << 20 and 0 in used:
             used += first[2:]
@@ -208,9 +214,10 @@ def vertex_attributes(packet, name='dreamland'):
     for segment in packet.segments:
         tile, scales, enabled = 0, (0, 0), False
         origins = [(0, 0)] * 8
+        prim = None
 
         def apply(span):
-            nonlocal tile, scales, enabled, origins
+            nonlocal tile, scales, enabled, origins, prim
             for pos in range(span.first_state, span.first_state + span.state_count):
                 delta = packet.state_deltas[packet.state_sequence[pos]]
                 op = delta.w0 >> 24
@@ -219,6 +226,10 @@ def vertex_attributes(packet, name='dreamland'):
                         enabled = False
                     elif op == stage.OP_SETTILESIZE:
                         origins = [None] * 8
+                    elif op == stage.OP_SETPRIMCOLOR:
+                        prim = None
+                elif op == stage.OP_SETPRIMCOLOR:
+                    prim = delta.w1
                 elif op == stage.OP_TEXTURE:
                     tile = (delta.w0 >> 8) & 7
                     scales = (delta.w1 >> 16, delta.w1 & 65535)
@@ -245,7 +256,7 @@ def vertex_attributes(packet, name='dreamland'):
                         s = ((v.s * scales[0]) >> 17) - origins[tile][0] * 4 + offset
                         t = ((v.t * scales[1]) >> 17) - origins[tile][1] * 4 + offset
                         uv = (s & 65535) | ((t & 65535) << 16)
-                    result[dense] = (vertex_colour(policy, v.rgba), uv)
+                    result[dense] = (vertex_colour(policy, v.rgba, prim), uv)
             apply(packet.state_spans[len(packet.runs) + binding_index])
     return result
 
