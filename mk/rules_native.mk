@@ -585,12 +585,10 @@ NDS_NATIVE_IMAGE_GENERATOR_DEPS := \
 	$(NDS_OWNER_LINK_INTRO_STAMP) \
 	$(NDS_NATIVE_OWNER_IR) \
 	$(PROJECT_ROOT)/scripts/fighters/native_owner_image_arrays.py \
-	$(PROJECT_ROOT)/scripts/fighters/native_skeletons.py \
 	$(PROJECT_ROOT)/include/nds/nds_native_fighter_tables.h
-NDS_NATIVE_IMAGE_ALL_OWNERS := luigi donkey captain samus link pikachu yoshi ness purin kirby mmario nmario nfox ndonkey nsamus nlink nyoshi ncaptain nkirby npikachu npurin nness boss mariofox mario_skeleton1 fox_skeleton1
+NDS_NATIVE_IMAGE_ALL_OWNERS := luigi donkey captain samus link pikachu yoshi ness purin kirby mmario nmario nfox ndonkey nsamus nlink nyoshi ncaptain nkirby npikachu npurin nness boss mariofox
 NDS_NATIVE_IMAGE_ALL_SRCS := $(foreach owner,$(NDS_NATIVE_IMAGE_ALL_OWNERS),$(NDS_NATIVE_IMAGE_SRC_DIR)/nds_native_fighter_$(owner)_high.image.c $(NDS_NATIVE_IMAGE_SRC_DIR)/nds_native_fighter_$(owner)_low.image.c)
 NDS_NATIVE_IMAGE_ALL_SRCS += $(foreach id,$(NDS_NATIVE_KIRBY_HAT_IDS),$(NDS_NATIVE_IMAGE_SRC_DIR)/nds_native_fighter_kirby_hat_$(id)_high.image.c $(NDS_NATIVE_IMAGE_SRC_DIR)/nds_native_fighter_kirby_hat_$(id)_low.image.c)
-NDS_NATIVE_IMAGE_ALL_SRCS += $(NDS_NATIVE_IMAGE_SRC_DIR)/nds_native_skeletons.generated.inc
 
 $(NDS_NATIVE_IMAGE_HEADER) $(NDS_NATIVE_IMAGE_ALL_SRCS) &: $(NDS_NATIVE_IMAGE_GENERATOR_DEPS)
 	python "$(NDS_NATIVE_IMAGE_GENERATOR)"

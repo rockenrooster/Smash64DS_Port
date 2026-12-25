@@ -1068,11 +1068,6 @@ const u8 *ndsRendererNativeFighterBindingParents(u32 slot, u32 *count)
     {
         return NULL;
     }
-    if (ndsRendererNativeFighterRootProgram(slot) == NDS_NATIVE_SKELETON_PROGRAM)
-    {
-        *count = ndsNativeSkeletonOwner(slot, 1u)->root_count;
-        return sNdsSkeletonBindingParents;
-    }
     if (slot == 0u)
     {
         *count = (u32)(sizeof(sNdsNativeMarioBindingParents) /
@@ -1451,11 +1446,6 @@ const u8 *ndsRendererNativeFighterCrossPaletteSlots(u32 slot, u32 *count)
     if ((slot >= NDS_NATIVE_FIGHTER_OWNER_COUNT) || (count == NULL))
     {
         return NULL;
-    }
-    if (ndsRendererNativeFighterRootProgram(slot) == NDS_NATIVE_SKELETON_PROGRAM)
-    {
-        *count = ndsNativeSkeletonOwner(slot, 1u)->root_count;
-        return sNdsSkeletonCrossSlots;
     }
     if (slot == 0u)
     {

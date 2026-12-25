@@ -799,12 +799,6 @@ ndsRendererNativeSelectFighterRuntimeTables(u32 slot, u32 use_low_detail)
     sNdsNativeFighterActiveRootLightPreambles = owner->root_light_preambles;
     sNdsNativeFighterActiveRootLightPreambleCount =
         owner->root_light_preamble_count;
-    if (ndsRendererNativeFighterRootProgram(slot) == NDS_NATIVE_SKELETON_PROGRAM)
-    {
-        sNdsNativeFighterActiveDenseNormals = (u32 *)owner->tables->dense_normals;
-        sNdsNativeFighterActiveDenseNormalsBuilt = &sNdsNativeImageDenseNormalsReady;
-        return owner->tables->dense_normals != NULL;
-    }
 #if NDS_LUIGI
     if (slot == 2u)
     {

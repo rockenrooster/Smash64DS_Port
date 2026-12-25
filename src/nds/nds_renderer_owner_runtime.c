@@ -1410,9 +1410,6 @@ static const u32 (*ndsRendererNativeFighterLightPreamblesForResolvedRoot(
 
 /* Bind every owner whose tables this build takes from an image. Called once
  * per successful load, with the buffer this scene's arena generation owns. */
-static const u8 sNdsSkeletonBindingParents[32] = { [0 ... 31] = 0xffu };
-static const u8 sNdsSkeletonCrossSlots[32] = { [0 ... 31] = 31u };
-#include "generated/nds_native_skeletons.generated.inc"
 
 /* A P4 content's root tables (owner_words) are in each of its images: the one
  * being bound, else -- it is being unbound -- the other detail's while that
@@ -1439,18 +1436,6 @@ static const void *ndsP4OwnerTablesInImage(u32 owner_slot, u32 use_low_detail,
 NDS_RENDERER_COLD static void ndsRendererNativeBindOwnerImage(u32 owner_slot, u32 use_low_detail,
                                             const void *base)
 {
-    if (owner_slot == NDS_NATIVE_IMAGE_SLOT_MARIO_SKELETON1)
-    {
-        NDS_IMG_BIND(sNdsMario1SkeletonTables, NDSNativeMario_Skeleton1HighImage,
-                     base, NDS_NATIVE_IMAGE_MARIO_SKELETON1_HIGH);
-        return;
-    }
-    if (owner_slot == NDS_NATIVE_IMAGE_SLOT_FOX_SKELETON1)
-    {
-        NDS_IMG_BIND(sNdsFox1SkeletonTables, NDSNativeFox_Skeleton1HighImage,
-                     base, NDS_NATIVE_IMAGE_FOX_SKELETON1_HIGH);
-        return;
-    }
 #if NDS_NATIVE_OWNER_IMAGE_MARIOFOX
     /* Mario's and Fox's one shared table set (P8 R7): both owners' runtimes
      * point at these two structs. */

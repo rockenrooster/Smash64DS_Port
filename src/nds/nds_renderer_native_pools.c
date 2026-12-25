@@ -497,10 +497,6 @@ static const NDSNativeFighterOwnerRuntime *
 ndsRendererNativeFighterOwnerForProgramDetail(
     u32 slot, u32 use_low_detail, u32 program)
 {
-    if (program == NDS_NATIVE_SKELETON_PROGRAM)
-    {
-        return ndsNativeSkeletonOwner(slot, 1u);
-    }
     if (program == 0u)
     {
         return ndsRendererNativeFighterCanonicalOwnerForDetail(
@@ -747,11 +743,6 @@ void ndsRendererNativeFighterSetRootProgram(u32 slot, u32 program)
     {
         return;
     }
-    if (program == NDS_NATIVE_SKELETON_PROGRAM && ndsNativeSkeletonOwner(slot, 1u) != NULL)
-    {
-        sNdsNativeFighterRootPrograms[slot] = (u8)program;
-        return;
-    }
 #if defined(NDS_NATIVE_SAMUS_ROOT_PROGRAMS_PRESENT)
     /* Catch, MorphUnfold, MorphBall, FSmash. Every number this bound rejects
      * falls through to the reset below and silently becomes canonical, which is
@@ -930,19 +921,6 @@ u32 ndsRendererNativeFighterSelectRootProgram(
     if ((slot >= NDS_NATIVE_FIGHTER_OWNER_COUNT) || (root_offsets == NULL))
     {
         return 0xffu;
-    }
-    {
-        const NDSNativeFighterOwnerRuntime *skeleton = ndsNativeSkeletonOwner(slot, 1u);
-        if (skeleton != NULL && root_count == skeleton->root_count)
-        {
-            u32 i;
-            if (programs_tried != NULL) { (*programs_tried)++; }
-            for (i = 0u; i < root_count; i++)
-            {
-                if (root_offsets[i] != skeleton->roots[i].root_offset) { break; }
-            }
-            if (i == root_count) { return NDS_NATIVE_SKELETON_PROGRAM; }
-        }
     }
     {
         u32 count;

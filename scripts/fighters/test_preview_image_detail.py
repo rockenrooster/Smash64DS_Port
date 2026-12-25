@@ -234,8 +234,6 @@ static SCCommonData gSCManagerSceneData;
 #define NDS_NATIVE_IMAGE_SLOT_NNESS 21u
 #define NDS_NATIVE_IMAGE_SLOT_BOSS 22u
 #define NDS_NATIVE_IMAGE_OWNER_SLOTS 23u
-#define NDS_NATIVE_IMAGE_SLOT_MARIO_SKELETON1 23u
-#define NDS_NATIVE_IMAGE_SLOT_FOX_SKELETON1 24u
 #define NDS_NATIVE_IMAGE_OWNER_SLOTS_ALL 25u
 
 /* The gate's inputs: the test kind's slot, no content, and the players the
