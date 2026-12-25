@@ -147,7 +147,10 @@ def rows(tmp_path_factory):
 
 
 def want(kind, attach, chain):
-    """gcPrepDObjMatrix from the root down: X and Z by gGCScaleX * scale.x, Y by gGCScaleX * scale.y."""
+    """gcPrepDObjMatrix from the root down: X and Z by gGCScaleX * scale.x, Y by gGCScaleX * scale.y. Kind 42 is the
+    camera's own rows, whatever scales there are."""
+    if kind == 42:
+        return tuple(p * 4096 for p in PERSP[:3])
     count, width = multiplying(), attach
     for depth, (x, _, matrices) in enumerate(reversed(chain)):
         own = depth == len(chain) - 1
@@ -178,6 +181,7 @@ def test_the_kinds_are_the_enums():
     (46, 1.0, [(0.57, 1.26, [TRA, 46]), (1.0, 1.0, [TRA_ROT_SCA]), (2.5, 2.5, [0x50, SCA])]),       # Yoshi's Egg Lay
     (46, 1.25, [(0.67, 0.67, [TRA_ROT_SCA, 46]), (1.0, 1.0, [TRA_ROT_SCA]), (1.0, 1.0, [0x4f])]),   # Thunder Shock on a joint
     (44, 1.25, [(0.4, 0.4, [TRA, 44]), (1.0, 1.0, [0x4f])]),                           # Fox's reflector
+    (42, 1.25, [(0.7, 0.7, [TRA, 42]), (1.0, 1.0, [TRA, 26]), (1.5, 1.5, [0x4f])]),    # the notes of Sing
 ])
 def test_objects_of_the_game(rows, board):
     got = rows([board])[0]
@@ -189,7 +193,7 @@ def test_any_chain(rows):
     plain = [18, 19, 20, 24, 25, 27, 28, 31, 32, 0x45, 0x50]
     boards = []
     for _ in range(3000):
-        kind = rng.choice((44, 46, 0x48))
+        kind = rng.choice((42, 44, 46, 0x48))
         chain = [(rng.choice((0.5, 0.75, 1.0, 1.25, 1.5)), rng.choice((0.5, 1.0, 1.75)), [rng.choice(plain + ([44, 46, 0x48] if up else [])) for _ in range(rng.randint(1 if up else 0, 2))] + ([] if up else [kind]))
                  for up in range(rng.randint(1, 4))]
         boards.append((kind, rng.choice((1.0, 0.9)), chain))

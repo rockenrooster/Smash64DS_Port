@@ -2134,6 +2134,10 @@ def _capsule(model, attr):
         "    (void)stats;",
         "}", "",
         "static void ndsNativeItemCapsuleThirdSetup(NDSRendererStats *stats, const void *tlut, const void *image)", "{",
+        # The third root's own geometry command stands behind its triangles: it is
+        # drawn with what the second set. Each root starts from the battle's mode
+        # here, and lit by the caps' red the emblem had a dark band until 2026-12-25.
+        f"    stats->geometry_mode = (stats->geometry_mode & 0x{second_raw[1][0]:08x}u) | 0x{second_raw[1][1]:08x}u;",
         f"    ndsRendererRecordSetImage(stats, 0x{third_raw[1][0]:08x}u, (u32)(uintptr_t)tlut);",
         f"    ndsRendererRecordLoadTlut(stats, 0x{third_raw[3][1]:08x}u);",
         f"    ndsRendererRecordSetImage(stats, 0x{third_raw[5][0]:08x}u, (u32)(uintptr_t)image);",

@@ -467,6 +467,10 @@ static void ndsRendererAdapterApplyMvpRecalc(
         }
         ndsMvpScaleRows(perspective, scale_x, scale_y, &source_orientation);
     }
+    else if (kind == nGCMatrixKindRecalcRotRpyR)
+    {
+        source_orientation = *perspective;
+    }
     else if (kind == nGCMatrixKind48)
     {
         f32 parent_scale_x;

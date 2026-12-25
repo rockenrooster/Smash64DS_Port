@@ -656,8 +656,21 @@ def texture_key(state: static.DisplayState) -> TextureKey:
     return TextureKey(
         load.image.asset_id, load.image.offset, tlut.asset_id, tlut.offset,
         fmt, size, width, height, upload_width, upload_height,
-        tile.cms, tile.cmt, tile.masks, tile.maskt,
+        sampled_mode(tile.cms, tile.masks, tile.width, width),
+        sampled_mode(tile.cmt, tile.maskt, tile.height, height),
+        tile.masks, tile.maskt,
     )
+
+
+def sampled_mode(mode: int, mask: int, window: int, extent: int) -> int:
+    """The tile clamps at its window's edge and repeats the mask's period before
+    it. Where the texture holds one period of a wider window (one past 128
+    texels, which no texture here repeats in itself), the DS has to repeat it:
+    the stripes at the tail of the Blue Falcon are a window of 160 by 128 over
+    32 by 32, and until 2026-12-25 the first period's edge was drawn on."""
+    if mode & static.TX_CLAMP and 0 < mask < 31 and extent == 1 << mask and window > extent:
+        return mode & ~static.TX_CLAMP
+    return mode
 
 
 def source_coords(state: static.DisplayState, x: int, y: int):
@@ -859,8 +872,10 @@ def convert_texture(state: static.DisplayState, resources: dict[int, census.O2RR
         return Texture(key, TEX_A5I3, *graded_texels(texels))
 
     if fmt == FMT_RGBA:
-        # O2R preserves byte order within each source halfword but swaps the two
-        # halfword lanes of every 32-bit word. Convert the exact source
+        # A payload is the file as the N64 has it, big-endian and in raster
+        # order. (Until 2026-12-25 two neighbouring 16-bit texels were read
+        # swapped, as the game has to in its memory, where the loader has turned
+        # every word: the Blue Falcon's 7 had teeth.) Convert the exact source
         # RGB555+A1 texel to DS RGB555+A1, padding the power-of-two upload just
         # like the static texture generator does. This is intentionally local:
         # the shared static converter only admits its CI4/IA8 corpus lanes.
@@ -869,7 +884,7 @@ def convert_texture(state: static.DisplayState, resources: dict[int, census.O2RR
             for x in range(width):
                 sx, sy, source_width, _w, _h = source_coords(state, x, y)
                 source_index = sy * source_width + sx
-                physical = load.image.offset + ((source_index ^ 1) * 2)
+                physical = load.image.offset + source_index * 2
                 if physical + 2 > len(image.payload):
                     raise SystemExit("entry RGBA16 texel escaped source asset")
                 n64 = struct.unpack_from(">H", image.payload, physical)[0]
@@ -945,7 +960,7 @@ def convert_texture(state: static.DisplayState, resources: dict[int, census.O2RR
                     intensity = ((value >> 4) & 0xF) * 0x11
                     alpha = (value & 0xF) * 0x11
                 else:
-                    physical = load.image.offset + ((source_index ^ 1) * 2)
+                    physical = load.image.offset + source_index * 2
                     intensity = image.payload[physical]
                     alpha = image.payload[physical + 1]
                 i5 = (intensity * 31 + 127) // 255
@@ -973,16 +988,38 @@ def convert_texture(state: static.DisplayState, resources: dict[int, census.O2RR
                 intensity = ((value >> 4) & 0xF) * 0x11
                 alpha = (value & 0xF) * 0x11
             else:
-                # O2R payload is word-swapped; a 16-bit logical texel therefore
-                # occupies physical halfword (index ^ 1), matching the runtime
-                # resolver's lane correction for 16-bit sources.
-                physical = load.image.offset + ((source_index ^ 1) * 2)
+                physical = load.image.offset + source_index * 2
                 intensity = image.payload[physical]
                 alpha = image.payload[physical + 1]
             i3 = (intensity * 7 + 127) // 255
             a5 = (alpha * 31 + 127) // 255
             out[y * upload_width + x] = (a5 << 3) | i3
     return Texture(key, TEX_A5I3, bytes(out), palette)
+
+
+def hold_edges(texture: Texture) -> Texture:
+    """The first texels past a picture that does not fill its texture are its
+    edge's: the DS clamps at the texture, the N64 at the picture, and half a
+    texel on (group_state) a quad reads that far."""
+    key = texture.key
+    if (key.width, key.height) == (key.upload_width, key.upload_height):
+        return texture
+    bits = {TEX_PAL16: 4, TEX_RGBA: 16}.get(texture.ds_format, 8)
+    row = key.upload_width * bits // 8
+    texels = bytearray(texture.texels)
+    if key.width < key.upload_width:
+        for y in range(key.height):
+            at = y * row + key.width * bits // 8
+            if bits == 4:
+                last = key.width - 1
+                edge = texels[y * row + last // 2] >> 4 * (last & 1) & 15
+                texels[at] = (texels[at] & 15 | edge << 4) if key.width & 1 else (texels[at] & 0xf0 | edge)
+            else:
+                texels[at:at + bits // 8] = texels[at - bits // 8:at]
+    if key.height < key.upload_height:
+        at = key.height * row
+        texels[at:at + row] = texels[at - row:at]
+    return replace(texture, texels=bytes(texels))
 
 
 class Compiler:
@@ -1054,7 +1091,7 @@ class Compiler:
                     (self.combine_w0, self.combine_w1) != (0xFCFF97FF, 0xFF2DFEFF)):
                 raise SystemExit("native I4 coverage texture requires the source PRIM/texel-alpha combine")
             if key not in self.textures:
-                texture = convert_texture(self.display, self.resources)
+                texture = hold_edges(convert_texture(self.display, self.resources))
                 # The shared converter takes the size from its own state: at
                 # another one than this packet's the DS refuses the upload.
                 texels = key.upload_width * key.upload_height
