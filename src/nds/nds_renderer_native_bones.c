@@ -3,7 +3,9 @@
  * A slice of nds_renderer.c. */
 
 /* What stays free of texture memory: the bones come last, and the match's own pictures
- * must never have to go for them. */
+ * must never have to go for them. (They take a KB a fighter at most. Two heavy matches had
+ * 208 and 228 KB free when they came, and 57 and 94 at the lowest of a minute with every
+ * item.) */
 #define NDS_BONES_TEXELS_KEEP_FREE (24u * 1024u)
 
 /* The texture memory nobody has. */
