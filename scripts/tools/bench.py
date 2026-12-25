@@ -15,6 +15,8 @@ RUNS    comma list of ROSTER:STAGE, e.g. "cast:7,duo:6,mixA:5". A roster is a na
         that differ from BASETAG's and writes a side-by-side for each that does. They
         are the emulator's own finished frame, read through the debugger; taking them
         moves no timing.
+--gdb   the debugger's way, which runs with --shots take anyway: half as fast, the same
+        numbers. Without it the emulator saves the records itself (watch/README.md).
 --jobs  runs side by side. Whatever is asked, at most EMULATORS emulators run on this
         PC at once, every tree counted: three, five in the full test before a release
         (the owner's limits; ask before raising them).
@@ -57,6 +59,9 @@ SLOT = MAIN + '/emulators/melonds-runners/slot1/'
 # `monitor screens FILE`: scripts/tools/calltree/README.md. A finished build is put
 # here by a rename; the build's own output is half a file for the minutes it links.
 PATCHED = 'D:/Stuff/DevFolder/Recomps_DS/melonDS-calltree/release/melonDS.exe'
+# The same emulator, which saves the frame records by itself (scripts/tools/watch/README.md): the same numbers, to the
+# tick, in less than half the time. For runs without pictures; --gdb takes the debugger's way for them, too.
+WATCHING = os.environ.get('S64_WATCHING', 'D:/Stuff/DevFolder/Recomps_DS/melonDS-watch/release/melonDS.exe')
 
 BUCKETS = ['ALL', 'FTR', 'STG', 'BG', 'AUD', 'HUD', 'SRC', 'MISC', 'OTHR', 'WAIT', 'WORK',
            'SHDT', 'SWRM', 'GCRA', 'SCPU', 'SCAT', 'SPRM', 'SINT', 'SPHD', 'SPHC', 'MWPN',
@@ -121,7 +126,7 @@ def patiently(action, *args):
             time.sleep(0.5)
 
 
-def emulator(place, port, exe=SLOT + 'melonDS.exe'):
+def emulator(place, port, exe=SLOT + 'melonDS.exe', gdb=True):
     """The place's private melonDS folder: its own exe (it reads the settings beside
     itself), settings, ports and SD image (320 MB). One folder a place, whichever
     build of the emulator the holder of the place asks for."""
@@ -147,6 +152,11 @@ def emulator(place, port, exe=SLOT + 'melonDS.exe'):
     t = re.sub(r'(?m)^GdbEnabled = \w+', 'GdbEnabled = true', t)
     t = re.sub(r'(?m)^GdbARM9BreakOnStartup = \w+', 'GdbARM9BreakOnStartup = true', t)
     t = re.sub(r'(?ms)(\[(?:Instance0\.)?Gdb\.ARM9\][^\[]*?BreakOnStartup = )\w+', r'\1true', t)
+    if not gdb:
+        t = re.sub(r'(?m)^GdbEnabled = \w+', 'GdbEnabled = false', t)
+        t = re.sub(r'(?m)^GdbARM9BreakOnStartup = \w+', 'GdbARM9BreakOnStartup = false', t)
+        t = re.sub(r'(?ms)(\[Instance0\.Gdb\]\s*Enable = )\w+(\s*Enabled = )\w+', r'\1false\2false', t)
+        t = re.sub(r'(?ms)(\[Instance0\.Gdb\.ARM9\][^\[]*?BreakOnStartup = )\w+', r'\1false', t)
     if 'slot1/storage' in t:
         raise RuntimeError('the private settings still name the runner slot')
     with open(d + 'melonDS.toml', 'w', encoding='utf-8') as f:
@@ -246,6 +256,119 @@ def script(d, port, run, args, queue):
     return '\n'.join(s) + '\n'
 
 
+DEBUGGER_SCRIPT = script      # a tool that puts another in its place wants the debugger
+
+
+def functions(elf, names):
+    """{name: (address, first instruction)} of functions, out of the ELF; the address is odd for Thumb code."""
+    with open(elf, 'rb') as f:
+        data = f.read()
+    at = struct.unpack_from('<I', data, 32)[0]
+    size, count = struct.unpack_from('<HH', data, 46)
+    sections = [struct.unpack_from('<10I', data, at + size * i) for i in range(count)]
+    found = {}
+    for sec in sections:
+        if sec[1] == 2:
+            strings = sections[sec[6]][4]
+            for p in range(sec[4], sec[4] + sec[5], 16):
+                name, value, _, info = struct.unpack_from('<IIIB', data, p)
+                if info & 15 == 2:
+                    text = data[strings + name:data.index(b'\0', strings + name)].decode('latin-1')
+                    if text in names:
+                        home = next(x for x in sections if x[1] == 1 and x[3] <= value & ~1 < x[3] + x[5])
+                        first = struct.unpack_from('<H' if value & 1 else '<I', data, home[4] + (value & ~1) - home[3])[0]
+                        found[text] = value, first
+    return found
+
+
+def places(elf, exprs, values=()):
+    """[(address, bytes)] of variables or their fields, and the numbers of `values`, by one call of gdb."""
+    ask = [f'printf "%x %d\\n",(unsigned)&({x}),sizeof({x})' for x in exprs] + [f'printf "%x 0\\n",(unsigned)({v})' for v in values]
+    out = subprocess.run([GDB, '-q', '-batch', *[a for q in ask for a in ('-ex', q)], elf], capture_output=True, text=True,
+                         startupinfo=HIDE).stdout
+    got = [(int(a, 16), int(b)) for a, b in re.findall(r'^([0-9a-f]+) (\d+)$', out, re.M)]
+    if len(got) != len(ask):
+        raise RuntimeError(f'gdb does not know one of {list(exprs) + list(values)}: {out[-300:]}')
+    return got[:len(exprs)], [a for a, _ in got[len(exprs):]]
+
+
+def watch_file(d, elf, run, args):
+    """What script() asks of the debugger, for the emulator that does it itself."""
+    kinds, contents, two = roster(run[0])
+    sets = [f'gNdsLabFourCpuGkind={run[1]}', f'gNdsLabFourCpuKinds={word(kinds)}',
+            f'gNdsLabP4Content={word(contents)}', f'gNdsLabFourCpuTwo={two}'] + args.set
+    b = 'gNdsBattlePlayablePacingPresentIntervalBucket'
+    say = ['sBattleTickHudRingHead', 'sBattleTickHudRingCount', 'gNdsBattlePlayablePacingPresentedFrames',
+           'gNdsNativeFailureLabCount', 'gNdsTaskmanGeneralHeapFreeMin', 'gNdsAnimCacheMisses'] + args.extra + \
+        [f'{b}[{i}]' for i in range(1, 6)]
+    names, wanted = zip(*(x.split('=', 1) for x in sets))
+    at, values = places(elf, [*names, *say, 'sBattleTickHudRing'], wanted)
+    traps = {'main': 'main', 'ring': 'ndsBattlePlayableTickHudSparseMarker',
+             **{f: f for f in ('ndsSyMallocOverflowHalt', '__excpt_entry', 'ndsAudioStorageInitHalt')}}
+    code = functions(elf, set(traps.values()))
+    lines = [f'trap {code[f][0]:x} {t} {code[f][1]:x}' for t, f in traps.items()]
+    lines += [f'at main poke {a:x} {n:x} {v & 0xffffffff:x}' for (a, n), v in zip(at, values)]
+    lines += [f'at ring say {a:x} {n:x} {x}' for x, (a, n) in zip(say, at[len(names):])]
+    ring, size = at[-1]
+    lines += [f'at ring dump {ring:x} {size:x} {d}ring', f'at ring stop {(args.frames + 31) // 32:x}']
+    frame = at[len(names) + 2]
+    for t in list(traps)[2:]:
+        lines += [f'at {t} say {frame[0]:x} {frame[1]:x} frame', f'at {t} regs', f'at {t} stop 1']
+    return '\n'.join(lines) + '\n', args.extra
+
+
+def watched_text(log, extra):
+    """The emulator's log in the words of the debugger's output, which the rest of this file reads."""
+    out, last, i = [], {}, 0
+    for line in log.split('\n'):
+        m = re.match(r'\d+ trap (\S+) pc=(\w+) lr=(\w+)(.*)', line)
+        if m and m[1] == 'ring':
+            last = dict(re.findall(r' (\S+)=(\d+)', m[4]))
+            out.append('RING {} {} {} {}'.format(i, last['sBattleTickHudRingHead'], last['sBattleTickHudRingCount'],
+                                                 last['gNdsBattlePlayablePacingPresentedFrames']))
+            i += 1
+        elif m and m[1] != 'main':
+            out.append(f'FAULT {m[1]} pc={m[2]} lr={m[3]}{m[4]}')
+    if last:
+        out += [f'EXTRA {x}={last[x]}' for x in ['gNdsNativeFailureLabCount', 'gNdsTaskmanGeneralHeapFreeMin',
+                                                 'gNdsAnimCacheMisses'] + extra]
+        out.append('VBI ' + ' '.join(last[f'gNdsBattlePlayablePacingPresentIntervalBucket[{k}]'] for k in range(1, 6)))
+    return '\n'.join(out) + '\n'
+
+
+def watch(d, rom, elf, run, args):
+    text, extra = watch_file(d, elf, run, args)
+    with open(d + 'watch.txt', 'w') as f:
+        f.write(text)
+    if os.path.exists(d + 'watch.log'):
+        os.remove(d + 'watch.log')
+    env = dict(os.environ, MELONDS_WATCH=d + 'watch.txt', MELONDS_WATCH_LOG=d + 'watch.log', MELONDS_NO_2D='1',
+               MELONDS_NO_ACTIVATE='1')
+    e = subprocess.Popen([d + 'melonDS.exe', rom], cwd=d, startupinfo=HIDE, env=env,
+                         creationflags=subprocess.BELOW_NORMAL_PRIORITY_CLASS,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        e.wait(timeout=args.timeout)
+    except subprocess.TimeoutExpired:
+        pass
+    finally:
+        if e.poll() is None:
+            e.kill()
+        e.wait()
+    for f in os.listdir(d):
+        if re.fullmatch(r'ring\d+', f):
+            os.replace(d + f, f'{d}{f}.bin')
+    with open(d + 'watch.log') as f:
+        out = watched_text(f.read(), extra)
+    with open(d + 'run.out', 'w') as f:
+        f.write(out)
+    return out
+
+
+def by_debugger(args):
+    return bool(args.shots or args.gdb or script is not DEBUGGER_SCRIPT or not os.path.exists(WATCHING))
+
+
 def need_rom(rom):
     """melonDS answers a missing ROM with a message box on the owner's screen, and a
     build deletes its ROM before it writes the new one: looked at before every start."""
@@ -258,6 +381,8 @@ def play(d, port, rom, elf, run, args):
     for f in os.listdir(d):
         if f.startswith('ring'):
             os.remove(d + f)
+    if not by_debugger(args):
+        return watch(d, rom, elf, run, args)
     if args.shots:
         shutil.rmtree(shot_dir(args, run), ignore_errors=True)
         os.makedirs(shot_dir(args, run))
@@ -422,6 +547,7 @@ def main():
     p.add_argument('--set', action='append', default=[])
     p.add_argument('--extra', action='append', default=[])
     p.add_argument('--shots', type=lambda v: [int(x) for x in v.split(',') if x], default=[])
+    p.add_argument('--gdb', action='store_true')
     p.add_argument('--jobs', type=int, default=2)
     p.add_argument('--out', default=f'{LAB}/builds/bench')
     p.add_argument('--timeout', type=int, default=1500)
@@ -449,7 +575,8 @@ def main():
                 with emulator_slot() as place:
                     t0 = time.time()
                     port = 4960 + 4 * place
-                    folder = emulator(place, port, PATCHED)
+                    slow = by_debugger(args)
+                    folder = emulator(place, port, PATCHED if slow else WATCHING, gdb=slow)
                     try:
                         text = play(folder, port, rom, elf, run, args)
                     except subprocess.TimeoutExpired:

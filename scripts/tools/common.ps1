@@ -70,13 +70,15 @@ function Get-S64BuildMutexName {
     return 'Global\smash64ds_build_lab_' + ($S64Repo.ToLower() -replace '[^a-z0-9]', '_')
 }
 
-# Below normal priority, which make and its compilers inherit: the PC is in use.
+# Idle priority, which make and its compilers inherit: the PC is in use, and the
+# emulators of the tests run below normal. Beside a build of the same priority, 32
+# compilers against one thread, a match ran at a third of its speed (2026-12-25).
 function Invoke-S64Serialized([scriptblock]$Body) {
     $mutex = [System.Threading.Mutex]::new($false, (Get-S64BuildMutexName))
     try { [void]$mutex.WaitOne() } catch [System.Threading.AbandonedMutexException] { }
     $self = [System.Diagnostics.Process]::GetCurrentProcess()
     $before = $self.PriorityClass
-    $self.PriorityClass = 'BelowNormal'
+    $self.PriorityClass = 'Idle'
     try { & $Body } finally { $self.PriorityClass = $before; $mutex.ReleaseMutex() }
 }
 
