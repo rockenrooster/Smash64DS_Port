@@ -159,10 +159,9 @@ class Walk:
                     self.run(target, depth + 1)
                 elif w1 >> 24 == SEGMENT_MATERIAL:
                     index = (w1 & 0xFFFFFF) // 8
-                    if index < len(self.materials):
-                        self.materials[index].apply(s)
-                    elif not self.dark:         # (Meta Knight's joints lack Jigglypuff's materials.)
+                    if index >= len(self.materials):
                         raise BonesError(f'{self.fighter.name}: material {index} of {len(self.materials)}')
+                    self.materials[index].apply(s)
                 else:
                     raise BonesError(f'{self.fighter.name}: a list at {w1:#x}')
                 if w0 >> 16 & 0xFF:

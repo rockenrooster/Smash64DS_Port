@@ -210,11 +210,12 @@ def table_of(text):
 
 
 def test_two_builds_make_the_same_file(tmp_path):
+    """The second with Meta Knight, who shows his body: he adds nothing."""
     made = []
-    for seed in ('1', '2'):
+    for seed, contents in (('1', ''), ('2', 'metaknight')):
         out, rows = tmp_path / f'{seed}.bin', tmp_path / f'{seed}.h'
-        subprocess.run([sys.executable, str(ROOT / 'scripts/fighters/generate_fighter_bones.py'), '--output', str(out), '--rows', str(rows)],
-                       check=True, capture_output=True, env={**os.environ, 'PYTHONHASHSEED': seed}, cwd=tmp_path)
+        subprocess.run([sys.executable, str(ROOT / 'scripts/fighters/generate_fighter_bones.py'), '--output', str(out), '--rows', str(rows),
+                        '--contents', contents], check=True, capture_output=True, env={**os.environ, 'PYTHONHASHSEED': seed}, cwd=tmp_path)
         made.append((out.read_bytes(), rows.read_bytes()))
     assert made[0] == made[1]
     table, end = table_of(made[0][1].decode()), 0

@@ -185,9 +185,10 @@ def main():
     parser.add_argument('--export-root', type=Path)
     args = parser.parse_args()
     # The twelve have bones; Metal Mario, Giant Donkey Kong, the polygons and Master Hand
-    # none (dFTParamSkeletonColAnimIDs), nor has Mr. Game & Watch.
+    # none (dFTParamSkeletonColAnimIDs), nor has Mr. Game & Watch. Meta Knight's are the pink
+    # ball of Jigglypuff, whom he is built from: that looks like a fault, so his body it is.
     baked = [Baked(kind, source.Fighter(kind)) for kind in range(12)]
-    for name in args.contents.split():
+    for name in (n for n in args.contents.split() if n != 'metaknight'):
         fighter = source.Fighter(source.SELECT_BASE, args.export_root, args.generated, name, 0)
         if bones.tables(fighter):
             baked.append(Baked(source.SELECT_BASE + p4_contents.row_of(name)['id'], fighter))
