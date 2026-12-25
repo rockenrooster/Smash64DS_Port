@@ -50,6 +50,8 @@ static u32 sNdsRendererHardwareBoundTextureName, sNdsRendererHardwareFrameSerial
 static u32 sNdsRendererPrimRgbTexel0AlphaGen, sNdsRendererHardwarePrimRgbTexel0AlphaName;
 static struct { u32 gen, name; } sNdsRendererPrimRgbTexel0AlphaParked;
 static u32 sNdsEntryPartsAlphaTest;
+static u32 number = 8u;         /* of the next translucent polygon */
+static u32 ndsRendererNextPolyId(void) { return number++; }
 static gl_texture_data images[64];
 static void *image_ptrs[64];
 static struct { struct { void **data; } texturePtrs; } glGlobalData = { { image_ptrs } };
@@ -203,6 +205,16 @@ int main(void)
     record = ndsRendererListRecordClose(TRUE, 8u, &never); assert(record != NULL && record->combines == 3u);
     show(record, 9u, 62u); assert(outs == 18u && polygons == 3u && polygon[0] == 0x00090080u && polygon[1] == 0x011f0040u && polygon[2] == 0x01080040u);
     show(record, 0u, 5u); assert(outs == 15u && polygons == 2u && polygon[0] == 0x081f0040u);
+    /* An item's flash over its picture: its alpha stays, though PRIM has the
+     * item's own, and each draw gives it a new number. */
+    key[0] ^= 1u << 22; key[1] ^= 1u << 27; stats.prim_color = 0x11223388u; stats.alpha_mode = 1u;
+    sNdsRendererHardwareFrameSerial += 200u; (void)ndsRendererListRecordFind(key); (void)ndsRendererListRecordOpen(key, 1u, 5u); assert(ndsRendererListRecordOpen(key, 1u, 5u) != FALSE);
+    emit(2u, FALSE, 0x061100c0u); emit(2u, FALSE, 0x211140c0u); stats.alpha_mode = 0u;
+    record = ndsRendererListRecordClose(TRUE, 6u, &never); assert(record != NULL);
+    for (i = 0u; i < 3u; i++) {
+        show(record, 20u, 5u); assert(outs == 12u && polygons == 2u && polygon[0] == 0x061400c0u);
+        assert(polygon[1] == (0x001140c0u | ((8u + i) << 24)));
+    }
     /* No record will hold these: one that never reached an emitter, a picture
      * nobody can prove, fog. A declined draw says nothing about the list. */
     for (t = 0u; t < 4u; t++) {

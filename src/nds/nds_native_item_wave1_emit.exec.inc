@@ -80,17 +80,16 @@ ndsNativeItemWave1TexMemoFor(u32 id, const NDSRendererStats *stats)
 }
 
 /* A native owner's triangles from its vertices' words, under `config`'s
- * matrices and the state in `stats`, and into the record that is open. `tex`
+ * matrices and with `poly_fmt`, and into the record that is open. `tex`
  * NULL: untextured, else with the bound picture. `generation` names the
  * matrices, 0: their own. The caller ends the batch. */
 static void __attribute__((noinline)) ndsRendererNativeTriangles(
     const u16 *indices, u32 triangle_count, const u32 *colors, const u32 *tex,
-    const u32 *xy, const s32 *z, u32 poly_alpha, u32 generation,
+    const u32 *xy, const s32 *z, u32 poly_fmt, u32 generation,
     const NDSRendererConfig *config, NDSRendererStats *stats)
 {
     const u32 textured = (tex != NULL) ? TRUE : FALSE;
     const u32 corner_count = triangle_count * 3u;
-    const u32 poly_fmt = ndsRendererHardwarePolyFmt(stats, poly_alpha);
     u32 i;
 #if defined(NDS_LAB_FOURCPU_SWEEP) && NDS_LAB_FOURCPU_SWEEP
     u32 lab_mark = cpuGetTiming();
@@ -136,6 +135,36 @@ static void __attribute__((noinline)) ndsRendererNativeTriangles(
                                   textured, poly_fmt, colors, tex, xy, z, stats);
     }
     NDS_LAB_BAKED_ADD(10, lab_mark);
+}
+
+/* THE FLASH OF AN ITEM WHOSE TIME IS UP: Link's bomb, the Bob-omb, the hammer
+ * (itDisplayColAnimOPA and XLU, it/itdisplay.c:236-315). The item's animation
+ * gives a colour, and the second cycle of these lists' combiner mixes it in
+ * behind the texture and the light: (ENV - COMBINED) * ENV_ALPHA + COMBINED. The
+ * DS has no second cycle, but it blends: the same triangles come once more,
+ * without the texture, in that colour and with that alpha, and only where the
+ * depth is their own, so the texture's holes stay holes. Until 2026-12-25 the
+ * colour came as far as `stats` and was not used.
+ *
+ * -> the second pass's alpha, 0: none. The DS takes (alpha + 1) / 32 of a
+ * translucent polygon, the RDP (alpha + its top bit) / 256 of ENV. */
+static u32 ndsNativeItemFlashAlpha(const NDSRendererStats *stats)
+{
+    const u32 w0 = stats->texture_combine_w0;
+    const u32 w1 = stats->texture_combine_w1;
+    const u32 env = stats->env_color & 0xffu;
+    const u32 alpha = (env + (env >> 7) + 4u) >> 3;
+
+    if ((alpha < 2u) || (stats->texture_combine_count == 0u) ||
+        (ndsRendererHardwareUseSecondCycle(stats) == FALSE) ||
+        (((w0 >> 5) & 0x0fu) != NDS_RENDERER_CCMUX_ENVIRONMENT) ||
+        (((w1 >> 24) & 0x0fu) != NDS_RENDERER_CCMUX_COMBINED) ||
+        ((w0 & 0x1fu) != NDS_RENDERER_CCMUX_ENV_ALPHA) ||
+        (((w1 >> 6) & 0x07u) != NDS_RENDERER_CCMUX_COMBINED))
+    {
+        return 0u;
+    }
+    return (alpha > 31u) ? 30u : alpha - 1u;    /* 31 were opaque */
 }
 
 static sb32 ndsNativeItemWave1Emit(
@@ -216,6 +245,13 @@ static sb32 ndsNativeItemWave1Emit(
 
     if (poly_alpha != 0u)
     {
+        const u32 poly_fmt = ndsRendererHardwarePolyFmt(stats, poly_alpha);
+        /* Something translucent leaves no depth to find again. */
+        const u32 flash = (poly_alpha == 31u) ? ndsNativeItemFlashAlpha(stats) : 0u;
+        const u32 generation = ((flash != 0u) &&
+                                (sNdsNativeItemWave1MatrixGeneration == 0u)) ?
+            ndsRendererNextMatrixGeneration() : sNdsNativeItemWave1MatrixGeneration;
+
         for (i = 0u; i < vertex_count; i++)
         {
             const s16 *v = &verts[i * 5u];
@@ -245,9 +281,26 @@ static sb32 ndsNativeItemWave1Emit(
         NDS_LAB_BAKED_ADD(6, lab_mark);
         ndsRendererNativeTriangles(indices, triangle_count, color_words,
                                    (use_texture != FALSE) ? tex_words : NULL,
-                                   xy_words, z_words, poly_alpha,
-                                   sNdsNativeItemWave1MatrixGeneration, config, stats);
+                                   xy_words, z_words, poly_fmt, generation,
+                                   config, stats);
         stats->hardware_zbuffer_triangle_count += triangle_count;
+        if (flash != 0u)
+        {
+            const u32 color = RGB15(stats->env_color >> 27,
+                                    (stats->env_color >> 19) & 0x1fu,
+                                    (stats->env_color >> 11) & 0x1fu);
+
+            for (i = 0u; i < vertex_count; i++)
+            {
+                color_words[i] = color;
+            }
+            ndsRendererNativeTriangles(
+                indices, triangle_count, color_words, NULL, xy_words, z_words,
+                (poly_fmt & POLY_CULL_NONE) | POLY_ALPHA(flash) |
+                    NDS_POLY_DEPTH_EQUAL | POLY_ID(ndsRendererNextPolyId()),
+                generation, config, stats);
+            stats->hardware_zbuffer_triangle_count += triangle_count;
+        }
         NDS_LAB_BAKED_MARK(lab_mark);
     }
     ndsRendererHardwareEndBatch();

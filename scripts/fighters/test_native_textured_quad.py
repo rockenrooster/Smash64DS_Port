@@ -13,7 +13,7 @@ def test_native_quad_submission_and_bind_failure(tmp_path):
     # The words it makes go out through the native owners' shared sender.
     emitter = (kernel.parent / "nds_native_item_wave1_emit.exec.inc").read_text(encoding="utf-8")
     sender = emitter[emitter.index("/* A native owner's triangles from its vertices' words"):
-                     emitter.index("static sb32 ndsNativeItemWave1Emit(")]
+                     emitter.index("/* THE FLASH OF AN ITEM")]
     # The flip bits come from the renderer's own rule for a masked tile.
     scene = (kernel.parent / "nds_renderer_texture_scene.c").read_text(encoding="utf-8")
     params = "\n".join(function(scene, name) for name in (

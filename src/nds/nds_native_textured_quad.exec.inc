@@ -597,7 +597,8 @@ static s32 __attribute__((noinline, noclone)) ndsRendererNativeTexturedQuadGrade
         z_words[i] = ndsRendererHardwareVertexCoord(v->z, TRUE);
     }
     ndsRendererNativeTriangles(indices, 2u, color_words, tex_words, xy_words, z_words,
-                               alpha, 0u, config, stats);
+                               ndsRendererHardwarePolyFmt(stats, (u32)alpha), 0u,
+                               config, stats);
     if ((stats->geometry_mode & NDS_RENDERER_GEOM_ZBUFFER) != 0u)
         stats->hardware_zbuffer_triangle_count += 2u;
     ndsRendererHardwareEndBatch();

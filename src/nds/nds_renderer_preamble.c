@@ -653,6 +653,7 @@ static inline void ndsRendererHardwareWriteFighterVertex16Words(u32 xy, u32 z)
 #define NDS_RENDERER_CCMUX_PRIMITIVE 3u
 #define NDS_RENDERER_CCMUX_SHADE 4u
 #define NDS_RENDERER_CCMUX_ENVIRONMENT 5u
+#define NDS_RENDERER_CCMUX_ENV_ALPHA 12u        /* the C slot only */
 #define NDS_RENDERER_CCMUX_PRIM_LOD_FRAC 14u
 #define NDS_RENDERER_CCMUX_ZERO_AB 15u
 /* G_CCMUX_0 is 31, and every colour field masks it to its own width: 4 bits for

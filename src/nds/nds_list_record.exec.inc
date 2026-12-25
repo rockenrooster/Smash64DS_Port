@@ -18,6 +18,10 @@
 #define NDS_LIST_PIECE_WORDS 2u
 #define NDS_LIST_PIECE_FADES 0x80000000u
 #define NDS_LIST_PIECE_FORMAT 0x00ffffffu
+/* POLYGON_ATTR's bit for "only where the depth is the same", and here the mark
+ * of a flash (nds_native_item_wave1_emit.exec.inc): such a piece is translucent
+ * and takes a number of its own at each draw. */
+#define NDS_POLY_DEPTH_EQUAL (1u << 14)
 /* A corner that keeps one coordinate of the last. */
 #define NDS_LIST_CMD_VTX_XY 0x25u
 #define NDS_LIST_CMD_VTX_XZ 0x26u
@@ -398,7 +402,9 @@ static void ndsRendererListRecordEmit(
     poly_fmt = (poly_fmt & NDS_LIST_PIECE_FORMAT) |
         ((poly_fmt - (sNdsListRecording.combines << 24)) &
          POLY_ID(NDS_RENDERER_POLY_ID_MASK));
-    if ((sNdsListRecording.fades != FALSE) && (ndsListAlphaIsPrim(stats) != FALSE))
+    if ((sNdsListRecording.fades != FALSE) &&
+        ((poly_fmt & NDS_POLY_DEPTH_EQUAL) == 0u) &&
+        (ndsListAlphaIsPrim(stats) != FALSE))
     {
         poly_fmt = (poly_fmt & ~(u32)POLY_ALPHA(31)) | NDS_LIST_PIECE_FADES;
     }
@@ -518,8 +524,10 @@ ndsRendererListRecordDraw(const NDSListRecord *record,
             poly_fmt |= POLY_ALPHA(alpha);
         }
         GFX_POLY_FORMAT = (poly_fmt & NDS_LIST_PIECE_FORMAT) |
-            ((poly_fmt + (draw->combines << 24)) &
-             POLY_ID(NDS_RENDERER_POLY_ID_MASK));
+            (((poly_fmt & NDS_POLY_DEPTH_EQUAL) != 0u) ?
+                 POLY_ID(ndsRendererNextPolyId()) :
+                 ((poly_fmt + (draw->combines << 24)) &
+                  POLY_ID(NDS_RENDERER_POLY_ID_MASK)));
         /* Copied, not named: a piece is short, and every name is a transfer
          * of the frame's chain. */
         ndsGxsCopy(word, count);
