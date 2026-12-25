@@ -609,6 +609,12 @@ further on from tick 482 of a match without him (`58f1b3954b7`); no tick went by
 either. As a counter-test the runs found the fault that `5b5704a4f3d` mends in a ROM from
 before it: Kirby's copied tornado, tick 580.
 
+After the runs, two sums of a file and the address of a name (`ftcommonattacks4.c:125`,
+`itdogas.c:304`): the name is a variable here, so Ness's bat looked for its reflector, and
+Koffing's smog for its size, at an address outside the RAM that differs between consoles with
+different cards. No run parted by it; what a DS reads there is not known. Both take the offset
+now, and `scripts/fighters/test_file_offsets.py` finds such a sum.
+
 **Sudden Death's letters** (`77fe4d908e3`), with one console's heap cut to 57,024 free bytes
 as the match goes over into it: A ends at its first digest, "The consoles' setups differ";
 B plays its 754 ticks to the end, whichever console it is.
@@ -650,11 +656,6 @@ before the match; a slow card with every fighter and stage.
   compared.
 - Perturbation runs (plan 7.4) on hardware: other cards, menu histories, a poisoned
   heap and a slow card are done on the emulator (above).
-- Ness's side smash looks for its reflector at an address outside the RAM, another one on a
-  console with another card (`ftcommonattacks4.c:125` adds the address of
-  `llNessMainMotionAttackS4ReflectorFTSpecialColl`; `battleship_ness.c` has the way around it
-  for his magnet). By the code no shot that meets the bat comes back; it was not watched.
-  The runs with him agreed in every tick; what a DS reads there is not known.
 - The net digest folds no AI state (plan 7.3 adds it only if a divergence
   ever escapes the current fields).
 - The lifecycle soak ran 2 h 15 min and 107 rooms in the harness (`soak5`,

@@ -354,7 +354,8 @@ sb32 itDogasWeaponSmogProcUpdate(GObj *weapon_gobj)
 }
 
 // 0x80183144
-// decomp itdogas.c:289-315 verbatim.
+// decomp itdogas.c:289-315 verbatim, but for the attributes: o_attributes is
+// a name's address here, which wpManagerMakeWeapon looks up, too.
 GObj* itDogasWeaponSmogMakeWeapon(GObj *item_gobj, Vec3f *pos, Vec3f *vel)
 {
     WPDesc *weapon_desc = &dITDogasWeaponSmogWeaponDesc;
@@ -370,7 +371,7 @@ GObj* itDogasWeaponSmogMakeWeapon(GObj *item_gobj, Vec3f *pos, Vec3f *vel)
 
     wp->lifetime = ITDOGAS_SMOG_LIFETIME;
 
-    wp->weapon_vars.smog.attr = (WPAttributes*) ((uintptr_t)*weapon_desc->p_weapon + (intptr_t)weapon_desc->o_attributes); // Dude I had a stroke trying to match this
+    wp->weapon_vars.smog.attr = lbRelocGetFileData(WPAttributes*, *weapon_desc->p_weapon, (const void*)weapon_desc->o_attributes);
 
     dobj = DObjGetStruct(weapon_gobj);
 

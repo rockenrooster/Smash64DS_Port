@@ -18,8 +18,6 @@ sb32 itMainCheckShootNoAmmo(GObj *item_gobj);
 void func_ovl2_800EE018(DObj *main_dobj, Vec3f *vec);
 void ndsBaseFTCommonSquatWaitSetStatus(GObj *fighter_gobj);
 
-__attribute__((weak)) uintptr_t llNessMainMotionAttackS4ReflectorFTSpecialColl;
-
 __attribute__((weak)) GObj *
 efManagerPikachuThunderShockMakeEffect(GObj *fighter_gobj, Vec3f *pos,
                                        s32 frame)
@@ -108,7 +106,12 @@ sb32 ndsBaseFTCommonAttackS4CheckInterruptDash(GObj *fighter_gobj);
 sb32 ndsBaseFTCommonAttackS4CheckInterruptTurn(GObj *fighter_gobj);
 sb32 ndsBaseFTCommonAttackS4CheckInterruptCommon(GObj *fighter_gobj);
 
+/* The ball around Ness that sends shots back while his bat swings: a sum of
+ * the file and the name's address, as for his PSI Magnet (battleship_ness.c). */
+#define llNessMainMotionAttackS4ReflectorFTSpecialColl \
+    (*((uintptr_t *)(uintptr_t)0x1114u))
 #include "../../decomp/BattleShip-main/decomp/src/ft/ftcommon/ftcommonattacks4.c"
+#undef llNessMainMotionAttackS4ReflectorFTSpecialColl
 
 #undef ftCommonAttackS4ProcUpdate
 #undef ftCommonAttackS4SetStatus

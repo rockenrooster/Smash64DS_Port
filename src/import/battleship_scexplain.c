@@ -118,7 +118,14 @@ void efManagerInitEffects(void);
 #define scExplainStartScene ndsBaseSCExplainStartScene
 void ndsBaseSCExplainStartScene(void);
 
+/* The stick and its spark are sums of the file and the name's address, as
+ * Ness's PSI Magnet (battleship_ness.c). */
+#define llSCExplainGraphicsStickDObjDesc (*((uintptr_t *)(uintptr_t)0x5300u))
+#define llSCExplainGraphicsTapSparkDisplayList \
+    (*((uintptr_t *)(uintptr_t)0x5B68u))
 #include "../../decomp/BattleShip-main/decomp/src/sc/sccommon/scexplain.c"
+#undef llSCExplainGraphicsTapSparkDisplayList
+#undef llSCExplainGraphicsStickDObjDesc
 
 #undef scExplainStartScene
 
