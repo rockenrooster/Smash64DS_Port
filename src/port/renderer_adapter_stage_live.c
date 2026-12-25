@@ -22,7 +22,11 @@
  *
  * THE FLOWS (Dream Land's ponds) are two layers of one run that move over each
  * other. Where the source's material script has them stands in the program, by
- * the frame that the material is at. */
+ * the frame that the material is at.
+ *
+ * WHAT TURNS (Mushroom Kingdom's Koopas, Planet Zebes' lamps) is a run whose
+ * picture or palette its material changes: a frame looks at the material and
+ * writes two texture words when it has. */
 
 #include <nds/nds_arm_fixed.h>
 #include <nds/nds_stage_gx.h>
@@ -142,9 +146,10 @@ typedef struct NDSStageLive
     NDSStageLiveNode *nodes;
     NDSStageLiveBoard *boards;
     NDSStageLiveActor *actors;
+    NDSStageGxTurn *turns;      /* their words stand behind them */
     const CObj *cobj;
     const u16 *sines;           /* ndsFtrLeanSinTable */
-    u32 row_count, first_watched, board_count, actor_count;
+    u32 row_count, first_watched, board_count, actor_count, turn_count;
     NDSStageLiveGroup groups[NDS_STAGE_LIVE_GROUPS];
     u32 group_count;
     u32 attached;               /* gNdsAnimAttachCount as last seen */
@@ -737,6 +742,59 @@ ndsStageLiveFlow(const NDSRendererAdapterNativeStageWorkspace *workspace)
     }
 }
 
+/* What has turned since the last frame: its run's texture words. */
+static void __attribute__((noinline, target("arm")))
+ndsStageLiveTurn(void)
+{
+    NDSStageGxTurn *turn = sNdsStageLive.turns;
+    const NDSStageGxTurn *const end = turn + sNdsStageLive.turn_count;
+
+    for (; turn != end; turn++)
+    {
+        const u32 now = *turn->watch;
+        u32 index = now;
+
+        if (now == turn->seen)
+        {
+            continue;
+        }
+        turn->seen = (u16)now;
+        if (turn->kind == NDS_STAGE_GX_TURN_PALETTE)
+        {
+            /* A small number: the upper half of its float holds all of it. */
+            index = (now < 0x3f80u) ? 0u :
+                (((now & 0x7fu) | 0x80u) >> (0x86u - (now >> 7)));
+        }
+        if (index < turn->count)
+        {
+            turn->words[0] = turn->shown[index].texture;
+            turn->words[1] = turn->shown[index].palette;
+        }
+    }
+}
+
+/* The rows of what turns, for the words the program holds now. */
+NDS_COLD static void ndsStageLiveTakeTurns(
+    const NDSRendererAdapterNativeStageWorkspace *workspace)
+{
+    u32 shown;
+    const u32 room = ndsStageGxTurnCount(&shown);
+    u32 i;
+
+    sNdsStageLive.turn_count = ndsStageGxTurns(
+        sNdsStageLive.turns,
+        (NDSStageGxTurnWords *)(void *)(sNdsStageLive.turns + room));
+    for (i = 0u; i < sNdsStageLive.turn_count; i++)
+    {
+        NDSStageGxTurn *const turn = &sNdsStageLive.turns[i];
+        const MObj *const mobj = workspace->material_mobjs[turn->material];
+
+        turn->watch = (turn->kind == NDS_STAGE_GX_TURN_PALETTE) ?
+            (const u16 *)(const void *)&mobj->palette_id + 1 :
+            &mobj->texture_id_curr;
+    }
+}
+
 /* Each segment's camera: view x projection in hardware units (its last row
  * over 256), a painter's with no z column. */
 static void __attribute__((noinline, target("arm")))
@@ -963,6 +1021,7 @@ static sb32 ndsStageLiveFrame(NDSRendererAdapterNativeStageWorkspace *workspace,
     {
         ndsStageLiveFlow(workspace);
     }
+    ndsStageLiveTurn();
     rolled = (look->m[1][0] != 0) ? 1u : 0u;
     if ((rolled | sNdsStageLive.rolled) != 0u)
     {
@@ -1282,6 +1341,8 @@ NDS_COLD static void ndsStageLiveArm(NDSRendererAdapterNativeStageWorkspace *wor
     u32 rows = 0u;
     u32 boards = 0u;
     u32 actors = 0u;
+    u32 shown = 0u;
+    const u32 turns = ndsStageGxTurnCount(&shown);
     u32 pass;
     u32 i;
     void *storage = NULL;
@@ -1353,7 +1414,8 @@ NDS_COLD static void ndsStageLiveArm(NDSRendererAdapterNativeStageWorkspace *wor
     }
     sNdsStageLive.segments = ndsStageGxLoad(
         rows * sizeof(NDSStageLiveRow) + (parents + rows) * sizeof(NDSStageLiveNode) +
-        boards * sizeof(NDSStageLiveBoard) + actors * sizeof(NDSStageLiveActor), &storage);
+        boards * sizeof(NDSStageLiveBoard) + actors * sizeof(NDSStageLiveActor) +
+        turns * sizeof(NDSStageGxTurn) + shown * sizeof(NDSStageGxTurnWords), &storage);
     if (sNdsStageLive.segments == 0u)
     {
         return;
@@ -1362,6 +1424,7 @@ NDS_COLD static void ndsStageLiveArm(NDSRendererAdapterNativeStageWorkspace *wor
     sNdsStageLive.nodes = (NDSStageLiveNode *)(void *)(sNdsStageLive.rows + rows);
     sNdsStageLive.boards = (NDSStageLiveBoard *)(void *)(sNdsStageLive.nodes + parents + rows);
     sNdsStageLive.actors = (NDSStageLiveActor *)(void *)(sNdsStageLive.boards + boards);
+    sNdsStageLive.turns = (NDSStageGxTurn *)(void *)(sNdsStageLive.actors + actors);
     sNdsStageLive.first_watched = parents;
     parents = 0u;
     for (pass = 0u; pass < 2u; pass++)
@@ -1421,6 +1484,7 @@ NDS_COLD static void ndsStageLiveArm(NDSRendererAdapterNativeStageWorkspace *wor
     (void)draws;
 #endif
     ndsStageLiveApplyHidden(workspace);
+    ndsStageLiveTakeTurns(workspace);
     NDS_DIAG(gNdsStageLiveArms++);
 }
 
@@ -1448,6 +1512,7 @@ NDS_COLD static void ndsStageLiveAdmit(NDSRendererAdapterNativeStageWorkspace *w
         (ndsStageGxRefreshMaterials() != FALSE))
     {
         ndsStageLiveApplyHidden(workspace);
+        ndsStageLiveTakeTurns(workspace);
     }
     if (gNdsStageGxProgram.segment_mask != sNdsStageLive.segments)
     {

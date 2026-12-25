@@ -1424,14 +1424,15 @@ NDS_RENDERER_COLD ndsRendererNativeStageAlphaRampResolve(
 
 static u32 ndsRendererNativeStageRunRangeShift(const NDSNativeStageRun *run);
 
-/* What a run asks of its texture's upload, for this run alone: an IA tile keeps
+/* What a run asks of its textures' uploads, for this run alone: an IA tile keeps
  * its own alpha wherever the blender reads it (Sector Z: the lights of the Great
- * Fox; Saffron City: the whirl under its platforms), and on the second head an I
- * tile's intensity is coverage. */
-static void ndsRendererNativeStageHoldAlpha(u32 soft, u32 coverage)
+ * Fox; Saffron City: the whirl under its platforms); on the second head an I
+ * tile's intensity is coverage; and texels that several palettes fit. */
+static void ndsRendererNativeStageHoldTexels(u32 soft, u32 coverage, u32 numbered)
 {
     sNdsRendererHardwareSoftEdges = soft;
     sNdsRendererHardwareIntensityCoverage = coverage;
+    sNdsRendererHardwareIndexTexels = numbered;
 }
 
 /* The texture of the state at hand, resident. Dream Land's textures are pinned
@@ -1576,6 +1577,195 @@ static s32 ndsRendererNativeStageResolveMixed(
                                               resolved);
 }
 
+/* WHAT TURNS (Mushroom Kingdom's Koopas, the whirl under Saffron City's
+ * platforms, Planet Zebes' lamps). The source's material scripts give a run
+ * another picture or palette; the stage's program keeps a run's texture words,
+ * and a frame writes others in when they turn (ndsStageLiveTurn). So all that a
+ * material shows is resident from the scene's setup on: a picture as a texture
+ * like any other, a palette as a name without an image, for texels that all of
+ * the material's palettes fit (sNdsRendererHardwareIndexTexels). */
+#define NDS_NATIVE_STAGE_TURN_ROWS 24u
+#define NDS_NATIVE_STAGE_TURN_NAMES 80u
+typedef struct NDSNativeStageTurnRow
+{
+    u8 run;
+    u8 material;
+    u8 kind;                    /* NDS_STAGE_GX_TURN_* */
+    u8 count;
+    u8 first;                   /* its names, one a picture or palette */
+    u8 clear;                   /* palettes: the texels' 0 is clear */
+} NDSNativeStageTurnRow;
+static struct
+{
+    u32 scene;                  /* gNdsRendererSceneTextureVramResetCount */
+    u32 row_count;
+    u32 name_count;
+    NDSNativeStageTurnRow rows[NDS_NATIVE_STAGE_TURN_ROWS];
+    u16 names[NDS_NATIVE_STAGE_TURN_NAMES];     /* 0: not to be had */
+} sNdsNativeStageTurns;
+/* The adapter's, while it has the stage prepared (its stack). */
+static const NDSRendererNativeStageTurn *sNdsNativeStageTurning;
+
+/* The turning material whose picture or palette this run draws with, or NULL.
+ * The packet knows the material that last touched the run's texture state; a
+ * list that loads a palette of its own behind it does not turn. The adapter
+ * hands every such material over as it starts, with its first image. */
+NDS_RENDERER_COLD static const NDSRendererNativeStageTurn *
+ndsRendererNativeStageRunTurn(
+    const NDSNativeStageTextureEpoch *epoch, const NDSRendererStats *stats)
+{
+    const NDSRendererNativeStageTurn *turn;
+    const NDSRendererTextureLoadState *load;
+    const NDSRendererTileState *tile;
+
+    if ((sNdsNativeStageTurning == NULL) ||
+        (epoch->material_event >= NDS_RENDERER_NATIVE_STAGE_TURN_COUNT))
+    {
+        return NULL;
+    }
+    turn = &sNdsNativeStageTurning[epoch->material_event];
+    if (turn->count < 2u)
+    {
+        return NULL;
+    }
+    tile = &stats->texture_tiles[ndsRendererActiveTextureTile(stats)];
+    if (turn->kind == NDS_STAGE_GX_TURN_PALETTE)
+    {
+        return ((stats->texture_tlut_image == turn->images[0]) &&
+                (tile->format == NDS_RENDERER_HW_TEXTURE_FMT_CI) &&
+                (tile->size == NDS_RENDERER_HW_TEXTURE_SIZ_4B) &&
+                (tile->palette == 0u) &&
+                (ndsRendererHardwarePrimEnvTexel0BlendMode(stats) ==
+                 NDS_RENDERER_PRIM_ENV_BLEND_NONE)) ? turn : NULL;
+    }
+    load = ndsRendererHardwareFindTextureLoadForTmem(stats, tile->tmem);
+    return ((load != NULL) && (load->image == turn->images[0])) ? turn : NULL;
+}
+
+/* A palette of the material for the texels numbered by its first one. */
+NDS_RENDERER_COLD static u32 ndsRendererNativeStageMakePalette(
+    const NDSRendererConfig *config, const u32 *images, u32 index, u32 clear)
+{
+    u16 colors[2][16];
+    u16 palette[16];
+    int name = 0;
+    u32 which;
+    u32 value;
+
+    for (which = 0u; which < 2u; which++)
+    {
+        const u16 *const tlut = ndsRendererResolveTextureDataPointer(
+            config, (const void *)(uintptr_t)images[(which != 0u) ? index : 0u],
+            sizeof(palette));
+
+        if (tlut == NULL)
+        {
+            return 0u;
+        }
+        for (value = 0u; value < 16u; value++)
+        {
+            colors[which][value] = (u16)(ndsRendererHardwarePaletteColor(
+                config, tlut, value, 16u, (clear == 0u) ? TRUE : FALSE) |
+                ((clear == 0u) ? 0x8000u : 0u));
+        }
+    }
+    if ((ndsRendererHardwareIndexPalette(colors[0], colors[1], palette) == FALSE) ||
+        (ndsRendererHardwareFencedGlGenTextures(1, &name) == 0))
+    {
+        return 0u;
+    }
+    ndsRendererHardwareEndBatch();
+    ndsRendererHardwareBindTextureState(name);
+    ndsRendererHardwareInvalidateGXState(NDS_RENDERER_GX_STATE_TEXTURE_PARAMS);
+    glColorTableEXT(GL_TEXTURE_2D, 0, 16, 0, 0, palette);
+    sNdsRendererHardwareBoundTextureName = (u32)name;
+    sNdsRendererHardwareActiveTextureEntry = NULL;
+    return (u32)name;
+}
+
+/* Everything the run shows in turn, made once a scene. */
+NDS_RENDERER_COLD static void ndsRendererNativeStagePrepareTurn(
+    u32 run_index, u32 material, const NDSRendererNativeStageTurn *turn,
+    const NDSRendererNativeStageFrame *frame, NDSRendererStats *stats,
+    NDSRendererTraversalState *state, const NDSRendererHardwareResolvedTexture *shown)
+{
+    const u32 clear = ((shown->params & (u32)GL_TEXTURE_COLOR0_TRANSPARENT) != 0u) ? 1u : 0u;
+    const u32 tmem = stats->texture_tiles[ndsRendererActiveTextureTile(stats)].tmem;
+    NDSRendererTextureLoadState *load;
+    NDSNativeStageTurnRow *row = NULL;
+    u32 first = NDS_NATIVE_STAGE_TURN_NAMES;
+    u32 i;
+
+    if (sNdsNativeStageTurns.scene != gNdsRendererSceneTextureVramResetCount)
+    {
+        memset(&sNdsNativeStageTurns, 0, sizeof(sNdsNativeStageTurns));
+        sNdsNativeStageTurns.scene = gNdsRendererSceneTextureVramResetCount;
+    }
+    for (i = 0u; i < sNdsNativeStageTurns.row_count; i++)
+    {
+        NDSNativeStageTurnRow *const other = &sNdsNativeStageTurns.rows[i];
+
+        row = (other->run == run_index) ? other : row;
+        /* The palettes are the material's, whoever draws with them. */
+        if ((turn->kind == NDS_STAGE_GX_TURN_PALETTE) &&
+            (other->material == material) && (other->clear == clear))
+        {
+            first = other->first;
+        }
+    }
+    if (row != NULL)
+    {
+        return;
+    }
+    if ((sNdsNativeStageTurns.row_count == NDS_NATIVE_STAGE_TURN_ROWS) ||
+        ((first == NDS_NATIVE_STAGE_TURN_NAMES) &&
+         (sNdsNativeStageTurns.name_count + turn->count >
+          NDS_NATIVE_STAGE_TURN_NAMES)))
+    {
+        return;
+    }
+    row = &sNdsNativeStageTurns.rows[sNdsNativeStageTurns.row_count++];
+    *row = (NDSNativeStageTurnRow){ (u8)run_index, (u8)material, turn->kind,
+                                    turn->count, (u8)first, (u8)clear };
+    if (first != NDS_NATIVE_STAGE_TURN_NAMES)
+    {
+        return;
+    }
+    row->first = (u8)sNdsNativeStageTurns.name_count;
+    sNdsNativeStageTurns.name_count += turn->count;
+    sNdsNativeStageTurns.names[row->first] = (u16)shown->name;
+    load = (NDSRendererTextureLoadState *)
+        ndsRendererHardwareFindTextureLoadForTmem(stats, tmem);
+    for (i = 1u; i < turn->count; i++)
+    {
+        NDSRendererHardwareResolvedTexture picture;
+        u32 name = 0u;
+
+        if (turn->kind == NDS_STAGE_GX_TURN_PALETTE)
+        {
+            name = ndsRendererNativeStageMakePalette(frame->config, turn->images,
+                                                     i, clear);
+        }
+        else if (load != NULL)
+        {
+            const u32 image = load->image;
+
+            load->image = turn->images[i];
+            if (ndsRendererNativeStageResolveTexture(frame, stats, state,
+                                                     &picture) != FALSE)
+            {
+                name = picture.name;
+                if (picture.entry != NULL)
+                {
+                    picture.entry->stage_warm = TRUE;
+                }
+            }
+            load->image = image;
+        }
+        sNdsNativeStageTurns.names[row->first + i] = (u16)name;
+    }
+}
+
 static s32 ndsRendererNativeStagePrepareRun(
     u32 run_index,
     const NDSRendererNativeStageFrame *frame,
@@ -1585,6 +1775,7 @@ static s32 ndsRendererNativeStagePrepareRun(
 {
     NDSNativeStagePreparedRun *const second =
         ndsRendererNativeStageSecondLayer(run_index);
+    const NDSRendererNativeStageTurn *turn;
     const NDSNativeStageRun *run = &sNdsNativeStageRuns[run_index];
     const NDSNativeStageTextureEpoch *epoch;
     const NDSNativeStageStatePolicy *policy;
@@ -1672,10 +1863,13 @@ static s32 ndsRendererNativeStagePrepareRun(
             NDS_DIAG(gNdsNativeStageFilterPhase16RunCount++);
         }
     }
+    turn = (use_texture != FALSE) ?
+        ndsRendererNativeStageRunTurn(epoch, stats) : NULL;
     /* Held only across this run's texture resolve below (and let go on every
      * exit from it). */
-    ndsRendererNativeStageHoldAlpha(
-        1u, ((run->flags & NDS_NATIVE_STAGE_RUN_FLAG_HEAD_XLU) != 0u) ? 1u : 0u);
+    ndsRendererNativeStageHoldTexels(
+        1u, ((run->flags & NDS_NATIVE_STAGE_RUN_FLAG_HEAD_XLU) != 0u) ? 1u : 0u,
+        ((turn != NULL) && (turn->kind == NDS_STAGE_GX_TURN_PALETTE)) ? 1u : 0u);
     if ((run->flags & NDS_NATIVE_STAGE_RUN_FLAG_ALPHA_RAMP) != 0u)
     {
         /* The source material samples no texel (the generator refuses a ramp
@@ -1687,7 +1881,7 @@ static s32 ndsRendererNativeStagePrepareRun(
         {
             gNdsNativeStagePrepareRunFailStep = 7u;
             gNdsNativeStagePrepareRunFailRun = run_index;
-            ndsRendererNativeStageHoldAlpha(0u, 0u);
+            ndsRendererNativeStageHoldTexels(0u, 0u, 0u);
             return FALSE;
         }
         use_texture = TRUE;
@@ -1721,10 +1915,15 @@ static s32 ndsRendererNativeStagePrepareRun(
             stats->texture_load_block_dxt;
         gNdsNativeStagePrepareRunTexture[7] =
             stats->texture_tiles[ndsRendererActiveTextureTile(stats)].line;
-        ndsRendererNativeStageHoldAlpha(0u, 0u);
+        ndsRendererNativeStageHoldTexels(0u, 0u, 0u);
         return FALSE;
     }
-    ndsRendererNativeStageHoldAlpha(0u, 0u);
+    if (turn != NULL)
+    {
+        ndsRendererNativeStagePrepareTurn(run_index, epoch->material_event, turn,
+                                          frame, stats, state, &resolved);
+    }
+    ndsRendererNativeStageHoldTexels(0u, 0u, 0u);
     if ((use_texture != FALSE) && (implicit_texture_on != FALSE))
     {
         if ((stats->texture_state_flags &
@@ -3006,6 +3205,7 @@ static NDSRendererStats sNdsNativeStageHeadStats[2];
 
 s32 ndsRendererPrepareNativeStageOwner(
     const NDSRendererNativeStageFrame *frame,
+    const NDSRendererNativeStageTurn *turns,
     NDSRendererStats *stats)
 {
     NDS_FIGHTER_PACKET_DMA_WAIT();
@@ -3058,6 +3258,7 @@ s32 ndsRendererPrepareNativeStageOwner(
         sNdsNativeStageOwnerExecution.active = FALSE;
         return FALSE;
     }
+    sNdsNativeStageTurning = turns;
     /* R2-02 E1a. Reuse the prepared run table when it was built for this exact
      * config and asset set. epoch_mask must be restored with it: PrepareRun
      * accumulates it and the Task 36 replay capture and segment-0 hash consume
@@ -3316,6 +3517,7 @@ s32 ndsRendererPrepareNativeStageOwner(
     sNdsNativeStageOwnerExecution.prepared_valid = 1u;
 
 done:
+    sNdsNativeStageTurning = NULL;
     if (accepted == FALSE)
     {
         sNdsNativeStageOwnerExecution.stats = NULL;

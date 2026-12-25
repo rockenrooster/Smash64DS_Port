@@ -868,8 +868,62 @@ static sb32 ndsRendererAdapterCaptureHwStageWorld(
     return TRUE;
 }
 
+/* THE MATERIALS THAT TURN: how many pictures or palettes each shows, in the
+ * packet's order, 1 for one that stands. What the source's scripts say
+ * (scripts/stages/test_stage_turns.py plays them all); no other stage has any.
+ * Dream Land's two are Whispy's eyes and mouth, whose scripts grpupupu.c
+ * attaches as he turns and blows. */
+static const struct
+{
+    u8 gkind;
+    u8 count;
+    u8 turns[18];
+} kNdsRendererAdapterStageTurns[] = {
+    { (u8)nGRKindZebes, 18u, { 3, 4, 4, 2, 4, 4, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3 } },
+    { (u8)nGRKindYoster, 2u, { 2, 2 } },
+    { (u8)nGRKindPupupu, 2u, { 2, 4 } },
+    { (u8)nGRKindYamabuki, 2u, { 3, 3 } },
+    { (u8)nGRKindInishie, 4u, { 3, 2, 2, 2 } },
+    { (u8)nGRKindMetal, 7u, { 1, 1, 1, 1, 1, 16, 16 } }
+};
+
+/* What such a material shows, and its row of the packet as it starts: the
+ * texture that its run is prepared with is always the first. */
+static void ndsRendererAdapterStageTurn(u32 slot, const MObj *mobj,
+                                        NDSRendererNativeMaterial *material,
+                                        NDSRendererNativeStageTurn *turn)
+{
+    const u32 gkind = (gSCManagerBattleState != NULL) ? gSCManagerBattleState->gkind : ~0u;
+    u32 i;
+
+    *turn = (NDSRendererNativeStageTurn){ 0 };
+    for (i = 0u; i < ARRAY_COUNT(kNdsRendererAdapterStageTurns); i++)
+    {
+        if ((kNdsRendererAdapterStageTurns[i].gkind != gkind) ||
+            (slot >= kNdsRendererAdapterStageTurns[i].count) ||
+            (kNdsRendererAdapterStageTurns[i].turns[slot] < 2u))
+        {
+            continue;
+        }
+        if ((mobj->sub.flags & MOBJ_FLAG_PALETTE) != 0u)
+        {
+            turn->images = (const u32 *)(const void *)mobj->sub.palettes;
+            turn->kind = NDS_STAGE_GX_TURN_PALETTE;
+            material->palette_image = turn->images[0];
+        }
+        else
+        {
+            turn->images = (const u32 *)(const void *)mobj->sub.sprites;
+            turn->kind = NDS_STAGE_GX_TURN_PICTURE;
+            material->current_image = turn->images[0];
+        }
+        turn->count = kNdsRendererAdapterStageTurns[i].turns[slot];
+    }
+}
+
 static sb32 ndsRendererAdapterPrepareNativeStageMaterials(
-    NDSRendererAdapterNativeStageWorkspace *workspace)
+    NDSRendererAdapterNativeStageWorkspace *workspace,
+    NDSRendererNativeStageTurn *turns)
 {
     const u32 material_count = ndsRendererAdapterNativeStageActiveMaterialCount();
     u32 i;
@@ -909,6 +963,10 @@ static sb32 ndsRendererAdapterPrepareNativeStageMaterials(
             return FALSE;
         }
         workspace->material_mobjs[i] = mobj;
+        if (i < NDS_RENDERER_NATIVE_STAGE_TURN_COUNT)
+        {
+            ndsRendererAdapterStageTurn(i, mobj, &workspace->materials[i], &turns[i]);
+        }
     }
     return TRUE;
 }
@@ -1015,6 +1073,7 @@ static s32 ndsRendererAdapterPrepareNativeStageOwnerBody(
     NDSRendererAdapterNativeStageWorkspace *workspace =
         &sNdsRendererAdapterNativeStageWorkspace;
     NDSRelocLoadedFile *loaded[NDS_RENDERER_ADAPTER_STAGE_ASSET_COUNT];
+    NDSRendererNativeStageTurn turns[NDS_RENDERER_NATIVE_STAGE_TURN_COUNT];
     const u32 asset_count = ndsRendererAdapterNativeStageActiveAssetCount();
     GObj *camera_gobj = camera_gobj_ptr;
     CObj *cobj = (camera_gobj != NULL) ? CObjGetStruct(camera_gobj) : NULL;
@@ -1146,7 +1205,7 @@ static s32 ndsRendererAdapterPrepareNativeStageOwnerBody(
         hw_reject_reason = 5u;
         goto reject;
     }
-    if (ndsRendererAdapterPrepareNativeStageMaterials(workspace) == FALSE)
+    if (ndsRendererAdapterPrepareNativeStageMaterials(workspace, turns) == FALSE)
     {
         hw_reject_reason = 7u;
         goto reject;
@@ -1203,7 +1262,7 @@ static s32 ndsRendererAdapterPrepareNativeStageOwnerBody(
         }
     }
     if (ndsRendererPrepareNativeStageOwner(
-            &workspace->frame, &workspace->stats) == FALSE)
+            &workspace->frame, turns, &workspace->stats) == FALSE)
     {
         workspace->topology_valid = FALSE;
         hw_reject_reason = 6u;

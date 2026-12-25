@@ -691,6 +691,78 @@ ndsRendererHardwareFillValueTable(const NDSRendererValueTable *t, u32 count)
     }
 }
 
+/* THE SOURCE'S OWN NUMBERS (sNdsRendererHardwareIndexTexels). The converter
+ * gets a colour of its own for each value, and its numbers are turned back
+ * behind it. The DS's one clear number is 0: every clear value takes it, and an
+ * opaque value 0 the place of the first of them. */
+static u32 ndsRendererHardwareIndexNumber(const u16 colors[16], u32 value)
+{
+    u32 clear;
+
+    if (value != 0u)
+    {
+        return value;
+    }
+    for (clear = 1u; (clear < 16u) && ((colors[clear] & 0x8000u) != 0u); clear++)
+    {
+    }
+    return clear & 15u;
+}
+
+/* The palette `colors` for texels numbered by `base`; FALSE when it is clear
+ * where they are not. */
+static s32 ndsRendererHardwareIndexPalette(const u16 base[16], const u16 colors[16],
+                                           u16 palette[16])
+{
+    u32 value;
+
+    memset(palette, 0, 16u * sizeof(palette[0]));
+    for (value = 0u; value < 16u; value++)
+    {
+        if ((base[value] & 0x8000u) == 0u)
+        {
+            continue;
+        }
+        if ((colors[value] & 0x8000u) == 0u)
+        {
+            return FALSE;
+        }
+        palette[ndsRendererHardwareIndexNumber(base, value)] = colors[value];
+    }
+    return TRUE;
+}
+
+static void ndsRendererHardwareMarkValues(u16 colors[16])
+{
+    u32 value;
+
+    for (value = 0u; value < 16u; value++)
+    {
+        colors[value] = sNdsRendererHardwareTextureValueLut[value];
+        sNdsRendererHardwareTextureValueLut[value] =
+            ((colors[value] & 0x8000u) != 0u) ? (u16)(0x8000u | value) : 0u;
+    }
+}
+
+static void ndsRendererHardwareRenumberTexels(u8 *packed, u32 bytes,
+                                              const u16 colors[16],
+                                              u16 palette[16], u32 entries)
+{
+    u8 number[16];
+    u32 i;
+
+    for (i = 0u; i < 16u; i++)
+    {
+        number[i] = ((i < entries) && ((palette[i] & 0x8000u) != 0u)) ?
+            (u8)ndsRendererHardwareIndexNumber(colors, palette[i] & 15u) : 0u;
+    }
+    for (i = 0u; i < bytes; i++)
+    {
+        packed[i] = (u8)(number[packed[i] & 15u] | (number[packed[i] >> 4] << 4));
+    }
+    (void)ndsRendererHardwareIndexPalette(colors, colors, palette);
+}
+
 /* An image each of whose texels depends on one stored value (2026-12-22): a
  * 4- or 8-bit texel through the table above, or an RGBA16 word as it is. The
  * resolver's own loop reads a texel through three calls, over more code than

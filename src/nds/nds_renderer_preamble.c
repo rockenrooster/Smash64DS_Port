@@ -707,6 +707,9 @@ static inline void ndsRendererHardwareWriteFighterVertex16Words(u32 xy, u32 z)
 /* Beside KEY_I_TEXEL_ALPHA: the combine's colour reads no texel, so the
  * palette is white throughout (a light, Mario's Board the Platforms). */
 #define NDS_RENDERER_HW_TEXTURE_KEY_I_WHITE (1u << 26)
+/* A CI4 tile whose texels keep the source's palette numbers, for a stage run
+ * whose palette turns: see sNdsRendererHardwareIndexTexels. */
+#define NDS_RENDERER_HW_TEXTURE_KEY_INDEX_TEXELS (1u << 25)
 #define NDS_RENDERER_MDSFT_CYCLETYPE 20u
 #define NDS_RENDERER_CYCLETYPE_MASK (3u << NDS_RENDERER_MDSFT_CYCLETYPE)
 #define NDS_RENDERER_CYC_2CYCLE (1u << NDS_RENDERER_MDSFT_CYCLETYPE)

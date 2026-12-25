@@ -1185,6 +1185,10 @@
           "classification": "live_camera_independent"
         },
         {
+          "access": "epoch.material_event",
+          "classification": "immutable_generation"
+        },
+        {
           "access": "frame.binding_composed",
           "classification": "live_camera_dependent"
         },
@@ -1391,6 +1395,10 @@
         {
           "access": "stats.texture_tiles",
           "classification": "live_camera_independent"
+        },
+        {
+          "access": "turn.kind",
+          "classification": "immutable_generation"
         }
       ],
       "path": "src/nds/nds_renderer.c"

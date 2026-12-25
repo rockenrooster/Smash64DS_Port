@@ -62,6 +62,21 @@ typedef struct NDSStageGxFlowKey {
     int16_t s[2], t[2];         /* each layer's shift, 1/16 texels */
     int16_t cover;              /* the second's POLY_ALPHA x 256 */
 } NDSStageGxFlowKey;
+/* A run whose picture or palette turns: what the frame looks at, and the
+ * TEXIMAGE_PARAM and PLTT_BASE words of each. All of them are resident from the
+ * scene's setup on. */
+#define NDS_STAGE_GX_TURN_PICTURE 0u    /* the material's texture_id_curr */
+#define NDS_STAGE_GX_TURN_PALETTE 1u    /* its palette_id */
+typedef struct NDSStageGxTurnWords {
+    uint32_t texture, palette;
+} NDSStageGxTurnWords;
+typedef struct NDSStageGxTurn {
+    uint32_t *words;
+    const NDSStageGxTurnWords *shown;
+    const uint16_t *watch;      /* palette_id: the upper half of a float */
+    uint16_t seen;
+    uint8_t material, kind, count, pad[3];
+} NDSStageGxTurn;
 /* A colour or texture coordinate only the prepared stage knows (a material's
  * tile, an alpha ramp): written once, at the load. */
 typedef struct NDSStageGxPatch {
@@ -93,6 +108,11 @@ extern uint32_t gNdsStageTextureSerial;
  * its owner beside it (*extra), its materials written. The segments drawable
  * from it, 0 when it has none or the heap is short. */
 uint32_t ndsStageGxLoad(uint32_t extra_bytes, void **extra);
+/* The runs of the prepared stage whose picture or palette turns, and how many
+ * they show in all; and their rows and words, for the program that is loaded
+ * (-> the rows: a run whose words stayed out has none). */
+uint32_t ndsStageGxTurnCount(uint32_t *shown);
+uint32_t ndsStageGxTurns(NDSStageGxTurn *turns, NDSStageGxTurnWords *words);
 /* The battle's first stage draw was refused before it asked: this battle
  * draws its stage without a program. */
 void ndsStageGxForgo(void);
