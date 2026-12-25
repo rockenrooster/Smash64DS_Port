@@ -1424,13 +1424,14 @@ NDS_RENDERER_COLD ndsRendererNativeStageAlphaRampResolve(
 
 static u32 ndsRendererNativeStageRunRangeShift(const NDSNativeStageRun *run);
 
-/* What a translucent run asks of its texture's upload, for this run alone: an I
- * tile's intensity as coverage, an IA tile's own alpha (Sector Z: the lights of
- * the Great Fox, hard discs until 2026-12-25). */
-static void ndsRendererNativeStageHoldAlpha(u32 held)
+/* What a run asks of its texture's upload, for this run alone: an IA tile keeps
+ * its own alpha wherever the blender reads it (Sector Z: the lights of the Great
+ * Fox; Saffron City: the whirl under its platforms), and on the second head an I
+ * tile's intensity is coverage. */
+static void ndsRendererNativeStageHoldAlpha(u32 soft, u32 coverage)
 {
-    sNdsRendererHardwareIntensityCoverage = held;
-    sNdsRendererHardwareSoftEdges = held;
+    sNdsRendererHardwareSoftEdges = soft;
+    sNdsRendererHardwareIntensityCoverage = coverage;
 }
 
 /* The texture of the state at hand, resident. Dream Land's textures are pinned
@@ -1674,7 +1675,7 @@ static s32 ndsRendererNativeStagePrepareRun(
     /* Held only across this run's texture resolve below (and let go on every
      * exit from it). */
     ndsRendererNativeStageHoldAlpha(
-        ((run->flags & NDS_NATIVE_STAGE_RUN_FLAG_HEAD_XLU) != 0u) ? 1u : 0u);
+        1u, ((run->flags & NDS_NATIVE_STAGE_RUN_FLAG_HEAD_XLU) != 0u) ? 1u : 0u);
     if ((run->flags & NDS_NATIVE_STAGE_RUN_FLAG_ALPHA_RAMP) != 0u)
     {
         /* The source material samples no texel (the generator refuses a ramp
@@ -1686,7 +1687,7 @@ static s32 ndsRendererNativeStagePrepareRun(
         {
             gNdsNativeStagePrepareRunFailStep = 7u;
             gNdsNativeStagePrepareRunFailRun = run_index;
-            ndsRendererNativeStageHoldAlpha(0u);
+            ndsRendererNativeStageHoldAlpha(0u, 0u);
             return FALSE;
         }
         use_texture = TRUE;
@@ -1720,10 +1721,10 @@ static s32 ndsRendererNativeStagePrepareRun(
             stats->texture_load_block_dxt;
         gNdsNativeStagePrepareRunTexture[7] =
             stats->texture_tiles[ndsRendererActiveTextureTile(stats)].line;
-        ndsRendererNativeStageHoldAlpha(0u);
+        ndsRendererNativeStageHoldAlpha(0u, 0u);
         return FALSE;
     }
-    ndsRendererNativeStageHoldAlpha(0u);
+    ndsRendererNativeStageHoldAlpha(0u, 0u);
     if ((use_texture != FALSE) && (implicit_texture_on != FALSE))
     {
         if ((stats->texture_state_flags &
