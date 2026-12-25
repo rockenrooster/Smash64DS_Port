@@ -169,6 +169,7 @@ int ndsAudioStorageReadAsync(NdsAudioStorageRequest *request,
                              uint32_t rom_offset, void *destination,
                              uint32_t bytes);
 int ndsAudioStorageReadAsyncPoll(NdsAudioStorageRequest *request);
+int ndsAudioStorageReadAsyncWait(NdsAudioStorageRequest *request);
 int ndsAudioStorageReadLanding(NdsAudioStorageRequest *request,
                                uint32_t rom_offset, void *destination,
                                uint32_t bytes);

@@ -99,9 +99,7 @@ void ndsCardReadStop(NdsCardRead *read)
 {
     while (read->asked != 0u)
     {
-        while (ndsAudioStorageReadAsyncPoll(&read->requests[read->first]) == 0)
-        {
-        }
+        (void)ndsAudioStorageReadAsyncWait(&read->requests[read->first]);
         read->first = (read->first + 1u) & (NDS_CARD_READ_DEPTH - 1u);
         read->asked--;
     }

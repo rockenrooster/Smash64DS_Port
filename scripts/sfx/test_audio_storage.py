@@ -1252,3 +1252,39 @@ int main(void) {
         assert len(whole) < 255
         for row in re.findall(r"\x1b\[\d+;(\d+)H([^\x1b]*)", whole):
             assert int(row[0]) + len(row[1]) <= 32, row
+
+
+def test_a_wait_ends_when_the_request_was_lost():
+    """The ARM7 may never get a request (a DS lost one, 2026-10-07): old, and the ARM7 idle, it is given up. A slow card is waited for."""
+    source = (ROOT / 'src/nds/nds_audio_storage.c').read_text(encoding='utf-8')
+    run_c(r'''
+#include <stdint.h>
+#include <stdio.h>
+typedef struct { int polls_until_done, result; } NdsAudioStorageRequest;
+#define NDS_STORAGE_RESEND_TICKS 1000u
+static volatile uint32_t gNdsAudioStorageResends; static uint32_t now; static int idle_from;
+static uint32_t tickGetCount(void) { return now; }
+static int ndsAudioStorageIdles(void) { return (int)now >= idle_from; }
+static int ndsAudioStorageReadAsyncPoll(NdsAudioStorageRequest *r)
+{ now += 10u; return (r->polls_until_done-- <= 0) ? r->result : 0; }
+''' + function(source, 'ndsAudioStorageReadAsyncWait') + r'''
+static int check(int polls, int result, int idle, int want, uint32_t lost, uint32_t least, uint32_t most)
+{
+    NdsAudioStorageRequest r = { polls, result };
+    int got;
+
+    now = 5000u; gNdsAudioStorageResends = 0u; idle_from = idle;
+    got = ndsAudioStorageReadAsyncWait(&r);
+    if ((got == want) && (gNdsAudioStorageResends == lost) && (now - 5000u >= least) && (now - 5000u <= most)) return 0;
+    printf("%d %d %d: %d, lost %u, after %u\n", polls, result, idle, got, (unsigned)gNdsAudioStorageResends, (unsigned)(now - 5000u));
+    return 1;
+}
+int main(void)
+{
+    return check(3, 1, 0, 1, 0u, 0u, 60u) |            /* it lands */
+           check(3, -1, 0, -1, 0u, 0u, 60u) |          /* the card refuses it */
+           check(1000000, 1, 0, -1, 1u, 1000u, 1100u) |   /* lost: given up, and not before its time */
+           check(900, 1, 5000 + 20000, 1, 0u, 9000u, 9100u) |   /* a slow card: the ARM7 is at it */
+           check(100, 1, 0, 1, 0u, 1000u, 1100u);      /* it comes between the two looks */
+}
+''')

@@ -2373,17 +2373,6 @@ __attribute__((used)) volatile u32 gNdsAnimPrefetchRefused;
  * [3] storage request. */
 __attribute__((used)) volatile u32 gNdsAnimPrefetchRefusedWhy[4];
 
-/* Spin until the ARM7 has finished with this request (landed or failed). */
-static s32 ndsAnimPrefetchWait(NDSAnimPrefetch *p)
-{
-    s32 r;
-
-    while ((r = ndsAudioStorageReadAsyncPoll(&p->request)) == 0)
-    {
-    }
-    return r;
-}
-
 /* Every in-flight read whose slot meets [lo, hi) finishes and is discarded:
  * those bytes are about to belong to someone else. */
 static void ndsAnimPrefetchRetire(const u8 *lo, const u8 *hi)
@@ -2396,7 +2385,7 @@ static void ndsAnimPrefetchRetire(const u8 *lo, const u8 *hi)
 
         if ((p->busy != 0u) && (p->slot < hi) && (lo < p->slot + p->span))
         {
-            (void)ndsAnimPrefetchWait(p);
+            (void)ndsAudioStorageReadAsyncWait(&p->request);
             p->busy = 0u;
             NDS_DIAG(gNdsAnimPrefetchRetired++);
         }
@@ -2426,7 +2415,7 @@ NDS_COLD void ndsAnimPrefetchDrain(void)
 
         if (p->busy != 0u)
         {
-            (void)ndsAnimPrefetchWait(p);
+            (void)ndsAudioStorageReadAsyncWait(&p->request);
             p->busy = 0u;
             NDS_DIAG(gNdsAnimPrefetchRetired++);
         }
@@ -2461,7 +2450,7 @@ static void ndsAnimPrefetchPoll(u32 wanted)
         r = ndsAudioStorageReadAsyncPoll(&p->request);
         if ((r == 0) && (p->asset_id == wanted))
         {
-            r = ndsAnimPrefetchWait(p);
+            r = ndsAudioStorageReadAsyncWait(&p->request);
             NDS_DIAG(gNdsAnimPrefetchWaits++);
         }
         if (r == 0)

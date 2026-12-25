@@ -926,6 +926,32 @@ int ndsAudioStorageReadAsyncPoll(NdsAudioStorageRequest *request)
     return 1;
 }
 
+/* The same, waited for. A request the ARM7 never got would be waited for without
+ * end (2026-10-07, a DS did lose one): when it is old and the ARM7 has nothing to
+ * read, it is lost. -> 1 landed, -1 failed or lost; nothing lands after either. */
+int ndsAudioStorageReadAsyncWait(NdsAudioStorageRequest *request)
+{
+    const uint32_t start = (uint32_t)tickGetCount();
+    int result;
+
+    while ((result = ndsAudioStorageReadAsyncPoll(request)) == 0)
+    {
+        if ((((uint32_t)tickGetCount() - start) >= NDS_STORAGE_RESEND_TICKS) &&
+            ndsAudioStorageIdles())
+        {
+            /* (It may have come between the two looks.) */
+            result = ndsAudioStorageReadAsyncPoll(request);
+            if (result == 0)
+            {
+                gNdsAudioStorageResends++;
+                result = -1;
+            }
+            break;
+        }
+    }
+    return result;
+}
+
 static void ndsAudioStorageCloseCard(void *unused)
 {
     (void)unused;
