@@ -52,6 +52,11 @@ typedef struct NDSBattleStaticTextureLookupKey {
  * PAL16; the two Dream Land images that need >16 colours are still losslessly
  * representable as PAL256. */
 #define NDS_BATTLE_STATIC_TEXTURE_PALETTE_BLOCK_MAX_BYTES 2048u
+/* The slots that the renderer's texture cache keeps for the records: record i
+ * has slot i. One short, and the whole set is refused, and with it Dream Land's
+ * native stage; so the generator and the build stop at this number. A slot more
+ * here is one less for the textures that come and go. */
+#define NDS_BATTLE_STATIC_TEXTURE_SLOT_COUNT 47u
 
 #define NDS_BATTLE_STATIC_TEXTURE_FORMAT_PAL16 3u
 #define NDS_BATTLE_STATIC_TEXTURE_FORMAT_PAL256 4u

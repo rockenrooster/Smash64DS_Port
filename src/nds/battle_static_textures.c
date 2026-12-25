@@ -13,8 +13,9 @@
 _Static_assert(NDS_BATTLE_STATIC_TEXTURE_KEY_WORDS ==
                    NDS_BATTLE_STATIC_TEXTURE_KEY_WORD_COUNT,
                "generated/runtime texture key width mismatch");
-_Static_assert(NDS_BATTLE_STATIC_TEXTURE_KEY_COUNT == 47u,
-               "canonical static texture key count changed");
+_Static_assert(NDS_BATTLE_STATIC_TEXTURE_KEY_COUNT ==
+                   NDS_BATTLE_STATIC_TEXTURE_SLOT_COUNT,
+               "the renderer's texture cache has one slot a static record");
 _Static_assert(NDS_BATTLE_STATIC_TEXTURE_OUTPUT_COUNT == 45u,
                "canonical static texture output count changed");
 /* Every canonical output stays paletted, PAL16: the two of more colours, Dream

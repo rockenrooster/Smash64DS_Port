@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import struct
 import sys
 from dataclasses import dataclass, field
@@ -2420,6 +2421,23 @@ def validate_golden(artifacts: GeneratedArtifacts) -> None:
             raise falsify(f"static texture {name} {summary[name]} != pinned {wanted}")
 
 
+SLOT_LIMIT = ("include/nds/battle_static_textures.h", "NDS_BATTLE_STATIC_TEXTURE_SLOT_COUNT")
+
+
+def check_slots(repo_root: Path, record_count: int) -> None:
+    """The renderer refuses the whole set, and with it Dream Land's native
+    stage, when a record has no slot (2026-12-25: 47 records, 45 slots)."""
+    header, name = SLOT_LIMIT
+    text = (repo_root / header).read_text(encoding="utf-8")
+    slots = int(re.search(rf"^#define {name} (\d+)u$", text, re.M).group(1))
+    if record_count > slots:
+        raise falsify(
+            f"Dream Land's baked texture set has {record_count} records, "
+            f"{record_count - slots} more than the renderer has slots for them "
+            f"({slots}, {name} in {header})"
+        )
+
+
 def generate(repo_root: Path) -> GeneratedArtifacts:
     repo_root = repo_root.resolve()
     manifest = census.build_manifest(repo_root)
@@ -2531,6 +2549,7 @@ def generate(repo_root: Path) -> GeneratedArtifacts:
             record.key_words,
         )
     )
+    check_slots(repo_root, len(records))
     payload, output_count = pack_payload(records)
     metadata_sha256 = sha256(metadata_payload(records))
     generated_include = build_include(
