@@ -519,14 +519,16 @@ static s32 ndsRendererHardwareResolveOrBindTexture(
          (size == NDS_RENDERER_HW_TEXTURE_SIZ_8B)) ? TRUE : FALSE;
     /* A fighter owner's graded-alpha request (sNdsRendererHardwareTexel
      * AlphaGraded): an IA8 tile whose alpha the blender takes as is. An item's
-     * (sNdsRendererHardwareSoftEdges) also over the PRIM/ENV mixes, and under an
-     * alpha compare that only leaves out what has no alpha at all: the least
-     * there is, 1 of 15, is 0x11. */
+     * or a stage's (sNdsRendererHardwareSoftEdges) also IA16, over the PRIM/ENV
+     * mixes, and under an alpha compare that only leaves out what has as good as
+     * no alpha: 1 of 15 is 0x11. */
     ia_graded_alpha =
         ((use_texel1 == FALSE) &&
          (alpha_ignores_texels == FALSE) &&
          (format == NDS_RENDERER_HW_TEXTURE_FMT_IA) &&
-         (size == NDS_RENDERER_HW_TEXTURE_SIZ_8B) &&
+         ((size == NDS_RENDERER_HW_TEXTURE_SIZ_8B) ||
+          ((size == NDS_RENDERER_HW_TEXTURE_SIZ_16B) &&
+           (sNdsRendererHardwareSoftEdges != 0u))) &&
          (((sNdsRendererHardwareTexelAlphaGraded != 0u) &&
            (prim_env_blend_mode == NDS_RENDERER_PRIM_ENV_BLEND_NONE) &&
            ((stats->othermode_l & NDS_RENDERER_ALPHA_COMPARE_MASK) == 0u)) ||
@@ -1171,6 +1173,16 @@ static s32 ndsRendererHardwareResolveOrBindTexture(
                             (color & NDS_RENDERER_HW_TEXEL01_RGB_MASK) |
                             (color1 & 0x8000u));
                     }
+                }
+                else if ((ia_graded_alpha != FALSE) &&
+                         (size == NDS_RENDERER_HW_TEXTURE_SIZ_16B))
+                {
+                    /* Intensity over alpha, a byte each. */
+                    u32 value = ndsRendererReadTextureHalfword(
+                        config, (const u16 *)texels_src, src_index, format,
+                        size);
+
+                    color = (u16)((value & 0xf8u) | (value >> 13));
                 }
                 else if (ia_graded_alpha != FALSE)
                 {

@@ -481,11 +481,12 @@ static u32 sNdsRendererHardwareIntensityCoverage;
  * the static corpus stay as they are; BattleShip's own fighters carry no IA
  * image (fighters/admission.bin is all CI), so only P4 models reach it. */
 static u32 sNdsRendererHardwareTexelAlphaGraded;
-/* Set by the item emitter around its texture bind (2026-12-25). The same for
- * the items' IA8 pictures, which also stand under the PRIM/ENV mixes: the
- * palette is the mix then. Without it whatever had any alpha at all was opaque,
- * and what fades out on the N64 had a hard rim in the ENV colour: Ness's PK Fire
- * and PK Flash, Starmie's Swift, Venusaur's leaves, the spark on Link's bomb. */
+/* Set by the item emitter around its texture bind and by the stage owner around
+ * a translucent run's (2026-12-25). The same for their IA8 and IA16 pictures,
+ * which also stand under the PRIM/ENV mixes: the palette is the mix then.
+ * Without it whatever had any alpha at all was opaque, and what fades out on the
+ * N64 had a hard rim in the ENV colour: Ness's PK Fire and PK Flash, Starmie's
+ * Swift, Venusaur's leaves, the spark on Link's bomb, Sector Z's lights. */
 static u32 sNdsRendererHardwareSoftEdges;
 
 static s32 ndsRendererHardwareBlendModeKeepsTexelCoverage(u32 mode)

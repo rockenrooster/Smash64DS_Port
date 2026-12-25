@@ -1424,6 +1424,15 @@ NDS_RENDERER_COLD ndsRendererNativeStageAlphaRampResolve(
 
 static u32 ndsRendererNativeStageRunRangeShift(const NDSNativeStageRun *run);
 
+/* What a translucent run asks of its texture's upload, for this run alone: an I
+ * tile's intensity as coverage, an IA tile's own alpha (Sector Z: the lights of
+ * the Great Fox and the engines of the Arwings, hard discs until 2026-12-25). */
+static void ndsRendererNativeStageHoldAlpha(u32 held)
+{
+    sNdsRendererHardwareIntensityCoverage = held;
+    sNdsRendererHardwareSoftEdges = held;
+}
+
 static s32 ndsRendererNativeStagePrepareRun(
     u32 run_index,
     const NDSRendererNativeStageFrame *frame,
@@ -1518,11 +1527,10 @@ static s32 ndsRendererNativeStagePrepareRun(
             NDS_DIAG(gNdsNativeStageFilterPhase16RunCount++);
         }
     }
-    /* Held only across this run's texture resolve below (and cleared on
-     * every exit from it): the request keys the I tile's texture with its
-     * intensity as coverage, for this run alone. */
-    sNdsRendererHardwareIntensityCoverage =
-        ((run->flags & NDS_NATIVE_STAGE_RUN_FLAG_HEAD_XLU) != 0u) ? 1u : 0u;
+    /* Held only across this run's texture resolve below (and let go on every
+     * exit from it). */
+    ndsRendererNativeStageHoldAlpha(
+        ((run->flags & NDS_NATIVE_STAGE_RUN_FLAG_HEAD_XLU) != 0u) ? 1u : 0u);
     if ((run->flags & NDS_NATIVE_STAGE_RUN_FLAG_ALPHA_RAMP) != 0u)
     {
         /* The source material samples no texel (the generator refuses a ramp
@@ -1534,7 +1542,7 @@ static s32 ndsRendererNativeStagePrepareRun(
         {
             gNdsNativeStagePrepareRunFailStep = 7u;
             gNdsNativeStagePrepareRunFailRun = run_index;
-            sNdsRendererHardwareIntensityCoverage = 0u;
+            ndsRendererNativeStageHoldAlpha(0u);
             return FALSE;
         }
         use_texture = TRUE;
@@ -1579,10 +1587,10 @@ static s32 ndsRendererNativeStagePrepareRun(
             stats->texture_load_block_dxt;
         gNdsNativeStagePrepareRunTexture[7] =
             stats->texture_tiles[ndsRendererActiveTextureTile(stats)].line;
-        sNdsRendererHardwareIntensityCoverage = 0u;
+        ndsRendererNativeStageHoldAlpha(0u);
         return FALSE;
     }
-    sNdsRendererHardwareIntensityCoverage = 0u;
+    ndsRendererNativeStageHoldAlpha(0u);
     if ((use_texture != FALSE) && (implicit_texture_on != FALSE))
     {
         if ((stats->texture_state_flags &
