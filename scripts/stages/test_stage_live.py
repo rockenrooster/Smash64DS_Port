@@ -632,6 +632,79 @@ def test_ground_actors_are_found_and_shown(tmp_path):
     assert run.returncode == 0, run.stderr
 
 
+FLOW = r'''
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+typedef int32_t s32; typedef uint32_t u32; typedef uint16_t u16; typedef float f32;
+#include <nds/nds_stage_gx.h>
+typedef struct { f32 anim_frame; } MObj;
+typedef struct { MObj *material_mobjs[8]; } NDSRendererAdapterNativeStageWorkspace;
+NDSStageGxProgram gNdsStageGxProgram;
+@CODE@
+int main(int argc, char **argv)
+{
+    static uint8_t file[1 << 17]; static u32 words[16384], mark[16384];
+    static MObj mobj[8]; static NDSRendererAdapterNativeStageWorkspace workspace;
+    FILE *f = fopen(argv[1], "rb"); (void)argc;
+    if (!f || !fread(file, 1, sizeof(file), f)) return 1;
+    const NDSStageGxHeader *h = (const void *)file;
+    const uint8_t *end = file + sizeof(*h) + h->table_bytes;
+    const NDSStageGxFlowKey *keys = (const void *)(end - ((h->flow_key_count * sizeof(*keys) + 3u) & ~3u));
+    NDSStageGxFlow *flows = (void *)((uintptr_t)keys - h->flow_count * sizeof(*flows));
+    for (u32 i = 0; i < 8; i++) workspace.material_mobjs[i] = &mobj[i];
+    for (u32 i = 0; i < h->flow_count; i++) flows[i].polygon = 0x02000080u + (i << 24);
+    gNdsStageGxProgram = (NDSStageGxProgram){ .words = words, .flows = flows, .flow_keys = keys, .flow_count = h->flow_count };
+    for (u32 frame = 0; frame < 230; frame++) {
+        for (u32 i = 0; i < 8; i++) mobj[i].anim_frame = (f32)frame;
+        for (u32 i = 0; i < 16384; i++) mark[i] = words[i] = 0xdeadbeefu;
+        ndsStageLiveFlow(&workspace);
+        for (u32 i = 0; i < h->flow_count; i++) {
+            const NDSStageGxFlow *w = &flows[i]; const u32 at[] = { w->shift[0], w->shift[0] + 1u, w->shift[1], w->shift[1] + 1u, w->second };
+            for (u32 k = 0; k < 5; k++) { printf("%d ", (s32)words[at[k]]); mark[at[k]] = words[at[k]]; }
+        }
+        printf("\n");
+        if (memcmp(mark, words, sizeof(words))) return 2;    /* and nothing else was written */
+    }
+    /* A flow whose words stayed out of a short heap is left alone. */
+    flows[0].second = NDS_STAGE_GX_NO_WORD; memset(words, 0, sizeof(words)); ndsStageLiveFlow(&workspace);
+    return words[flows[0].shift[0]] || words[flows[0].shift[1] + 1u] || !words[flows[1].second] ? 3 : 0;
+}
+'''
+
+
+def test_the_ponds_words_at_every_frame(tmp_path):
+    """Dream Land's program as it is built: the shifts the frame writes are
+    1/16 texels in 20.12, within a quarter of a texel of the source's tiles, and
+    the opacity is the source's mix in the DS's (alpha + 1) / 32."""
+    import compile_nds_stage_gx as gx
+    packet = gx.stage.generate(ROOT, 'dreamland')
+    (tmp_path / 'stage.gxp').write_bytes(gx.compile_packet(packet, 'dreamland'))
+    (tmp_path / 'flow.c').write_text(FLOW.replace('@CODE@', _host(LIVE, 'ndsStageLiveFlow')))
+    built = subprocess.run([shutil.which('gcc'), '-std=gnu11', '-O1', '-Wall', '-I', str(ROOT / 'include'),
+                            str(tmp_path / 'flow.c'), '-o', str(tmp_path / 'flow.exe')], capture_output=True, text=True)
+    assert built.returncode == 0, built.stderr
+    run = subprocess.run([str(tmp_path / 'flow.exe'), str(tmp_path / 'stage.gxp')], capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    rows = [list(map(int, line.split())) for line in run.stdout.splitlines()]
+    specs = {k: gx.stage.InputSpec(**v) for k, v in gx.stage._resolve_stage('dreamland').o2r_inputs.items()}
+    resources = {spec.file_id: gx.stage.load_o2r(ROOT, spec) for spec in specs.values()}
+    scripts = gx.material_scripts(resources, specs['stage_map'].file_id)
+    for i, (slot, polygon) in enumerate(((2, 0x02000080), (3, 0x03000080))):
+        mobj = (packet.assets[packet.materials[slot].asset_index].asset_id, packet.materials[slot].mobj_offset)
+        sub, ticks = gx.motion.loop(resources, mobj, scripts[mobj])
+        rest = sub.origins(ticks[0])[0]
+        for frame, row in enumerate(rows):
+            values = ticks[frame if frame < 216 else 0]     # past the loop: its start, never past the keys
+            (sa, ta), (sb, tb) = sub.origins(values)
+            *shifts, words = row[5 * i:5 * i + 5]
+            for have, want in zip(shifts, (rest[0] - sa, rest[1] - ta, rest[0] - sb, rest[1] - tb)):
+                assert have % 512 == 0 and abs(have / 4096 - 4 * want) <= 5, (frame, shifts)
+            assert words & ~(31 << 16) == polygon
+            assert abs(((words >> 16 & 31) + 1) / 32 - values['lfrac']) < 0.028, (frame, words)
+
+
 def test_the_generator_accepts_the_stage_sources(monkeypatch):
     """Its closure policies classify every field the stage owners read; a
     build stops on the first that does not, minutes in."""

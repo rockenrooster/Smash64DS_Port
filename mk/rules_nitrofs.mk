@@ -553,7 +553,7 @@ NDS_STAGE_GX_STAGES += pupupusmall yostersmall metal zako last bonus3 \
 	$(foreach f,mario fox donkey samus luigi link yoshi captain kirby pikachu purin ness,bonus1_$(f) bonus2_$(f))
 endif
 NDS_STAGE_GX_FILES := $(foreach stage,$(NDS_STAGE_GX_STAGES),$(NITROFS_DIR)/stages/$(stage).gxp)
-$(NITROFS_DIR)/stages/%.gxp: $(NDS_NATIVE_STAGE_GENERATOR_PREREQ) $(PROJECT_ROOT)/scripts/stages/compile_nds_stage_gx.py
+$(NITROFS_DIR)/stages/%.gxp: $(NDS_NATIVE_STAGE_GENERATOR_PREREQ) $(addprefix $(PROJECT_ROOT)/scripts/stages/,compile_nds_stage_gx.py stage_material_motion.py)
 	@mkdir -p $(dir $@)
 	python "$(PROJECT_ROOT)/scripts/stages/compile_nds_stage_gx.py" --stage $* --output "$@"
 # Three of them carry their ground's actors, from the actors' own packets.
@@ -573,7 +573,7 @@ $(NDS_STAGE_PREVIEWS): $(NDS_P5_SSS_DIR)/sss.json $(NDS_P5_RUNTIME_OUT) \
 endif
 $(NDS_STAGE_PREVIEWS): $(NDS_NATIVE_STAGE_GENERATOR_PREREQ) $(PROJECT_ROOT)/include/reloc_data.h \
 		$(addprefix $(PROJECT_ROOT)/scripts/stages/,generate_stage_previews.py \
-			stage_preview_material.py stage_preview_model.py compile_nds_stage_gx.py)
+			stage_preview_material.py stage_preview_model.py compile_nds_stage_gx.py stage_material_motion.py)
 	@mkdir -p $(dir $@)
 	python "$(PROJECT_ROOT)/scripts/stages/generate_stage_previews.py" --output "$@" $(NDS_STAGE_PREVIEW_ARGS)
 $(OUTPUT).nds: $(NDS_STAGE_PREVIEWS)

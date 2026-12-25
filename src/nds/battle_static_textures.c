@@ -17,11 +17,11 @@ _Static_assert(NDS_BATTLE_STATIC_TEXTURE_KEY_COUNT == 45u,
                "canonical static texture key count changed");
 _Static_assert(NDS_BATTLE_STATIC_TEXTURE_OUTPUT_COUNT == 43u,
                "canonical static texture output count changed");
-/* Every canonical output now stays paletted: PAL16 through sixteen visible
- * colours and PAL256 for the two 70/74-colour Dream Land outputs. */
-_Static_assert(NDS_BATTLE_STATIC_TEXTURE_PAYLOAD_BYTES == 66690u,
+/* Every canonical output stays paletted, PAL16: the two of more colours, Dream
+ * Land's mixed ponds, are two pictures now (2026-12-25). */
+_Static_assert(NDS_BATTLE_STATIC_TEXTURE_PAYLOAD_BYTES == 49036u,
                "canonical static texture payload size changed");
-_Static_assert(NDS_BATTLE_STATIC_TEXTURE_PREPARED_BYTES == 67456u,
+_Static_assert(NDS_BATTLE_STATIC_TEXTURE_PREPARED_BYTES == 50048u,
                "canonical static texture prepared size changed");
 _Static_assert(NDS_BATTLE_STATIC_TEXTURE_PALETTE_BLOCK_BYTES <=
                    NDS_BATTLE_STATIC_TEXTURE_PALETTE_BLOCK_MAX_BYTES,
