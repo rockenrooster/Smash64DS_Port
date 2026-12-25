@@ -72,7 +72,8 @@ MACROS = [
 # Port macros that provably carry no `AObjAnimAdvance`. Anything else still
 # spelled `NDS_FTANIM_*` after expansion fails: a new macro could be hiding
 # an advance from proof 1, which is the one thing this checker must never miss.
-NO_ADVANCE_MACROS = ("NDS_FTANIM_ENSURE", "NDS_FTANIM_TRACKS")
+NO_ADVANCE_MACROS = ("NDS_FTANIM_ENSURE", "NDS_FTANIM_TRACKS",
+                     "NDS_FTANIM_EVENT_LIMIT")  # a number, the runaway guard's
 
 # Locals the port body may read in an arm without assigning it there, with the
 # reason. Keep this EMPTY unless a real one appears -- an entry here is a hole
