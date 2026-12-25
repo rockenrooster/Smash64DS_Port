@@ -2936,6 +2936,7 @@ static void ndsRendererHardwareEntryClearKey(
 static u32 sNdsRendererHardwareTextureCacheNext;
 static u32 sNdsRendererHardwareTextureKeyGeneration;
 static u32 sNdsRendererHardwareFrameSerial;
+u32 gNdsRendererFrame;                  /* the same, for the adapters */
 static const NDSRendererHardwareTextureCacheEntry
     *sNdsRendererHardwareActiveTextureEntry;
 

@@ -325,6 +325,7 @@ u32 ndsRendererHardwareConsumeSubmittedFrame(void)
     ndsRendererRecordTextureKeyPoolUse();
 #endif
     sNdsRendererHardwareFrameSerial++;
+    gNdsRendererFrame = sNdsRendererHardwareFrameSerial;
     return submitted;
 }
 

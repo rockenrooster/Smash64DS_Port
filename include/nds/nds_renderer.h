@@ -1891,6 +1891,8 @@ void ndsRendererCommitSealedPalettes(const NDSDeferredPalettes *sealed);
 /* How many frames drawn before the one being drawn are still to be shown or on
  * the screen: their textures and queued palettes are not replaced while there is
  * another choice. 0 where a frame is drawn after the last one's swap. */
+/* The frames drawn so far. Drawing only: no tick may go by it. */
+extern u32 gNdsRendererFrame;
 void ndsRendererSetFramesBehind(u32 frames);
 void ndsRendererHardwareForgetEngine(void);
 void ndsRendererProfileSetOwner(NDSRendererProfileOwner owner);

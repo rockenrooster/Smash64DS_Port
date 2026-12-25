@@ -1317,12 +1317,10 @@ volatile u32 gNdsStageDLFastLaneFills;
 /* The seed-3 census: the Bob-omb (Sector Z 151, Yoshi's Island 47; one
  * CURRENT_IMAGE MObj). */
 #define NDS_SDL_ROUTE_BOMBHEI 0xebu
-/* Yoshi's Island's capsules and boxes thrashed an 8-slot table (1,231 fills
- * for 1,469 hits a match): the owners are few, but a capsule alone draws three
- * roots, and its header and third root shared a slot under an address-bit
- * index. A multiplicative hash over 64 slots. */
-#define NDS_SDL_ROUTES 64u
-#define NDS_SDL_ROUTE_SHIFT 26u
+/* A list's place is its address's hash, or one of the fifteen behind it. */
+#define NDS_SDL_ROUTES 128u
+#define NDS_SDL_ROUTE_SHIFT 25u
+#define NDS_SDL_ROUTE_REACH 16u
 
 typedef sb32 (*NDSStageDLItemSubmit)(const void *base, u32 bytes,
                                      const NDSRendererConfig *config,
@@ -1450,52 +1448,96 @@ typedef struct NDSStageDLRoute
     u16 asset_id;
     u8 route;
     u8 pad;             /* a baked root's materials; NDS_SDL_ROUTE_NO_RECORD */
+    u32 frame;          /* the last that drew the list (gNdsRendererFrame) */
 } NDSStageDLRoute;
 
 #define NDS_SDL_ROUTE_NO_RECORD 0x80u   /* its owner draws what no record holds */
 
-static NDSStageDLRoute sNdsStageDLRoutes[NDS_SDL_ROUTES];
+/* WHAT WAS DRAWN A MOMENT AGO KEEPS ITS PLACE. A list without a route takes the body's
+ * long way, some 20K ticks, and leaves its route here, and with it the way to its kept
+ * list. Where only one or two places will do for an address, lists that share them throw
+ * each other out in every frame, and all of them go the long way for as long as they are
+ * on the screen. Which ones do depends on where the heap begins, so on every build:
+ * Yoshi's Island's capsules had it, then a Bob-omb and the Race's bumper, and each time
+ * the table was only laid out anew. On 2026-12-25 it was a capsule on Sector Z, whose
+ * three lists and two others went round for three seconds, 107K ticks a frame.
+ *
+ * With 24 lists on the screen seven heaps in ten had such a meeting somewhere, with 40
+ * every one.
+ *
+ * So a list may stand in any of sixteen places, and one that was drawn in this frame or
+ * the last gives its place to nobody: 40 lists always fit, of 60 one is left over in one
+ * heap of 360. The addresses are kept apart, eight to a cache line: a list without a
+ * route only looks (scripts/stages/test_drawing_routes.py). */
+static const Gfx *sNdsStageDLRouteLists[NDS_SDL_ROUTES + NDS_SDL_ROUTE_REACH - 1u];
+static NDSStageDLRoute sNdsStageDLRoutes[NDS_SDL_ROUTES + NDS_SDL_ROUTE_REACH - 1u];
+static NDSStageDLRoute sNdsStageDLRouteNone;
 
-/* P2-6 (2026-10-02): two ways, the hashed slot and its pair. The Race's
- * bumper quad and a Bob-omb list shared a slot and evicted each other on
- * every draw (1,021 fills for 1,021 body submits in 600 frames). Returns the
- * slot holding `dl`, else the hashed one. */
-static inline NDSStageDLRoute *ndsStageDLRouteSlot(const Gfx *dl)
+static inline u32 ndsStageDLRouteHome(const Gfx *dl)
 {
-    const u32 index = ((u32)(uintptr_t)dl * 2654435761u) >>
-        NDS_SDL_ROUTE_SHIFT;
-    NDSStageDLRoute *slot = &sNdsStageDLRoutes[index];
+    return ((u32)(uintptr_t)dl * 2654435761u) >> NDS_SDL_ROUTE_SHIFT;
+}
 
-    if (slot->dl != dl)
+/* The entry of `dl`, or one without a list. */
+static NDSStageDLRoute * __attribute__((noinline, target("arm")))
+ndsStageDLRouteSlot(const Gfx *dl)
+{
+    const u32 home = ndsStageDLRouteHome(dl);
+    u32 at;
+
+    for (at = home; at != (home + NDS_SDL_ROUTE_REACH); at++)
     {
-        NDSStageDLRoute *pair = &sNdsStageDLRoutes[index ^ 1u];
+        const Gfx *const held = sNdsStageDLRouteLists[at];
 
-        if (pair->dl == dl)
+        if (held == dl)
         {
-            return pair;
+            return &sNdsStageDLRoutes[at];
+        }
+        if (held == NULL)
+        {
+            break;              /* a place once taken is never empty again */
         }
     }
-    return slot;
+    return &sNdsStageDLRouteNone;
 }
 
 static void ndsStageDLRouteRecord(const Gfx *dl, NDSRelocLoadedFile *loaded,
                                   u32 root, u32 route)
 {
-    NDSStageDLRoute *slot = ndsStageDLRouteSlot(dl);
+    const u32 home = ndsStageDLRouteHome(dl);
+    NDSStageDLRoute *slot = NULL;
+    u32 oldest = 1u;
+    u32 at;
 
     if ((loaded == NULL) || (loaded->data == NULL))
     {
         return;
     }
-    if ((slot->dl != dl) && (slot->route != NDS_SDL_ROUTE_NONE))
+    for (at = home; at != (home + NDS_SDL_ROUTE_REACH); at++)
     {
-        /* The hashed slot holds another list: take its pair. */
-        slot = &sNdsStageDLRoutes[(u32)(slot - sNdsStageDLRoutes) ^ 1u];
+        const Gfx *const held = sNdsStageDLRouteLists[at];
+        const u32 age = gNdsRendererFrame - sNdsStageDLRoutes[at].frame;
+
+        if ((held == dl) || (held == NULL))
+        {
+            slot = &sNdsStageDLRoutes[at];
+            break;
+        }
+        if (age > oldest)
+        {
+            oldest = age;
+            slot = &sNdsStageDLRoutes[at];
+        }
+    }
+    if (slot == NULL)
+    {
+        return;                 /* all of them are on the screen: this one waits */
     }
     if ((slot->dl != dl) || (slot->route != route))
     {
         NDS_DIAG(gNdsStageDLFastLaneFills++);
     }
+    sNdsStageDLRouteLists[slot - sNdsStageDLRoutes] = dl;
     slot->dl = dl;
     slot->loaded = loaded;
     slot->data = loaded->data;
@@ -1504,6 +1546,7 @@ static void ndsStageDLRouteRecord(const Gfx *dl, NDSRelocLoadedFile *loaded,
     slot->asset_id = (u16)loaded->asset_id;
     slot->route = (u8)route;
     slot->pad = 0u;
+    slot->frame = gNdsRendererFrame;
 }
 
 #include <nds/nds_list_record.h>
@@ -1814,6 +1857,7 @@ static sb32 __attribute__((noinline)) ndsRendererAdapterSubmitStageDLFast(
     {
         return FALSE;
     }
+    route->frame = gNdsRendererFrame;
     switch (route_kind)
     {
     case NDS_SDL_ROUTE_CHARGE_SHOT:
