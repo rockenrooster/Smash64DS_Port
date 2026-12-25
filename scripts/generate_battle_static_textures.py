@@ -8,9 +8,9 @@ renderer, and converts their CI4/RGBA5551 inputs to padded little-endian DS
 RGB5A1 bytes.  Exact metadata is emitted as C while pixels are emitted as one
 NitroFS-ready binary.  Generated pixels are checked with a separate slow oracle.
 
-The two source-initial Pupupu water composites are included for the retained
-frame-0 freeze cut. Natural-lifecycle Whispy mouth/eye and Fox material keys are
-also qualified from complete runtime captures and their pinned source bytes.
+The two pictures that Dream Land's ponds mix are included, a texture each.
+Natural-lifecycle Whispy mouth/eye and Fox material keys are also qualified
+from complete runtime captures and their pinned source bytes.
 Other animated actors, fighter variants, weapons, effects, and shadows remain
 outside this corpus, so this tool cannot claim M4 complete by itself.
 """
@@ -91,14 +91,16 @@ EXPECTED_OUTPUT_COUNT = 43
 # already in. The remaining two exact Dream Land outputs use 84/88 colours and
 # now use lossless PAL256 rather than 16-bit direct colour. The canonical
 # RGB555+A1 oracle remains unchanged while texture VRAM drops another 18,432 B.
-EXPECTED_RESIDENCY_BYTES = 67456
-EXPECTED_PAYLOAD_BYTES = 66690
-EXPECTED_ORACLE_PIXELS = 112384
+# 2026-12-25: those two were the ponds' mixtures (128x128 and 32x64). The stage
+# blends the two pictures itself now: 1,024 B for 18,432.
+EXPECTED_RESIDENCY_BYTES = 50048
+EXPECTED_PAYLOAD_BYTES = 49036
+EXPECTED_ORACLE_PIXELS = 96000
 EXPECTED_PAYLOAD_SHA256 = (
-    "630f8e863d8facbf342da49a2d8184d834e33d005ce976ba527eba9c56e850c9"
+    "ee3e04881e04243b09fcb5526d5feed955363ee152244accf9f5dce7a9469022"
 )
 EXPECTED_METADATA_SHA256 = (
-    "0a8b7d62d2b8dd45559b3b3fe8873eecc05f567f84607d597edbf5cf2e9f0b4e"
+    "553b6adecafd7220e987f5910586878a83c295fdb2c3b8d3b1ba2e0b06627912"
 )
 EXPECTED_INCLUDE_SHA256 = (
     # RE-PINNED 2026-08-05, and it is PURE PROVENANCE. The include stamps the
@@ -126,7 +128,7 @@ EXPECTED_INCLUDE_SHA256 = (
     # 2026-09-23 (P2-2p8 Phase 1 slice 2c): texture-cache contract census
     # provenance only. Replacing the dfbc08e0 census stamp with eed79afb
     # reproduces the previous include hash 5f3faf15 exactly.
-    "c8769a2bc095a102c3619d749e5fea871c4e73036ab64a12fab557a0fbcf631a"
+    "da6abf1ec57b6973fce6bf3df92637b13a811e23d2e35eda890e8b2ee704fe91"
 )
 
 G_SETTIMG = 0xFD
@@ -1049,128 +1051,47 @@ def build_runtime_qualified_water_support_record(
     return record
 
 
-def build_water_records(repo_root: Path) -> list[PreparedRecord]:
-    """Build the two exact source-initial TEXEL0/TEXEL1 water keys."""
-    source = water.load_source_corpus(repo_root)
-    expected_keys = (
-        water.WaterKey(0, 0, 1, 769, 0, 1277, 508,
-                       769, 0, 1277, 508, 114),
-        water.WaterKey(1, 0, 1, 205, 0, 329, 252,
-                       205, 0, 329, 252, 114),
-    )
-    expected_hashes = (
-        "f3a908659547f360ec9d3b79f80aa4c5dca829cdb36975a5d3a59667d1fdf532",
-        "61b0bb44aa30033d0c8e07d924f6b38ddbafa23807692eb16aab194e57457efe",
-    )
-    records: list[PreparedRecord] = []
-    for owner, spec in enumerate(source.specs):
-        state = water.MaterialState(source.bank104.payload, spec)
-        state.tick()
-        frame_key = water.make_key(spec, state)
-        if frame_key != expected_keys[owner]:
-            raise falsify(f"{spec.name}: source-initial water key changed")
-        pixels = water.render_reference(source, spec, frame_key)
-        if sha256(pixels) != expected_hashes[owner]:
-            raise falsify(f"{spec.name}: source-initial water output changed")
+def build_water_records(
+    repo_root: Path, blocks: Sequence[dict[str, object]]
+) -> list[PreparedRecord]:
+    """The two pictures that Dream Land's ponds mix, a texture each.
 
-        render_w1 = 0x00094350 if owner == water.OWNER_LARGE else 0x00094250
-        scroll_w1 = 0x01094250
-        render_tile = TileState(
-            set_seen=True, size_seen=True, format=FMT_CI, size=SIZ_4B,
-            line=2, tmem=0, palette=0,
-            cmt=(render_w1 >> 18) & 3,
-            maskt=(render_w1 >> 14) & 15,
-            shiftt=(render_w1 >> 10) & 15,
-            cms=(render_w1 >> 8) & 3,
-            masks=(render_w1 >> 4) & 15,
-            shifts=render_w1 & 15,
-            uls=frame_key.tile0_uls, ult=frame_key.tile0_ult,
-            lrs=frame_key.tile0_lrs, lrt=frame_key.tile0_lrt,
-            width=spec.width, height=spec.height,
+    The stage draws a pond as two layers and resolves both under one state
+    (ndsRendererNativeStageResolveLayer, src/nds/nds_renderer_native_owners.c):
+    TEXEL0 * SHADE in one cycle, an alpha that reads no texel, and the tile as
+    one period of its masks. The mixtures themselves were here until 2026-12-25,
+    128x128 and 32x64 texels in 256 colours.
+    """
+    images = census.load_o2r(repo_root, census.O2R_INPUTS["stage_images"])
+    records = []
+    for tile_index, picture in enumerate(water.TEXTURE_OFFSETS[:2]):
+        tmem, load_tile = (0, LOAD_TILE) if tile_index == 0 else (64, 6)
+        image = census.PointerRef(images.file_id, picture)
+        state = DisplayState(
+            image=image, image_format=FMT_CI, image_size=SIZ_16B, image_width=1,
+            tlut_image=census.PointerRef(images.file_id, water.PALETTE_OFFSET),
+            tlut_count=16,
+            texture_seen=True, texture_on=True, texture_tile=tile_index,
+            combine_seen=True, combine_w0=0xFC127E24, combine_w1=0xFFFFFDFE,
+            othermode_l=0x0C193048,
         )
-        scroll_tile = TileState(
-            set_seen=True, size_seen=True, format=FMT_CI, size=SIZ_4B,
-            line=2, tmem=64, palette=0,
-            cmt=(scroll_w1 >> 18) & 3,
-            maskt=(scroll_w1 >> 14) & 15,
-            shiftt=(scroll_w1 >> 10) & 15,
-            cms=(scroll_w1 >> 8) & 3,
-            masks=(scroll_w1 >> 4) & 15,
-            shifts=scroll_w1 & 15,
-            uls=frame_key.tile1_uls, ult=frame_key.tile1_ult,
-            lrs=frame_key.tile1_lrs, lrt=frame_key.tile1_lrt,
-            width=spec.width, height=spec.height,
+        state.tiles[LOAD_TILE] = TileState(set_seen=True)
+        state.tiles[tile_index] = TileState(
+            set_seen=True, size_seen=True, format=FMT_CI, size=SIZ_4B, line=2,
+            tmem=tmem, masks=5, maskt=5, lrs=31 << 2, lrt=31 << 2,
+            width=32, height=32,
         )
-        fields = {name: 0 for name in census.EXPECTED_KEY_FIELDS}
-        fields.update(
-            image=water.TEXTURE_OFFSETS[frame_key.texture0],
-            image_format=FMT_CI, image_size=SIZ_16B, image_width=1,
-            tlut_image=water.PALETTE_OFFSET, tlut_count=16,
-            data_layout=DATA_LAYOUT_O2R_WORD_SWAPPED,
-            format=FMT_CI, size=SIZ_4B,
-            width=spec.width, height=spec.height,
-            render_tile=0, render_tmem=0, render_palette=0,
-            render_tile_cms=render_tile.cms,
-            render_tile_cmt=render_tile.cmt,
-            render_tile_masks=render_tile.masks,
-            render_tile_maskt=render_tile.maskt,
-            render_tile_shifts=render_tile.shifts,
-            render_tile_shiftt=render_tile.shiftt,
-            load_tile=7, load_uls=0, load_ult=0,
-            load_lrs=255, load_dxt=1024, load_texels=256,
-            tile_uls=render_tile.uls, tile_ult=render_tile.ult,
-            tile_lrs=render_tile.lrs, tile_lrt=render_tile.lrt,
-            line=render_tile.line,
-            flags=(TILE_RENDER_SEEN | TILE_LOAD_SEEN |
-                   tile_flags(render_tile) | (LOAD_KIND_BLOCK << 8)),
-            texel1_image=water.TEXTURE_OFFSETS[frame_key.texture1],
-            texel1_image_format=FMT_CI,
-            texel1_image_size=SIZ_16B, texel1_image_width=1,
-            texel1_load_kind=LOAD_KIND_BLOCK,
-            texel1_render_tmem=scroll_tile.tmem,
-            texel1_render_line=scroll_tile.line,
-            texel1_render_palette=scroll_tile.palette,
-            texel1_render_tile_cms=scroll_tile.cms,
-            texel1_render_tile_cmt=scroll_tile.cmt,
-            texel1_render_tile_masks=scroll_tile.masks,
-            texel1_render_tile_maskt=scroll_tile.maskt,
-            texel1_render_tile_shifts=scroll_tile.shifts,
-            texel1_render_tile_shiftt=scroll_tile.shiftt,
-            texel1_load_tile=6, texel1_load_uls=0, texel1_load_ult=0,
-            texel1_load_lrs=255, texel1_load_dxt=1024,
-            texel1_load_texels=256,
-            texel1_tile_uls=scroll_tile.uls,
-            texel1_tile_ult=scroll_tile.ult,
-            texel1_tile_lrs=scroll_tile.lrs,
-            texel1_tile_lrt=scroll_tile.lrt,
-            prim_lod_fraction=frame_key.fraction,
-            combine_w0=water.COMBINE_W0,
-            combine_w1=water.COMBINE_W1,
-        )
-        words = tuple(int(fields[name]) for name in census.EXPECTED_KEY_FIELDS)
-        canonical_key = {
-            "image_asset_id": source.bank103.file_id,
-            "tlut_asset_id": source.bank103.file_id,
-            "texel1_asset_id": source.bank103.file_id,
-            "key_words": words,
-        }
-        records.append(
-            PreparedRecord(
-                owner_mask=1 << 2,
-                image=census.PointerRef(source.bank103.file_id, words[0]),
-                tlut_image=census.PointerRef(source.bank103.file_id, words[4]),
-                source_block=census.PointerRef(source.bank103.file_id, words[0]),
-                key_words=words,
-                logical_width=spec.width, logical_height=spec.height,
-                upload_width=spec.width, upload_height=spec.height,
-                pixels=pixels,
-                key_sha256=sha256(json.dumps(
-                    canonical_key, sort_keys=True, separators=(",", ":")
-                ).encode("ascii")),
-                sites={0x22C8 if owner == water.OWNER_LARGE else 0x2380},
-                output_sha256=sha256(pixels),
+        state.loads = [
+            LoadState(
+                image=image, image_format=FMT_CI, image_size=SIZ_16B,
+                image_width=1, load_kind=LOAD_KIND_BLOCK, load_tile=load_tile,
+                load_uls=0, load_ult=0, load_lrs=255, load_dxt=1024,
+                load_texels=256, load_tmem=tmem,
             )
-        )
+        ]
+        record = capture_record(1 << 2, 0x22C8, state, images, blocks)
+        record.sites.add(0x2380)
+        records.append(record)
     return records
 
 
@@ -2546,13 +2467,13 @@ def generate(repo_root: Path) -> GeneratedArtifacts:
         raise falsify(
             f"static owner mask 0x{owner_union:x} != 0x{expected_owner_union:x}"
         )
-    records.extend(build_water_records(repo_root))
     water_manifest = manifest["water"]
     if not isinstance(water_manifest, dict):
         raise falsify("source census lost water ownership")
     water_blocks = water_manifest["source_blocks"]
     if not isinstance(water_blocks, list):
         raise falsify("source census lost water source blocks")
+    records.extend(build_water_records(repo_root, water_blocks))
     records.append(
         build_runtime_qualified_water_support_record(repo_root, water_blocks)
     )

@@ -18,7 +18,11 @@
  *
  * THE GROUND ACTORS the program carries (compile_nds_stage_gx.py, ACTORS) are
  * watched the same way: Yoshi's Island's three clouds, Congo Jungle's barrel
- * and Mushroom Kingdom's two Piranha Plants. */
+ * and Mushroom Kingdom's two Piranha Plants.
+ *
+ * THE FLOWS (Dream Land's ponds) are two layers of one run that move over each
+ * other. Where the source's material script has them stands in the program, by
+ * the frame that the material is at. */
 
 #include <nds/nds_arm_fixed.h>
 #include <nds/nds_stage_gx.h>
@@ -692,6 +696,47 @@ ndsStageLivePut16(u32 *to, const NDSRendererMatrix20p12 *from)
 #endif
 }
 
+/* The flows' shifts and the second layers' opacity, between two keys. */
+static void __attribute__((noinline, target("arm")))
+ndsStageLiveFlow(const NDSRendererAdapterNativeStageWorkspace *workspace)
+{
+    const NDSStageGxFlow *flow = gNdsStageGxProgram.flows;
+    const NDSStageGxFlow *const end = flow + gNdsStageGxProgram.flow_count;
+    u32 *const words = gNdsStageGxProgram.words;
+
+    for (; flow != end; flow++)
+    {
+        const NDSStageGxFlowKey *key = &gNdsStageGxProgram.flow_keys[flow->first_key];
+        u32 frame = (u32)(s32)workspace->material_mobjs[flow->material]->anim_frame;
+        s32 cover;
+        s32 part;
+        u32 layer;
+
+        if (flow->second == NDS_STAGE_GX_NO_WORD)
+        {
+            continue;
+        }
+        frame = (frame < flow->period) ? frame : 0u;
+        key += frame / NDS_STAGE_GX_FLOW_STEP;
+        part = (s32)(frame % NDS_STAGE_GX_FLOW_STEP);
+        for (layer = 0u; layer < 2u; layer++)
+        {
+            u32 *const shift = &words[flow->shift[layer]];
+
+            /* 1/16 texels in the matrix's 20.12. */
+            shift[0] = (u32)((key[0].s[layer] * (s32)NDS_STAGE_GX_FLOW_STEP +
+                              (key[1].s[layer] - key[0].s[layer]) * part) *
+                             (4096 / (s32)NDS_STAGE_GX_FLOW_STEP));
+            shift[1] = (u32)((key[0].t[layer] * (s32)NDS_STAGE_GX_FLOW_STEP +
+                              (key[1].t[layer] - key[0].t[layer]) * part) *
+                             (4096 / (s32)NDS_STAGE_GX_FLOW_STEP));
+        }
+        cover = key[0].cover +
+            (((key[1].cover - key[0].cover) * part) / (s32)NDS_STAGE_GX_FLOW_STEP);
+        words[flow->second] = flow->polygon | ((u32)((cover + 128) >> 8) << 16);
+    }
+}
+
 /* Each segment's camera: view x projection in hardware units (its last row
  * over 256), a painter's with no z column. */
 static void __attribute__((noinline, target("arm")))
@@ -914,6 +959,10 @@ static sb32 ndsStageLiveFrame(NDSRendererAdapterNativeStageWorkspace *workspace,
     }
 #endif
     ndsStageLiveFaceBoards(look);
+    if (gNdsStageGxProgram.flow_count != 0u)
+    {
+        ndsStageLiveFlow(workspace);
+    }
     rolled = (look->m[1][0] != 0) ? 1u : 0u;
     if ((rolled | sNdsStageLive.rolled) != 0u)
     {

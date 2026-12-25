@@ -1313,6 +1313,10 @@
           "classification": "immutable_generation"
         },
         {
+          "access": "second.poly_fmt",
+          "classification": "callback_visible_mutation_output"
+        },
+        {
           "access": "stats.blend_color",
           "classification": "live_camera_independent"
         },

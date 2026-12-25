@@ -582,6 +582,7 @@ SOURCE_CLOSURE_POLICIES = (
                 prepared.texture_params prepared.texture_width
                 prepared.textured prepared_dense.near_inside
                 prepared_dense.packed_color prepared_dense.s prepared_dense.t
+                second.poly_fmt
                 """,
             ),
         },
