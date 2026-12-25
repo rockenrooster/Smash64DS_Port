@@ -669,8 +669,8 @@ SOURCE_CLOSURE_POLICIES = (
                 render_tile.masks render_tile.maskt render_tile.palette
                 render_tile.set_seen render_tile.shifts render_tile.shiftt
                 render_tile.size render_tile.tmem render_tile.uls
-                render_tile.ult render_tile.width stats.env_color
-                stats.hardware_texture_format
+                render_tile.ult render_tile.width stats.blend_color
+                stats.env_color stats.hardware_texture_format
                 stats.hardware_texture_height stats.hardware_texture_ready_count
                 stats.hardware_texture_upload_count stats.hardware_texture_width
                 stats.othermode_l stats.prim_color stats.prim_lod_fraction

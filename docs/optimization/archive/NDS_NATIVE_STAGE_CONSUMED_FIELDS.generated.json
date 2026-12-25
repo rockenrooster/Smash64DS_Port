@@ -1759,6 +1759,10 @@
           "classification": "callback_visible_mutation_output"
         },
         {
+          "access": "stats.blend_color",
+          "classification": "live_camera_independent"
+        },
+        {
           "access": "stats.env_color",
           "classification": "live_camera_independent"
         },
