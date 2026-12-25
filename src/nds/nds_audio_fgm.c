@@ -2048,17 +2048,45 @@ static u32 ndsAudioFgmActiveChannels(void)
 /* THE MIXER'S ROOM (2026-12-25; the owner: hit sounds crackle in a busy match).
  * The DS adds up its channels and cuts what is more than 16 bits. A sound at full
  * volume in the middle takes half of that on each side, and with four fighters and
- * items five to eight of them sound at once: the sum was cut 7 to 14 times a minute,
- * for 1 to 7 ms and by up to 4 dB. So a sound that starts while more than two others
- * sound starts lower, by how many they are; a fade keeps the factor. In 128ths, by
- * the number of the others, the music (two channels of its own) not among them. */
-static const u8 kNdsAudioFgmCrowdGain[NDS_AUDIO_FGM_CHANNEL_COUNT] = {
-    128u, 128u, 128u, 112u, 96u, 84u, 76u, 70u,
-    64u, 64u, 64u, 64u, 64u, 64u, 64u, 64u
+ * items five to eight of them sound at once: the sum was cut 7 to 16 times a minute,
+ * for up to 7 ms and by up to 4 dB. A hit is loud at its beginning: two at full
+ * volume in one instant are enough, and eight that fade away are not. So a new sound
+ * starts lower by how loud and how young the others are (each counts twice in its
+ * first 50 ms, once up to 150, not after that), and a fade keeps the factor. One
+ * other leaves it alone; the music, far below them, does not count.
+ * Worked out on four logged matches, every channel by itself: 861 samples cut in 34
+ * places, 144 with this, the loud tenth 1.1 dB lower. In 128ths, by the others. */
+static const u8 kNdsAudioFgmCrowdGain[] = {
+    128u, 128u, 104u, 90u, 79u, 70u, 64u, 59u, 55u, 51u
 };
+#define NDS_AUDIO_FGM_CROWD_NEW (BUS_CLOCK / 20u)
+#define NDS_AUDIO_FGM_CROWD_YOUNG ((BUS_CLOCK / 20u) * 3u)
 static u8 sNdsAudioFgmChannelGain[NDS_AUDIO_FGM_CHANNEL_COUNT];
+static u8 sNdsAudioFgmChannelLevel[NDS_AUDIO_FGM_CHANNEL_COUNT];
 /* Lab: 1 plays every sound at its own volume. */
 volatile u32 gNdsAudioFgmCrowdOff __attribute__((used));
+
+/* The factor of a sound that starts now, while these channels sound. */
+static u32 ndsAudioFgmCrowdGain(u32 busy, u32 now)
+{
+    u32 crowd = 63u;
+    u32 i;
+
+    for (i = 0u; i < NDS_AUDIO_FGM_CHANNEL_COUNT; i++)
+    {
+        const u32 age = now - sNdsAudioFgmChannelStartTicks[i];
+
+        if (((busy & ~NDS_BGM_HW_CHANNEL_MASK & (1u << i)) != 0u) &&
+            (age < NDS_AUDIO_FGM_CROWD_YOUNG))
+        {
+            crowd += (u32)sNdsAudioFgmChannelLevel[i] <<
+                ((age < NDS_AUDIO_FGM_CROWD_NEW) ? 1u : 0u);
+        }
+    }
+    crowd /= 127u;
+    return kNdsAudioFgmCrowdGain[(crowd < sizeof(kNdsAudioFgmCrowdGain)) ?
+        crowd : (sizeof(kNdsAudioFgmCrowdGain) - 1u)];
+}
 
 static void ndsAudioFgmSetChannelVolume(s32 channel, u32 volume)
 {
@@ -2081,30 +2109,26 @@ static s32 ndsAudioFgmPlaySample(const void *data, u32 data_bytes, u16 freq,
                                  u16 loop_point_words)
 {
     u32 busy = ndsAudioFgmActiveChannels() | NDS_BGM_HW_CHANNEL_MASK;
-    u32 channel = NDS_AUDIO_FGM_CHANNEL_COUNT;
-    u32 others = 0u;
-    u32 i;
+    u32 channel;
+    u32 gain;
 
-    for (i = NDS_AUDIO_FGM_CHANNEL_COUNT; i-- != 0u; )
+    for (channel = 0u; channel < NDS_AUDIO_FGM_CHANNEL_COUNT; channel++)
     {
-        if ((busy & (1u << i)) == 0u)
+        if ((busy & (1u << channel)) == 0u)
         {
-            channel = i;
-        }
-        else if ((NDS_BGM_HW_CHANNEL_MASK & (1u << i)) == 0u)
-        {
-            others++;
+            break;
         }
     }
     if (channel >= NDS_AUDIO_FGM_CHANNEL_COUNT)
     {
         return -1;
     }
-    sNdsAudioFgmChannelGain[channel] = (gNdsAudioFgmCrowdOff == 0u) ?
-        kNdsAudioFgmCrowdGain[others] : 128u;
+    gain = (gNdsAudioFgmCrowdOff == 0u) ?
+        ndsAudioFgmCrowdGain(busy, cpuGetTiming()) : 128u;
+    sNdsAudioFgmChannelGain[channel] = (u8)gain;
+    sNdsAudioFgmChannelLevel[channel] = (u8)((volume * gain) >> 7);
     /* (11 bits, what 128 of 128 and volume << 4 are) */
-    soundPreparePcm(channel | SOUND_START,
-                    ((u32)volume * sNdsAudioFgmChannelGain[channel]) >> 3, pan,
+    soundPreparePcm(channel | SOUND_START, (volume * gain) >> 3, pan,
                     soundTimerFromHz(freq),
                     (loop != FALSE) ? SoundMode_Repeat : SoundMode_OneShot,
                     SoundFmt_ImaAdpcm, data, loop_point_words,

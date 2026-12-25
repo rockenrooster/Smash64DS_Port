@@ -18,54 +18,66 @@ STUB = r'''
 typedef uint32_t u32; typedef int32_t s32; typedef uint16_t u16; typedef uint8_t u8; typedef int32_t sb32;
 #define FALSE 0
 #define SOUND_START 0x100u
+#define BUS_CLOCK 33513982u
 #define NDS_BGM_HW_CHANNEL_MASK 0xc000u
+#define NDS_AUDIO_FGM_CHANNEL_COUNT 16u
 enum { SoundMode_Repeat, SoundMode_OneShot, SoundFmt_ImaAdpcm };
-static u32 busy_now, sNdsAudioFgmChannelStartTicks[16], sNdsAudioFgmRecentStartMask, started, loud, kept;
+static u32 busy_now, now_ms, sNdsAudioFgmChannelStartTicks[16], sNdsAudioFgmRecentStartMask, loud, kept;
 static u32 ndsAudioFgmActiveChannels(void) { return busy_now; }
-static u32 cpuGetTiming(void) { return 0u; } static u32 soundTimerFromHz(u32 hz) { return hz; }
+static u32 cpuGetTiming(void) { return (u32)(((uint64_t)now_ms * BUS_CLOCK) / 1000u); }
+static u32 soundTimerFromHz(u32 hz) { return hz; }
 static void soundPreparePcm(u32 ch, u32 vol, u32 pan, u32 timer, u32 mode, u32 fmt, const void *d, u32 loop, u32 len)
-{ (void)pan; (void)timer; (void)mode; (void)fmt; (void)d; (void)loop; (void)len; started = ch & 15u; loud = vol; }
+{ (void)ch; (void)pan; (void)timer; (void)mode; (void)fmt; (void)d; (void)loop; (void)len; loud = vol; }
 static void soundSetVolume(u32 ch, u8 vol) { (void)ch; kept = vol; }
 '''
 MAIN = r'''
+static int play(u32 ms, u32 volume)
+{
+    int ch;
+
+    now_ms = ms; loud = 9999u; kept = 0u;
+    ch = (int)ndsAudioFgmPlaySample(NULL, 0u, 1u, (u8)volume, 64u, FALSE, 0u);
+    if (ch >= 0) { busy_now |= 1u << ch; ndsAudioFgmSetChannelVolume(ch, 100u); }
+    printf("%d:%u:%u ", ch, loud, kept);
+    return ch;
+}
 int main(void)
 {
-    u32 n;
+    u32 i;
 
-    for (n = 0u; n <= 14u; n++)
-    {
-        s32 ch;
-
-        busy_now = (1u << n) - 1u; started = 99u;
-        ch = ndsAudioFgmPlaySample(NULL, 0u, 1u, 127u, 64u, FALSE, 0u);
-        if (ch >= 0) ndsAudioFgmSetChannelVolume(ch, 100u);
-        printf("%d %u %u %u\n", (int)ch, started, loud, kept);
-    }
-    gNdsAudioFgmCrowdOff = 1u; busy_now = 0xffu; (void)ndsAudioFgmPlaySample(NULL, 0u, 1u, 127u, 64u, FALSE, 0u); printf("off %u\n", loud);
+    busy_now = 0xc000u;
+    play(1000u, 127u); play(1100u, 127u); play(1400u, 127u); printf("\n");         /* one, one young other, two old ones */
+    busy_now = 0xc000u; play(2000u, 127u); play(2000u, 127u); play(2000u, 127u); printf("\n"); /* three in one instant */
+    busy_now = 0xc000u; play(3000u, 30u); play(3000u, 30u); play(3000u, 127u); printf("\n");   /* two quiet ones leave it alone */
+    busy_now = 0xc000u; for (i = 0u; i < 15u; i++) play(4000u, 127u); printf("\n");            /* until no channel is free */
+    busy_now = 0xc000u; gNdsAudioFgmCrowdOff = 1u; play(5000u, 127u); play(5000u, 127u); play(5000u, 127u); printf("\n");
     return 0;
 }
 '''
+FULL = 127 << 4
 
 
 class FgmCrowdTest(unittest.TestCase):
     def test_a_sound_among_many(self):
-        gain = re.search(r'static const u8 kNdsAudioFgmCrowdGain.*?gNdsAudioFgmCrowdOff[^\n]*\n', FGM, re.S)[0]
-        code = STUB + '#define NDS_AUDIO_FGM_CHANNEL_COUNT 16u\n' + gain + \
-            '\n'.join(function(FGM, n) for n in ('ndsAudioFgmSetChannelVolume', 'ndsAudioFgmPlaySample')) + MAIN
+        words = re.search(r'static const u8 kNdsAudioFgmCrowdGain.*?gNdsAudioFgmCrowdOff[^\n]*\n', FGM, re.S)[0]
+        code = STUB + words + '\n'.join(function(FGM, n) for n in (
+            'ndsAudioFgmCrowdGain', 'ndsAudioFgmSetChannelVolume', 'ndsAudioFgmPlaySample')) + MAIN
         with tempfile.TemporaryDirectory() as folder:
             source, exe = Path(folder) / 'crowd.c', Path(folder) / 'crowd.exe'
             source.write_text(code, encoding='utf-8')
             built = subprocess.run(['gcc', '-std=gnu11', str(source), '-o', str(exe)], capture_output=True, text=True)
             self.assertEqual(built.returncode, 0, built.stderr[:2000])
-            out = subprocess.run([str(exe)], capture_output=True, text=True, timeout=60).stdout.split('\n')
-        rows = [[int(x) for x in line.split()] for line in out[:15]]
-        self.assertEqual([r[0] for r in rows], list(range(14)) + [-1], 'the lowest free one, never the music\'s')
-        self.assertEqual([r[2] for r in rows[:3]], [127 << 4] * 3, 'up to two others: at its own volume')
-        self.assertEqual([r[3] for r in rows[:3]], [100] * 3)
-        louds = [r[2] for r in rows[:14]]
+            out = subprocess.run([str(exe)], capture_output=True, text=True, timeout=60).stdout.strip().split('\n')
+        apart, at_once, quiet, many, off = [[tuple(int(x) for x in s.split(':')) for s in line.split()] for line in out]
+        self.assertEqual(apart, [(0, FULL, 100), (1, FULL, 100), (2, FULL, 100)])
+        self.assertEqual([s[1] for s in at_once], [FULL, (127 * 104) >> 3, (127 * 79) >> 3])
+        self.assertEqual([s[2] for s in at_once], [100, 81, 61], 'a fade keeps the factor')
+        self.assertEqual([s[1] for s in quiet][2], FULL)
+        self.assertEqual([s[0] for s in many], list(range(14)) + [-1], "never the music's channels")
+        louds = [s[1] for s in many[:14]]
         self.assertEqual(louds, sorted(louds, reverse=True))
-        self.assertEqual((louds[-1], rows[13][3]), (127 * 8, 50), 'half at the least, and its fade with it')
-        self.assertEqual(out[15], f'off {127 << 4}')
+        self.assertEqual(louds[-1], (127 * 51) >> 3)
+        self.assertEqual([s[1] for s in off], [FULL] * 3)
 
 
 if __name__ == '__main__':
