@@ -16,6 +16,7 @@ head of each joint, then its triangles.
   FTPARTS_FLAG_NOFOG it is that colour alone, whatever its texture and light.
 """
 import struct
+from collections import Counter
 from dataclasses import dataclass
 from types import SimpleNamespace
 
@@ -158,9 +159,10 @@ class Walk:
                     self.run(target, depth + 1)
                 elif w1 >> 24 == SEGMENT_MATERIAL:
                     index = (w1 & 0xFFFFFF) // 8
-                    if index >= len(self.materials):
+                    if index < len(self.materials):
+                        self.materials[index].apply(s)
+                    elif not self.dark:         # (Meta Knight's joints lack Jigglypuff's materials.)
                         raise BonesError(f'{self.fighter.name}: material {index} of {len(self.materials)}')
-                    self.materials[index].apply(s)
                 else:
                     raise BonesError(f'{self.fighter.name}: a list at {w1:#x}')
                 if w0 >> 16 & 0xFF:
@@ -293,7 +295,7 @@ def commands(walk, form):
     if len(slots) > 30:
         raise BonesError('more matrices than the engine keeps')
     write = lists.Emitter.position
-    pen = type('Pen', (), {'corner': form})()
+    pen = SimpleNamespace(corner=form)
     out = []
     order = sorted(set(joint for joint, runs in walk.joints.items() if any(run.triangles for run in runs)) | foreign)
     for joint in order:
@@ -314,7 +316,7 @@ def commands(walk, form):
                     keys = sorted({c for t in triangles for c in t}, key=lambda c: (c.place, c.texel or 0, c.colour))
                     number = {c: i for i, c in enumerate(keys)}
                     groups += [(kind, [keys[i] for i in ids]) for kind, ids in
-                               owners._stripify_run([tuple(number[c] for c in t) for t in triangles], 2)]
+                               strips([tuple(number[c] for c in t) for t in triangles])]
             kind = None
             for want, corners in groups:
                 if want != 0 or kind != 0:
@@ -332,6 +334,31 @@ def commands(walk, form):
                 root.append((lists.MTX_RESTORE, (slots[joint],)))
         out.append((joint, root))
     return out
+
+
+def strips(triangles):
+    """owners._stripify_run's groups, with every triangle wound as in the source. It takes
+    a mesh for wound one way throughout: a triangle that is wound against its neighbours
+    (Wolf, King Dedede, the piano) comes out of a strip turned, and stands alone here."""
+    alone = []
+    while True:
+        groups = owners._stripify_run(triangles, 2)
+        made = Counter()
+        for kind, ids in groups:
+            made.update(turned(t) for t in (
+                [(ids[n], ids[n + 1], ids[n + 2]) if n % 2 == 0 else (ids[n + 1], ids[n], ids[n + 2]) for n in range(len(ids) - 2)]
+                if kind == STRIP else [tuple(ids)]))
+        against = Counter(turned(t) for t in triangles) - made
+        if not against:
+            return groups + [(0, list(t)) for t in alone]
+        rest = []
+        for t in triangles:
+            if against[turned(t)] > 0:
+                against[turned(t)] -= 1
+                alone.append(t)
+            else:
+                rest.append(t)
+        triangles = rest
 
 
 def split(triangles, joint):
@@ -466,6 +493,11 @@ def sets(fighter):
         walks = [Walk(fighter, table, c, number == 1, shared) for c in fighter.costumes]
         form = form_of(walks)
         whole = [commands(w, form) for w in walks]
+        pen = SimpleNamespace(corner=form)
+        want = Counter(turned(tuple((c.joint, lists.Emitter.position(pen, tuple(16 * v for v in c.place))[1]) for c in t))
+                       for runs in walks[0].joints.values() for run in runs for t in run.triangles)
+        if Counter(turned(tuple(c[:2] for c in t)) for t in drawn(whole[0])) != want:
+            raise BonesError(f'{fighter.name}: set {number + 1} draws other triangles than the source')
         folded = fold(whole)
         short = shorten(folded)
         if drawn(short) != drawn(folded):

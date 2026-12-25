@@ -603,7 +603,8 @@ $(NDS_FIGHTER_PREVIEWS): $(NDS_FTANIM_STREAM_ASSET) $(NDS_P4_ANIM_STREAM) \
 $(OUTPUT).nds: $(NDS_FIGHTER_PREVIEWS)
 endif
 # The bones an electric hit shows, a fighter's finished lists and pictures in one
-# span, and which span is whose (src/port/renderer_fighter_bones.c): the source's twelve.
+# span, and which span is whose (src/port/renderer_fighter_bones.c): the source's twelve
+# and the enabled contents.
 NDS_FIGHTER_BONES := $(NITROFS_DIR)/fighters/bones.bin
 NDS_FIGHTER_BONES_ROWS := nds_fighter_bones.generated.h
 $(NDS_FIGHTER_BONES) $(NDS_FIGHTER_BONES_ROWS) &: \
@@ -614,10 +615,14 @@ $(NDS_FIGHTER_BONES) $(NDS_FIGHTER_BONES_ROWS) &: \
 			generate_fighter_previews.py fighter_preview_lists.py fighter_preview_source.py \
 			fighter_list_emitter.py generate_nds_native_owners.py fighter_production_manifest.json) \
 		$(addprefix $(PROJECT_ROOT)/scripts/stages/,stage_preview_material.py stage_preview_model.py) \
-		$(addprefix $(PROJECT_ROOT)/scripts/p4/,p4_admission.py p4_native_owner.py ft_layout.py remix_rom.py)
+		$(addprefix $(PROJECT_ROOT)/scripts/p4/,p4_admission.py p4_contents.py p4_native_owner.py \
+			ft_layout.py remix_rom.py contents.json) \
+		$(foreach name,$(NDS_P4_ENABLED),$(NDS_P4_GEN)/$(name)/nds_p4_$(name).generated.c) \
+		$(NDS_P4_EXPORT_FILES) $(wildcard $(PROJECT_ROOT)/scripts/p4/owners/*.json)
 	@mkdir -p $(dir $(NDS_FIGHTER_BONES))
 	python "$(PROJECT_ROOT)/scripts/fighters/generate_fighter_bones.py" --output "$(NDS_FIGHTER_BONES)" \
-		--rows "$(NDS_FIGHTER_BONES_ROWS)"
+		--rows "$(NDS_FIGHTER_BONES_ROWS)" --contents "$(NDS_P4_ENABLED)" \
+		--generated "$(NDS_P4_GEN)" --export-root "$(NDS_P4_EXPORT)"
 scene_backend.o: $(NDS_FIGHTER_BONES_ROWS)
 $(OUTPUT).nds: $(NDS_FIGHTER_BONES)
 # Under src/nds/generated/ because that whole directory is gitignored (.gitignore
