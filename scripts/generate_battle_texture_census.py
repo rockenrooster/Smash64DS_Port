@@ -774,7 +774,7 @@ def parse_renderer_contract(repo_root: Path) -> dict[str, object]:
         "_Static_assert(sizeof(NDSRendererHardwareTextureKey) == 236u",
         "return (memcmp(a, b, sizeof(*a)) == 0) ? TRUE : FALSE;",
         "#define NDS_RENDERER_HW_TEXTURE_CACHE_COUNT 254u",
-        "#define NDS_RENDERER_HW_TEXTURE_STATIC_COUNT 45u",
+        "#define NDS_RENDERER_HW_TEXTURE_STATIC_COUNT NDS_BATTLE_STATIC_TEXTURE_SLOT_COUNT",
         "u32 key_hash;",
         "sNdsRendererHardwareTextureIdentPool[NDS_RENDERER_HW_TEXTURE_DYNAMIC_COUNT]",
         "_Static_assert(sizeof(NDSRendererHardwareTextureIdent) == 20u",

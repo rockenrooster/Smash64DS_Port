@@ -645,7 +645,7 @@ static inline void ndsRendererHardwareWriteFighterVertex16Words(u32 xy, u32 z)
  * differed, and the admission's lab census proved the admission tables
  * collision-free (artifacts/performance/2026-09-23_p2-2p8-phase1-slice2c). */
 #define NDS_RENDERER_HW_TEXTURE_CACHE_COUNT 254u
-#define NDS_RENDERER_HW_TEXTURE_STATIC_COUNT 45u
+#define NDS_RENDERER_HW_TEXTURE_STATIC_COUNT NDS_BATTLE_STATIC_TEXTURE_SLOT_COUNT
 #define NDS_RENDERER_HW_TEXTURE_DYNAMIC_COUNT \
     (NDS_RENDERER_HW_TEXTURE_CACHE_COUNT - NDS_RENDERER_HW_TEXTURE_STATIC_COUNT)
 #define NDS_RENDERER_HW_TEXTURE_LOOKUP_COUNT 512u
