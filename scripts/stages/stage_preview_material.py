@@ -265,8 +265,10 @@ class Rdp:
         """ndsRendererHardwarePrimEnvTexel0BlendMode."""
         if not self.combine_count:
             return BLEND_NONE
-        passes = self.cycle(True) == ((C_COMBINED, C_ZERO_AB, C_SHADE, C_ZERO_D),
-                                      (A_ZERO, A_ZERO, A_ZERO, A_COMBINED))
+        passes = self.cycle(True) in (((C_COMBINED, C_ZERO_AB, C_SHADE, C_ZERO_D),
+                                       (A_ZERO, A_ZERO, A_ZERO, A_COMBINED)),
+                                      ((C_ZERO_AB, C_ZERO_AB, C_ZERO_C, C_COMBINED),
+                                       (A_ZERO, A_ZERO, A_ZERO, A_COMBINED)))
         colour, alpha = self.cycle(self.two_cycle and not passes)
         if colour == (C_PRIM, C_ENV, C_TEXEL0, C_ENV):
             return {(A_TEXEL0, A_ZERO, A_PRIM, A_ZERO): BLEND_PRIM_ALPHA,

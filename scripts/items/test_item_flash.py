@@ -50,7 +50,15 @@ static u32 generations, number = 8u;
 static u32 ndsRendererNextPolyId(void) { return number++; }
 #define ndsRendererOwnerTexMemoKeyMatches(way, id, stats) ((void)(way), (void)(id), 1)
 #define ndsRendererHardwareUseTexture(stats) ((stats)->textured)
-#define ndsRendererHardwareBindTextureOwnerMemo(a, b, c, d, e) ((void)(a), (void)(b), 1)
+typedef struct { u32 texFormat; } gl_texture_data;
+static gl_texture_data picture;
+static void *pictures[4] = { &picture, &picture, &picture, &picture };
+static struct { struct { void **data; } texturePtrs; } glGlobalData = { { pictures } };
+#define NDS_FTR_CARVE_IS_NAME(name) 0
+#define NDS_RENDERER_POLY_ID_MASK 63u
+#define ndsRendererTextureIsSoft(format) ((format) != 0u)
+static u32 sNdsRendererHardwareSoftEdges, asked;
+#define ndsRendererHardwareBindTextureOwnerMemo(a, b, c, d, e) ((void)(a), (void)(b), asked = sNdsRendererHardwareSoftEdges, 1)
 #define ndsRendererHardwareColorSource(stats) 0u
 #define ndsRendererHardwareUseMaterialColor(stats) FALSE
 #define ndsRendererHardwareUseVertexColor(stats) TRUE
@@ -86,8 +94,10 @@ int main(int argc, char **argv)
     (void)argc;
     stats.texture_combine_w0 = strtoul(argv[1], NULL, 16); stats.texture_combine_w1 = strtoul(argv[2], NULL, 16);
     stats.env_color = strtoul(argv[3], NULL, 16); stats.two_cycles = atoi(argv[4]); stats.alpha = atoi(argv[5]); stats.textured = atoi(argv[6]);
-    sNdsListRecording.open = atoi(argv[7]);
+    sNdsListRecording.open = atoi(argv[7]); picture.texFormat = atoi(argv[8]);
     assert(ndsNativeItemWave1Emit(verts, colors, indices, 4u, 2u, 6u, &config, &stats, &state, &step, &alpha) != FALSE);
+    /* The item asks for its picture's soft edges, and nobody after it does. */
+    assert(asked == stats.textured && sNdsRendererHardwareSoftEdges == 0u);
     printf("\n%u %u\n", stats.hardware_triangle_count, stats.hardware_zbuffer_triangle_count);
     return 0;
 }
@@ -107,8 +117,8 @@ def draw(tmp_path_factory):
     built = subprocess.run([cc, '-std=gnu11', '-w', folder / 'flash.c', '-o', folder / 'flash.exe'], capture_output=True, text=True)
     assert built.returncode == 0, built.stderr[:3000]
 
-    def run(w0, w1, env, two_cycles=1, alpha=31, textured=1, kept=0):
-        ran = subprocess.run([folder / 'flash.exe', w0, w1, f'{env:08x}', *map(str, (two_cycles, alpha, textured, kept))], capture_output=True, text=True)
+    def run(w0, w1, env, two_cycles=1, alpha=31, textured=1, kept=0, soft=0):
+        ran = subprocess.run([folder / 'flash.exe', w0, w1, f'{env:08x}', *map(str, (two_cycles, alpha, textured, kept, soft))], capture_output=True, text=True)
         assert ran.returncode == 0, ran.stderr
         out = []
         for part in ran.stdout.split('\n')[0].split('batch ')[1:]:
@@ -157,6 +167,13 @@ def test_a_number_of_its_own(draw):
     """The DS leaves a translucent pixel out over one of the same number: 0 to 7 and 59 to 63 are taken (nds_renderer_particles.c)."""
     batches, _ = draw(*LISTS["Link's bomb"][:2], 0xffff008c)
     assert batches[1]['number'] == 8
+
+
+def test_a_picture_with_soft_edges_has_one_too(draw):
+    fire = ('fc30fe61', '55fef379', 0xff4714ff)
+    assert draw(*fire, two_cycles=0)[0][0]['number'] == 1               # the list's, as before
+    soft = draw(*fire, two_cycles=0, soft=1, kept=1)[0][0]
+    assert soft['number'] == 8 and soft['kept'] >> 24 & 63 == 8 and soft['alpha'] == 31
 
 
 def test_a_kept_list_holds_it(draw):

@@ -697,8 +697,9 @@ static inline void ndsRendererHardwareWriteFighterVertex16Words(u32 xy, u32 z)
  * is the opaque I conversion, so the two must not share an entry. */
 #define NDS_RENDERER_HW_TEXTURE_KEY_I_TEXEL_ALPHA (1u << 28)
 /* An IA8 tile baked with its alpha nibble as graded alpha (GL_RGB8_A5 over a
- * grey ramp of its intensity) for a fighter owner that asked for it: see
- * sNdsRendererHardwareTexelAlphaGraded. The same image without the request
+ * grey ramp of its intensity, or over the PRIM/ENV mix) for a fighter owner or
+ * an item that asked for it: see sNdsRendererHardwareTexelAlphaGraded and
+ * sNdsRendererHardwareSoftEdges. The same image without the request
  * is the one-bit IA conversion, so the two must not share an entry. */
 #define NDS_RENDERER_HW_TEXTURE_KEY_IA_GRADED_ALPHA (1u << 27)
 /* Beside KEY_I_TEXEL_ALPHA: the combine's colour reads no texel, so the

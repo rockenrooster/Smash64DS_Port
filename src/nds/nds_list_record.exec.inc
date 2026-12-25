@@ -14,13 +14,15 @@
 
 /* A record's words are its pieces: the polygon word, how many words of packed
  * GX commands follow, those. The polygon's ID is counted from the record's
- * begin. Bit 31, which POLYGON_ATTR leaves free: the alpha is the draw's. */
+ * begin. Two bits that POLYGON_ATTR leaves free: 31, the alpha is the draw's;
+ * 30, the piece is translucent and takes a number of its own at each draw
+ * (ndsRendererNextPolyId). */
 #define NDS_LIST_PIECE_WORDS 2u
 #define NDS_LIST_PIECE_FADES 0x80000000u
+#define NDS_LIST_PIECE_NUMBER 0x40000000u
 #define NDS_LIST_PIECE_FORMAT 0x00ffffffu
 /* POLYGON_ATTR's bit for "only where the depth is the same", and here the mark
- * of a flash (nds_native_item_wave1_emit.exec.inc): such a piece is translucent
- * and takes a number of its own at each draw. */
+ * of a flash (nds_native_item_wave1_emit.exec.inc), translucent always. */
 #define NDS_POLY_DEPTH_EQUAL (1u << 14)
 /* A corner that keeps one coordinate of the last. */
 #define NDS_LIST_CMD_VTX_XY 0x25u
@@ -336,6 +338,15 @@ static u32 ndsListTextureBound(NDSListTexture *texture)
             (ndsListTextureStands(texture) != FALSE)) ? TRUE : FALSE;
 }
 
+/* Whether a picture's texels have an alpha of their own, by its TEXIMAGE_PARAM
+ * (A3I5 and A5I3). */
+static inline u32 ndsRendererTextureIsSoft(u32 format)
+{
+    const u32 type = (format >> 26) & 7u;
+
+    return ((type == (u32)GL_RGB32_A3) || (type == (u32)GL_RGB8_A5)) ? TRUE : FALSE;
+}
+
 /* Whether the polygon's alpha is the PRIM colour's, whatever that is. */
 static u32 ndsListAlphaIsPrim(NDSRendererStats *stats)
 {
@@ -402,6 +413,11 @@ static void ndsRendererListRecordEmit(
     poly_fmt = (poly_fmt & NDS_LIST_PIECE_FORMAT) |
         ((poly_fmt - (sNdsListRecording.combines << 24)) &
          POLY_ID(NDS_RENDERER_POLY_ID_MASK));
+    if (((poly_fmt & NDS_POLY_DEPTH_EQUAL) != 0u) ||
+        ((textured != 0u) && (ndsRendererTextureIsSoft(format) != FALSE)))
+    {
+        poly_fmt |= NDS_LIST_PIECE_NUMBER;
+    }
     if ((sNdsListRecording.fades != FALSE) &&
         ((poly_fmt & NDS_POLY_DEPTH_EQUAL) == 0u) &&
         (ndsListAlphaIsPrim(stats) != FALSE))
@@ -524,7 +540,7 @@ ndsRendererListRecordDraw(const NDSListRecord *record,
             poly_fmt |= POLY_ALPHA(alpha);
         }
         GFX_POLY_FORMAT = (poly_fmt & NDS_LIST_PIECE_FORMAT) |
-            (((poly_fmt & NDS_POLY_DEPTH_EQUAL) != 0u) ?
+            (((poly_fmt & NDS_LIST_PIECE_NUMBER) != 0u) ?
                  POLY_ID(ndsRendererNextPolyId()) :
                  ((poly_fmt + (draw->combines << 24)) &
                   POLY_ID(NDS_RENDERER_POLY_ID_MASK)));

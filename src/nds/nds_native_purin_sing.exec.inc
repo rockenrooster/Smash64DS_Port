@@ -48,8 +48,9 @@ sb32 ndsRendererSubmitNativePurinSing(
         (vertices[0].x < 0) ? -vertices[0].x : vertices[0].x);
     front_config.initial_modelview = &front_view;
 
-    drawn = ndsRendererNativeTexturedQuad(vertices, sNdsNativePurinSingTriangles,
-        &front_config, stats, &state);
+    /* The ring is IA8 and fades out at its rim; the notes are RGBA16. */
+    drawn = ndsRendererNativeTexturedQuadIa8(vertices, sNdsNativePurinSingTriangles,
+        (root_index == 0u) ? (const u8 *)image : NULL, &front_config, stats, &state);
     if (drawn < 0) return FALSE;
     if (drawn > 0) gNdsPurinSingNativeDraws[root_index]++;
     ndsNativePurinSingFinish(root_index, stats);

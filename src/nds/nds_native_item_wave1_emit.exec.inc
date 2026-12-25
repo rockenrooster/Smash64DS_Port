@@ -82,7 +82,11 @@ ndsNativeItemWave1TexMemoFor(u32 id, const NDSRendererStats *stats)
 /* A native owner's triangles from its vertices' words, under `config`'s
  * matrices and with `poly_fmt`, and into the record that is open. `tex`
  * NULL: untextured, else with the bound picture. `generation` names the
- * matrices, 0: their own. The caller ends the batch. */
+ * matrices, 0: their own. The caller ends the batch.
+ *
+ * A picture with soft edges takes a number of its own, whatever `poly_fmt` has:
+ * the DS draws nothing translucent over something translucent of the same
+ * number, and a fire is several such pictures over each other. */
 static void __attribute__((noinline)) ndsRendererNativeTriangles(
     const u16 *indices, u32 triangle_count, const u32 *colors, const u32 *tex,
     const u32 *xy, const s32 *z, u32 poly_fmt, u32 generation,
@@ -90,11 +94,20 @@ static void __attribute__((noinline)) ndsRendererNativeTriangles(
 {
     const u32 textured = (tex != NULL) ? TRUE : FALSE;
     const u32 corner_count = triangle_count * 3u;
+    const u32 name = sNdsRendererHardwareBoundTextureName;
     u32 i;
 #if defined(NDS_LAB_FOURCPU_SWEEP) && NDS_LAB_FOURCPU_SWEEP
     u32 lab_mark = cpuGetTiming();
 #endif
 
+    if ((textured != FALSE) && (name != 0u) && !NDS_FTR_CARVE_IS_NAME(name) &&
+        (ndsRendererTextureIsSoft(
+             ((const gl_texture_data *)glGlobalData.texturePtrs.data[name])
+                 ->texFormat) != FALSE))
+    {
+        poly_fmt = (poly_fmt & ~(u32)POLY_ID(NDS_RENDERER_POLY_ID_MASK)) |
+            POLY_ID(ndsRendererNextPolyId());
+    }
     if (generation == 0u)
     {
         generation = ndsRendererNextMatrixGeneration();
@@ -223,13 +236,20 @@ static sb32 ndsNativeItemWave1Emit(
     use_texture = (ndsRendererHardwareUseTexture(stats) != FALSE) ? TRUE : FALSE;
     NDS_LAB_BAKED_ADD(6, lab_mark);
     NDS_LAB_BAKED_MARK(lab_mark);
-    if ((use_texture != FALSE) &&
-        (ndsRendererHardwareBindTextureOwnerMemo(
-             ndsNativeItemWave1TexMemoFor((u32)(uintptr_t)verts, stats),
-             (u32)(uintptr_t)verts, stats, config, state) == FALSE))
+    if (use_texture != FALSE)
     {
-        *submit_step = 3u;
-        return FALSE;
+        sb32 bound;
+
+        sNdsRendererHardwareSoftEdges = 1u;
+        bound = ndsRendererHardwareBindTextureOwnerMemo(
+            ndsNativeItemWave1TexMemoFor((u32)(uintptr_t)verts, stats),
+            (u32)(uintptr_t)verts, stats, config, state);
+        sNdsRendererHardwareSoftEdges = 0u;
+        if (bound == FALSE)
+        {
+            *submit_step = 3u;
+            return FALSE;
+        }
     }
 
     NDS_LAB_BAKED_ADD(7, lab_mark);

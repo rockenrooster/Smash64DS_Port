@@ -31,6 +31,8 @@ enum { NDS_GX_CMD_COLOR = 0x20, NDS_GX_CMD_TEXCOORD = 0x22, NDS_GX_CMD_VTX16 = 0
        NDS_GX_CMD_TEXIMAGE = 0x2a, NDS_GX_CMD_PLTT = 0x2b, NDS_GX_CMD_BEGIN = 0x40 };
 #define GL_TRIANGLES 0
 #define GL_MODELVIEW 2
+#define GL_RGB32_A3 1
+#define GL_RGB8_A5 6
 #define NDS_RENDERER_ALPHA_COMPARE_MASK 3u
 #define NDS_RENDERER_ALPHA_COMPARE_THRESHOLD 1u
 #define NDS_ENTRY_PARTS_NO_ALPHA_TEST 0xffu
@@ -214,6 +216,17 @@ int main(void)
     for (i = 0u; i < 3u; i++) {
         show(record, 20u, 5u); assert(outs == 12u && polygons == 2u && polygon[0] == 0x061400c0u);
         assert(polygon[1] == (0x001140c0u | ((8u + i) << 24)));
+    }
+    /* A picture with soft edges, of either format, beside one without: it is
+     * translucent, so each draw gives it a new number too; its alpha may fade. */
+    sNdsListRecordsFull = 1u; key[0] ^= 1u << 23; key[1] ^= 1u << 28; stats.alpha_mode = 0u; images[50].texFormat |= 6u << 26; images[51].texFormat |= 1u << 26;
+    sNdsRendererHardwareFrameSerial += 200u; (void)ndsRendererListRecordFind(key); (void)ndsRendererListRecordOpen(key, 1u, 5u); assert(ndsRendererListRecordOpen(key, 1u, 5u) != FALSE);
+    number = 20u; bind(3u, 50u); emit(1u, TRUE, 0x061f00c0u); bind(4u, 51u); stats.alpha_mode = 1u; emit(1u, TRUE, 0x061100c0u);
+    stats.alpha_mode = 0u; bind(5u, 52u); emit(1u, TRUE, 0x061f00c0u); emit(1u, FALSE, 0x071f00c0u);
+    record = ndsRendererListRecordClose(TRUE, 6u, &never); assert(record != NULL);
+    for (i = 0u; i < 3u; i++) {
+        show(record, 9u, 7u); assert(outs == 12u && polygons == 4u && polygon[0] == (0x001f00c0u | ((20u + 2u * i) << 24)));
+        assert(polygon[1] == (0x000900c0u | ((21u + 2u * i) << 24)) && polygon[2] == 0x081f00c0u && polygon[3] == 0x091f00c0u);
     }
     /* No record will hold these: one that never reached an emitter, a picture
      * nobody can prove, fog. A declined draw says nothing about the list. */

@@ -518,16 +518,26 @@ static s32 ndsRendererHardwareResolveOrBindTexture(
          (format == NDS_RENDERER_HW_TEXTURE_FMT_I16) &&
          (size == NDS_RENDERER_HW_TEXTURE_SIZ_8B)) ? TRUE : FALSE;
     /* A fighter owner's graded-alpha request (sNdsRendererHardwareTexel
-     * AlphaGraded): an IA8 tile whose alpha the blender takes as is. */
+     * AlphaGraded): an IA8 tile whose alpha the blender takes as is. An item's
+     * (sNdsRendererHardwareSoftEdges) also over the PRIM/ENV mixes, and under an
+     * alpha compare that only leaves out what has no alpha at all: the least
+     * there is, 1 of 15, is 0x11. */
     ia_graded_alpha =
-        ((sNdsRendererHardwareTexelAlphaGraded != 0u) &&
-         (use_texel1 == FALSE) &&
+        ((use_texel1 == FALSE) &&
          (alpha_ignores_texels == FALSE) &&
-         (prim_env_blend_mode == NDS_RENDERER_PRIM_ENV_BLEND_NONE) &&
-         ((stats->othermode_l & NDS_RENDERER_ALPHA_COMPARE_MASK) == 0u) &&
-         (ndsRendererHardwareBlenderReadsAlpha(stats) != FALSE) &&
          (format == NDS_RENDERER_HW_TEXTURE_FMT_IA) &&
-         (size == NDS_RENDERER_HW_TEXTURE_SIZ_8B)) ? TRUE : FALSE;
+         (size == NDS_RENDERER_HW_TEXTURE_SIZ_8B) &&
+         (((sNdsRendererHardwareTexelAlphaGraded != 0u) &&
+           (prim_env_blend_mode == NDS_RENDERER_PRIM_ENV_BLEND_NONE) &&
+           ((stats->othermode_l & NDS_RENDERER_ALPHA_COMPARE_MASK) == 0u)) ||
+          ((sNdsRendererHardwareSoftEdges != 0u) &&
+           (prim_env_blend_mode !=
+            NDS_RENDERER_PRIM_ENV_BLEND_PRIM_RGB_TEXEL0_ALPHA) &&
+           (((stats->othermode_l & NDS_RENDERER_ALPHA_COMPARE_MASK) == 0u) ||
+            (((stats->othermode_l & NDS_RENDERER_ALPHA_COMPARE_MASK) ==
+              NDS_RENDERER_ALPHA_COMPARE_THRESHOLD) &&
+             ((stats->blend_color & 0xffu) <= 0x11u))))) &&
+         (ndsRendererHardwareBlenderReadsAlpha(stats) != FALSE)) ? TRUE : FALSE;
 
     memset(&key, 0, sizeof(key));
     key.image = primary_image;
@@ -1251,10 +1261,13 @@ static s32 ndsRendererHardwareResolveOrBindTexture(
 
                 texel0 = (u16)(0x8000u | g | (g << 5) | (g << 10));
             }
-            /* An intensity-coverage tile keeps TEXEL0's own grey: the
-             * vertex/PRIM modulate is the hardware's, not the bake's. */
+            /* An intensity-coverage tile and an IA8 one that no PRIM/ENV mix
+             * reads keep TEXEL0's own grey: the vertex/PRIM modulate is the
+             * hardware's, not the bake's. */
             resident_palette[i] = (intensity_white != FALSE) ? 0x7fffu :
-                ((intensity_coverage != FALSE) || (ia_graded_alpha != FALSE)) ?
+                ((intensity_coverage != FALSE) ||
+                 ((ia_graded_alpha != FALSE) &&
+                  (prim_env_blend_mode == NDS_RENDERER_PRIM_ENV_BLEND_NONE))) ?
                 (u16)(texel0 & 0x7fffu) :
                 (u16)(ndsRendererHardwareBlendPrimEnvTexel0(
                           texel0, stats->prim_color,

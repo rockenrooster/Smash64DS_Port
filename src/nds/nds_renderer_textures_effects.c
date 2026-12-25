@@ -344,6 +344,22 @@ static sb32 ndsRendererHardwareSecondCycleIsShadePassThrough(u32 w0, u32 w1)
             ((w1 & 0x07u) == NDS_RENDERER_ACMUX_COMBINED)) ? TRUE : FALSE;
 }
 
+/* A SECOND CYCLE THAT ONLY HANDS THE FIRST ON (G_CC_PASS2). The spark on Link's
+ * bomb is the one list of the game that mixes PRIM and ENV before such a cycle.
+ * Read by its second cycle it mixed nothing and came out as ENV times the texel:
+ * flat orange with a black rim (until 2026-12-25). */
+static sb32 ndsRendererHardwareSecondCycleIsPass(u32 w0, u32 w1)
+{
+    return ((((w0 >> 5) & 0x0fu) == NDS_RENDERER_CCMUX_ZERO_AB) &&
+            (((w1 >> 24) & 0x0fu) == NDS_RENDERER_CCMUX_ZERO_AB) &&
+            ((w0 & 0x1fu) == NDS_RENDERER_CCMUX_ZERO_C) &&
+            (((w1 >> 6) & 0x07u) == NDS_RENDERER_CCMUX_COMBINED) &&
+            (((w1 >> 21) & 0x07u) == NDS_RENDERER_ACMUX_0) &&
+            (((w1 >> 3) & 0x07u) == NDS_RENDERER_ACMUX_0) &&
+            (((w1 >> 18) & 0x07u) == NDS_RENDERER_ACMUX_0) &&
+            ((w1 & 0x07u) == NDS_RENDERER_ACMUX_COMBINED)) ? TRUE : FALSE;
+}
+
 static u32 ndsRendererHardwarePrimEnvTexel0BlendMode(
     const NDSRendererStats *stats)
 {
@@ -365,7 +381,8 @@ static u32 ndsRendererHardwarePrimEnvTexel0BlendMode(
     w0 = stats->texture_combine_w0;
     w1 = stats->texture_combine_w1;
     if ((ndsRendererHardwareUseSecondCycle(stats) != FALSE) &&
-        (ndsRendererHardwareSecondCycleIsShadePassThrough(w0, w1) == FALSE))
+        (ndsRendererHardwareSecondCycleIsShadePassThrough(w0, w1) == FALSE) &&
+        (ndsRendererHardwareSecondCycleIsPass(w0, w1) == FALSE))
     {
         color_a = (w0 >> 5) & 0x0fu;
         color_b = (w1 >> 24) & 0x0fu;
@@ -464,6 +481,12 @@ static u32 sNdsRendererHardwareIntensityCoverage;
  * the static corpus stay as they are; BattleShip's own fighters carry no IA
  * image (fighters/admission.bin is all CI), so only P4 models reach it. */
 static u32 sNdsRendererHardwareTexelAlphaGraded;
+/* Set by the item emitter around its texture bind (2026-12-25). The same for
+ * the items' IA8 pictures, which also stand under the PRIM/ENV mixes: the
+ * palette is the mix then. Without it whatever had any alpha at all was opaque,
+ * and what fades out on the N64 had a hard rim in the ENV colour: Ness's PK Fire
+ * and PK Flash, Starmie's Swift, Venusaur's leaves, the spark on Link's bomb. */
+static u32 sNdsRendererHardwareSoftEdges;
 
 static s32 ndsRendererHardwareBlendModeKeepsTexelCoverage(u32 mode)
 {
