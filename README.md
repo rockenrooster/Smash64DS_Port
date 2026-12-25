@@ -359,8 +359,8 @@ A build that matches these plays wirelessly with every other matching build of i
 
 | Version | Size | SHA-256 |
 | --- | --- | --- |
-| A | 124,147,712 bytes | `a4fcfcab662a34fb1ad0677c37d053690db411249ba9658a73d2d1ffb26e0249` |
-| B | 131,177,472 bytes | `6633c10ad725248d621ec2dd1d472689fbf333dd18d9070b03f90653644969c2` |
+| A | 124,148,736 bytes | `9f4ca518857a1616296aee1dd5c3c8a36cfc6c0f887720287d86d4fb58abc33e` |
+| B | 131,179,520 bytes | `10271c3760d15b14434001b0f87a4f39ea357d2557ef2711cae75efc0fee6ffd` |
 
 Two different PCs (Windows 11 and Windows Server 2022) built exactly these ROMs.
 

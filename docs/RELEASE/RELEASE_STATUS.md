@@ -68,11 +68,11 @@ to 60 in [P8/SIXTY_FPS.md](../P8/SIXTY_FPS.md).
 
 | | Version A | Version B |
 |---|---|---|
-| Size | 124,147,712 B | 131,177,472 B |
-| SHA-256 | `a4fcfcab662a34fb1ad0677c37d053690db411249ba9658a73d2d1ffb26e0249` | `6633c10ad725248d621ec2dd1d472689fbf333dd18d9070b03f90653644969c2` |
-| Build id | `8fa817474a2ca675` | `c58e0647aaa5bcd1` |
-| This PC (Windows 11, 6 of its cores) | 18 min | 30 min |
-| The miniserver (Windows Server 2022) | 24 min | 37 min |
+| Size | 124,148,736 B | 131,179,520 B |
+| SHA-256 | `9f4ca518857a1616296aee1dd5c3c8a36cfc6c0f887720287d86d4fb58abc33e` | `10271c3760d15b14434001b0f87a4f39ea357d2557ef2711cae75efc0fee6ffd` |
+| Build id | `f764f270880e9916` | `6bfb5c786ba536c4` |
+| This PC (Windows 11, 6 of its cores) | 20 min | 35 min |
+| The miniserver (Windows Server 2022) | 24 min | 36 min |
 
 - Both PCs built them from the commit's ZIP (`git archive`, what GitHub's **Download ZIP**
   gives) in an empty folder with `build.cmd -Yes`: the same ROMs, byte for byte. The tools were
