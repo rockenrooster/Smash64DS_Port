@@ -196,3 +196,71 @@ def test_any_chain(rows):
     wrong = [(b, g, want(*b)) for b, g in zip(boards, rows(boards)) if not near(g, want(*b))]
     if wrong:
         pytest.fail(f'{len(wrong)} of {len(boards)}, first: {wrong[0]}', pytrace=False)
+
+
+UNDER = r'''
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+typedef float f32; typedef uint8_t u8; typedef uint32_t u32; typedef int32_t s32; typedef int32_t sb32;
+#define TRUE 1
+#define FALSE 0
+#define NDS_LAB_PIM_MARK(x)
+#define NDS_LAB_PIM_ADD(a, b)
+#define MTXCOPY(to, from) (*(to) = *(from))
+typedef struct { s32 m[4][4]; } NDSRendererMatrix20p12;
+typedef struct DObj { struct DObj *parent, *sib_prev; u8 xobjs_num; u32 kind; } DObj;
+typedef struct { int none; } CObj;
+typedef struct { int none; } NDSRendererAdapterMvpCamera;
+#define DOBJ_PARENT_NULL ((DObj *)1)
+static f32 sNdsRendererAdapterMvpRecalcScaleX;
+static sb32 sNdsRendererAdapterEffectSubmitActive;
+static u32 gNdsRendererAdapterEffectPrepMask;
+static DObj *placed, *turned;
+static u32 turned_as;
+static u32 ndsRendererAdapterDirectMvpRecalcKind(DObj *d) { return (d != NULL) ? d->kind : 0u; }
+static void ndsRendererAdapterGetFrameCameraMatrices(CObj *c, NDSRendererMatrix20p12 *p, u32 *pv, NDSRendererMatrix20p12 *m, u32 *mv, void *a, void *b, void *d) { *pv = TRUE; *mv = FALSE; }
+static sb32 ndsRendererAdapterBuildDObjWorldMatrix(DObj *d, NDSRendererMatrix20p12 *out) { placed = d; memset(out, 0, sizeof(*out)); return TRUE; }
+static void ndsRendererMtxMul20p12(const NDSRendererMatrix20p12 *a, const NDSRendererMatrix20p12 *b, NDSRendererMatrix20p12 *o) {}
+static NDSRendererAdapterMvpCamera *ndsRendererAdapterSharedMvpCamera(CObj *c) { return NULL; }
+static void ndsRendererAdapterApplyMvpRecalc(DObj *d, u32 kind, CObj *c, NDSRendererMatrix20p12 *p, const NDSRendererMatrix20p12 **pp,
+    NDSRendererMatrix20p12 *m, const NDSRendererMatrix20p12 **mm, NDSRendererAdapterMvpCamera *cam) { turned = d; turned_as = kind; }
+'''
+
+
+def test_a_list_without_a_matrix_is_drawn_under_its_parents(tmp_path):
+    """Goldeen: { TraRotRpyR, 0x48 } on the root, the picture on a child with nothing (ittosakinto.c)."""
+    main = r'''
+int main(void)
+{
+    enum { ROOT, CHILD, GRANDCHILD, OWN, LATER, COUNT };
+    DObj d[COUNT] = { [ROOT] = { DOBJ_PARENT_NULL, NULL, 2, 0x48 }, [CHILD] = { &d[ROOT], NULL, 0, 0 }, [GRANDCHILD] = { &d[CHILD], NULL, 0, 0 },
+                      [OWN] = { &d[ROOT], NULL, 1, 0 }, [LATER] = { &d[ROOT], &d[OWN], 0, 0 } };
+    DObj bare = { DOBJ_PARENT_NULL, NULL, 0, 0 };
+    DObj *const all[] = { &d[ROOT], &d[CHILD], &d[GRANDCHILD], &d[OWN], &d[LATER], &bare, NULL };
+    NDSRendererMatrix20p12 p, m;
+    const NDSRendererMatrix20p12 *pp, *mm;
+    CObj camera;
+    for (unsigned i = 0; i < sizeof(all) / sizeof(all[0]); i++) {
+        placed = turned = NULL; turned_as = 0;
+        ndsRendererAdapterPrepareInitialMatrices(all[i], &camera, &p, &pp, &m, &mm);
+        printf("%d %d %u\n", placed == &bare ? 9 : placed ? (int)(placed - d) : -1, turned ? (int)(turned - d) : -1, turned_as);
+    }
+    return 0;
+}
+'''
+    code = UNDER + ''.join(function(ADAPTER, n) + '\n' for n in ('ndsRendererAdapterMatrixDObj', 'ndsRendererAdapterPrepareInitialMatrices')) + main
+    (tmp_path / 'under.c').write_text(code, encoding='utf-8')
+    cc = shutil.which('gcc') or 'C:/devkitPro/msys2/mingw64/bin/gcc.exe'
+    built = subprocess.run([cc, '-std=gnu11', '-w', tmp_path / 'under.c', '-o', tmp_path / 'under.exe'], capture_output=True, text=True)
+    assert built.returncode == 0, built.stderr[:3000]
+    got = [tuple(map(int, l.split())) for l in subprocess.run([tmp_path / 'under.exe'], capture_output=True, text=True, check=True).stdout.splitlines()]
+    # placed by, turned by, as: the later one keeps its own place, an earlier sibling's pop has taken the billboard away.
+    assert got == [(0, 0, 0x48), (0, 0, 0x48), (0, 0, 0x48), (3, -1, 0), (4, -1, 0), (9, -1, 0), (-1, -1, 0)]
+
+
+def test_the_short_way_asks_the_same_dobj():
+    tree = function(source(ROOT / 'src/port/renderer_adapter_entry_parts.c'), 'ndsRendererAdapterFxTreeOnHotStack')
+    assert 'owner = ndsRendererAdapterMatrixDObj(dobj);' in tree
+    assert 'recalc = ndsRendererAdapterDirectMvpRecalcKind(owner);' in tree
+    assert re.search(r'ndsRendererAdapterApplyMvpRecalc\(\s*owner, recalc,', tree)

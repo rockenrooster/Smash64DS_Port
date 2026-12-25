@@ -235,6 +235,7 @@ static void ndsRendererAdapterPrepareInitialMatrices(
      * the joint-attach build below is what raises it, and the recalc at the end
      * of this function is what consumes it. Same order, same scope. */
     sNdsRendererAdapterMvpRecalcScaleX = 1.0F;
+    dobj = ndsRendererAdapterMatrixDObj(dobj);
     mvp_recalc_kind = ndsRendererAdapterDirectMvpRecalcKind(dobj);
 
     if ((projection == NULL) || (modelview == NULL))

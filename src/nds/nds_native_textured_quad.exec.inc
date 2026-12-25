@@ -538,6 +538,12 @@ static s32 __attribute__((noinline, noclone)) ndsRendererNativeTexturedQuadGrade
     s32 z_words[4];
     u32 material_color, use_material, use_vertex, alpha, i;
     u32 graded = FALSE;
+    /* The ramp of an IA8 texture is the combiner's mix of PRIM and ENV, where
+     * it has one. Thunder Shock's bolt has TEXEL0 * SHADE and neither colour:
+     * until 2026-12-25 its ramp went from black to black. */
+    const u32 mixed = ((tlut == NULL) &&
+        (ndsRendererHardwarePrimEnvTexel0BlendMode(stats) !=
+         NDS_RENDERER_PRIM_ENV_BLEND_NONE)) ? TRUE : FALSE;
     s32 texture_offset;
 
     sNdsListRecording.calls++;
@@ -563,8 +569,9 @@ static s32 __attribute__((noinline, noclone)) ndsRendererNativeTexturedQuadGrade
         fill.lane = (config->texture_data_layout ==
                      NDS_RENDERER_TEXTURE_DATA_O2R_WORD_SWAPPED) ? 3u : 0u;
         graded = (u32)ndsRendererNativeBindGraded(&fill,
-            (tlut != NULL) ? 0u : (stats->prim_color & 0xffffff00u),
-            (tlut != NULL) ? 0u : (stats->env_color & 0xffffff00u));
+            (tlut != NULL) ? 0u : (mixed != FALSE) ?
+                (stats->prim_color & 0xffffff00u) : 0xffffff00u,
+            (mixed != FALSE) ? (stats->env_color & 0xffffff00u) : 0u);
     }
     if ((resident_texture == 0u) && (graded == FALSE) &&
         (ndsRendererHardwareBindTextureOwnerMemo(
@@ -585,9 +592,9 @@ static s32 __attribute__((noinline, noclone)) ndsRendererNativeTexturedQuadGrade
         const v16 x = ndsRendererHardwareVertexCoord(v->x, TRUE);
         const v16 y = ndsRendererHardwareVertexCoord(v->y, TRUE);
 
-        /* The IA8 ramp already holds the combiner colour; CI4 is still
+        /* A mixed ramp already holds the combiner colour; the others are still
          * TEXEL0 * SHADE. */
-        color_words[i] = ((graded != FALSE) && (tlut == NULL)) ? 0x7fffu :
+        color_words[i] = ((graded != FALSE) && (mixed != FALSE)) ? 0x7fffu :
             (u32)ndsRendererHardwarePackedVertexColor(stats, v, material_color,
                 use_material, use_vertex, 0u, FALSE, 0u);
         tex_words[i] = TEXTURE_PACK(

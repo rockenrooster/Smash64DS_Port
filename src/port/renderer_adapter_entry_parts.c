@@ -690,6 +690,7 @@ ndsRendererAdapterFxTreeOnHotStack(void *arg)
         const NDSRendererMatrix20p12 *parent;
         NDSRendererMatrix20p12 *place;
         NDSRendererMatrix20p12 local;
+        DObj *owner;
         u32 parts;
         u32 recalc;
         u32 n;
@@ -722,7 +723,8 @@ ndsRendererAdapterFxTreeOnHotStack(void *arg)
         depth = nodes[i].depth;
         place = &world[depth];
         parent = (depth != 0u) ? &world[depth - 1u] : tree->base;
-        parts = ndsRendererAdapterDirectParts(dobj);
+        owner = ndsRendererAdapterMatrixDObj(dobj);
+        parts = (owner == dobj) ? ndsRendererAdapterDirectParts(dobj) : 0u;
         /* The links ndsRendererAdapterComposeDObjWorld multiplies, and
          * gGCScaleX as each leaves it. */
         sNdsRendererAdapterMvpRecalcScaleX = (depth != 0u) ? scale_x[depth - 1u] :
@@ -763,14 +765,14 @@ ndsRendererAdapterFxTreeOnHotStack(void *arg)
         }
         draw.projection = &camera->projection;
         draw.modelview = place;
-        recalc = ndsRendererAdapterDirectMvpRecalcKind(dobj);
+        recalc = ndsRendererAdapterDirectMvpRecalcKind(owner);
         if (recalc != 0u)
         {
             /* A billboard replaces the product's rows: it goes out whole. */
             local = *place;
             draw.modelview = &local;
             ndsRendererAdapterApplyMvpRecalc(
-                dobj, recalc, tree->cobj,
+                owner, recalc, tree->cobj,
                 (NDSRendererMatrix20p12 *)&camera->projection, &draw.projection,
                 &local, &draw.modelview, ndsRendererAdapterSharedMvpCamera(tree->cobj));
         }

@@ -316,18 +316,19 @@ YOSHI_EGG_ROOTS = (0xA860,)
 # seven DObjs of one effect, without MObj or animation.
 CRATE_PIECE_ROOTS = (0x68F0,)
 BOMB_PIECE_ROOTS = (0x08A0,)
-KIRBY_CUTTER_ROOTS = (
-    0x27A0,                         # Draw
-    0x0C70, 0x0CE0,                # Trail
-    0x11B0, 0x1218, 0x1280,        # Up
-    0x2210, 0x2270, 0x22D0, 0x2330, # Down
+KIRBY_SPECIAL2_EFFECTS = (
+    (0x27A0,),                          # Draw
+    (0x0C70, 0x0CE0),                   # Trail
+    (0x11B0, 0x1218, 0x1280),           # Up
+    (0x2210, 0x2270, 0x22D0, 0x2330),   # Down
     # Kirby's entry: the warp star he rides in (dEFManagerKirbyEntryStarEffectDesc,
     # EntryStar DObjDesc 0x1DA8 -> this one list). Same shape as the cutter
     # roots -- no MObj, no MatAnimJoint, a source AnimJoint -- and appended last
     # so every earlier root ordinal stays where it was. Once KirbySpecial2's
     # slot stopped reading NULL the effect existed, and drew NO_PROGRAM.
-    0x1CF8,
+    (0x1CF8,),
 )
+KIRBY_CUTTER_ROOTS = tuple(root for effect in KIRBY_SPECIAL2_EFFECTS for root in effect)
 # Final Cutter's travelling weapon is a separate BattleShip owner from the ten
 # KirbySpecial2 effect roots above. dWPKirbyCutterWeaponDesc resolves its
 # KirbyMain+0x08 WPAttributes into KirbyModel's DObjDesc at 0x1D388. That tree
@@ -697,6 +698,44 @@ def read_entry_ia8(image: census.O2RResource, image_offset: int, source_index: i
     return image.payload[physical]
 
 
+def graded_texels(texels: list[tuple[int, int, int, int]]) -> tuple[bytes, tuple[int, ...]]:
+    """RGBA of 8 bits each as A5I3: the DS's 32 alphas and the eight colours
+    that serve the texels best, each weighted by its alpha. The glow around
+    Kirby's star is a third of it; one bit of alpha cut it off until
+    2026-12-25. (Of 255: 2.5 off the source on the average, A3I5 5.5, one bit
+    39.)"""
+    weights: dict[tuple[int, ...], int] = {}
+    for r, g, b, a in texels:
+        if a != 0:
+            weights[r, g, b] = weights.get((r, g, b), 0) + a
+    points = sorted(weights.items())
+
+    def apart(p, q) -> float:
+        return sum((x - y) ** 2 for x, y in zip(p, q))
+
+    # Start from the colours farthest from each other, then settle them.
+    centers = [max(points, key=lambda e: (e[1], e[0]))[0]] if points else [(0, 0, 0)]
+    while len(centers) < min(8, len(points)):
+        centers.append(max(points, key=lambda e: (min(apart(e[0], c) for c in centers) * e[1], e[0]))[0])
+    for _ in range(40):
+        sums = [[0, 0, 0, 0] for _ in centers]
+        for color, weight in points:
+            into = sums[min(range(len(centers)), key=lambda i: (apart(color, centers[i]), i))]
+            for k in range(3):
+                into[k] += color[k] * weight
+            into[3] += weight
+        settled = [(r / w, g / w, b / w) if w else c for (r, g, b, w), c in zip(sums, centers)]
+        if settled == centers:
+            break
+        centers = settled
+    five = [tuple(int(v * 31 / 255 + 0.5) for v in c) for c in centers]
+    palette = tuple(r | (g << 5) | (b << 10) for r, g, b in five)
+    index = {color: min(range(len(five)), key=lambda i: (apart([v * 31 / 255 for v in color], five[i]), i))
+             for color in weights}
+    packed = bytes((((a * 31 + 127) // 255) << 3) | index[r, g, b] if a else 0 for r, g, b, a in texels)
+    return packed, palette + (0,) * (8 - len(palette))
+
+
 def convert_texture(state: static.DisplayState, resources: dict[int, census.O2RResource]) -> Texture:
     (
         _tile_index, tile, load, fmt, size, width, height,
@@ -808,26 +847,16 @@ def convert_texture(state: static.DisplayState, resources: dict[int, census.O2RR
     if fmt == FMT_RGBA and size == static.SIZ_32B:
         # Kirby's entry star is the one RGBA32 list here. An O2R payload swaps
         # lanes INSIDE a 32-bit word, and a 32-bit texel is exactly one word,
-        # so it reads in logical order. DS has no 8888 format: RGB keeps its top
-        # five bits and alpha becomes the one RGBA5551 bit at the half point,
-        # the same threshold the source's alpha compare uses for this list.
-        canonical = bytearray(upload_width * upload_height * 2)
+        # so it reads in logical order.
+        texels = [(0, 0, 0, 0)] * (upload_width * upload_height)
         for y in range(height):
             for x in range(width):
                 sx, sy, source_width, _w, _h = source_coords(state, x, y)
                 physical = load.image.offset + (sy * source_width + sx) * 4
                 if physical + 4 > len(image.payload):
                     raise SystemExit("entry RGBA32 texel escaped source asset")
-                r, g, b, a = image.payload[physical:physical + 4]
-                ds = (0x8000 | (r >> 3) | ((g >> 3) << 5) | ((b >> 3) << 10)) if a >= 0x80 else 0
-                struct.pack_into("<H", canonical, (y * upload_width + x) * 2, ds)
-        ds_format, packed, palette = static.repack_paletted(bytes(canonical))
-        if ds_format == static.DS_FORMAT_PAL16:
-            palette = tuple(palette) + (0,) * (16 - len(palette))
-            return Texture(key, TEX_PAL16, packed, palette)
-        if ds_format == static.DS_FORMAT_RGBA:
-            return Texture(key, TEX_RGBA, packed, ())
-        raise SystemExit("entry RGBA32 texture converted to an unsupported DS format")
+                texels[y * upload_width + x] = tuple(image.payload[physical:physical + 4])
+        return Texture(key, TEX_A5I3, *graded_texels(texels))
 
     if fmt == FMT_RGBA:
         # O2R preserves byte order within each source halfword but swaps the two
@@ -980,6 +1009,14 @@ class Compiler:
         # Per material slot, the (s, t) axes that sample as wrap for the root
         # being compiled (compile_roots, unclamped_windows).
         self.material_wrap: dict[int, tuple[bool, bool]] = {}
+        self.groups: list[Group] = []
+        self.textures: dict[TextureKey, Texture] = {}
+        self.new_effect()
+
+    def new_effect(self) -> None:
+        """The lists that follow belong to another effect: what the last one
+        left is not theirs. (Until 2026-12-25 the opaque mode of the knife in
+        Kirby's hand was noted for his trail and his warp star as well.)"""
         self.display = static.DisplayState()
         self.vertex_cache: dict[int, Vertex] = {}
         self.vertex_matrix_root: dict[int, int] = {}
@@ -1007,8 +1044,6 @@ class Compiler:
         self.texture_scale_s = 0xFFFF
         self.texture_scale_t = 0xFFFF
         self.material_slot = MATERIAL_NONE
-        self.groups: list[Group] = []
-        self.textures: dict[TextureKey, Texture] = {}
 
     def group_state(self, root_index: int) -> GroupState:
         key = None
@@ -1029,7 +1064,12 @@ class Compiler:
                 self.textures[key] = texture
             tile = self.display.tiles[self.display.texture_tile if self.display.texture_seen else static.RENDER_TILE]
             origin_s, origin_t = tile.uls, tile.ult
-        filter_offset = 8 if (self.othermode_h & 0x00003000) != 0 else 0
+        # Half a texel on for the N64's filter, whose texels have their centre
+        # where the DS's begin. It is the battle's own (sys/rdp.c, G_TF_BILERP),
+        # and nearly no list sets another; until 2026-12-25 only a list that set
+        # it itself was moved.
+        point = (self.othermode_h_mask & 0x00003000) != 0 and (self.othermode_h & 0x00003000) == 0
+        filter_offset = 0 if point else 8
         return GroupState(
             root_index, self.geometry_mode, self.geometry_clear,
             self.light_color_1, self.light_color_2, self.light_mask,
@@ -1064,6 +1104,13 @@ class Compiler:
             self.walk(root, root_base + local_index, ())
         self.material_texture_sizes = base_sizes
         self.material_wrap = {}
+
+    def compile_effects(self, effects: tuple[tuple[int, ...], ...], root_base: int,
+                        root_texture_sizes: dict[int, dict[int, tuple[int, int]]] | None = None) -> None:
+        for roots in effects:
+            self.new_effect()
+            self.compile_roots(roots, root_base, root_texture_sizes)
+            root_base += len(roots)
 
     def unclamped_windows(self, root: int, root_index: int) -> dict[int, tuple[bool, bool]]:
         """Per material slot, the axes (s, t) whose clamp window -- the tile
@@ -2537,8 +2584,8 @@ def main() -> None:
         len(MARIO_ROOTS) + len(FOX_ROOTS) + len(DONKEY_ROOTS) + len(SAMUS_ROOTS),
     )
     link_special2 = Compiler(resources[LINK_SPECIAL2.file_id], resources)
-    link_special2.compile_roots(
-        LINK_SPECIAL2_ROOTS,
+    link_special2.compile_effects(
+        tuple((root,) for root in LINK_SPECIAL2_ROOTS),     # wave, beam, spin
         len(MARIO_ROOTS) + len(FOX_ROOTS) + len(DONKEY_ROOTS) +
         len(SAMUS_ROOTS) + len(CAPTAIN_ROOTS),
         LINK_ENTRY_WAVE_TEXTURE_SIZES,
@@ -2575,10 +2622,10 @@ def main() -> None:
     reflectbreak.compile_roots(REFLECTBREAK_ROOTS, reflectbreak_base)
     mballrays_base = reflectbreak_base + len(REFLECTBREAK_ROOTS)
     mballrays = Compiler(resources[MBALLRAYS.file_id], resources)
-    mballrays.compile_roots(MBALLRAYS_ROOTS + ITEM_GET_SWIRL_ROOTS, mballrays_base)
+    mballrays.compile_effects((MBALLRAYS_ROOTS, ITEM_GET_SWIRL_ROOTS), mballrays_base)
     kirby_cutter_base = mballrays_base + len(MBALLRAYS_ROOTS) + len(ITEM_GET_SWIRL_ROOTS)
     kirby_cutter = Compiler(resources[KIRBY_SPECIAL2.file_id], resources)
-    kirby_cutter.compile_roots(KIRBY_CUTTER_ROOTS, kirby_cutter_base)
+    kirby_cutter.compile_effects(KIRBY_SPECIAL2_EFFECTS, kirby_cutter_base)
     kirby_cutter_weapon_base = kirby_cutter_base + len(KIRBY_CUTTER_ROOTS)
     kirby_cutter_weapon = Compiler(resources[KIRBY_MODEL.file_id], resources)
     kirby_cutter_weapon.compile_roots(

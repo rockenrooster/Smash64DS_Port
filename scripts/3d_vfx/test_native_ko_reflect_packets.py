@@ -224,7 +224,7 @@ def main() -> None:
             raise SystemExit(f"KO group {index} matrix provenance drifted")
         if set(group.matrix_roots) != {ko_base + index}:
             raise SystemExit(f"KO group {index} corners escaped their own matrix root")
-        first = [(v.x, v.y, v.z, v.s, v.t) for v in group.corners[:3]]
+        first = packet_test_common.source_corners(group.corners[:3])
         if first != EXPECTED_KO_FIRST[index]:
             raise SystemExit(f"KO group {index} UV/positions drifted: {first!r}")
     if (ko.groups[2].state.texture_scale_s, ko.groups[2].state.texture_scale_t) != (0xFFFF, 0x8000):
@@ -300,7 +300,7 @@ def main() -> None:
             raise SystemExit(
                 f"ReflectBreak group {index} corners escaped their own matrix root"
             )
-        first = [(v.x, v.y, v.z, v.s, v.t) for v in group.corners[:3]]
+        first = packet_test_common.source_corners(group.corners[:3])
         if first != EXPECTED_RB_FIRST[index]:
             raise SystemExit(f"ReflectBreak group {index} UV/positions drifted: {first!r}")
     if any(
