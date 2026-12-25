@@ -122,6 +122,7 @@ extern volatile u32 gNdsGxStallPowcnt __attribute__((weak));
 extern volatile u32 gNdsGxStallDisp3dcnt __attribute__((weak));
 extern volatile u32 gNdsGxStallDispcnt __attribute__((weak));
 extern volatile u32 gNdsGxStallVcount __attribute__((weak));
+extern volatile u32 gNdsGxStallWay __attribute__((weak));
 /* What the last out-of-memory halt published (battleship_sys_malloc.c). */
 extern volatile u32 gNdsSyMallocOverflowCount __attribute__((weak));
 extern volatile u32 gNdsSyMallocOverflowArenaID __attribute__((weak));
@@ -445,15 +446,18 @@ static NDS_COLD void ndsFreezeDiagnosticsRenderStall(u32 resumed)
         ndsFreezeDiagnosticsPutText(20u, 0u, NDS_CARD_LINE);
     }
     ndsFreezeDiagnosticsPutText(18u, 0u, "Please photo this screen.");
-    /* Rows 19 and 21: the last geometry-FIFO stall the renderer cleared --
-     * how many, GXSTAT, DMA0CNT, POWCNT1, DISP3DCNT, DISPCNT, VCOUNT and
-     * the waiting site. */
+    /* Rows 19 and 21: the 3D engine's last stop (nds_gx_engine.c) -- how many
+     * so far, GXSTAT, DMA0CNT, what brought it back ('-': nothing), POWCNT1,
+     * DISP3DCNT, DISPCNT, VCOUNT and who waited. */
     ndsFreezeDiagnosticsPutText(19u, 0u, "GXST");
     ndsFreezeDiagnosticsPutHex(19u, 4u, ndsFreezeDiagnosticsWeak(&gNdsGxStallCount), 2u);
     ndsFreezeDiagnosticsPutText(19u, 7u, "G");
     ndsFreezeDiagnosticsPutHex(19u, 8u, ndsFreezeDiagnosticsWeak(&gNdsGxStallGxstat), 8u);
     ndsFreezeDiagnosticsPutText(19u, 17u, "D");
     ndsFreezeDiagnosticsPutHex(19u, 18u, ndsFreezeDiagnosticsWeak(&gNdsGxStallDmaCnt), 8u);
+    ndsFreezeDiagnosticsPutText(19u, 27u, "BY");
+    ndsFreezeDiagnosticsPutCharacter(19u, 30u,
+        (char)ndsFreezeDiagnosticsWeak(&gNdsGxStallWay));
     ndsFreezeDiagnosticsPutText(21u, 0u, "PW");
     ndsFreezeDiagnosticsPutHex(21u, 2u, ndsFreezeDiagnosticsWeak(&gNdsGxStallPowcnt), 4u);
     ndsFreezeDiagnosticsPutText(21u, 7u, "3D");

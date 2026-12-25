@@ -62,6 +62,14 @@ The bottom-screen `FREEZE REPORT: BATTLE STALL` fields (2026-10-07 layout):
 | `IPC`, `GX`, `FGM` | IPC FIFO control, GX status at the trip, FGM calls not yet returned. |
 | `FRAME`, `UPD` | Presented and source-update frame counters at the trip. |
 | breadcrumbs | The last eight breadcrumbs, newest first, as their four letters (`NETW` = a lockstep wait). |
+| `GXST`, `G`, `D`, `BY`, `PW` `3D` `DC` `V` `S` | The 3D engine's last stop (`src/nds/nds_gx_engine.c`): how many so far, GXSTAT, DMA0CNT, what brought it back, POWCNT1, DISP3DCNT, DISPCNT, VCOUNT, who waited (as below). |
+
+In a match or a menu the lower screen says it itself: `3D CHIP STOPPED sNN GGGGGGGG w`. `s` is who waited in vain:
+`1` to `A` a wait for DMA 0 (`NDS_GX_DMA0_WAIT`), `B` the processor before it wrote words itself, `C` a recorded
+frame's transfers, `D` the end of such a frame. `NN` is the count since the start, `G` the engine's GXSTAT then (bits
+16-24: commands queued, 27: busy, 15: matrix stack error, 14: stack busy, 8-12: its level), `w` what brought it back:
+`z` empty words for a command that was cut off, `e` the stack error acknowledged, `f` the queue cleared, `g` the
+geometry half off and on, `p` both halves, by the next scene, and `-` nothing: it is off, and the line stands.
 
 The watchdog samples at 1 Hz, arms at a battle's first presented frame and
 disarms when the battle loop ends (`ndsR2BattleRun`); the lockstep's wait

@@ -403,7 +403,7 @@ READER = '''
 static unsigned char card[CARD];
 /* The card's queue: what was asked for first is served first. */
 static struct { NdsAudioStorageRequest *line; uint32_t offset; void *to; uint32_t bytes; int polls; } flights[2];
-static int service = 1, broken, reads, sync_reads, most, ordinary;
+static int service = 1, broken, lost, reads, sync_reads, most, ordinary;
 
 int ndsAudioStorageReadAsync(NdsAudioStorageRequest *request, uint32_t offset, void *destination, uint32_t bytes)
 {
@@ -436,6 +436,22 @@ int ndsAudioStorageReadAsyncPoll(NdsAudioStorageRequest *request)
     flights[0] = flights[1];
     flights[1].line = NULL;
     return broken ? -1 : 1;
+}
+
+/* For whoever stands still for it; one that the ARM7 never got comes to an end, too. */
+int ndsAudioStorageReadAsyncWait(NdsAudioStorageRequest *request)
+{
+    int result;
+
+    if (lost)
+    {
+        if (flights[0].line != request) exit(12);
+        flights[0] = flights[1];
+        flights[1].line = NULL;
+        return -1;
+    }
+    while ((result = ndsAudioStorageReadAsyncPoll(request)) == 0) { }
+    return result;
 }
 
 s32 ndsRelocAssetStreamRead(NdsRelocAssetStream *stream, u32 offset, void *dst, u32 bytes)
@@ -480,6 +496,13 @@ int main(void)
     (void)ndsCardReadPoll(&read);
     ndsCardReadStop(&read);
     if (flights[0].line || (reads != 2) || (ndsCardReadPoll(&read) != 1)) return 3;
+    /* ... or one never does: given up all the same. */
+    lost = 1;
+    ndsCardReadStart(&read, &file, 0u, to, 40000u, 0u);
+    (void)ndsCardReadPoll(&read);
+    ndsCardReadStop(&read);
+    lost = 0;
+    if (flights[0].line || (ndsCardReadPoll(&read) != 1)) return 8;
     /* No service: the bytes that are there, by the plain read. */
     service = 0;
     memset(to, 0xEE, sizeof(to));
