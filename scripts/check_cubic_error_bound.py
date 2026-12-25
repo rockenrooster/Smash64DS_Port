@@ -191,6 +191,8 @@ static volatile u32 gNdsCubicSaturations;
  * FUSED path, the only arm whose error needs bounding: route 0 is the decomp's
  * own float expression, whose deviation from itself is zero by construction. */
 #define NDS_ANIM_CUT_ON(bit) (1)
+/* The saturation counter is how a clamped input is told from an error. */
+#define NDS_DIAG(x) x
 
 /* ---- include/nds/nds_anim_fixed.h, inlined from disk ---- */
 __HEADER__
@@ -216,6 +218,8 @@ static long long samples;
 static long long over_bound;
 static long long saturating;
 static int use_q;               /* 0 = E64's float-fed kernel, 1 = the Q one */
+static double error_scale = 1.0; /* world units per unit of the value */
+static double error_bound = __BOUND__;
 
 static void reset_stats(void)
 {
@@ -241,11 +245,11 @@ static void account(f32 ref, f32 got, const AObj *at, double slope,
         saturating++;
         return;             /* saturation is its own report, not an error bar */
     }
-    err = (double)got - (double)ref;
+    err = ((double)got - (double)ref) * error_scale;
     samples++;
     sum_sq += err * err;
     sum_signed += err;
-    if (fabs(err) > __BOUND__) {
+    if (fabs(err) > error_bound) {
         over_bound++;
     }
     if (fabs(err) > worst_abs) {
@@ -334,6 +338,34 @@ static void sweep(const float *mags, size_t mag_count,
             }
         }
     }
+}
+
+/* A place along a path (TraI), the one joint track whose cubic still comes in
+ * floats: 0 to 1, at a thousandth or less a tick over hundreds of ticks. The
+ * lengths, places and rates are those of Sector Z's Arwing (StageSectorFile3),
+ * and the error is in world units on its longest flight. In Q12 the rates alone
+ * put it 460 units off (until 2026-12-25), and no domain here saw it. A tenth
+ * of a unit is allowed: the source's own single precision carries 0.03 here. */
+static void sweep_path(void)
+{
+    static const int ticks[] = {99, 190, 345, 669, 740, 900};
+    static const float places[] = {0.0f, 0.12f, 0.35f, 0.64f, 0.75f, 1.0f};
+    static const float rates[] = {0.0f, 0.0000641f, 0.0001787f, 0.0011423f, 0.0029674f, -0.0001f};
+    size_t p, b, t, i, j;
+    int step;
+
+    reset_stats();
+    error_scale = 35000.0;
+    error_bound = 0.1;
+    for (p = 0; p < 6; p++)
+        for (b = 0; b < 6; b++)
+            for (t = 0; t < 6; t++)
+                for (i = 0; i < 6; i++)
+                    for (j = 0; j < 6; j++)
+                        for (step = 0; step <= ticks[p]; step++)
+                            probe(1.0f / (float)ticks[p], (float)step, places[b], places[t], rates[i], rates[j]);
+    error_scale = 1.0;
+    error_bound = __BOUND__;
 }
 
 /* Requirement 4's Linear arm. The float parser divides `(vt-vb)` by the payload
@@ -546,6 +578,11 @@ int main(void)
               wide_rates, sizeof(wide_rates) / sizeof(wide_rates[0]));
         report(use_q ? "conservative-Q" : "conservative", 0);
         printf(",\n");
+        if (use_q == 0) {
+            sweep_path();
+            report("path", 1);
+            printf(",\n");
+        }
     }
     sweep_linear(tra_mags, sizeof(tra_mags) / sizeof(tra_mags[0]));
     report("linear-Q", 1);
@@ -617,7 +654,7 @@ def main() -> int:
 
     print("R2-03 E64b/E65 fixed-point cubic -- host error bound vs the decomp "
           "float")
-    print("  gameplay bound %.4f world units / radians" % BOUND_ABS)
+    print("  gameplay bound %.4f world units / radians, 0.1 units on a path" % BOUND_ABS)
     print("")
     print("  %-13s %9s %10s %10s %10s %9s %s"
           % ("domain", "samples", "max|err|", "rms", "bias", "steepness",
@@ -645,11 +682,11 @@ def main() -> int:
     print("  Q12 basis quantum, and the whole reason the domain is stated.")
 
     if failed:
-        print("RED: %s deviate past %.4f."
-              % (", ".join(r["domain"] for r in failed), BOUND_ABS))
+        print("RED: %s deviate past the bound."
+              % ", ".join(r["domain"] for r in failed))
         return 1
-    print("GREEN: every gated domain stays inside %.4f. Worst gated deviation "
-          "%.6f." % (BOUND_ABS,
+    print("GREEN: every gated domain stays inside its bound. Worst gated deviation "
+          "%.6f." % (
                      max(r["max_abs_error"] for r in report if r["gated"])))
     return 0
 

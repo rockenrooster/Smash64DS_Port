@@ -104,12 +104,12 @@ def console(tmp_path_factory):
         (folder / name).write_text(text, encoding='utf-8')
     for source, out in ((folder / 'spark.c', 'spark.o'), (ROOT / 'src/import/battleship_sys_objanim.c', 'objanim.o')):
         near.run(near.GCC + 'gcc', '-std=gnu11', '-O2', '-ffunction-sections', '-fdata-sections', '-march=armv5te', '-mtune=arm946e-s', '-w',
-                 '-mthumb', '-Wno-error=int-conversion', '-Wno-error=incompatible-pointer-types', f'-I{folder}', '-D_LANGUAGE_C',
+                 '-mthumb', '-mlong-calls', '-Wno-error=int-conversion', '-Wno-error=incompatible-pointer-types', f'-I{folder}', '-D_LANGUAGE_C',
                  '-DSSB64_TARGET_NDS', '-DREGION_US', '-DAVOID_UB', '-DARM9', '-D__NDS__', f'-I{ROOT}/include', f'-I{ROOT}/src',
                  f'-I{near.DECOMP}', f'-I{near.DECOMP}/sys', f'-I{near.DECOMP.parent}', '-IC:/devkitPro/calico/include',
                  '-IC:/devkitPro/libnds/include', '-include', folder / 'nds_build_config.h', '-c', source, '-o', folder / out)
     elf = folder / 'spark.elf'
-    # What is not here has the address 0: a call of it stops the emulator, and with it the test.
+    # What is not here has the address 0: a call of it (a long one, or it would wrap into the image) stops the emulator.
     near.run(near.GCC + 'gcc', '-march=armv5te', '-mthumb', '-nostartfiles', '-T', folder / 'layout.ld', '-Wl,--gc-sections', '-Wl,-u,life',
              '-Wl,--no-warn-rwx-segments', '-Wl,--unresolved-symbols=ignore-all', folder / 'spark.o', folder / 'objanim.o', '-o', elf,
              '-lm', '-lc', '-lgcc', '--specs=nosys.specs')
