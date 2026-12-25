@@ -2354,8 +2354,12 @@ static sb32 __attribute__((noinline)) ndsRendererAdapterSubmitStageDLFast(
     sNdsRendererAdapterStagePersistentFresh = FALSE;
     ndsFighterDLDrawResetRuntimeRendererStats(render_stats);
     NDS_DIAG(gNdsStageGCDrawAllLoopHardwareCarrySeedCount++);
+    /* On the first head a baked effect without a mode of its proc's has the one
+     * the list before it left: the parts of Castle's Lakitu do. */
     if ((route_kind == NDS_SDL_ROUTE_BAKED) &&
-        (sNdsRendererAdapterEffectSubmitActive != FALSE))
+        (sNdsRendererAdapterEffectSubmitActive != FALSE) &&
+        ((sNdsRendererAdapterEffectOtherModeThisProc != 0u) ||
+         (sNdsRendererAdapterEffectSubmitHead == 1u)))
     {
         ndsRendererAdapterSeedEffect(render_stats);
     }
