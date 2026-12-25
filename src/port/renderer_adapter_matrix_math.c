@@ -1859,6 +1859,21 @@ static u32 NDS_ITCM_PACK2_CODE ndsRendererAdapterDirectMvpRecalcKind(DObj *dobj)
     return 0u;
 }
 
+/* The DObj whose matrices a list is drawn under. gcPrepDObjMatrix writes none
+ * for a DObj that has none, so its parent's still stand, with a billboard and
+ * its scale (an earlier sibling's pop would take the billboard away). Goldeen's
+ * picture hangs on such a child, and until 2026-12-25 it came out of its ball
+ * without its stretch, at one size. */
+static inline DObj *ndsRendererAdapterMatrixDObj(DObj *dobj)
+{
+    while ((dobj != NULL) && (dobj->xobjs_num == 0u) && (dobj->sib_prev == NULL) &&
+           (dobj->parent != NULL) && (dobj->parent != DOBJ_PARENT_NULL))
+    {
+        dobj = dobj->parent;
+    }
+    return dobj;
+}
+
 /* gcPrepDObjMatrix accumulates scale.x down the parent chain, restoring it
  * between siblings. Recompute it from the live chain rather than relying on
  * side effects from a world-matrix cache hit. Stage kind-48 nodes are leaves. */
