@@ -1,0 +1,733 @@
+diff --git a/src/CP15.cpp b/src/CP15.cpp
+index 2fb1563..19eaefe 100644
+--- a/src/CP15.cpp
++++ b/src/CP15.cpp
+@@ -33,6 +33,11 @@
+ 
+ namespace melonDS
+ {
++
++// GXCheck.h: who stored each word that the 3D engine will get by DMA.
++extern bool GXCheckWords;
++void GXCheckStored(NDS& nds, u32 address, u32 pc, u32 lr);
++#define GXCHECK_STORED(address) if (GXCheckWords) GXCheckStored(NDS, address, R[15] - ((CPSR & 0x20) ? 4 : 8), R[14])
+ using Platform::Log;
+ using Platform::LogLevel;
+ 
+@@ -3001,6 +3006,7 @@ void ARMv5::DWrite8_2()
+         {
+             if (IsAddressDCachable(addr))
+             {
++                GXCHECK_STORED(addr);
+                 if (DCacheWrite8(addr, val))
+                     return;
+             }
+@@ -3141,6 +3147,7 @@ void ARMv5::DWrite16_2()
+         {
+             if (IsAddressDCachable(addr))
+             {
++                GXCHECK_STORED(addr);
+                 if (DCacheWrite16(addr, val))
+                     return;
+             }
+@@ -3283,6 +3290,7 @@ void ARMv5::DWrite32_2()
+         {
+             if (IsAddressDCachable(addr))
+             {
++                GXCHECK_STORED(addr);
+                 if (DCacheWrite32(addr, val))
+                 {
+                     STRRegs &= ~1<<reg;
+@@ -3425,6 +3433,7 @@ void ARMv5::DWrite32S_2()
+         {
+             if (IsAddressDCachable(addr))
+             {
++                GXCHECK_STORED(addr);
+                 if (DCacheWrite32(addr, val))
+                 {
+                     STRRegs &= ~1<<reg;
+diff --git a/src/GPU3D.cpp b/src/GPU3D.cpp
+index 3fc037d..e28276d 100644
+--- a/src/GPU3D.cpp
++++ b/src/GPU3D.cpp
+@@ -19,6 +19,10 @@
+ #include <stdio.h>
+ #include <string.h>
+ #include <algorithm>
++#include <cstdlib>
++#include <map>
++#include <string>
++#include <vector>
+ #include "NDS.h"
+ #include "GPU.h"
+ #include "FIFO.h"
+@@ -139,6 +143,8 @@ const u8 CmdNumParams[256] =
+     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+ };
+ 
++#include "GXCheck.h"
++
+ void MatrixLoadIdentity(s32* m);
+ 
+ GPU3D::GPU3D(melonDS::NDS& nds, std::unique_ptr<Renderer3D>&& renderer) noexcept :
+@@ -2503,6 +2509,8 @@ void GPU3D::VBlank() noexcept
+ 
+             RenderDispCnt = DispCnt;
+             RenderAlphaRef = AlphaRef;
++            static GXCheck::Alpha alpha;
++            if (alpha.File) alpha.Look(NDS, RenderDispCnt, RenderAlphaRef, FlushRequest, RenderNumPolygons);
+ 
+             memcpy(RenderEdgeTable, EdgeTable, 8*2);
+             memcpy(RenderToonTable, ToonTable, 32*2);
+@@ -2535,6 +2543,11 @@ void GPU3D::VBlank() noexcept
+ 
+ void GPU3D::VCount215(GPU& gpu) noexcept
+ {
++    static GXCheck::Textures textures;
++    static GXCheck::Banks banks;
++    if (textures.File) textures.Look(RenderPolygonRAM.data(), RenderNumPolygons, gpu, NDS);
++    if (banks.File) banks.Look(RenderPolygonRAM.data(), RenderNumPolygons, gpu, NDS);
++    if (GXCheck::WordsOn) GXCheck::WordCheck().Frame(NDS, GXStat);
+     CurrentRenderer->RenderFrame(gpu);
+ }
+ 
+@@ -2953,12 +2966,14 @@ void GPU3D::Write32(u32 addr, u32 val) noexcept
+ 
+     if (addr >= 0x04000400 && addr < 0x04000440)
+     {
++        if (GXCheck::WordsOn) GXCheck::WordCheck().Write(NDS, addr, val, GXStat);
+         WriteToGXFIFO(val);
+         return;
+     }
+ 
+     if (addr >= 0x04000440 && addr < 0x040005CC)
+     {
++        if (GXCheck::WordsOn) GXCheck::WordCheck().Port(NDS, addr, val, GXStat);
+         CmdFIFOEntry entry;
+         entry.Command = (addr & 0x1FC) >> 2;
+         entry.Param = val;
+diff --git a/src/GXCheck.h b/src/GXCheck.h
+new file mode 100644
+index 0000000..574ea0f
+--- /dev/null
++++ b/src/GXCheck.h
+@@ -0,0 +1,597 @@
++// Checkers for what a program gives the 3D engine. TEXTUAL INCLUDE ONLY: GPU3D.cpp includes it, inside namespace melonDS and
++// behind its table of parameter counts. Nothing here changes what the emulator does; each checker sleeps until its variable
++// names a file (scripts/tools/gpucheck/README.md):
++//   MELONDS_GXCHECK_WORDS     every word for the engine against GBATEK's rules
++//   MELONDS_GXCHECK_BANKS     polygons whose texels or palette lie where no bank is texture memory
++//   MELONDS_GXCHECK_BANKS_SHOTS=PREFIX   and pictures around each such one that is shown
++//   MELONDS_GXCHECK_TEXTURES  every different texture that a shown polygon has, once, with its first palette
++//   MELONDS_GXCHECK_ALPHA     the alpha test of every picture
++//   MELONDS_GXCHECK_SCENE, MELONDS_GXCHECK_PICTURE=HEX   addresses of two of the program's words, shown with the rows
++
++namespace GXCheck
++{
++
++static FILE* Open(const char* variable, const char* mode)
++{
++    const char* const name = getenv(variable);
++    return name && *name ? fopen(name, mode) : nullptr;
++}
++
++static u32 Address(const char* variable)
++{
++    const char* const value = getenv(variable);
++    return value ? (u32)strtoul(value, nullptr, 16) : 0;
++}
++
++static u16 Scene(NDS& nds)
++{
++    static const u32 at = Address("MELONDS_GXCHECK_SCENE");
++    return at ? (u16)nds.ARM9.ReadMem(at, 16) : 0;
++}
++
++static u32 Picture(NDS& nds)
++{
++    static const u32 at = Address("MELONDS_GXCHECK_PICTURE");
++    return at ? nds.ARM9.ReadMem(at, 32) : 0;
++}
++
++// The 3D picture is on a screen: background 0 is it, the background engine draws, and the screen is not faded out.
++static bool PictureShown(const GPU& gpu)
++{
++    const u32 control = gpu.GPU2D_A.DispCnt, brightness = gpu.GPU2D_A.MasterBrightness;
++    return ((control >> 16) & 3) == 1 && (control & 0x108) == 0x108 && !((brightness >> 14) && (brightness & 0x1F) >= 16);
++}
++
++static const u32 TexelBits[8] = {0, 8, 2, 4, 8, 2, 8, 16};
++
++static u32 TextureBytes(u32 param)
++{
++    return ((8u << ((param >> 20) & 7)) * (8u << ((param >> 23) & 7)) * TexelBits[(param >> 26) & 7]) >> 3;
++}
++
++static u32 PaletteAddress(const Polygon& polygon)
++{
++    return polygon.TexPalette << (((polygon.TexParam >> 26) & 7) == 2 ? 3 : 4);
++}
++
++// Texels or a palette in memory that no bank is mapped to read as 0. One row for each place and scene, when it is first
++// seen, and its count every 600 frames. "hidden": the engine drew it under a held, covered or dark picture.
++struct Banks
++{
++    struct Row { u32 Count = 0, First = 0, Last = 0, Told = 0; };
++    FILE* const File = Open("MELONDS_GXCHECK_BANKS", "w");
++    const char* const Shots = getenv("MELONDS_GXCHECK_BANKS_SHOTS");
++    std::map<std::string, Row> Rows;
++    std::vector<u32> Before = std::vector<u32>(256 * 192 * 2);
++    u32 Pictures = 0, LastSum = 0, ShotsLeft = 0, ShotsTaken = 0;
++    u64 Textured = 0, Bad = 0;
++
++    void Write(const u32* top, const u32* bottom, char part, u32 frame)
++    {
++        char name[600];
++        snprintf(name, sizeof(name), "%s-%03u%c-f%u.raw", Shots, ShotsTaken, part, frame);
++        FILE* const f = fopen(name, "wb");
++        if (!f) return;
++        fwrite(top, 4, 256 * 192, f);
++        fwrite(bottom, 4, 256 * 192, f);
++        fclose(f);
++    }
++
++    void Look(const Polygon* const* list, u32 count, const GPU& gpu, NDS& nds)
++    {
++        const bool shown = PictureShown(gpu), shots = Shots && *Shots;
++        const auto& front = gpu.Framebuffer[gpu.FrontBuffer];
++        const u64 before = Bad;
++
++        Pictures++;
++        if (shots && front[0] && front[1])
++        {
++            // The picture before (a), the one with such polygons (b) and the two behind it (c, d).
++            if (ShotsLeft) { Write(front[0].get(), front[1].get(), (char)('e' - ShotsLeft), nds.NumFrames); ShotsLeft--; }
++            memcpy(Before.data(), front[0].get(), 256 * 192 * 4);
++            memcpy(Before.data() + 256 * 192, front[1].get(), 256 * 192 * 4);
++        }
++        for (u32 i = 0; i < count; i++)
++        {
++            const Polygon& p = *list[i];
++            const u32 format = (p.TexParam >> 26) & 7, at = (p.TexParam & 0xFFFF) << 3;
++            char what = 0;
++
++            if (!format || p.Degenerate) continue;
++            Textured++;
++            for (u32 a = at & ~0x1FFFFu; a < at + TextureBytes(p.TexParam); a += 0x20000)
++                if (!gpu.VRAMMap_Texture[(a >> 17) & 3]) what = 'T';
++            if (!what && format != 7 && !gpu.VRAMMap_TexPal[(PaletteAddress(p) >> 14) & 7]) what = 'P';
++            if (!what) continue;
++            Bad++;
++            char key[96];
++            snprintf(key, sizeof(key), "%s %c scene %04X param %08X palette %04X", shown ? "SHOWN" : "hidden", what, Scene(nds), p.TexParam, p.TexPalette);
++            Row& row = Rows[key];
++            if (!row.Count++)
++            {
++                row.First = nds.NumFrames;
++                fprintf(File, "new %s attr %08X frame %u polygon %u of %u\n", key, p.Attr, nds.NumFrames, i, count);
++                fflush(File);
++            }
++            row.Last = nds.NumFrames;
++        }
++        if (shots && shown && Bad != before && !ShotsLeft && ShotsTaken < 60)
++        {
++            ShotsTaken++;
++            ShotsLeft = 3;
++            Write(Before.data(), Before.data() + 256 * 192, 'a', nds.NumFrames);
++        }
++        if (nds.NumFrames - LastSum < 600) return;
++        LastSum = nds.NumFrames;
++        fprintf(File, "frame %u: %u pictures, %llu polygons with a texture, %llu without a bank\n", nds.NumFrames, Pictures, (unsigned long long)Textured, (unsigned long long)Bad);
++        for (auto& [key, row] : Rows)
++            if (row.Count != row.Told)
++            {
++                row.Told = row.Count;
++                fprintf(File, "sum %s : %u polygons, frames %u to %u\n", key.c_str(), row.Count, row.First, row.Last);
++            }
++        fflush(File);
++    }
++};
++
++// Every different picture of texels that a shown polygon had, once: a texture read at the wrong size, or from a place that
++// is somebody else's by now, is a picture that no asset has. A record is eight words (magic 'GXTX', number, TEXIMAGE_PARAM,
++// PLTT_BASE, frame, scene, bytes of texels, POLYGON_ATTR), 256 colours and the texels. FILE.txt says when each was shown.
++struct Textures
++{
++    struct Row { u32 Number = 0, Frames = 0, First = 0, Last = 0, Told = 0; u16 Scene = 0; };
++    FILE* const File = Open("MELONDS_GXCHECK_TEXTURES", "wb");
++    FILE* const Text = File ? fopen((std::string(getenv("MELONDS_GXCHECK_TEXTURES")) + ".txt").c_str(), "w") : nullptr;
++    std::map<u64, Row> Rows;
++    std::vector<u64> Texels;
++    u32 LastScene = ~0u, LastSum = 0;
++
++    void Look(const Polygon* const* list, u32 count, GPU& gpu, NDS& nds)
++    {
++        static const u32 colours[8] = {0, 32, 4, 16, 256, 0, 8, 0};
++        const u16 scene = Scene(nds);
++        std::vector<u32> done;
++
++        if (scene != LastScene)
++        {
++            LastScene = scene;
++            fprintf(Text, "scene %04X from frame %u, %u textures so far\n", scene, nds.NumFrames, (u32)Rows.size());
++            fflush(Text);
++        }
++        if (!PictureShown(gpu)) return;     // under a held picture the old list draws from memory that is being filled
++        for (u32 i = 0; i < count; i++)
++        {
++            const Polygon& p = *list[i];
++            const u32 format = (p.TexParam >> 26) & 7, which = p.TexParam & 0x1FF0FFFF, bytes = TextureBytes(p.TexParam);
++            const u32 at = (p.TexParam & 0xFFFF) << 3;
++            u64 hash = 0xCBF29CE484222325ull ^ (which & 0x1FF00000);
++
++            if (!format || p.Degenerate || std::find(done.begin(), done.end(), which) != done.end()) continue;
++            done.push_back(which);
++            Texels.resize(bytes / 8);
++            for (u32 k = 0; k < bytes / 8; k++)
++            {
++                Texels[k] = gpu.ReadVRAM_Texture<u64>((at + k * 8) & 0x7FFFF);
++                hash = (hash ^ Texels[k]) * 0x9E3779B97F4A7C15ull;
++                hash ^= hash >> 29;
++            }
++            Row& row = Rows[hash];
++            if (!row.Frames)
++            {
++                u16 palette[256] = {};
++                row.Number = (u32)Rows.size() - 1;
++                row.First = nds.NumFrames;
++                row.Scene = scene;
++                for (u32 k = 0; k < colours[format]; k++) palette[k] = gpu.ReadVRAM_TexPal<u16>((PaletteAddress(p) + k * 2) & 0x1FFFF);
++                const u32 head[8] = {0x58545847, row.Number, p.TexParam, p.TexPalette, nds.NumFrames, scene, bytes, p.Attr};
++                fwrite(head, 4, 8, File);
++                fwrite(palette, 2, 256, File);
++                fwrite(Texels.data(), 1, bytes, File);
++                fflush(File);
++            }
++            if (row.Last != nds.NumFrames) { row.Frames++; row.Last = nds.NumFrames; }
++        }
++        if (nds.NumFrames - LastSum < 600) return;
++        LastSum = nds.NumFrames;
++        for (auto& [hash, row] : Rows)
++            if (row.Frames != row.Told)
++            {
++                row.Told = row.Frames;
++                fprintf(Text, "texture %u: %u frames, %u to %u, first in scene %04X\n", row.Number, row.Frames, row.First, row.Last, row.Scene);
++            }
++        fflush(Text);
++    }
++};
++
++// The alpha test of every picture as the engine takes it over: a line at each change, and the first two pictures of a scene.
++struct Alpha
++{
++    FILE* const File = Open("MELONDS_GXCHECK_ALPHA", "w");
++    u32 Last = ~0u, Since = 0, LastScene = ~0u, Pictures = 0;
++
++    void Look(NDS& nds, u32 control, u32 reference, bool swapped, u32 polygons)
++    {
++        const u16 scene = Scene(nds);
++        const u32 test = control & 4 ? 0x100 | reference : 0, now = ((u32)scene << 16) | test;
++
++        if (now != Last)
++        {
++            fprintf(File, "frame %u scene %u from %u: %s %u (the state before lasted %u frames)\n", nds.NumFrames, scene & 0xFF, scene >> 8, test ? "on, below" : "off", test & 0xFF, nds.NumFrames - Since);
++            fflush(File);
++            Last = now;
++            Since = nds.NumFrames;
++        }
++        if (scene != LastScene) { LastScene = scene; Pictures = 0; }
++        if (swapped && ++Pictures <= 2)
++        {
++            fprintf(File, "frame %u scene %u from %u: its picture %u goes up with the test %s, reference %u, %u polygons\n", nds.NumFrames, scene & 0xFF, scene >> 8, Pictures, test ? "ON" : "off", reference, polygons);
++            fflush(File);
++        }
++    }
++};
++
++// Every word for the engine, by a decoder of its own, against GBATEK's rules. A row is a rule, a command and who sent it:
++// D a DMA, whose word was stored in main memory by pc/lr (lr 7: by the ARM7, a file from the card), C the processor at the
++// packed port, P the processor at a command port. "fault": a rule is broken. "note": allowed, but a place where a program
++// leans on what the list before it left, or wastes words. FILE gets each row once, with the words around it, when it first
++// happens; FILE.sum has all of them with their counts, written anew every 60 frames.
++struct Words
++{
++    struct Word { u32 Value = 0, From = 0, Pc = 0, Lr = 0, Transfer = 0; char Kind = 0, Role = 0; };
++    struct Row { u32 Count = 0, Frame = 0, Picture = 0, Last = 0; };
++    struct Told { std::string Key; u64 At; };
++    FILE* const File = Open("MELONDS_GXCHECK_WORDS", "w");
++    const std::string SumName = File ? std::string(getenv("MELONDS_GXCHECK_WORDS")) + ".sum" : "";
++    std::map<std::string, Row> Rows;
++    std::vector<Told> Waiting;
++    std::vector<u32> StoredPc, StoredLr;            // who wrote each word of main memory
++    std::vector<Word> Ring = std::vector<Word>(4096);
++    u64 Now = 0;
++    // the decoder: an open packed word, and an open command at the ports
++    u8 Commands[4] = {};
++    int Count = 0, At = 0;
++    u32 Need = 0, Param = 0, FirstParam = 0, PortCommand = 0, PortNeed = 0;
++    bool WantsZero = false;
++    Word Head;
++    // the engine
++    bool Begun = false, Ended = false, Swapped = false, Whole = false, Error = false;
++    u32 Shape = 0, Corners = 0, Format = 0, Stored = 0;
++    int Mode = 0, Level[3] = {}, Base[3] = {};
++    Word Begin;
++    // which transfer set what
++    u32 Transfer = 0, Start = 0, CornerIn = 0, CoordIn = 0, ColourIn = 0, TextureIn = 0, AttributesIn = 0, SaidCoord = 0, SaidColour = 0, SaidTexture = 0, SaidAttributes = 0;
++    char LastKind = 0;
++    u32 LastAddress = 0, LastPc = 0, InOpcode = 0, Entries = 0, Block = 0, MostEntries = 0, LastFrame = 0, LastSum = 0;
++    u64 Total = 0, ByProcessor = 0, Ports = 0, Transfers = 0, Swaps = 0, Packed[5] = {}, ZeroPacked = 0, ZeroSingle = 0, Seen[256] = {};
++
++    static bool Known(u8 c)
++    {
++        return (c >= 0x10 && c <= 0x1C) || (c >= 0x20 && c <= 0x2B) || (c >= 0x30 && c <= 0x34) || c == 0x40 || c == 0x41 ||
++            c == 0x50 || c == 0x60 || (c >= 0x70 && c <= 0x72);
++    }
++
++    static bool Transferring(const NDS& nds)
++    {
++        for (int i = 0; i < 4; i++)         // (the ARM9's)
++            if ((nds.DMAs[i].Cnt & 0x80000000) && nds.DMAs[i].StartMode == 7) return true;
++        return false;
++    }
++
++    static u32 Top(u32 value) { while (value > 0xFF) value >>= 8; return value; }
++
++    // Corners are given that do not make up a whole polygon yet.
++    bool Unfinished() const
++    {
++        if (!Begun || !Corners) return false;
++        return Shape == 0 ? Corners % 3 != 0 : Shape == 1 ? Corners % 4 != 0 : Shape == 2 ? Corners < 3 : (Corners < 4 || (Corners & 1));
++    }
++
++    void Hit(NDS& nds, const char* rule, const Word& w, int command = -1)
++    {
++        char key[200], with[16] = "";
++        if (command >= 0) snprintf(with, sizeof(with), " cmd=%02X", command & 0xFF);
++        snprintf(key, sizeof(key), "%s%s by=%c pc=%08X lr=%08X", rule, with, w.Kind ? w.Kind : '-', w.Pc, w.Lr);
++        Row& row = Rows[key];
++        row.Last = nds.NumFrames;
++        if (row.Count++) return;
++        row.Frame = nds.NumFrames;
++        row.Picture = Picture(nds);
++        fprintf(File, "%s | frame %u picture %u, word %08X at %08X, transfer from %08X\n", key, row.Frame, row.Picture, w.Value, w.From, Start);
++        fflush(File);
++        Waiting.push_back({key, Now});
++    }
++
++    // The words around a row's first one, once eight more have come.
++    void Around()
++    {
++        while (!Waiting.empty() && Now >= Waiting.front().At + 8)
++        {
++            const Told told = Waiting.front();
++            fprintf(File, "around %s\n", told.Key.c_str());
++            for (u64 i = told.At > 14 ? told.At - 14 : 0; i < Now && i <= told.At + 8; i++)
++            {
++                const Word& x = Ring[i % Ring.size()];
++                fprintf(File, "   %s %c%c %08X at %08X pc=%08X lr=%08X transfer %u\n", i + 1 == told.At ? ">" : " ", x.Kind, x.Role, x.Value, x.From, x.Pc, x.Lr, x.Transfer);
++            }
++            fflush(File);
++            Waiting.erase(Waiting.begin());
++        }
++    }
++
++    void Sum(NDS& nds)
++    {
++        FILE* const f = fopen(SumName.c_str(), "w");
++        if (!f) return;
++        LastSum = nds.NumFrames;
++        fprintf(f, "to frame %u picture %u: words %llu (by the processor %llu), port writes %llu, transfers %llu, swaps %llu\n", nds.NumFrames, Picture(nds),
++                (unsigned long long)Total, (unsigned long long)ByProcessor, (unsigned long long)Ports, (unsigned long long)Transfers, (unsigned long long)Swaps);
++        fprintf(f, "command words with 1/2/3/4 commands: %llu %llu %llu %llu; a 0 behind a packed word that ends without a parameter %llu, behind a single such command %llu; 112 words of a transfer made at most %u queue entries\n",
++                (unsigned long long)Packed[1], (unsigned long long)Packed[2], (unsigned long long)Packed[3], (unsigned long long)Packed[4],
++                (unsigned long long)ZeroPacked, (unsigned long long)ZeroSingle, MostEntries);
++        for (int c = 0; c < 256; c++) if (Seen[c]) fprintf(f, "cmd %02X %llu\n", c, (unsigned long long)Seen[c]);
++        for (const auto& [key, row] : Rows) fprintf(f, "row n=%u first=%u picture=%u last=%u %s\n", row.Count, row.Frame, row.Picture, row.Last, key.c_str());
++        fputs("end\n", f);
++        fclose(f);
++    }
++
++    void Frame(NDS& nds, u32 status)
++    {
++        if (nds.NumFrames == LastFrame) return;
++        LastFrame = nds.NumFrames;
++        const bool error = (status & 0x8000) != 0;
++        if (error && !Error) Hit(nds, "fault GXSTAT_REPORTS_A_STACK_ERROR", Head);
++        Error = error;
++        if (nds.NumFrames - LastSum >= 60) Sum(nds);
++    }
++
++    void StoredBy(NDS& nds, u32 address, u32 pc, u32 lr)
++    {
++        if ((address >> 24) != 2) return;
++        if (StoredPc.empty()) { StoredPc.assign((nds.MainRAMMask + 1) / 4, 0); StoredLr = StoredPc; }
++        StoredPc[(address & nds.MainRAMMask) >> 2] = pc;
++        StoredLr[(address & nds.MainRAMMask) >> 2] = lr;
++    }
++
++    void NewTransfer(NDS& nds, u32 start)
++    {
++        if (Need) Hit(nds, "fault TRANSFER_ENDS_INSIDE_A_COMMAND", Head, Commands[At]);
++        Transfer++;
++        Transfers++;
++        Start = start;
++        Swapped = false;
++        Block = Entries = 0;
++    }
++
++    void Processor(NDS& nds, Word& w)
++    {
++        w.Pc = nds.ARM9.R[15] - ((nds.ARM9.CPSR & 0x20) ? 4 : 8);
++        w.Lr = nds.ARM9.R[14];
++    }
++
++    void Source(NDS& nds, Word& w)
++    {
++        for (int i = 0; i < 4; i++)
++        {
++            const auto& dma = nds.DMAs[i];
++            if (!dma.Executing) continue;
++            const auto word = [&](u32 address) { u32 v; memcpy(&v, &nds.MainRAM[address & nds.MainRAMMask & ~3u], 4); return v; };
++            const u32 start = dma.SrcAddr;
++            w.Kind = 'D';
++            w.From = dma.CurSrcAddr;
++            if ((w.From >> 24) == 2)
++            {
++                if (word(w.From) != w.Value && word(w.From - 4) == w.Value) w.From -= 4;
++                if (!StoredPc.empty()) { w.Pc = StoredPc[(w.From & nds.MainRAMMask) >> 2]; w.Lr = StoredLr[(w.From & nds.MainRAMMask) >> 2]; }
++            }
++            if (start != Start || LastKind != 'D' || w.From == Start) NewTransfer(nds, start);
++            LastKind = 'D';
++            w.Transfer = Transfer;
++            return;
++        }
++        w.Kind = 'C';
++        Processor(nds, w);
++        w.From = w.Pc;
++        if (LastKind != 'C') NewTransfer(nds, 0);
++        LastKind = 'C';
++        w.Transfer = Transfer;
++    }
++
++    void Put(Word w, char role) { w.Role = role; Ring[Now++ % Ring.size()] = w; }
++
++    // A corner's colour, texture and so on that the transfer before it set: once a transfer.
++    void Left(NDS& nds, const char* rule, u32 in, u32& said, const Word& w, u8 c)
++    {
++        if (in == Transfer || said == Transfer) return;
++        said = Transfer;
++        Hit(nds, rule, w, c);
++    }
++
++    // A command and its first parameter are complete.
++    void Execute(NDS& nds, u8 c, u32 p, const Word& w)
++    {
++        const bool open = Unfinished();
++        const int stack = Mode == 0 ? 0 : Mode == 3 ? 2 : 1, place = p & 31;
++
++        Seen[c]++;
++        if (Swapped && w.Transfer == Transfer && w.Kind != 'P' && c != 0x50) Hit(nds, "note BEHIND_SWAP_IN_THE_SAME_TRANSFER", w, c);
++        if (open && ((c >= 0x10 && c <= 0x1C) || (c >= 0x29 && c <= 0x2B) || (c >= 0x30 && c <= 0x34) || c == 0x60 || c >= 0x70)) Hit(nds, "note BETWEEN_THE_CORNERS_OF_A_POLYGON", w, c);
++        if (Begun && !Ended && !open && (c == 0x60 || c == 0x70)) Hit(nds, "note BETWEEN_BEGIN_AND_END", w, c);
++        switch (c)
++        {
++        case 0x10: Mode = p & 3; break;
++        case 0x11:
++            if (++Level[stack] > (stack == 1 ? 31 : 1)) Hit(nds, "fault STACK_OVERFLOW", w, c);
++            break;
++        case 0x12:
++            Level[stack] -= stack == 1 ? ((s32)(p << 26) >> 26) : 1;
++            if (Level[stack] < 0) { Hit(nds, "fault STACK_UNDERFLOW", w, c); Level[stack] = 0; }
++            break;
++        case 0x13: case 0x14:
++            if (stack != 1) break;
++            if (place == 31) Hit(nds, "fault MATRIX_PLACE_31", w, c);
++            else if (c == 0x13 && place < Level[1]) Hit(nds, "note STORES_OVER_A_PUSHED_MATRIX", w, c);
++            else if (c == 0x14 && !(Stored & (1u << place))) Hit(nds, "note RESTORES_A_PLACE_NOT_STORED_SINCE_THE_SWAP", w, c);
++            if (c == 0x13) Stored |= 1u << place;
++            break;
++        case 0x20: case 0x21: ColourIn = Transfer; break;
++        case 0x30: if (p & 0x8000) ColourIn = Transfer; break;
++        case 0x22: CoordIn = Transfer; break;
++        case 0x29: AttributesIn = Transfer; break;
++        case 0x2A: Format = (p >> 26) & 7; TextureIn = Transfer; break;
++        case 0x23: case 0x24: case 0x25: case 0x26: case 0x27: case 0x28:
++            if (!Begun) Hit(nds, "fault CORNER_WITHOUT_BEGIN", w, c);
++            else if (Ended) Hit(nds, "fault CORNER_BEHIND_END", w, c);
++            if (c < 0x25) Whole = true;
++            else
++            {
++                if (!Whole) Hit(nds, "note RELATIVE_CORNER_BEFORE_A_WHOLE_ONE", w, c);
++                if (CornerIn != Transfer) Hit(nds, "note RELATIVE_CORNER_FIRST_IN_ITS_TRANSFER", w, c);
++            }
++            if (Format) Left(nds, "note TEXCOORD_FROM_THE_TRANSFER_BEFORE", CoordIn, SaidCoord, w, c);
++            Left(nds, "note COLOUR_FROM_THE_TRANSFER_BEFORE", ColourIn, SaidColour, w, c);
++            Left(nds, "note TEXTURE_FROM_THE_TRANSFER_BEFORE", TextureIn, SaidTexture, w, c);
++            Left(nds, "note ATTRIBUTES_FROM_THE_TRANSFER_BEFORE", AttributesIn, SaidAttributes, w, c);
++            CornerIn = Transfer;
++            Corners++;
++            break;
++        case 0x40:
++            if (open) Hit(nds, "fault BEGIN_BEHIND_AN_UNFINISHED_POLYGON", w, c);
++            if (Begun && !Corners) Hit(nds, "note BEGIN_WITHOUT_CORNERS", Begin, c);
++            Begun = true;
++            Ended = Whole = false;
++            Shape = p & 3;
++            Corners = 0;
++            Begin = w;
++            break;
++        case 0x41:
++            if (open) Hit(nds, "fault END_BEHIND_AN_UNFINISHED_POLYGON", w, c);
++            Ended = true;
++            break;
++        case 0x50:
++            if (open) Hit(nds, "fault SWAP_BEHIND_AN_UNFINISHED_POLYGON", w, c);
++            else if (Begun && !Ended && Corners) Hit(nds, "note SWAP_WITHOUT_END", w, c);
++            for (int i = 0; i < 3; i++)
++            {
++                if (Level[i] == Base[i]) continue;
++                char rule[64];
++                snprintf(rule, sizeof(rule), "note STACK_NOT_BALANCED_AT_SWAP stack=%d by %d", i, Level[i] - Base[i]);
++                Hit(nds, rule, w, c);
++                Base[i] = Level[i];
++            }
++            Swaps++;
++            Swapped = true;
++            Begun = Ended = Whole = false;
++            Corners = Stored = 0;
++            break;
++        }
++    }
++
++    // The commands without parameters, up to the next one that has some.
++    void Go(NDS& nds)
++    {
++        for (; At < Count; At++)
++        {
++            Need = CmdNumParams[Commands[At]];
++            Param = 0;
++            if (Need) return;
++            Entries++;
++            Execute(nds, Commands[At], 0, Head);
++        }
++        Need = 0;
++    }
++
++    void Command(NDS& nds, const Word& w)
++    {
++        const u32 before = Head.Value;
++        int top = 0;
++
++        Head = w;
++        if (w.Kind == 'C' && ++InOpcode > 1) Hit(nds, "note TWO_COMMAND_WORDS_IN_ONE_OPCODE", w);
++        if (!w.Value) { Entries++; Hit(nds, "note A_0_FOR_A_COMMAND_WORD_BEHIND", w, Top(before)); return; }
++        for (int i = 0; i < 4; i++) { Commands[i] = (u8)(w.Value >> (8 * i)); if (Commands[i]) top = i; }
++        Count = top + 1;
++        Packed[Count]++;
++        for (int i = 0; i < Count; i++)
++        {
++            if (!Commands[i]) Hit(nds, "fault NOP_BELOW_A_COMMAND", w);
++            else if (!Known(Commands[i])) Hit(nds, "fault UNDEFINED_COMMAND", w, Commands[i]);
++        }
++        WantsZero = CmdNumParams[Commands[top]] == 0;
++        At = 0;
++        Go(nds);
++    }
++
++    // A word at 0x04000400 to 0x0400043F.
++    void Write(NDS& nds, u32 address, u32 value, u32 status)
++    {
++        Word w;
++
++        Frame(nds, status);
++        w.Value = value;
++        Source(nds, w);
++        Total++;
++        if (w.Kind == 'C')
++        {
++            ByProcessor++;
++            if (Transferring(nds)) Hit(nds, "fault PROCESSOR_WRITES_DURING_A_TRANSFER", w);
++            if (address != LastAddress + 4 || w.Pc != LastPc) InOpcode = 0;     // (one opcode may store several words)
++            LastAddress = address;
++            LastPc = w.Pc;
++        }
++        else if (++Block > 112) { Block = 1; Entries = 0; }
++        if (PortNeed) { Hit(nds, "fault PACKED_WORD_INSIDE_A_PORT_COMMAND", w, PortCommand); PortNeed = 0; }
++        if (Need)
++        {
++            Put(w, 'p');
++            Entries++;
++            if (Param++ == 0) FirstParam = value;
++            if (--Need == 0) { Execute(nds, Commands[At], FirstParam, Head); At++; Go(nds); }
++        }
++        else if (WantsZero && !value)
++        {
++            Put(w, '0');
++            WantsZero = false;
++            if (Head.Value > 0xFF) ZeroPacked++; else ZeroSingle++;
++        }
++        else
++        {
++            Put(w, 'c');
++            if (WantsZero) Hit(nds, Head.Value > 0xFF ? "fault PACKED_WORD_ENDS_WITHOUT_A_PARAMETER" : "fault SINGLE_COMMAND_WITHOUT_A_PARAMETER", Head, Top(Head.Value));
++            WantsZero = false;
++            Command(nds, w);
++        }
++        Around();
++        if (w.Kind == 'D') MostEntries = std::max(MostEntries, Entries);     // (the processor's words come in no blocks)
++    }
++
++    // A word at a command's own port.
++    void Port(NDS& nds, u32 address, u32 value, u32 status)
++    {
++        const u8 c = (address & 0x1FC) >> 2;
++        Word w;
++
++        Frame(nds, status);
++        w.Value = value;
++        w.Kind = 'P';
++        w.From = address;
++        w.Transfer = Transfer;
++        Processor(nds, w);
++        Ports++;
++        Put(w, 'P');
++        if (Need) Hit(nds, "fault PORT_WRITE_INSIDE_A_PACKED_WORD", w, c);
++        if (Transferring(nds)) Hit(nds, "fault PORT_WRITE_DURING_A_TRANSFER", w, c);
++        if (PortNeed && PortCommand != c) { Hit(nds, "fault PORT_COMMAND_CUT_SHORT", w, PortCommand); PortNeed = 0; }
++        if (!Known(c)) Hit(nds, "fault UNDEFINED_COMMAND", w, c);
++        if (!PortNeed) { PortCommand = c; PortNeed = std::max<u32>(1, CmdNumParams[c]); FirstParam = value; }
++        if (--PortNeed == 0) Execute(nds, c, FirstParam, w);
++        Around();
++    }
++};
++
++static Words& WordCheck() { static Words check; return check; }
++static const bool WordsOn = []() { const char* const name = getenv("MELONDS_GXCHECK_WORDS"); return name && *name; }();
++}
++
++// The processors' stores into main memory (CP15.cpp, NDS.cpp): who wrote the word that a DMA will send.
++bool GXCheckWords = GXCheck::WordsOn;
++void GXCheckStored(NDS& nds, u32 address, u32 pc, u32 lr) { GXCheck::WordCheck().StoredBy(nds, address, pc, lr); }
+diff --git a/src/NDS.cpp b/src/NDS.cpp
+index f3770fa..52da69d 100644
+--- a/src/NDS.cpp
++++ b/src/NDS.cpp
+@@ -47,6 +47,9 @@
+ 
+ namespace melonDS
+ {
++
++extern bool GXCheckWords;       // GXCheck.h
++void GXCheckStored(NDS& nds, u32 address, u32 pc, u32 lr);
+ using namespace Platform;
+ 
+ const s32 kMaxIterationCycles = 64;
+@@ -1315,6 +1318,7 @@ void NDS::MainRAMHandleARM7()
+                 if (var & MRWrite) // write
+                 {
+                     u32 val = ARM7.STRVal[reg];
++                    if (GXCheckWords) GXCheckStored(*this, addr, ARM7.R[15], 7);
+                     if      (var & MR32) *(u32*)&MainRAM[addr&MainRAMMask] = val;
+                     else if (var & MR16) *(u16*)&MainRAM[addr&MainRAMMask] = val;
+                     else                 *(u8 *)&MainRAM[addr&MainRAMMask] = val;
