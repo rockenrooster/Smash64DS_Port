@@ -77,7 +77,8 @@ The build's Python has no pytest, so install it first:
 ```powershell
 python -m pip install pytest
 python -m pytest scripts/menus                                  # the tests of one area
-python scripts/tools/run_host_tests.py host-tests.txt --workers 4   # all of them; a summary goes to the file
+python scripts/tools/quick_tests.py                             # those that read what you changed; HEAD~3 for the last commits
+python scripts/tools/run_host_tests.py host-tests.txt --workers 4   # all of them, before a release; a summary goes to the file
 ```
 
 All 734 tests pass (December 2026); the full run takes about 1.5 minutes with 4 workers on the owner's PC.
