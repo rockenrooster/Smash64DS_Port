@@ -2004,6 +2004,20 @@ static void ndsBattleQueueAwaitStart(void)
     gNdsBattleIterationStartTick = (gNdsBattleIterationStartTick + waited) | 1u;
 }
 
+/* A lockstep match's first picture stands behind its first tick on every
+ * console, however late one of them is there. Its draw can take battle heap
+ * (the stage's program, where the other places for it are full), and the
+ * consoles compare what is taken behind the second tick (ndsNetSetupDigest):
+ * a console that had drawn by then and one that had not would find that their
+ * setups differ, and end a good match (2026-12-24). */
+static u32 ndsHostBattleFirstLockstepPicture(void)
+{
+    extern volatile u32 gNdsNetSessionState;
+
+    return ((gNdsNetSessionState == NDS_NET_SESSION_RUNNING) &&
+            (gNdsBattlePlayablePacingPresentedFrames == 0u)) ? 1u : 0u;
+}
+
 /* The frame's logic ticks ("Frame pacing" above). */
 u32 ndsHostBattlePlanFrame(void)
 {
@@ -2023,6 +2037,10 @@ u32 ndsHostBattlePlanFrame(void)
         one = 1u;
     }
 #endif
+    if (ndsHostBattleFirstLockstepPicture() != 0u)
+    {
+        one = 1u;
+    }
     sNdsBattlePace.planned = one;
     gNdsBattleFrameTicks = (one != 0u) ? 1u : 2u;
     if ((one != 0u) && (sNdsBattleQueueLive != 0u))
@@ -2050,7 +2068,8 @@ u32 ndsHostBattleFitFrame(void)
         return gNdsBattleFrameTicks;
     }
 #endif
-    if ((gNdsBattleFrameTicks == 1u) && (gNdsBattlePace != NDS_BATTLE_PACE_60))
+    if ((gNdsBattleFrameTicks == 1u) && (gNdsBattlePace != NDS_BATTLE_PACE_60) &&
+        (ndsHostBattleFirstLockstepPicture() == 0u))
     {
         const u32 shown = (sNdsBattleQueueLive != 0u) ?
             ndsPlatformQueueLastSwap() :
