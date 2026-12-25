@@ -787,15 +787,18 @@ GObj *wpManagerMakeWeapon(GObj *parent_gobj, WPDesc *wp_desc, Vec3f *spawn_pos,
     return weapon_gobj;
 }
 
+/* The source's 32 places, 704 bytes each. An empty pool makes no weapon and
+ * nobody is told: a shot, a cloud or a piece of lightning is missing. Until
+ * 2026-12-24 there were ten; Pikachu's Thunder takes six, Ness's five. */
 void wpManagerAllocWeapons(void)
 {
     WPStruct *wp;
     s32 i;
 
     sWPManagerStructsAllocFree = wp =
-        syTaskmanMalloc(sizeof(WPStruct) * NDS_WEAPON_POOL, 0x8);
+        syTaskmanMalloc(sizeof(WPStruct) * WEAPON_ALLOC_MAX, 0x8);
 
-    for (i = 0; i < (NDS_WEAPON_POOL - 1); i++)
+    for (i = 0; i < (WEAPON_ALLOC_MAX - 1); i++)
     {
         wp[i].next = &wp[i + 1];
     }
@@ -805,7 +808,7 @@ void wpManagerAllocWeapons(void)
     }
     sWPManagerGroupID = 1;
     sWPManagerDisplayMode = nDBDisplayModeMaster;
-    gNdsWeaponPoolEntries = NDS_WEAPON_POOL;
+    gNdsWeaponPoolEntries = WEAPON_ALLOC_MAX;
     gNdsWeaponStructBytes = (u32)sizeof(WPStruct);
     gNdsWeaponPoolRefusalCount = 0;
     gNdsWeaponPoolLiveHighWater = 0;

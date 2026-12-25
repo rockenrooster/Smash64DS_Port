@@ -22,8 +22,19 @@ def number(path, name):
     return int(re.search(rf'^[ \t]*#[ \t]*define[ \t]+{name}[ \t]+(\w+)', text(path), re.M)[1], 0)
 
 
-def test_as_many_weapons_can_be_alive_as_on_the_n64():
-    assert number(ROOT / 'include/nds/nds_startup_collision.h', 'NDS_WEAPON_POOL') == number(SOURCE / 'wp/wpdef.h', 'WEAPON_ALLOC_MAX')
+def test_the_pools_are_as_large_as_on_the_n64():
+    code = text(ROOT / 'src/import/battleship_wpmanager_core.c')
+    assert re.search(r'syTaskmanMalloc\(sizeof\(WPStruct\) \* WEAPON_ALLOC_MAX, 0x8\)', code)
+    assert number(ROOT / 'include/wp/weapon.h', 'WEAPON_ALLOC_MAX') == number(SOURCE / 'wp/wpdef.h', 'WEAPON_ALLOC_MAX')
+    assert number(ROOT / 'include/it/item.h', 'ITEM_ALLOC_MAX') == number(SOURCE / 'it/itdef.h', 'ITEM_ALLOC_MAX')
+    targets = (ROOT / 'mk/targets.mk').read_text(encoding='utf-8')
+    effects = re.findall(r'^override NDS_EFFECT_POOL := (\d+)', targets, re.M)
+    assert len(effects) == 4 and {int(n) for n in effects} == {number(SOURCE / 'ef/efdef.h', 'EFFECT_ALLOC_NUM')}
+    particles = text(ROOT / 'src/import/battleship_lbparticle.c')
+    ours = re.search(r'#if NDS_MENU_SHELL \|\| NDS_FOUR_CPU_STRESS(.*?)#else', particles, re.S)[1]
+    source = text(SOURCE / 'ef/efparticle.c')
+    for name, maker in (('STRUCTS', 'Structs'), ('GENERATORS', 'Generators'), ('TRANSFORMS', 'Transforms')):
+        assert re.search(rf'NDS_PARTICLE_POOL_{name} (\d+)', ours)[1] == re.search(rf'lbParticleAlloc{maker}\((\d+)', source)[1]
 
 
 def names(path, table):
