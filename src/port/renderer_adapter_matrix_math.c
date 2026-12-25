@@ -1704,7 +1704,11 @@ static void ndsRendererAdapterEfGroundKind46Rows(const float persp[4][4],
  * the already-composed translation row in source; treating either as a normal
  * local rotation rotates the weapon's world translation around the origin.
  *
- * The remaining recalc kinds (41-43, 45, 47, 49-50) still fall through to
+ * Kind 42 is the plainest of them, the camera's own rows without a turn or a
+ * scale (objdisplay.c:819): the notes of Jigglypuff's Sing. Until 2026-12-25 it
+ * was a local rotation here and they stood beside the rings, askew.
+ *
+ * The remaining recalc kinds (41, 43, 45, 47, 49-50) still fall through to
  * ndsRendererAdapterBuildRecalcLocalMtx. Each has a different source formula
  * and still has no measured consumer, so leave those untouched rather than
  * converting them on speculation. */
@@ -1712,6 +1716,7 @@ static sb32 ndsRendererAdapterIsMvpRecalcKind(u32 kind)
 {
     return ((kind == NDS_RENDERER_ADAPTER_MVP_RECALC_RPY_0X47_KIND) ||
             (kind == NDS_RENDERER_ADAPTER_MVP_RECALC_Z_0X46_KIND) ||
+            (kind == nGCMatrixKindRecalcRotRpyR) ||
             (kind == NDS_RENDERER_ADAPTER_MVP_RECALC_PERSP_SCA_KIND) ||
             (kind == nGCMatrixKind46) || (kind == nGCMatrixKind48) ||
             (kind == NDS_RENDERER_ADAPTER_EF_GROUND_BILLBOARD_KIND)) ?

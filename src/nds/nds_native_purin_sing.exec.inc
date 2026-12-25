@@ -44,8 +44,10 @@ sb32 ndsRendererSubmitNativePurinSing(
     ndsNativePurinSingSetup(root_index, image, material, stats, &state);
     front_config = *config;
     front_view = *config->initial_modelview;
+    /* The N64 draws them without a depth, the notes over the rings, each over
+     * the one before it: so each lies a little nearer to the eye. */
     ndsRendererNativeQuadGuardDepth(&front_view,
-        (vertices[0].x < 0) ? -vertices[0].x : vertices[0].x);
+        sNdsNativePurinSingVerts[0] + ((s32)root_index * 16));
     front_config.initial_modelview = &front_view;
 
     /* The ring is IA8 and fades out at its rim; the notes are RGBA16. */

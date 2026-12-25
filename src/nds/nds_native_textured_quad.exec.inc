@@ -479,7 +479,12 @@ static s32 ndsRendererNativeBindGraded(NDSGradedQuadFill *fill, u32 prim, u32 en
 /* Match the live guard renderer's max(150, half live radius) camera bias.
  * View-space eye is the origin; only translation changes, never source pose,
  * material animation or lifetime. Use the existing DS integer math units.
- * Shared: Sing's rings were the first user, Samus's Charge Shot the second. */
+ * Shared: Sing's rings were the first user, Samus's Charge Shot the second.
+ *
+ * A billboard's matrix is the composed one, in the picture's own coordinates,
+ * its last element the distance: the way to the eye changes only the depth
+ * there. Until 2026-12-25 x and y shrank with it, and rings and ball stood off
+ * towards the middle of the screen, up to nine pixels at its edge. */
 static void ndsRendererNativeQuadGuardDepth(
     NDSRendererMatrix20p12 *view, s32 radius)
 {
@@ -507,7 +512,7 @@ static void ndsRendererNativeQuadGuardDepth(
     }
     bias = (u32)(((u64)scale * (u32)radius) >> 13);
     if (bias < 150u) bias = 150u;
-    for (i = 0u; i < 3u; i++)
+    for (i = (view->m[3][3] != (1 << 12)) ? 2u : 0u; i < 3u; i++)
         view->m[3][i] -= (s32)ndsHwMathDiv64(
             (s64)position[i] * bias * 4096, (s32)distance);
 }
