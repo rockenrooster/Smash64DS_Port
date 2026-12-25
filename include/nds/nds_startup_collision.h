@@ -132,16 +132,14 @@ extern volatile u32 gNdsITCommonDataRejectCount;
 extern volatile u32 gNdsTaskmanGeneralHeapFreeMin;
 /* Peak live DObjs. x136 bytes is heap the match never gives back. */
 extern volatile u32 gNdsGCDrawsActiveMax;
-/* DS weapon-pool size, replacing the source's WEAPON_ALLOC_MAX 32. Ten is the
- * bounded census ceiling for the P2 four-CPU/item fidelity pass: the standing
- * 33,672-byte general-heap low-water can afford seven more 704-byte entries
- * than the old pool of three while remaining above the 25,600-byte floor. The
- * taskman arena is selected in 4,096-byte steps, so that subtraction is only a
- * pre-build bound; the real low-water must stay above the floor. The final
- * value is reduced to measured live high-water plus margin after both the
- * stress and projectile-heavy rosters are sampled. */
+/* Weapons alive at once: the source's WEAPON_ALLOC_MAX (wp/wpdef.h), 704 bytes
+ * each. An empty pool makes no weapon, and nobody is told: a shot, a cloud or a
+ * piece of lightning is missing. It stood at ten until 2026-12-24, for a heap
+ * that had 33 KB left; a Thunder takes six and a PK Thunder five, and of 862
+ * clouds of Koffing's in linked matches three never came. The tightest match has
+ * 108 KB left now. */
 #ifndef NDS_WEAPON_POOL
-#define NDS_WEAPON_POOL 10
+#define NDS_WEAPON_POOL 32
 #endif
 /* The effect-instance pool is the same kind of DS pool-size override; it lives
  * in include/nds/nds_effects.h, beside the effect counters it is measured with. */
