@@ -6,9 +6,9 @@ it. Sudden Death's letters, 32 KB, came if the battle had left room for them: on
 not on another, their heaps differ, and the first digest ends the match. Sonic's plane, if the
 load had no room for it, was asked for again at his entrance.
 
-The first digest itself: it holds what is taken of the heap, behind the second tick. A battle's
-first picture can take the stage's program from there, and it stood behind the first tick or the
-second, as each console's time allowed."""
+The first digest holds what is taken of the heap behind the second tick. A battle's first picture
+can take the stage's program from there: it stands behind that tick on every console, whatever its
+pace and its time."""
 import re
 import subprocess
 import sys
@@ -181,13 +181,11 @@ int main(void)
 
 
 class NetSameMemoryRulesTests(unittest.TestCase):
-    def test_the_first_picture_stands_behind_one_tick(self):
-        names = [n for n in ('ndsHostBattleFirstLockstepPicture', 'ndsHostBattlePlanFrame', 'ndsHostBattleFitFrame')
-                 if re.search(r'^\S.*\b%s\(' % n, HOST, re.M)]
+    def test_the_first_picture_stands_behind_two_ticks(self):
         stub = STUB.replace('static u32 gNdsNetSessionState, sNetHostPort;', 'volatile u32 gNdsNetSessionState;')
         out = compiled(stub + PICTURE + defines(HOST, 'NDS_BATTLE_VBLANK_TICKS', 'NDS_BATTLE_QUEUE_TRY') +
-                       '\n'.join(function(HOST, n) for n in names) + PICTURE_MAIN)
-        self.assertEqual(set(out[:30]), {'1'}, 'linked, whatever the pace and however late the console')
+                       function(HOST, 'ndsHostBattlePlanFrame') + function(HOST, 'ndsHostBattleFitFrame') + PICTURE_MAIN)
+        self.assertEqual(set(out[:30]), {'2'}, 'linked, whatever the pace and however much time the console has')
         self.assertEqual(out[30:35], ['2', '2', '2', '1', '1'], 'linked, from the second picture on')
         self.assertEqual(out[35:40], ['2', '2', '2', '1', '1'], 'one console alone')
         self.assertEqual(out[40], '2')

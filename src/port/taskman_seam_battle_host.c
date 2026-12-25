@@ -2004,23 +2004,10 @@ static void ndsBattleQueueAwaitStart(void)
     gNdsBattleIterationStartTick = (gNdsBattleIterationStartTick + waited) | 1u;
 }
 
-/* A lockstep match's first picture stands behind its first tick on every
- * console, however late one of them is there. Its draw can take battle heap
- * (the stage's program, where the other places for it are full), and the
- * consoles compare what is taken behind the second tick (ndsNetSetupDigest):
- * a console that had drawn by then and one that had not would find that their
- * setups differ, and end a good match (2026-12-24). */
-static u32 ndsHostBattleFirstLockstepPicture(void)
-{
-    extern volatile u32 gNdsNetSessionState;
-
-    return ((gNdsNetSessionState == NDS_NET_SESSION_RUNNING) &&
-            (gNdsBattlePlayablePacingPresentedFrames == 0u)) ? 1u : 0u;
-}
-
 /* The frame's logic ticks ("Frame pacing" above). */
 u32 ndsHostBattlePlanFrame(void)
 {
+    extern volatile u32 gNdsNetSessionState;
     u32 one = sNdsBattlePace.one;
 
     if (gNdsBattlePace == NDS_BATTLE_PACE_30)
@@ -2037,9 +2024,18 @@ u32 ndsHostBattlePlanFrame(void)
         one = 1u;
     }
 #endif
-    if (ndsHostBattleFirstLockstepPicture() != 0u)
+    /* A lockstep match's first picture stands behind its first two ticks on
+     * every console. Its draw reads the card and can take battle heap (the
+     * stage's program, where the other places for it are full), and the
+     * consoles compare what is taken behind the second tick (ndsNetSetupDigest):
+     * where one had drawn by then and another had not, a good match would end.
+     * At the automatic pace it came out so by itself: a battle is made ready in
+     * 4 refreshes or more, and its first picture has none of its own left
+     * (2026-12-24). */
+    if ((gNdsNetSessionState == NDS_NET_SESSION_RUNNING) &&
+        (gNdsBattlePlayablePacingPresentedFrames == 0u))
     {
-        one = 1u;
+        one = 0u;
     }
     sNdsBattlePace.planned = one;
     gNdsBattleFrameTicks = (one != 0u) ? 1u : 2u;
@@ -2068,8 +2064,7 @@ u32 ndsHostBattleFitFrame(void)
         return gNdsBattleFrameTicks;
     }
 #endif
-    if ((gNdsBattleFrameTicks == 1u) && (gNdsBattlePace != NDS_BATTLE_PACE_60) &&
-        (ndsHostBattleFirstLockstepPicture() == 0u))
+    if ((gNdsBattleFrameTicks == 1u) && (gNdsBattlePace != NDS_BATTLE_PACE_60))
     {
         const u32 shown = (sNdsBattleQueueLive != 0u) ?
             ndsPlatformQueueLastSwap() :

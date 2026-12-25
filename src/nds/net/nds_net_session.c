@@ -623,9 +623,8 @@ uint32_t ndsNetBattleArenaBytes(uint32_t own)
 /* What a battle is reckoned to take after its first digest: a spare list for each of
  * four fighters (NDS_FTR_LEAN_HALF_WORDS, 17,680 B), and the 24 KB that the spares leave
  * to the source's pools (NDS_FTR_LEAN_SPARE_KEEP_FREE; they took 19,800 B in five
- * minutes at the most). The stage's program, 57,400 B at the most, is in that digest
- * where it lies in this heap: every console's first picture stands before it
- * (ndsHostBattleFirstLockstepPicture). */
+ * minutes at the most). The stage's program, 57,400 B at the most, comes after that
+ * digest as well: it has the spares' part, for a spare only takes what leaves 50 KB. */
 #define NDS_NET_BATTLE_TAKES ((4u * 17680u) + 24576u)
 
 uint32_t ndsNetBattleHeapLeft(uint32_t own)
