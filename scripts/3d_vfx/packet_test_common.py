@@ -14,6 +14,16 @@ scripts/*.ps1 invokes them.
 from __future__ import annotations
 
 
+# In 1/16 texel: every corner of a list that leaves the battle's bilinear filter
+# alone is half a texel on (generate_nds_entry_effects.py, group_state).
+HALF_TEXEL = 8
+
+
+def source_corners(corners):
+    """The packet's corners with the source's own texture coordinates."""
+    return [(v.x, v.y, v.z, v.s - HALF_TEXEL, v.t - HALF_TEXEL) for v in corners]
+
+
 def compile_existing(gen, census, resources: "dict[int, object]"):
     """Compile the existing pinned corpus and return its per-fighter compilers.
 

@@ -178,7 +178,7 @@ def main() -> None:
             positions.add((corner.x, corner.y, corner.z))
     if positions != EXPECTED_POSITIONS:
         raise SystemExit(f"catch positions {sorted(positions)!r} != source Vtx")
-    first = [(v.x, v.y, v.z, v.s, v.t) for v in catch.groups[0].corners]
+    first = packet_test_common.source_corners(catch.groups[0].corners)
     if first != [(0, 235, 72, 511, 0), (0, 11, -78, 338, 251), (0, -211, 73, 0, 1)]:
         raise SystemExit(f"catch root 0x2500 UV/positions drifted: {first!r}")
 

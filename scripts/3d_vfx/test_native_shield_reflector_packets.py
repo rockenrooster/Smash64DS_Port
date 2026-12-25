@@ -178,7 +178,7 @@ def main() -> None:
         raise SystemExit(f"shield triangles {shield_tris} != 2")
     if reflector_tris != 6:
         raise SystemExit(f"reflector triangles {reflector_tris} != 6")
-    shield_uvs = [(vertex.s, vertex.t) for vertex in shield.groups[0].corners]
+    shield_uvs = [corner[3:] for corner in packet_test_common.source_corners(shield.groups[0].corners)]
     expected_shield_uvs = [
         (0, 511), (0, 0), (511, 0),
         (511, 511), (0, 511), (511, 0),
