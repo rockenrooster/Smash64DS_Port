@@ -24,6 +24,9 @@
  * frame has nothing to pay for it. */
 #define NDS_GXS_DIRECT_LIMIT ((volatile uint32_t *)0u)
 
+/* So much of the engine's queue may be taken for the processor's own words. */
+#define NDS_GXS_HALF 128u
+
 NDSGxStream gNdsGxs __attribute__((section(".dtcm"))) = {
     NDS_GXS_FIFO, 0u, NDS_GXS_DIRECT_LIMIT
 };
@@ -348,7 +351,10 @@ void ndsGxsDirect(void)
     if (gNdsGxs.step == 0u)
     {
         ndsGxsWaitSwap();
-        gNdsGxs.at = (gNdsGxEngineOff == 0u) ? NDS_GXS_FIFO : &sGxsStray;
+        /* One look a picture whatever it draws: without a list, a texture or a corner
+         * nobody else takes one, and what such pictures write adds up (the credits begin
+         * with a hundred and forty). */
+        gNdsGxs.at = (ndsGxsLook(NDS_GXS_HALF) != 0u) ? NDS_GXS_FIFO : &sGxsStray;
     }
 }
 
@@ -539,7 +545,6 @@ void ndsGxsFlush(void)
 /* Between two looks a direct frame's corners write forty words and what is set between
  * them: that fits the half of the queue which a look finds free. */
 #define NDS_GXS_CORNERS 8u
-#define NDS_GXS_HALF 128u
 
 static void ndsGxsLookSometimes(void)
 {

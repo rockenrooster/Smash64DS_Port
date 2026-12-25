@@ -356,6 +356,15 @@ def test_a_dead_engine_lasts_any_number_of_scenes(tmp_path):
 ''')
 
 
+def test_pictures_without_anything_drawn_add_up(tmp_path):
+    """The credits begin with a hundred and forty of them: a viewport and its return, no swap."""
+    run(tmp_path, r'''
+    direct(); kind = DEAD; stopped = 1;
+    for (int i = 0; i < 140; i++) { ndsGxsDirect(); ndsGxsViewport(1); ndsGxsViewport(2); retrace(); }
+    CHECK(gNdsGxEngineOff && gNdsGxStallCount == 1 && gNdsGxStallSite == NDS_GX_SITE_LOOK)
+''')
+
+
 def test_one_that_stops_again_and_again_is_given_up_until_the_next_scene(tmp_path):
     run(tmp_path, r'''
     kind = CLEAR_WAKES; recorded();
