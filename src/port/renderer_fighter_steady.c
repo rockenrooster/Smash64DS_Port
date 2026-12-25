@@ -91,7 +91,7 @@ static u32 ndsFtrSetOf(const FTStruct *fp)
     u32 i;
 
     h = (h ^ (u32)fp->detail_curr) * 16777619u;
-    h = (h ^ (u32)(u8)fp->colanim.skeleton_id) * 16777619u;
+    h = (h ^ ndsFighterSkeletonShown(fp)) * 16777619u;
     for (i = 0u; i < ARRAY_COUNT(fp->joints); i++)
     {
         const DObj *joint = fp->joints[i];

@@ -1,5 +1,6 @@
 """Source-derived electric bodies and the actual native program selector."""
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -99,8 +100,6 @@ typedef unsigned u32;
 #define FALSE 0
 #define NDS_PIKACHU 1
 #define NDS_NATIVE_IMAGE_OWNER_SLOTS 25
-#define NDS_NATIVE_IMAGE_SLOT_MARIO_SKELETON1 23
-#define NDS_NATIVE_IMAGE_SLOT_FOX_SKELETON1 24
 #define NDS_NATIVE_IMAGE_SLOT_PIKACHU 5
 #define NDS_NATIVE_IMAGE_OWNER_SLOTS_ALL NDS_NATIVE_IMAGE_OWNER_SLOTS
 enum { nFTKindMario=0,nFTKindFox=1,nFTKindPikachu=9 };
@@ -111,9 +110,8 @@ static struct { int scene_curr; } gSCManagerSceneData;
 static u32 slots[4],details[4],count;
 static const void *(*gNdsFighterPreviewClip)(u32,const void *,u32 *);   /* no select runs */
 int ndsRendererNativeEnsureOwnerImage(u32 s,u32 d) { slots[count]=s;details[count++]=d;return 1; }
-/* An electric attacker is in the match; Pikachu has an image (Mario and Fox
- * draw from static tables); no content, nobody kept low. */
-static int ndsFTManagerMatchHasElectricAttacker(void) { return 1; }
+/* Pikachu has an image (Mario and Fox draw from static tables); no content, nobody
+ * kept low. */
 static u32 ndsFTManagerImageSlotForPlayer(int player,int fkind)
  { (void)player;return (fkind==nFTKindPikachu)?NDS_NATIVE_IMAGE_SLOT_PIKACHU:NDS_NATIVE_IMAGE_OWNER_SLOTS_ALL; }
 static int ndsP4ContentLowDetailOnly(int player) { (void)player;return 0; }
@@ -133,7 +131,7 @@ int main(void) {
  count=0;d.detail=nFTPartsDetailLow;
  ndsFTManagerEnsureOwnerImages(&d);assert(count==2 && details[1]==1);
  count=0;d.fkind=nFTKindFox;
- ndsFTManagerEnsureOwnerImages(&d);assert(count==1 && slots[0]==24 && details[0]==0);
+ ndsFTManagerEnsureOwnerImages(&d);assert(count==0);     /* his bones come last of all */
  count=0;d.pkind=nFTPlayerKindDemo;
  ndsFTManagerEnsureOwnerImages(&d);assert(count==0);
  ndsFTManagerEnsureOwnerImages(NULL);assert(count==0);
@@ -144,3 +142,124 @@ int main(void) {
     src.write_text(code)
     subprocess.run([shutil.which("gcc"), "-std=c11", str(src), "-o", str(exe)], check=True)
     subprocess.run([str(exe)], check=True)
+
+
+def body(text, name):
+    start = re.search(r"^[A-Za-z][^;{}()]*\b" + name + r"\([^;{}]*\)\s*\{", text, re.M).start()
+    return text[start:text.index("\n}", start) + 3]
+
+
+def run(tmp_path, code):
+    src, exe = tmp_path / "bones.c", tmp_path / "bones.exe"
+    src.write_text(code)
+    subprocess.run([shutil.which("gcc"), "-std=c11", "-O2", str(src), "-o", str(exe)], check=True)
+    return subprocess.run([str(exe)], check=True, capture_output=True, text=True).stdout.split()
+
+
+def test_the_bones_load_last_and_only_with_room(tmp_path):
+    """Behind the battle's large blocks, for each fighter who has some, while NDS_BATTLE_KEEP_FREE stays."""
+    text = (ROOT / "src/import/battleship_ftmanager.c").read_text(encoding="utf-8")
+    keep = re.search(r"^#define NDS_BATTLE_KEEP_FREE .*$", (ROOT / "include/nds/nds_battle.h").read_text(encoding="utf-8"), re.M)[0]
+    code = r'''
+#include <assert.h>
+#include <stddef.h>
+#include <stdint.h>
+typedef unsigned u32; typedef int s32, sb32;
+#define TRUE 1
+#define FALSE 0
+#define NDS_COLD
+#define NDS_NATIVE_IMAGE_SLOT_MARIO_SKELETON1 24u
+#define NDS_NATIVE_IMAGE_SLOT_FOX_SKELETON1 25u
+#define NDS_NATIVE_IMAGE_OWNER_SLOTS_ALL 45u
+enum { nFTKindMario=0,nFTKindFox=1,nFTKindKirby=8 };
+enum { nGCCommonLinkIDFighter=3 };
+typedef struct { int fkind; u32 nds_p4_content; } FTStruct;
+typedef struct GObj { struct GObj *link_next; FTStruct *fp; } GObj;
+#define ftGetStruct(g) ((g)->fp)
+static GObj *gGCCommonLinks[8];
+static struct { char *ptr,*end; } gSYTaskmanGeneralHeap;
+static char heap[1<<20]; static u32 loaded, asked;
+static u32 ndsRendererNativeOwnerImageSize(u32 s,u32 d) { assert(d==0u); return s==24u ? 7436u : 6740u; }
+static s32 ndsRendererNativeOwnerImageResident(u32 s,u32 d) { assert(d==0u); return (loaded>>(s-24u))&1u; }
+static s32 ndsRendererNativeEnsureOwnerImage(u32 s,u32 d)
+{ asked++; if (!((loaded>>(s-24u))&1u)) gSYTaskmanGeneralHeap.ptr+=ndsRendererNativeOwnerImageSize(s,d); loaded|=1u<<(s-24u); return 1; }
+''' + keep + "\n" + "\n".join(body(text, name) for name in (
+        "ndsFTManagerSkeletonSlot", "ndsFTManagerSkeletonLoaded", "ndsFTManagerPrepareSkeletons")) + r'''
+static FTStruct who[4]; static GObj gobj[4];
+static void match(int n,const int *kind,const u32 *content,u32 free_bytes)
+{
+    for (int i=0;i<n;i++) { who[i].fkind=kind[i]; who[i].nds_p4_content=content[i]; gobj[i].fp=&who[i]; gobj[i].link_next=i+1<n?&gobj[i+1]:NULL; }
+    gGCCommonLinks[nGCCommonLinkIDFighter]=n?&gobj[0]:NULL;
+    gSYTaskmanGeneralHeap.end=heap+sizeof(heap); gSYTaskmanGeneralHeap.ptr=gSYTaskmanGeneralHeap.end-free_bytes;
+    loaded=asked=0u; ndsFTManagerPrepareSkeletons();
+}
+int main(void)
+{
+    const u32 none[4]={0,0,0,0}, contents[4]={0,9,0,13};
+    const int four[4]={nFTKindMario,nFTKindKirby,nFTKindFox,nFTKindMario}, guests[4]={nFTKindKirby,nFTKindMario,nFTKindKirby,nFTKindFox};
+    match(4,four,none,1u<<20); assert(loaded==3u);              /* whoever hits: nobody else is asked about */
+    assert(ndsFTManagerSkeletonLoaded(&who[0]) && !ndsFTManagerSkeletonLoaded(&who[1]) && ndsFTManagerSkeletonLoaded(&who[2]));
+    match(4,four,none,NDS_BATTLE_KEEP_FREE+7436u); assert(loaded==1u);
+    assert((u32)(gSYTaskmanGeneralHeap.end-gSYTaskmanGeneralHeap.ptr)==NDS_BATTLE_KEEP_FREE);
+    assert(ndsFTManagerSkeletonLoaded(&who[0]) && !ndsFTManagerSkeletonLoaded(&who[2]));
+    match(4,four,none,NDS_BATTLE_KEEP_FREE+7435u); assert(loaded==2u);  /* room for the smaller one alone */
+    match(4,four,none,NDS_BATTLE_KEEP_FREE); assert(asked==0u);
+    match(4,guests,contents,1u<<20); assert(asked==0u);         /* a content's parent is not the content */
+    loaded=3u; assert(!ndsFTManagerSkeletonLoaded(&who[1]) && !ndsFTManagerSkeletonLoaded(&who[3]));
+    match(1,four,none,1u<<20); assert(asked==0u);               /* a board: nobody hits him */
+    match(0,four,none,1u<<20); assert(asked==0u);
+    return 0;
+}
+'''
+    run(tmp_path, code)
+
+
+def test_the_hits_script_is_the_same_on_every_console(tmp_path):
+    """The scripts with bones and without make their sparks at different ticks, and every spark draws random numbers. So
+    the choice between them goes by the fighter; whether his bones are loaded here must not change it."""
+    source = ROOT / "decomp/BattleShip-main/decomp/src"
+    table = re.search(r"dFTParamSkeletonColAnimIDs\[[^\]]*\]\s*=\s*(\{.*?\});", (source / "ft/ftparam.c").read_text(errors="replace"), re.S)[1]
+    text = (ROOT / "src/port/reloc_backend_source_shims.c").read_text(encoding="utf-8")
+    code = r'''
+#include <stddef.h>
+#include <stdio.h>
+typedef unsigned u32; typedef int s32, sb32;
+#define TRUE 1
+#define FALSE 0
+enum { nFTKindMario=0,nFTKindFox=1 };
+enum { nGMColAnimFighterDamageElectricCommonStart=0x10,nGMColAnimFighterDamageElectricSkeletonStart=0x14 };
+typedef struct { int fkind; u32 nds_p4_content; } FTStruct;
+typedef struct { FTStruct *fp; } GObj;
+#define ftGetStruct(g) ((g)->fp)
+static int here, chosen;                                        /* are the bones in this console's memory? */
+sb32 ndsFTManagerSkeletonReady(s32 fkind) { return here && fkind<2; }
+sb32 ndsFTManagerSkeletonLoaded(const FTStruct *fp) { return here && fp->fkind<2; }
+static sb32 ftParamCheckSetFighterColAnimID(GObj *g,s32 id,s32 unused) { (void)g;(void)unused; chosen=id; return TRUE; }
+static const s32 source[] = ''' + table + ";\n" + body(text, "ftParamCheckSetSkeletonColAnimID") + r'''
+int main(void)
+{
+    int apart=0, wrong=0, kind, level; u32 content;
+    for (kind=0;kind<(int)(sizeof(source)/sizeof(source[0]));kind++) for (content=0;content<20;content+=5) for (level=-1;level<5;level++) {
+        FTStruct f={kind,content}; GObj g={&f}; int id[2];
+        for (here=0;here<2;here++) { chosen=-1; ftParamCheckSetSkeletonColAnimID(&g,level); id[here]=chosen; }
+        apart+=id[0]!=id[1];
+        /* As the source has it, but for the fighters whose bones are owed: they flash without. */
+        if (level<0||level>3) wrong+=id[0]!=-1;
+        else wrong+=id[0]!=((kind<2&&content==0)?source[kind]:0x10)+level;
+    }
+    printf("%d %d\\n",apart,wrong);
+    return 0;
+}
+'''.replace("\\\\n", "\\n")
+    apart, wrong = map(int, run(tmp_path, code))
+    assert apart == 0, "the script depends on this console's memory"
+    assert wrong == 0
+
+
+def test_the_drawing_asks_whether_the_bones_are_there():
+    """colanim.skeleton_id is the tick's; the drawing reads it by way of ndsFighterSkeletonShown alone."""
+    for name in ("renderer_adapter_fighter.c", "renderer_fighter_lean.c", "renderer_fighter_steady.c", "renderer_fighter_magnify.c"):
+        text = re.sub(r"/\*.*?\*/", "", (ROOT / "src/port" / name).read_text(encoding="utf-8"), flags=re.S)
+        assert "skeleton_id" not in text, name
+    shown = (ROOT / "src/import/battleship_ftdisplaymain.c").read_text(encoding="utf-8")
+    assert re.search(r"#define skeleton_id skeleton_id \? ndsFighterSkeletonShown\(fp\) : 0u\n#include [^\n]*ftdisplaymain\.c", shown)

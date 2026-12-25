@@ -34,6 +34,13 @@ extern volatile u32 gNdsBattlePace;
 /* The frame being built: its logic ticks, which are also its VBlanks. */
 extern volatile u32 gNdsBattleFrameTicks;
 
+/* What a battle, once it is loaded, may still take of the general heap, and what it
+ * does without rather than touch (the frame queue's words, the waiting textures, the
+ * bones of an electric hit). In the owner's match (Ike, Palutena, Fox, Mario on
+ * Sector Z) the fight takes 51 KB up to the first list with every variant, and that
+ * one wants 16 KB over 49 free (ndsFtrLeanWideScratch). */
+#define NDS_BATTLE_KEEP_FREE (128u * 1024u)
+
 #if NDS_PATH
 
 /* Scene entry. Replaces the battle_playable arm of the NDS_DEV_SCENE_HARNESS
