@@ -62,7 +62,6 @@ NDS_BATTLE_CORE_DEPS := \
 	$(PROJECT_ROOT)/scripts/fighters/preview_source_metadata.py \
 	$(PROJECT_ROOT)/scripts/fighters/estimate_fighter_pack.py \
 	$(PROJECT_ROOT)/scripts/fighters/generate_nds_native_owners.py \
-	$(PROJECT_ROOT)/scripts/fighters/native_skeletons.py \
 	$(PROJECT_ROOT)/scripts/stages/generate_nds_native_stage.py \
 	$(PROJECT_ROOT)/scripts/fighters/native_owner_image_arrays.py \
 	$(PROJECT_ROOT)/scripts/fighters/fighter_production_manifest.json \

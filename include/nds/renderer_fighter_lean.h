@@ -30,11 +30,12 @@
  * kernel (12-word LOAD4x3 straight into the list), the replay's patches (P',
  * tint tiles, shade re-derive, light, Link's texgen words) and one DMA0.
  *
- * Slice 6: every VS kind (Mario through Kirby) is a lean kind, with Mario's
- * and Fox's electric skeleton (program 0xFE), Fox's blaster sidecar, and wide
- * entries for the high-detail lists longer than an entry (see
- * ndsFtrLeanEntryWide). Captain HIGH's alpha cutout is exact without its
- * register (reference 0; nNDSFtrLeanDeclineAlphaTest otherwise).
+ * Slice 6: every VS kind (Mario through Kirby) is a lean kind, with Fox's
+ * blaster sidecar, and wide entries for the high-detail lists longer than an
+ * entry (see ndsFtrLeanEntryWide). Captain HIGH's alpha cutout is exact
+ * without its register (reference 0; nNDSFtrLeanDeclineAlphaTest otherwise).
+ * The bones of an electric hit are lists of their own
+ * (renderer_fighter_bones.c).
  *
  * The lean path draws every fighter; both halves of the slot's region are lean
  * entries. 2026-10-05/06 (owner: delete the old machinery): the old executor,
@@ -115,9 +116,7 @@ extern volatile u32 gNdsFtrLeanSlow;
 enum
 {
     nNDSFtrLeanDeclineKind = 0,        /* no hitlag fold in this build */
-    nNDSFtrLeanDeclineSkeleton,        /* electric skeleton: no native owner
-                                        * for these kinds (R7) */
-    nNDSFtrLeanDeclineCamera,          /* no projection / camera modelview seed */
+    nNDSFtrLeanDeclineCamera = 2,      /* no projection / camera modelview seed */
     nNDSFtrLeanDeclinePlan,            /* the draw-plan resolver refused the
                                         * display contract (stage 1-3) */
     nNDSFtrLeanDeclineValidate,        /* the owner validator refused the root

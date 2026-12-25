@@ -196,17 +196,6 @@ def _foreign_texture_bank(images, files, model_id):
 WEAPON_TEXTURE_ROOTS = {"samus": (0xE0D8,),  # Bomb: CI4 0xDF88
                         "ness": (0x8F98,)}   # PK Thunder tail effect: IA8 0x8B58
 
-_SKELETON_CONTEXTS = None
-
-
-def _skeleton_contexts():
-    global _SKELETON_CONTEXTS
-    if _SKELETON_CONTEXTS is None:
-        import native_skeletons
-        _SKELETON_CONTEXTS = native_skeletons.contexts(ROOT)
-    return _SKELETON_CONTEXTS
-
-
 def _native_texture_roots(fighter: str, model_id: int):
     """Use the admitted native programs, including both detail/hat variants."""
     owner = fighter.lower()
@@ -220,11 +209,6 @@ def _native_texture_roots(fighter: str, model_id: int):
         else:
             context = native.build_owner_runtime_context(ROOT, owner, detail)
             programs.append((detail, context, context["roots"]))
-    # Electric bodies set their own G_SETTIMG; without these spans the compact
-    # Model resolves a null image and the whole fighter draw rejects.
-    for (name, detail), context in _skeleton_contexts().items():
-        if detail == "high" and name.startswith(owner + "_skeleton"):
-            programs.append((None, context, context["roots"]))
     roots.update(WEAPON_TEXTURE_ROOTS.get(owner, ()))
     for detail, context, rows in programs:
         aliases = context.get("runtime_root_aliases", {})
@@ -241,7 +225,7 @@ def _native_texture_roots(fighter: str, model_id: int):
                 if delta[2] == 6:
                     asset = delta[3] - 1 if len(delta) > 3 and delta[3] else model_id
                     images.add((asset, delta[1]))
-        if owner == "kirby" and detail is not None:
+        if owner == "kirby":
             # Deferred copy-hat images are emitted separately from the body.
             # Their source roots come from the same native variant contract.
             variants = native.MODEL_PART_ROOT_VARIANTS["kirby"][detail]

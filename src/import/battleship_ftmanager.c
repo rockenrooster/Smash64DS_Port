@@ -21,10 +21,9 @@
  * ABI shadows; reloc_data.h supplies the one macro ftmanager.c needs.
  */
 #include <nds/nds_ft_pose.h>
-#include <nds/nds_battle.h>
 #include <nds/nds_effects.h>
+#include <nds/nds_fighter_bones.h>
 #include <nds/nds_fighter_preview.h>
-#include <nds/nds_fighter_skeleton.h>
 #include <nds/nds_renderer.h>
 #include <nds/nds_preview_pack.h>
 #include <nds/nds_reloc_assets.h>
@@ -955,60 +954,6 @@ void ndsFTManagerRestoreKirbyPreviewMainMotion(void)
 #endif
 }
 
-/* The image of a fighter's bones, about 7 KB for both details; none: SLOTS_ALL. A
- * content has its parent's kind, but bones of its own, which are not here yet. */
-static u32 ndsFTManagerSkeletonSlot(const FTStruct *fp)
-{
-    if (fp->nds_p4_content == 0u)
-    {
-        if (fp->fkind == nFTKindMario)
-        {
-            return NDS_NATIVE_IMAGE_SLOT_MARIO_SKELETON1;
-        }
-        if (fp->fkind == nFTKindFox)
-        {
-            return NDS_NATIVE_IMAGE_SLOT_FOX_SKELETON1;
-        }
-    }
-    return NDS_NATIVE_IMAGE_OWNER_SLOTS_ALL;
-}
-
-sb32 ndsFTManagerSkeletonLoaded(const FTStruct *fp)
-{
-    const u32 slot = ndsFTManagerSkeletonSlot(fp);
-
-    return ((slot < NDS_NATIVE_IMAGE_OWNER_SLOTS_ALL) &&
-            (ndsRendererNativeOwnerImageResident(slot, 0u) != FALSE)) ?
-        TRUE : FALSE;
-}
-
-/* Until 2026-12-25 only a match with Pikachu or Ness loaded them, but Samus, Fox,
- * Master Hand, the Ray Gun and five of the contents hit with electricity too.
- * Behind the match's own large blocks, so they take none of its room; a fighter
- * who is alone (the boards) is hit by nobody. */
-NDS_COLD void ndsFTManagerPrepareSkeletons(void)
-{
-    GObj *gobj = gGCCommonLinks[nGCCommonLinkIDFighter];
-
-    if ((gobj == NULL) || (gobj->link_next == NULL))
-    {
-        return;
-    }
-    for (; gobj != NULL; gobj = gobj->link_next)
-    {
-        const u32 slot = ndsFTManagerSkeletonSlot(ftGetStruct(gobj));
-
-        if ((slot < NDS_NATIVE_IMAGE_OWNER_SLOTS_ALL) &&
-            (((uintptr_t)gSYTaskmanGeneralHeap.end -
-              (uintptr_t)gSYTaskmanGeneralHeap.ptr) >=
-             (ndsRendererNativeOwnerImageSize(slot, 0u) +
-              NDS_BATTLE_KEEP_FREE)))
-        {
-            (void)ndsRendererNativeEnsureOwnerImage(slot, 0u);
-        }
-    }
-}
-
 /* THE ONE MAPPING FROM FIGHTER KIND TO NATIVE OWNER-IMAGE SLOT. Shared by the
  * construction-time ensure below and the VS preload in ftManagerAllocFighter,
  * which orders the loads by size; two copies of this chain would drift. */
@@ -1728,6 +1673,7 @@ GObj *ftManagerMakeFighter(FTDesc *desc)
                                        (u32)desc->costume, (u32)desc->detail,
                                        ftGetStruct(fighter_gobj)->nds_p4_content
                                        );
+            ndsFtrBonesNoteFighter((u32)ftGetStruct(fighter_gobj)->nds_slot);
         }
 #if NDS_MMARIO
         if ((fighter_gobj != NULL) && (ndsP7MMarioVs(desc) != FALSE))

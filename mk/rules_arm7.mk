@@ -144,7 +144,7 @@ NDS_NATIVE_IMAGE_SRC_DIR := $(PROJECT_ROOT)/src/nds/generated
 NDS_NATIVE_IMAGE_GENERATOR := 	$(PROJECT_ROOT)/scripts/fighters/generate_nds_native_owner_images.py
 NDS_NATIVE_IMAGE_HEADER := 	$(PROJECT_ROOT)/include/nds/generated/nds_native_fighter_image.generated.h
 export NDS_NITROFS_NATIVE_IMAGE_FILES :=
-NDS_NATIVE_IMAGE_OWNERS := mario_skeleton1 fox_skeleton1
+NDS_NATIVE_IMAGE_OWNERS :=
 ifeq ($(NDS_NATIVE_OWNER_IMAGE_MARIOFOX),1)
 NDS_NATIVE_IMAGE_OWNERS += mariofox
 endif

@@ -240,7 +240,8 @@ sb32 ndsFighterDisplayContractCheckTargetInBounds(f32 pos_x, f32 pos_y)
  * twelve source words are unchanged (once a frame for the game camera, which
  * every caller passes). */
 #include <stdint.h>
-#include <nds/nds_fighter_skeleton.h>
+#include <nds/nds_battle.h>
+#include <nds/nds_fighter_bones.h>
 #include <nds/nds_p4.h>
 #include <nds/nds_collision_mtx.h>
 #include <nds/nds_hwmath_unit.h>
@@ -697,7 +698,7 @@ void gcDrawMObjForDObj(DObj *dobj, Gfx **dls)
  *  - sFTDisplayMainSkyFogAlpha / sFTDisplayMainIsShadeFog, the two head statics
  *    ftDisplayMainDecideFogDraw reads inside the walk;
  *  - the fp fields the walk and ftDisplayMainDrawAll read directly
- *    (colanim.skeleton_id, fkind, shade, costume, detail_curr,
+ *    (fkind, shade, costume, detail_curr,
  *    display_mode, attr) and the tree root pointer, so a rebuilt fighter tree
  *    invalidates by construction. Not the facing, which only turns a light of
  *    the colour animation's own (a head output); until 2026-12-23 each turn
@@ -857,8 +858,7 @@ static void ndsFtrDrawMemoBuildKey(u32 *k, const FTStruct *fp,
     k[8] = (sky_fog_alpha & 0xffffu) | (is_shade_fog << 16);
     k[9] = (u32)(uintptr_t)root;
     k[10] = (u32)(uintptr_t)fp->attr;
-    k[11] = (ndsFighterSkeletonShown(fp) << 8) |
-            (((u32)(u8)fp->shade) << 16) |
+    k[11] = (((u32)(u8)fp->shade) << 16) |
             (((u32)(u8)fp->costume) << 24);
     k[12] = ((u32)(u8)fp->detail_curr) | ((u32)fp->display_mode << 8);
     k[13] = (u32)fp->fkind;
@@ -890,10 +890,6 @@ ndsFighterDisplayWalk(const FTStruct *fp, const DObj *dobj,
     NDSRendererNativeFighterPreamble preamble = *shared;
     u32 n = 0u;
 
-    if (ndsFighterSkeletonShown(fp) != 0u)
-    {
-        return NDS_FTR_WALK_LEFT;
-    }
     for (;;)
     {
         const DObj *next = NULL;
@@ -1345,7 +1341,6 @@ static void ndsFtrHeadInputs(u32 *in, const FTStruct *fp, const void *root)
             ((fp->is_use_fogcolor != FALSE) ? 8u : 0u) |
             ((sNdsFighterDisplayCurrentLightValid != 0u) ? 16u : 0u) |
             ((sNdsFighterDisplayCurrentLightCount & 7u) << 5) |
-            (ndsFighterSkeletonShown(fp) << 8) |
             (((u32)(u8)fp->shade) << 16) |
             (((u32)(u8)fp->costume) << 24);
     in[1] = ((u32)(u8)fp->detail_curr) |
@@ -2674,21 +2669,9 @@ typedef struct NDSFighterDrawPlan
     u32 key_owner_generation;
     u32 key_data_size;
     u32 key_status_generation;
-    /* use_low_detail | the skeleton shown << 8 (NDS_FTR_PLAN_DETAIL_KEY). */
     u32 key_use_low_detail;
     u32 valid;
 } NDSFighterDrawPlan;
-
-/* P2-2p8 Phase 1 slice 6: the plan's detail word also carries the electric
- * skeleton. ftDisplayMainDrawAll draws Mario's and Fox's skeleton display
- * lists instead of the body while colanim.skeleton_id is set, and the colour
- * animation toggles it every few frames INSIDE one status -- no status
- * generation moves -- so a plan keyed without it replayed the body's roots
- * (program 0) on skeleton frames, or kept program 0xFE after the skeleton
- * ended, until the next status change. Found by the lean route-2 oracle on
- * Mario/Fox with an electric attacker in the match (structure mismatches). */
-#define NDS_FTR_PLAN_DETAIL_KEY(use_low_detail, fp) \
-    ((u32)(use_low_detail) | (ndsFighterSkeletonShown(fp) << 8))
 
 static NDSFighterDrawPlan sNdsFighterDrawPlan[GMCOMMON_PLAYERS_MAX];
 
@@ -4276,4 +4259,5 @@ static void ndsFighterDisplayContractSubmitStageFighters(void)
  * unit (it reads the draw plan, contract and matrix statics above). */
 #include "renderer_fighter_lean.c"
 #include "renderer_fighter_steady.c"
+#include "renderer_fighter_bones.c"
 #include "renderer_fighter_magnify.c"

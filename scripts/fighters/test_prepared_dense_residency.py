@@ -338,11 +338,6 @@ class PreparedDenseResidencyTests(unittest.TestCase):
              f"NDS_NATIVE_IMAGE_{owner.upper()}_{detail.upper()}")
             for owner in images.NATIVE_IMAGE_OWNERS for detail in images.DETAILS
         }
-        expected.update({
-            (f"sNds{owner}1SkeletonTables", f"NDSNative{owner}_Skeleton1HighImage",
-             "base", f"NDS_NATIVE_IMAGE_{owner.upper()}_SKELETON1_HIGH")
-            for owner in ("Mario", "Fox")
-        })
         self.assertEqual(set(ordinary), expected)
         self.assertEqual(len(ordinary), len(expected), "duplicate ordinary image bind")
         # The deferred hats bind in two places: the source hats and the P4
