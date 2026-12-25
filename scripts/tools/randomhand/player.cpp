@@ -59,7 +59,7 @@ int main()
             if (e[0] == "set" || e[0] == "store") nds.ARM9.Words[one] = two;
             if (e[0] == "store" && Hand::Marked(one)) Hand::Play().Stored(nds, one, nds.ARM9.R[15], nds.ARM9.R[14]);
             if (e[0] == "registers") { nds.ARM9.R[15] = one; nds.ARM9.R[14] = two; nds.ARM9.R[13] = strtoul(e[3].c_str(), nullptr, 16); }
-            if (e[0] == "step") Hand::Next(nds.ARM9.R[15], nds.ARM9.R[14], nds.ARM9.R[13], two, nds.NumFrames);
+            if (e[0] == "step") Hand::Next(nds, nds.ARM9.R[15], nds.ARM9.R, two);
             if (e[0] == "picture") colour = one;
             if (e[0] == "sound") { auto& c = nds.SPU.Channels[atoi(e[1].c_str())]; c.SrcAddr = two; c.Cnt = two ? 0x80000000 : 0; }
         }
