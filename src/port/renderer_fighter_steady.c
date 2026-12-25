@@ -91,7 +91,6 @@ static u32 ndsFtrSetOf(const FTStruct *fp)
     u32 i;
 
     h = (h ^ (u32)fp->detail_curr) * 16777619u;
-    h = (h ^ ndsFighterSkeletonShown(fp)) * 16777619u;
     for (i = 0u; i < ARRAY_COUNT(fp->joints); i++)
     {
         const DObj *joint = fp->joints[i];
@@ -494,6 +493,12 @@ static sb32 ndsFtrSteadyPose(u32 slot, const NDSFtrSteady *steady,
         sNdsFtrLeanWorlds, steady->owner_slot, inst->detail);
 }
 
+static sb32 ndsFtrBonesDraw(FTStruct *fp, u32 slot);
+#if NDS_TICK_HUD
+extern volatile u32 gNdsFtrBonesShock;
+static void ndsFtrBonesLabHit(GObj *fighter_gobj, u32 slot);
+#endif
+
 /* TRUE when the fighter was drawn here. */
 sb32 ndsFtrSteadyDraw(GObj *fighter_gobj)
 {
@@ -514,6 +519,16 @@ sb32 ndsFtrSteadyDraw(GObj *fighter_gobj)
         return FALSE;
     }
     slot = (u32)fp->nds_slot;
+#if NDS_TICK_HUD
+    if (gNdsFtrBonesShock != 0u)
+    {
+        ndsFtrBonesLabHit(fighter_gobj, slot);
+    }
+#endif
+    if ((fp->colanim.skeleton_id != 0) && (ndsFtrBonesDraw(fp, slot) != FALSE))
+    {
+        return TRUE;            /* his bones, for a tick or two (renderer_fighter_bones.c) */
+    }
     steady = &sNdsFtrSteady[slot];
     /* A new look is not put off in the glass: the draw before it, which finds the
      * fighter away, does not know how long he has kept the old one. */

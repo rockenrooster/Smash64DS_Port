@@ -701,11 +701,9 @@ static u32 sNdsGMColScriptsFighterStar[] = {
     NDS_GM_COL_COMMAND_GOTO(sNdsGMColScriptsFighterStar)
 };
 
-/* BattleShip gmcolscripts.c:213-343. Mario and Fox both use the common
- * skeleton electric family (dFTParamSkeletonColAnimIDs[] = 0x14 for both).
- * This is gameplay presentation, not a diagnostic-only effect: the source
- * electric damage path asks ftParamCheckSetSkeletonColAnimID for one of these
- * four scripts and each script also owns the repeated ShockSmall effects. */
+/* BattleShip gmcolscripts.c:213-470. An electric hit asks
+ * ftParamCheckSetSkeletonColAnimID for one of four scripts of the fighter's family;
+ * each also makes the repeated ShockSmall effects. */
 static u32 sNdsGMColScriptsFighterDamageElectricCommonSub[] = {
     NDS_GM_COL_COMMAND_LOOP_BEGIN(2),
     NDS_GM_COL_COMMAND_SET_COLOR1(0x00, 0x00, 0x94, 0x5A),
@@ -729,11 +727,40 @@ static u32 sNdsGMColScriptsFighterDamageElectricSkeletonSub[] = {
     NDS_GM_COL_COMMAND_RETURN()
 };
 
-#define NDS_GM_COL_ELECTRIC_SKELETON_BODY(skeleton_count, common_count) \
+/* gmcolscripts.c:388-420: Kirby and Jigglypuff, whose dark ticks show their second set
+ * of bones (the source calls the family Samus's, but her row is the next one). */
+static u32 sNdsGMColScriptsFighterDamageElectricSamusSub[] = {
+    NDS_GM_COL_COMMAND_LOOP_BEGIN(1),
+    NDS_GM_COL_COMMAND_SET_COLOR1(0x14, 0x14, 0x14, 0xFF),
+    NDS_GM_COL_COMMAND_SET_SKELETON_ID(2),
+    NDS_GM_COL_COMMAND_WAIT(2),
+    NDS_GM_COL_COMMAND_CLEAR_COLOR_ALL(),
+    NDS_GM_COL_COMMAND_SET_SKELETON_ID(1),
+    NDS_GM_COL_COMMAND_WAIT(2),
+    NDS_GM_COL_COMMAND_CLEAR_COLOR_ALL(),
+    NDS_GM_COL_COMMAND_WAIT(1),
+    NDS_GM_COL_COMMAND_LOOP_END(),
+    NDS_GM_COL_COMMAND_RETURN()
+};
+
+/* gmcolscripts.c:334-348: Samus, whose bones stand a tick longer. */
+static u32 sNdsGMColScriptsFighterDamageElectricBalloonSub[] = {
+    NDS_GM_COL_COMMAND_LOOP_BEGIN(1),
+    NDS_GM_COL_COMMAND_SET_COLOR1(0x14, 0x14, 0x14, 0xFF),
+    NDS_GM_COL_COMMAND_WAIT(2),
+    NDS_GM_COL_COMMAND_CLEAR_COLOR_ALL(),
+    NDS_GM_COL_COMMAND_SET_SKELETON_ID(1),
+    NDS_GM_COL_COMMAND_WAIT(3),
+    NDS_GM_COL_COMMAND_CLEAR_COLOR_ALL(),
+    NDS_GM_COL_COMMAND_WAIT(1),
+    NDS_GM_COL_COMMAND_LOOP_END(),
+    NDS_GM_COL_COMMAND_RETURN()
+};
+
+#define NDS_GM_COL_ELECTRIC_SKELETON_BODY(sub, skeleton_count, common_count) \
     NDS_GM_COL_COMMAND_LOOP_BEGIN(skeleton_count), \
     NDS_GM_COL_COMMAND_EFFECT(-1, nEFKindShockSmall, 0, 0, 0, 0, 0, 0, 0), \
-    NDS_GM_COL_COMMAND_SUBROUTINE( \
-        sNdsGMColScriptsFighterDamageElectricSkeletonSub), \
+    NDS_GM_COL_COMMAND_SUBROUTINE(sub), \
     NDS_GM_COL_COMMAND_LOOP_END(), \
     NDS_GM_COL_COMMAND_LOOP_BEGIN(common_count), \
     NDS_GM_COL_COMMAND_EFFECT(-1, nEFKindShockSmall, 0, 0, 0, 0, 0, 0, 0), \
@@ -743,16 +770,52 @@ static u32 sNdsGMColScriptsFighterDamageElectricSkeletonSub[] = {
     NDS_GM_COL_COMMAND_END()
 
 static u32 sNdsGMColScriptsFighterDamageElectricSkeletonWeak[] = {
-    NDS_GM_COL_ELECTRIC_SKELETON_BODY(2, 2)
+    NDS_GM_COL_ELECTRIC_SKELETON_BODY(
+        sNdsGMColScriptsFighterDamageElectricSkeletonSub, 2, 2)
 };
 static u32 sNdsGMColScriptsFighterDamageElectricSkeletonMid[] = {
-    NDS_GM_COL_ELECTRIC_SKELETON_BODY(3, 5)
+    NDS_GM_COL_ELECTRIC_SKELETON_BODY(
+        sNdsGMColScriptsFighterDamageElectricSkeletonSub, 3, 5)
 };
 static u32 sNdsGMColScriptsFighterDamageElectricSkeletonStrong[] = {
-    NDS_GM_COL_ELECTRIC_SKELETON_BODY(4, 8)
+    NDS_GM_COL_ELECTRIC_SKELETON_BODY(
+        sNdsGMColScriptsFighterDamageElectricSkeletonSub, 4, 8)
 };
 static u32 sNdsGMColScriptsFighterDamageElectricSkeletonFly[] = {
-    NDS_GM_COL_ELECTRIC_SKELETON_BODY(5, 11)
+    NDS_GM_COL_ELECTRIC_SKELETON_BODY(
+        sNdsGMColScriptsFighterDamageElectricSkeletonSub, 5, 11)
+};
+static u32 sNdsGMColScriptsFighterDamageElectricSamusWeak[] = {
+    NDS_GM_COL_ELECTRIC_SKELETON_BODY(
+        sNdsGMColScriptsFighterDamageElectricSamusSub, 2, 2)
+};
+static u32 sNdsGMColScriptsFighterDamageElectricSamusMid[] = {
+    NDS_GM_COL_ELECTRIC_SKELETON_BODY(
+        sNdsGMColScriptsFighterDamageElectricSamusSub, 3, 5)
+};
+static u32 sNdsGMColScriptsFighterDamageElectricSamusStrong[] = {
+    NDS_GM_COL_ELECTRIC_SKELETON_BODY(
+        sNdsGMColScriptsFighterDamageElectricSamusSub, 4, 8)
+};
+static u32 sNdsGMColScriptsFighterDamageElectricSamusFly[] = {
+    NDS_GM_COL_ELECTRIC_SKELETON_BODY(
+        sNdsGMColScriptsFighterDamageElectricSamusSub, 5, 11)
+};
+static u32 sNdsGMColScriptsFighterDamageElectricBalloonWeak[] = {
+    NDS_GM_COL_ELECTRIC_SKELETON_BODY(
+        sNdsGMColScriptsFighterDamageElectricBalloonSub, 2, 2)
+};
+static u32 sNdsGMColScriptsFighterDamageElectricBalloonMid[] = {
+    NDS_GM_COL_ELECTRIC_SKELETON_BODY(
+        sNdsGMColScriptsFighterDamageElectricBalloonSub, 3, 5)
+};
+static u32 sNdsGMColScriptsFighterDamageElectricBalloonStrong[] = {
+    NDS_GM_COL_ELECTRIC_SKELETON_BODY(
+        sNdsGMColScriptsFighterDamageElectricBalloonSub, 4, 8)
+};
+static u32 sNdsGMColScriptsFighterDamageElectricBalloonFly[] = {
+    NDS_GM_COL_ELECTRIC_SKELETON_BODY(
+        sNdsGMColScriptsFighterDamageElectricBalloonSub, 5, 11)
 };
 
 /* gmcolscripts.c:225-263, the source's own family for bodies without an
@@ -1386,6 +1449,22 @@ GMColDesc dGMColScriptsDescs[NDS_GM_COL_DESC_COUNT] = {
         { sNdsGMColScriptsFighterDamageElectricSkeletonStrong, 100, FALSE },
     [nGMColAnimFighterDamageElectricSkeletonStart + 3] =
         { sNdsGMColScriptsFighterDamageElectricSkeletonFly, 100, FALSE },
+    [nGMColAnimFighterDamageElectricSamusStart + 0] =
+        { sNdsGMColScriptsFighterDamageElectricSamusWeak, 100, FALSE },
+    [nGMColAnimFighterDamageElectricSamusStart + 1] =
+        { sNdsGMColScriptsFighterDamageElectricSamusMid, 100, FALSE },
+    [nGMColAnimFighterDamageElectricSamusStart + 2] =
+        { sNdsGMColScriptsFighterDamageElectricSamusStrong, 100, FALSE },
+    [nGMColAnimFighterDamageElectricSamusStart + 3] =
+        { sNdsGMColScriptsFighterDamageElectricSamusFly, 100, FALSE },
+    [nGMColAnimFighterDamageElectricBalloonStart + 0] =
+        { sNdsGMColScriptsFighterDamageElectricBalloonWeak, 100, FALSE },
+    [nGMColAnimFighterDamageElectricBalloonStart + 1] =
+        { sNdsGMColScriptsFighterDamageElectricBalloonMid, 100, FALSE },
+    [nGMColAnimFighterDamageElectricBalloonStart + 2] =
+        { sNdsGMColScriptsFighterDamageElectricBalloonStrong, 100, FALSE },
+    [nGMColAnimFighterDamageElectricBalloonStart + 3] =
+        { sNdsGMColScriptsFighterDamageElectricBalloonFly, 100, FALSE },
     [nGMColAnimFighterDamageIceStart + 0] =
         { sNdsGMColScriptsFighterDamageIceWeak, 100, FALSE },
     [nGMColAnimFighterDamageIceStart + 1] =
@@ -2003,6 +2082,18 @@ sb32 ftParamCheckSetFighterColAnimID(GObj *fighter_gobj, s32 colanim_id,
     return FALSE;
 }
 
+/* ftparam.c:18, by fighter kind: 0x10 has no bones, 0x14 one set, 0x18 two, 0x1c Samus's. */
+static const u8 sNdsFTParamSkeletonColAnimIDs[] = {
+    0x14u, 0x14u, 0x14u, 0x1cu, 0x14u, 0x14u, 0x14u, 0x14u, /* Mario to Falcon */
+    0x18u, 0x14u, 0x18u, 0x14u,     /* Kirby, Pikachu, Jigglypuff, Ness */
+    0x10u, 0x10u,                   /* Master Hand, Metal Mario */
+    0x10u, 0x10u, 0x10u, 0x10u, 0x10u, 0x10u,   /* the polygons */
+    0x10u, 0x10u, 0x10u, 0x10u, 0x10u, 0x10u,
+    0x10u                           /* Giant Donkey Kong */
+};
+_Static_assert(ARRAY_COUNT(sNdsFTParamSkeletonColAnimIDs) == nFTKindEnumCount,
+               "an electric family for each kind");
+
 sb32 ftParamCheckSetSkeletonColAnimID(GObj *fighter_gobj, s32 damage_level)
 {
     FTStruct *fp = (fighter_gobj != NULL) ? ftGetStruct(fighter_gobj) : NULL;
@@ -2012,19 +2103,15 @@ sb32 ftParamCheckSetSkeletonColAnimID(GObj *fighter_gobj, s32 damage_level)
     {
         return FALSE;
     }
-    /* BattleShip ftparam.c:1326-1330 maps each fighter kind to its electric
-     * family: 0x14, the scripts with a skeleton, for Mario and Fox. By the
-     * fighter and nothing else: the two families make their sparks at different
-     * ticks, each spark draws random numbers, and until 2026-12-25 this asked
-     * whether the skeleton's image was loaded, on this console. Whether it is
-     * decides the drawing alone (include/nds/nds_fighter_skeleton.h).
-     * OWED: the other fighters' skeletons (0x14, 0x18 and 0x1C). They run the
-     * source's family without one (0x10), and so does a P4 content, which has its
-     * parent's kind (Wolf, Peach and Sonic are Fox, Crash and Lanky Mario). */
-    if (((fp->fkind == nFTKindMario) || (fp->fkind == nFTKindFox)) &&
-        (fp->nds_p4_content == 0u))
+    /* ftparam.c:1326, by the fighter and nothing else: the families make their sparks at
+     * different ticks, each spark draws random numbers, and until 2026-12-25 this asked
+     * whether the skeleton's image was loaded, on this console. Whether his bones are
+     * decides the drawing alone (include/nds/nds_fighter_bones.h).
+     * OWED: a content's bones. It has its parent's kind and flashes without. */
+    if ((fp->nds_p4_content == 0u) &&
+        ((u32)fp->fkind < ARRAY_COUNT(sNdsFTParamSkeletonColAnimIDs)))
     {
-        family = nGMColAnimFighterDamageElectricSkeletonStart;
+        family = sNdsFTParamSkeletonColAnimIDs[fp->fkind];
     }
     return ftParamCheckSetFighterColAnimID(fighter_gobj, family + damage_level,
                                            0);

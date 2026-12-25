@@ -1,7 +1,6 @@
 #include <ft/fighter.h>
 #include <if/interface.h>
 #include <nds/nds_fighter_display.h>
-#include <nds/nds_fighter_skeleton.h>
 #include <sys/objman.h>
 #include <sys/taskman.h>
 #include "../../decomp/BattleShip-main/decomp/src/sys/objdisplay.h"
@@ -166,9 +165,10 @@ static inline void ndsFTDisplayMainSkipAfterImage(FTStruct *fp)
 #define ftDisplayMainDrawAfterImage(first) NDS_AFTERIMAGE_##first)
 #define NDS_AFTERIMAGE_FTStruct ndsBaseFTDisplayMainDrawAfterImage(FTStruct
 #define NDS_AFTERIMAGE_fp ndsFTDisplayMainSkipAfterImage(fp
-/* ftDisplayMainDrawAll and -DrawSkeleton read fp->colanim.skeleton_id: 0, the body,
- * where the bones are not loaded (nds_fighter_skeleton.h). */
-#define skeleton_id skeleton_id ? ndsFighterSkeletonShown(fp) : 0u
+/* ftDisplayMainDrawAll asks fp->colanim.skeleton_id whether it draws the bones of an
+ * electric hit. Those are a list of their own, sent before anybody comes here
+ * (renderer_fighter_bones.c): what is drawn here is always the body. */
+#define skeleton_id skeleton_id & 0u
 #include "../../decomp/BattleShip-main/decomp/src/ft/ftdisplaymain.c"
 #undef skeleton_id
 #undef ftDisplayMainDrawAfterImage

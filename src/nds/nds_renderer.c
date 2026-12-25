@@ -34,6 +34,7 @@
 #include "nds_renderer_native_lean_blocks.c"
 #include "nds_renderer_native_lean_entries.c"
 #include "nds_renderer_native_hierarchy.c"
+#include "nds_renderer_native_bones.c"
 #include "nds_renderer_p4_effects.c"
 #include "nds_list_record.exec.inc"
 #include "nds_native_item_wave1_emit.exec.inc"

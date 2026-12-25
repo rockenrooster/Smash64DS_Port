@@ -6,7 +6,7 @@
  * taskman_seam.c. */
 
 #include <nds/nds_battle.h>
-#include <nds/nds_fighter_skeleton.h>
+#include <nds/nds_fighter_bones.h>
 #include <nds/nds_gx_stream.h>
 #include <nds/nds_ifcommon_oam.h>
 #include <nds/nds_load_ahead.h>
@@ -1443,9 +1443,10 @@ NDS_COLD void ndsHostBattlePrepare(void)
     ndsPlatformPresentLeadEnable(TRUE);
     ndsBattleQueuePrepare();
     ndsBattleUploadsPrepare();
-    ndsFTManagerPrepareSkeletons();
     ndsFighterPrepareMatch();
+    ndsFtrBonesTakeRoom();
     ndsFTCommonPrepareEntrances();
+    ndsFtrBonesPrepareMatch();
     (void)ndsAnimCachePreloadFinish();
     /* Last: it has been read ahead by now. */
     ndsLowerScreenShowStage();

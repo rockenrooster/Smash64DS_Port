@@ -300,8 +300,6 @@ typedef struct NDSFtrLeanInstance
     u8 joint_count;
     u8 rebind;
     u8 reprove;                 /* the old path drew since the last proof */
-    u8 skeleton;                /* slice 6: the skeleton shown that the plan was
-                                   resolved under (Mario/Fox program 0xFE) */
     u8 wide_high;               /* slice 6: this slot's high-detail lists
                                    outgrow an entry (Donkey, Link): go wide
                                    at once instead of walking twice */
@@ -1992,7 +1990,6 @@ listed:
     NDS_FTR_LEAN_EVENT_PART(6u, ev_mark);
     inst->kind = (u8)kind;
     inst->detail = (u8)use_low_detail;
-    inst->skeleton = (u8)ndsFighterSkeletonShown(fp);
     inst->program = (u8)program;
     inst->status_gen = sNdsFighterStatusGeneration[slot];
     inst->heap_gen = gNdsTaskmanHeapGeneration;
@@ -2063,13 +2060,7 @@ static u32 ndsFtrLeanProve(u32 slot, FTStruct *fp, NDSFtrLeanInstance *inst,
     {
         return nNDSFtrLeanEventRebind;
     }
-    /* Slice 6: the electric skeleton (Mario/Fox, program 0xFE) is a
-     * colour-animation state with no status change and no writer to hook:
-     * it toggles the drawn display lists every few frames, so the tuple
-     * carries it and a toggle re-selects the list by key (both lists stay
-     * held, one per entry). */
     if ((inst->kind != kind) || (inst->detail != use_low_detail) ||
-        (inst->skeleton != ndsFighterSkeletonShown(fp)) ||
         (inst->heap_gen != gNdsTaskmanHeapGeneration) ||
         (inst->root != fp->joints[nFTPartsJointTopN]) ||
         (file == NULL) || (file->data != inst->file_data) ||
@@ -2296,19 +2287,6 @@ ndsFtrLeanRun(u32 slot, FTStruct *fp)
     NDS_FTR_LEAN_CTR(gNdsFtrLean.k_owner[row] = owner_slot + 1u);
     t0 = NDS_FTR_LEAN_CLOCK();
     mark = t0;
-    /* Slice 6: Mario and Fox own a native electric body (program 0xFE, the
-     * generated skeleton owner); the lean path resolves it like any program
-     * (the tuple re-selects on a toggle). The port gives no other kind the
-     * skeleton colour family (ftParamCheckSetSkeletonColAnimID selects the
-     * source's no-skeleton flash for them), so a skeleton frame of any other
-     * kind is not reachable -- named, never drawn wrong, if it ever is. */
-    if ((ndsFighterSkeletonShown(fp) != 0u) &&
-        (owner_slot != NDS_RENDERER_NATIVE_FIGHTER_OWNER_MARIO) &&
-        (owner_slot != NDS_RENDERER_NATIVE_FIGHTER_OWNER_FOX))
-    {
-        ndsFtrLeanDecline(row, nNDSFtrLeanDeclineSkeleton);
-        return FALSE;
-    }
     if (ndsFtrLeanCameraReady() == FALSE)
     {
         ndsFtrLeanDecline(row, nNDSFtrLeanDeclineCamera);

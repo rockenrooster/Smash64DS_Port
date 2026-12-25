@@ -12,6 +12,7 @@
 #include <nds/battle_static_textures.h>
 #include <nds/nds_card_errors.h>
 #include <nds/nds_effects.h>
+#include <nds/nds_fighter_bones.h>
 #include <nds/nds_fox_gun.h>
 #include <nds/nds_gbi_decode.h>
 #include <nds/nds_ifcommon_oam.h>
