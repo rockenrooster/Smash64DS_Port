@@ -2106,10 +2106,10 @@ sb32 ftParamCheckSetSkeletonColAnimID(GObj *fighter_gobj, s32 damage_level)
     /* ftparam.c:1326, by the fighter and nothing else: the families make their sparks at
      * different ticks, each spark draws random numbers, and until 2026-12-25 this asked
      * whether the skeleton's image was loaded, on this console. Whether his bones are
-     * decides the drawing alone (include/nds/nds_fighter_bones.h).
-     * OWED: a content's bones. It has its parent's kind and flashes without. */
-    if ((fp->nds_p4_content == 0u) &&
-        ((u32)fp->fkind < ARRAY_COUNT(sNdsFTParamSkeletonColAnimIDs)))
+     * decides the drawing alone (include/nds/nds_fighter_bones.h). A content has its
+     * parent's kind, and Remix gives it the parent's family (Character.asm add_to_table
+     * electric_hit), Mr. Game & Watch too, who then shows his body. */
+    if ((u32)fp->fkind < ARRAY_COUNT(sNdsFTParamSkeletonColAnimIDs))
     {
         family = sNdsFTParamSkeletonColAnimIDs[fp->fkind];
     }

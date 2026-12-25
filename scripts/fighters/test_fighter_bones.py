@@ -176,6 +176,21 @@ def test_a_corners_colour_is_the_combiners():
         bones.tone(state, 0x5F6943FF, True)
 
 
+def test_a_triangle_wound_against_its_neighbours_stays_so():
+    """The strips are made for a mesh that is wound one way. Some of the added fighters' bones are not, and a turned
+    triangle is gone where back faces are."""
+    mesh = [(0, 1, 2), (2, 1, 3), (2, 3, 4), (4, 3, 5), (4, 5, 6), (6, 5, 7)]
+    for against in range(64):
+        want = [t[::-1] if against >> i & 1 else t for i, t in enumerate(mesh)]
+        got = []
+        for kind, ids in bones.strips(want):
+            assert kind in (0, 2)
+            got += [tuple(ids)] if kind == 0 else [
+                (ids[n], ids[n + 1], ids[n + 2]) if n % 2 == 0 else (ids[n + 1], ids[n], ids[n + 2]) for n in range(len(ids) - 2)]
+        assert sorted(map(bones.turned, got)) == sorted(map(bones.turned, want))
+    assert [len(ids) for _, ids in bones.strips(mesh)] == [8], 'one strip where nothing is against'
+
+
 def test_the_layouts_are_the_dss(tmp_path):
     text = LAYOUT.read_text(encoding='utf-8')
     text = re.sub(r'#include <PR/ultratypes.h>', '#include <stdint.h>\n#include <stdio.h>\n#include <stddef.h>\n'
@@ -195,11 +210,12 @@ def table_of(text):
 
 
 def test_two_builds_make_the_same_file(tmp_path):
+    """The second with Meta Knight, who shows his body: he adds nothing."""
     made = []
-    for seed in ('1', '2'):
+    for seed, contents in (('1', ''), ('2', 'metaknight')):
         out, rows = tmp_path / f'{seed}.bin', tmp_path / f'{seed}.h'
-        subprocess.run([sys.executable, str(ROOT / 'scripts/fighters/generate_fighter_bones.py'), '--output', str(out), '--rows', str(rows)],
-                       check=True, capture_output=True, env={**os.environ, 'PYTHONHASHSEED': seed}, cwd=tmp_path)
+        subprocess.run([sys.executable, str(ROOT / 'scripts/fighters/generate_fighter_bones.py'), '--output', str(out), '--rows', str(rows),
+                        '--contents', contents], check=True, capture_output=True, env={**os.environ, 'PYTHONHASHSEED': seed}, cwd=tmp_path)
         made.append((out.read_bytes(), rows.read_bytes()))
     assert made[0] == made[1]
     table, end = table_of(made[0][1].decode()), 0
@@ -234,10 +250,10 @@ int main(void)
 {
     int wrong=0, kind, level;
     for (kind=0;kind<(int)ARRAY_COUNT(source);kind++) for (level=-1;level<5;level++) {
+        /* An added fighter has his parent's kind, and from Remix his parent's family. */
         FTStruct f={kind,0u}, guest={kind,5u}; GObj g={&f}, h={&guest};
         chosen=-1; ftParamCheckSetSkeletonColAnimID(&g,level); wrong+=chosen!=((level<0||level>3)?-1:source[kind]+level);
-        /* A content's bones are owed: it flashes without. */
-        chosen=-1; ftParamCheckSetSkeletonColAnimID(&h,level); wrong+=chosen!=((level<0||level>3)?-1:0x10+level);
+        chosen=-1; ftParamCheckSetSkeletonColAnimID(&h,level); wrong+=chosen!=((level<0||level>3)?-1:source[kind]+level);
     }
     printf("%d %d",(int)ARRAY_COUNT(source),wrong); return 0;
 }
