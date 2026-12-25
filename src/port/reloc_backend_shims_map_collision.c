@@ -205,9 +205,13 @@ void ndsMPPlatformsNoteScript(const DObj *dobj)
 /* sNdsMPYakumonoIndex holds the stage's platforms. */
 static sb32 sNdsMPYakumonoIndexed;
 
+/* This stage's code switches or moves a platform itself. */
+static sb32 sNdsMPPlatformsByCode;
+
 NDS_COLD void mpCollisionInitGroundData(void)
 {
     sNdsMPYakumonoIndexed = FALSE;
+    sNdsMPPlatformsByCode = FALSE;
     ndsMPCollisionInvalidateTopology();
     gMPCollisionGroundData = NULL;
     ndsMPCollisionSetGeometry(NULL);
@@ -850,10 +854,27 @@ void mpCollisionUpdateBoundsDiff(void)
         gMPCollisionBounds.current.left - gMPCollisionBounds.start.left;
 }
 
+/* mpcollision.c:3778, the tic of a stage whose ground plays no animation (one that does
+ * counts in mpCollisionPlayYakumonoAnim). mpprocess.c asks the "Diff" sweeps while an
+ * object's tic is older than this one and the "Same" sweeps for the rest of its tick;
+ * "Diff" takes the platforms' last step into account. Until 2026-12-25 nothing was
+ * counted here, every sweep was a "Same", and what came down on a cloud of Yoshi's
+ * Island or a scale of Mushroom Kingdom while it rose could fall through it (5 to 57 %
+ * of the falls, by the speeds).
+ *
+ * The source counts on every stage, we only where code moves a platform: without one no
+ * line has a frame of its own, there is no step to add, and the two sweeps are the same
+ * sums. Shown bit for bit, ours and the source's, over the nine such grounds with 40,000
+ * paths a sweep (Hyrule Castle, Dream Land, its small one, the small Yoshi's Island, the
+ * Duel Zone, Final Destination and Bowser's Stadium of the VS stages, Hyrule Temple,
+ * the common Break the Targets board); scripts/stages/test_platform_tick.py keeps to it. */
 void mpCollisionAdvanceUpdateTic(GObj *ground_gobj)
 {
     (void)ground_gobj;
-    NDS_DIAG(gNdsPupupuGroundDeferredMask |= 1u << 5);
+    if (sNdsMPPlatformsByCode != FALSE)
+    {
+        gMPCollisionUpdateTic++;
+    }
 }
 
 extern void gcParseDObjAnimJoint(DObj *dobj);
@@ -1189,6 +1210,7 @@ void mpCollisionSetYakumonoPosID(s32 line_id, Vec3f *yakumono_pos)
         return;
     }
 
+    sNdsMPPlatformsByCode = TRUE;
     yakumono_dobj = gMPCollisionYakumonoDObjs->dobjs[line_id];
     speed = &gMPCollisionSpeeds[line_id];
     was_moving = ((ndsFcmpBits(speed->x) | ndsFcmpBits(speed->y)) << 1);
@@ -1214,6 +1236,7 @@ void mpCollisionSetYakumonoOnID(s32 line_id)
     {
         return;
     }
+    sNdsMPPlatformsByCode = TRUE;
     if (gMPCollisionYakumonoDObjs->dobjs[line_id]->user_data.s !=
         nMPYakumonoStatusOn)
     {
