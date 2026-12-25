@@ -1051,9 +1051,13 @@ static u32 ndsRendererHardwareAlpha(const NDSRendererStats *stats,
                  (ndsRendererHardwareOutputUsesAlpha(
                       stats, NDS_RENDERER_ACMUX_SHADE) == FALSE))
         {
-            alpha = (ndsRendererHardwareOutputUsesAlpha(
-                         stats, NDS_RENDERER_ACMUX_0) != FALSE) ?
-                0u : 0xffu;
+            /* Constants alone. (0 - 0) * 0 + 1 is the plain opaque one: until
+             * 2026-12-25 its zeros made it 0, and whatever has it under a mode
+             * that reads the alpha was gone (PK Fire's bolt). */
+            alpha = ((ndsRendererHardwareOutputUsesAlpha(
+                          stats, NDS_RENDERER_ACMUX_0) != FALSE) &&
+                     (ndsRendererHardwareOutputUsesAlpha(
+                          stats, NDS_RENDERER_ACMUX_1) == FALSE)) ? 0u : 0xffu;
         }
     }
     return alpha >> 3;
