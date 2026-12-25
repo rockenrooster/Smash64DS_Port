@@ -91,7 +91,7 @@ static inline u32 ndsFxOtherMode(const GObj *owner, u32 head)
         sNdsRendererAdapterEffectOtherModeL : 0u;
 }
 
-static inline void ndsFxSeeds(NDSEntryPartDraw *draw)
+static inline void ndsFxSeeds(NDSEntryPartDraw *draw, const GObj *owner)
 {
     const u32 mask = (sNdsRendererAdapterEffectSubmitActive != FALSE) ?
         sNdsRendererAdapterEffectColorMask : 0u;
@@ -99,6 +99,10 @@ static inline void ndsFxSeeds(NDSEntryPartDraw *draw)
     draw->prim_color = ((mask & 1u) != 0u) ? sNdsRendererAdapterEffectPrimColor : 0u;
     draw->env_color = ((mask & 2u) != 0u) ? sNdsRendererAdapterEffectEnvColor : 0u;
     draw->light = sNdsFighterDisplayCurrentLight.l.dir;
+    /* itDisplayColAnimOPA's: alpha 0 while the item does not flash. */
+    draw->flash = ((owner != NULL) && (owner->id == nGCCommonKindItem) &&
+                   ((sNdsRendererAdapterItemColorMask[0] & 2u) != 0u)) ?
+        sNdsRendererAdapterItemEnvColor[0] : 0u;
 }
 
 static inline sb32 ndsFxLightValid(void)
@@ -495,7 +499,7 @@ ndsRendererAdapterFxTreeOnHotStack(void *arg)
     u32 below = 0u;
     u32 i;
 
-    ndsFxSeeds(&draw);
+    ndsFxSeeds(&draw, tree->root->parent_gobj);
     draw.combines = tree->combines;
     tree->triangles = 0u;
     /* Every list, in the order ndsRendererAdapterSubmitStageDObjTreeDepth
@@ -935,7 +939,7 @@ static unsigned int ndsRendererAdapterEntryPartOnHotStack(void *arg)
     {
         return FALSE;
     }
-    ndsFxSeeds(&draw);
+    ndsFxSeeds(&draw, call->dobj->parent_gobj);
     draw.materials = materials;
     draw.variant = variant;
     if (ndsRendererEntryPartReady(call->part, &draw) == FALSE)
@@ -1046,7 +1050,7 @@ static sb32 ndsRendererAdapterTrySidecarPart(
     {
         return FALSE;
     }
-    ndsFxSeeds(&draw);
+    ndsFxSeeds(&draw, NULL);
     draw.projection = projection;
     draw.modelview = modelview;
     draw.materials = NULL;
