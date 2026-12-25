@@ -4,7 +4,11 @@ What is free during a match goes by the pictures a console has drawn: a fighter'
 takes 17,680 bytes of the battle's heap at the first picture that needs one. Two loads asked for
 it. Sudden Death's letters, 32 KB, came if the battle had left room for them: on one console and
 not on another, their heaps differ, and the first digest ends the match. Sonic's plane, if the
-load had no room for it, was asked for again at his entrance."""
+load had no room for it, was asked for again at his entrance.
+
+The first digest holds what is taken of the heap behind the second tick. A battle's first picture
+can take the stage's program from there: it stands behind that tick on every console, whatever its
+pace and its time."""
 import re
 import subprocess
 import sys
@@ -26,6 +30,7 @@ BATTLE = text('src/import/battleship_scvsbattle.c')
 P4 = text('src/port/nds_p4.c')
 PREAMBLE = text('src/nds/nds_renderer_preamble.c')
 PACKET = text('src/nds/nds_renderer_native_fighter_packet.c')
+HOST = text('src/port/taskman_seam_battle_host.c')
 
 STUB = r'''
 #include <stddef.h>
@@ -139,9 +144,52 @@ int main(void)
     return 0;
 }
 '''
+PICTURE = r'''
+#define NDS_PLAYTEST_LINES 0
+#define NDS_BATTLE_PACE_AUTO 0u
+#define NDS_BATTLE_PACE_60 1u
+#define NDS_BATTLE_PACE_30 2u
+static u32 gNdsBattlePlayablePacingPresentedFrames, gNdsBattlePace, gNdsBattleFrameTicks, sNdsBattleQueueLive, sNdsBattlePlayableLastPresentVBlank, left_now;
+static struct { u32 one, planned, draw, tick, margin; } sNdsBattlePace;
+static void ndsBattleQueueAwaitStart(void) {} static void ndsBattleCameraMatrixAtUndrawnTick(void) {}
+static u32 ndsPlatformQueueLastSwap(void) { return 0u; } static u32 ndsPlatformPresentLeadSwap(u32 v) { return v; }
+static u32 ndsPlatformTicksUntilVBlank(u32 v) { (void)v; return left_now; }
+static u32 ndsBattleQueueSend(void) { return 40000u; } static u32 ndsPlatformQueueTicksToFree(u32 send) { return send; }
+'''
+PICTURE_MAIN = r'''
+/* The ticks before a picture, for a console that has `left` of its refresh behind the first one. */
+static u32 ticks(u32 state, u32 picture, u32 pace, u32 one, u32 left)
+{
+    gNdsNetSessionState = state; gNdsBattlePlayablePacingPresentedFrames = picture; gNdsBattlePace = pace; left_now = left;
+    sNdsBattlePace.one = one; sNdsBattlePace.draw = 280095u; sNdsBattlePace.margin = 12000u;
+    (void)ndsHostBattlePlanFrame();
+    return ndsHostBattleFitFrame();
+}
+int main(void)
+{
+    static const u32 lefts[] = { 0u, 100000u, 292094u, 292095u, 560190u };
+    u32 pace, one, i;
+
+    for (pace = 0u; pace < 3u; pace++) for (one = 0u; one < 2u; one++) for (i = 0u; i < 5u; i++)
+        printf("%u ", ticks(NDS_NET_SESSION_RUNNING, 0u, pace, one, lefts[i]));
+    for (i = 0u; i < 5u; i++) printf("%u ", ticks(NDS_NET_SESSION_RUNNING, 1u, 0u, 1u, lefts[i]));
+    for (i = 0u; i < 5u; i++) printf("%u ", ticks(NDS_NET_SESSION_OFF, 0u, 0u, 1u, lefts[i]));
+    printf("%u\n", ticks(NDS_NET_SESSION_RUNNING, 1u, NDS_BATTLE_PACE_30, 1u, 560190u));
+    return 0;
+}
+'''
 
 
 class NetSameMemoryRulesTests(unittest.TestCase):
+    def test_the_first_picture_stands_behind_two_ticks(self):
+        stub = STUB.replace('static u32 gNdsNetSessionState, sNetHostPort;', 'volatile u32 gNdsNetSessionState;')
+        out = compiled(stub + PICTURE + defines(HOST, 'NDS_BATTLE_VBLANK_TICKS', 'NDS_BATTLE_QUEUE_TRY') +
+                       function(HOST, 'ndsHostBattlePlanFrame') + function(HOST, 'ndsHostBattleFitFrame') + PICTURE_MAIN)
+        self.assertEqual(set(out[:30]), {'2'}, 'linked, whatever the pace and however much time the console has')
+        self.assertEqual(out[30:35], ['2', '2', '2', '1', '1'], 'linked, from the second picture on')
+        self.assertEqual(out[35:40], ['2', '2', '2', '1', '1'], 'one console alone')
+        self.assertEqual(out[40], '2')
+
     def test_sudden_deaths_letters(self):
         code = STUB + LETTERS + 'static u32 sNetSetupFree, sNdsSCVSBattleLastBattleFree;\n' + \
             defines(SESSION, *(n for n in ('NDS_NET_BATTLE_TAKES',) if n in SESSION)) + \

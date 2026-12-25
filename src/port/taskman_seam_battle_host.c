@@ -2007,6 +2007,7 @@ static void ndsBattleQueueAwaitStart(void)
 /* The frame's logic ticks ("Frame pacing" above). */
 u32 ndsHostBattlePlanFrame(void)
 {
+    extern volatile u32 gNdsNetSessionState;
     u32 one = sNdsBattlePace.one;
 
     if (gNdsBattlePace == NDS_BATTLE_PACE_30)
@@ -2023,6 +2024,19 @@ u32 ndsHostBattlePlanFrame(void)
         one = 1u;
     }
 #endif
+    /* A lockstep match's first picture stands behind its first two ticks on
+     * every console. Its draw reads the card and can take battle heap (the
+     * stage's program, where the other places for it are full), and the
+     * consoles compare what is taken behind the second tick (ndsNetSetupDigest):
+     * where one had drawn by then and another had not, a good match would end.
+     * At the automatic pace it came out so by itself: a battle is made ready in
+     * 3 refreshes (two fighters) to 14, and its first picture has none of its
+     * own left (20 linked battles, 2026-12-24). */
+    if ((gNdsNetSessionState == NDS_NET_SESSION_RUNNING) &&
+        (gNdsBattlePlayablePacingPresentedFrames == 0u))
+    {
+        one = 0u;
+    }
     sNdsBattlePace.planned = one;
     gNdsBattleFrameTicks = (one != 0u) ? 1u : 2u;
     if ((one != 0u) && (sNdsBattleQueueLive != 0u))
