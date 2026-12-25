@@ -159,25 +159,33 @@ static void __attribute__((noinline)) ndsRendererNativeTriangles(
  * depth is their own, so the texture's holes stay holes. Until 2026-12-25 the
  * colour came as far as `stats` and was not used.
  *
- * -> the second pass's alpha, 0: none. The DS takes (alpha + 1) / 32 of a
- * translucent polygon, the RDP (alpha + its top bit) / 256 of ENV. */
-static u32 ndsNativeItemFlashAlpha(const NDSRendererStats *stats)
+ * Dedede's Waddle Doo blinks before its beam in the same way, but goes out as an
+ * entry part (ndsRendererEntryPartFlash). */
+static s32 ndsNativeFlashCombine(u32 w0, u32 w1)
 {
-    const u32 w0 = stats->texture_combine_w0;
-    const u32 w1 = stats->texture_combine_w1;
-    const u32 env = stats->env_color & 0xffu;
+    return ((((w0 >> 5) & 0x0fu) == NDS_RENDERER_CCMUX_ENVIRONMENT) &&
+            (((w1 >> 24) & 0x0fu) == NDS_RENDERER_CCMUX_COMBINED) &&
+            ((w0 & 0x1fu) == NDS_RENDERER_CCMUX_ENV_ALPHA) &&
+            (((w1 >> 6) & 0x07u) == NDS_RENDERER_CCMUX_COMBINED)) ? TRUE : FALSE;
+}
+
+/* The second pass's alpha for ENV's, 0: none. The DS takes (alpha + 1) / 32 of a
+ * translucent polygon, the RDP (alpha + its top bit) / 256 of ENV. */
+static u32 ndsNativeFlashAlpha(u32 env_color)
+{
+    const u32 env = env_color & 0xffu;
     const u32 alpha = (env + (env >> 7) + 4u) >> 3;
 
-    if ((alpha < 2u) || (stats->texture_combine_count == 0u) ||
-        (ndsRendererHardwareUseSecondCycle(stats) == FALSE) ||
-        (((w0 >> 5) & 0x0fu) != NDS_RENDERER_CCMUX_ENVIRONMENT) ||
-        (((w1 >> 24) & 0x0fu) != NDS_RENDERER_CCMUX_COMBINED) ||
-        ((w0 & 0x1fu) != NDS_RENDERER_CCMUX_ENV_ALPHA) ||
-        (((w1 >> 6) & 0x07u) != NDS_RENDERER_CCMUX_COMBINED))
-    {
-        return 0u;
-    }
-    return (alpha > 31u) ? 30u : alpha - 1u;    /* 31 were opaque */
+    return (alpha < 2u) ? 0u : (alpha > 31u) ? 30u : alpha - 1u;   /* 31 were opaque */
+}
+
+static u32 ndsNativeItemFlashAlpha(const NDSRendererStats *stats)
+{
+    return ((stats->texture_combine_count != 0u) &&
+            (ndsRendererHardwareUseSecondCycle(stats) != FALSE) &&
+            (ndsNativeFlashCombine(stats->texture_combine_w0,
+                                   stats->texture_combine_w1) != FALSE)) ?
+        ndsNativeFlashAlpha(stats->env_color) : 0u;
 }
 
 static sb32 ndsNativeItemWave1Emit(

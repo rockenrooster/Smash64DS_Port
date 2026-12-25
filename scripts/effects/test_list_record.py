@@ -41,6 +41,7 @@ enum { NDS_GX_CMD_COLOR = 0x20, NDS_GX_CMD_TEXCOORD = 0x22, NDS_GX_CMD_VTX16 = 0
 #define POLY_ALPHA(n) ((u32)(n) << 16)
 #define POLY_ID(n) ((u32)(n) << 24)
 #define NDS_RENDERER_POLY_ID_MASK 63u
+#define NDS_POLY_DEPTH_EQUAL (1u << 14)
 typedef struct { s32 m[4][4]; } NDSRendererMatrix20p12;
 typedef struct NDSEntryPartDraw { const NDSRendererMatrix20p12 *projection, *modelview; u32 combines; } NDSEntryPartDraw;
 typedef struct { u32 othermode_l, blend_color, fog, prim_color, alpha_mode; } NDSRendererStats;

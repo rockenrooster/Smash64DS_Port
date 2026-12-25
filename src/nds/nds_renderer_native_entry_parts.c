@@ -60,8 +60,13 @@ typedef struct NDSEntryPartGroup
     u8 corner_count;
     u8 texture_slot;
     u8 material_slot;
-    u8 halved;                  /* a part's groups all: ndsRendererEntryPartHalves */
+    u8 halved : 1;              /* a part's groups all: ndsRendererEntryPartHalves */
+    u8 flashes : 1;             /* its combiner mixes an item's flash in */
 } NDSEntryPartGroup;
+
+/* nds_native_item_wave1_emit.exec.inc */
+static s32 ndsNativeFlashCombine(u32 w0, u32 w1);
+static u32 ndsNativeFlashAlpha(u32 env_color);
 
 #include <nds/generated/nds_native_damage_fly_mdust.generated.h>
 #include <nds/generated/nds_native_damage_slash.generated.h>
@@ -496,6 +501,9 @@ NDS_RENDERER_COLD static s32 ndsRendererEntryPartGroup(
         }
     }
     out->flags = (u16)flags;
+    /* (The painter's groups leave no depth to find again.) */
+    out->flashes = (((flags & NDS_PART_PAINTER) == 0u) &&
+                    (ndsNativeFlashCombine(combine->a, combine->b) != FALSE)) ? 1u : 0u;
     return TRUE;
 }
 
@@ -1047,6 +1055,30 @@ ndsRendererEntryPartGroupCorners(const NDSEntryPartGroup *group, u32 color)
     }
 }
 
+/* The flash of an item, such as Dedede's Waddle Doo before its beam: the
+ * group's corners once more, plain, in its colour
+ * (nds_native_item_wave1_emit.exec.inc). */
+static void __attribute__((noinline))
+ndsRendererEntryPartFlash(const NDSEntryPartGroup *group, u32 poly, u32 env)
+{
+    const u32 alpha = ndsNativeFlashAlpha(env);
+    NDSEntryPartGroup plain;
+
+    if (alpha == 0u)
+    {
+        return;
+    }
+    GFX_TEX_FORMAT = 0u;
+    GFX_PAL_FORMAT = 0u;
+    GFX_POLY_FORMAT = (poly & POLY_CULL_NONE) | POLY_ALPHA(alpha) |
+        NDS_POLY_DEPTH_EQUAL | POLY_ID(ndsRendererNextPolyId());
+    GFX_BEGIN = GL_TRIANGLES;
+    GFX_COLOR = RGB15((env >> 27) & 0x1fu, (env >> 19) & 0x1fu, (env >> 11) & 0x1fu);
+    plain = *group;
+    plain.flags = 0u;
+    ndsRendererEntryPartGroupCorners(&plain, 0u);
+}
+
 /* The light in the space of a joint's two parts, by their level. */
 static u32 sNdsEntryPartJointLight[2];
 
@@ -1307,6 +1339,14 @@ ndsRendererEntryPartGroupsDraw(const NDSEntryPart *part, const NDSEntryPartDraw 
         else
         {
             ndsRendererEntryPartGroupCorners(group, color);
+        }
+        /* (No item's list has corners of the one before it or goes out half as
+         * large: the plain corners know neither.) */
+        if ((draw->flash != 0u) && (group->flashes != 0u) &&
+            ((part->joint | group->halved) == 0u) &&
+            ((poly & POLY_ALPHA(31)) == POLY_ALPHA(31)))
+        {
+            ndsRendererEntryPartFlash(group, poly, draw->flash);
         }
     }
 }
