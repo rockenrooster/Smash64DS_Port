@@ -220,8 +220,41 @@ void efManagerKirbyInhaleWindProcUpdate(GObj *effect_gobj);
 #define efManagerKirbyInhaleWindProcUpdate(g_) ndsBaseEFManagerKirbyInhaleWindProcUpdate(g_)
 #define gFTDataKirbyMainMotion ndsP4KirbyCopyFile()
 #define efManagerKirbyInhaleWindMakeEffect ndsBaseEFManagerKirbyInhaleWindMakeEffect
+
+/* The small shock spark is the one effect that ends with its material's
+ * animation, and materials step once a picture here, by the ticks it stands
+ * for (gNdsMObjTickMul, battleship_sys_objanim.c). On a tick with no picture of
+ * its own the material's clock stood where it began, at 0, and 0 is the end: at
+ * 30 pictures a second each spark went on its first update (until 2026-12-25).
+ * So its maker and its update play the material at the source's rate. */
+extern volatile u32 gNdsMObjTickMul;
+void efManagerVelAddDestroyAnimEnd(GObj *effect_gobj);
+#define efManagerVelAddDestroyAnimEnd(g_) ndsBaseEFManagerVelAddDestroyAnimEnd(g_)
+#define efManagerShockSmallMakeEffect ndsBaseEFManagerShockSmallMakeEffect
 #include "../../decomp/BattleShip-main/decomp/src/ef/efmanager.c"
 #undef efManagerKirbyInhaleWindMakeEffect
+#undef efManagerVelAddDestroyAnimEnd
+#undef efManagerShockSmallMakeEffect
+
+void efManagerVelAddDestroyAnimEnd(GObj *effect_gobj)
+{
+    const u32 mul = gNdsMObjTickMul;
+
+    gNdsMObjTickMul = 1u;
+    ndsBaseEFManagerVelAddDestroyAnimEnd(effect_gobj);
+    gNdsMObjTickMul = mul;
+}
+
+GObj *efManagerShockSmallMakeEffect(Vec3f *pos)
+{
+    const u32 mul = gNdsMObjTickMul;
+    GObj *effect_gobj;
+
+    gNdsMObjTickMul = 1u;
+    effect_gobj = ndsBaseEFManagerShockSmallMakeEffect(pos);
+    gNdsMObjTickMul = mul;
+    return effect_gobj;
+}
 
 /* The source's inhale wind takes an effect struct and an effect GObj before it
  * asks the particle bank for the wind, and keeps both when no wind comes back
