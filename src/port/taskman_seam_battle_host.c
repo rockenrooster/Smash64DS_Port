@@ -2030,8 +2030,8 @@ u32 ndsHostBattlePlanFrame(void)
      * consoles compare what is taken behind the second tick (ndsNetSetupDigest):
      * where one had drawn by then and another had not, a good match would end.
      * At the automatic pace it came out so by itself: a battle is made ready in
-     * 4 refreshes or more, and its first picture has none of its own left
-     * (2026-12-24). */
+     * 3 refreshes (two fighters) to 14, and its first picture has none of its
+     * own left (20 linked battles, 2026-12-24). */
     if ((gNdsNetSessionState == NDS_NET_SESSION_RUNNING) &&
         (gNdsBattlePlayablePacingPresentedFrames == 0u))
     {
