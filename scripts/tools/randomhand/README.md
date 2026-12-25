@@ -22,9 +22,10 @@ one at a time.
   the arena full, `3D CHIP STOPPED`, `CARD READ ERROR`, a save that could not be written.
 - **It is written down:** a counter of the game that says something failed, was refused or did not fit (every
   `gNds...FailCount` and its like that the ELF has), a picture that stands still for 15 seconds in a match that is not
-  paused, a scene that is not left for long (`SCENES`), libc's heap smaller for good at the start of a scene.
-- **To be looked at:** a sound that plays for 45 seconds from the same place in memory. The music's two channels do,
-  and a sound that nobody ended.
+  paused, a scene that is not left for long (`SCENES`), libc's heap smaller for good at the start of a scene, music that
+  plays for ten seconds without new data from the card.
+- **To be looked at:** a sound that plays for 45 seconds from the same place in memory: one that nobody ended. (The music
+  goes out piece by piece and is never among them.)
 
 A line says `FIND name in scene, how often; first: which log, value, refresh, step`, and for a counter by which ways the
 program came to raise it. The emulator reads them from the stack at that very store, so an address left there by an

@@ -97,6 +97,9 @@ def test_who_raised_a_counter(play, tmp_path):
               '150 registers 2000ABC 2000DEF 2300000', '200 store 2000500 1', '300 set 2300000 0', '400 store 2000500 2']
     _, log = play(tmp_path, events, habits=HABITS + 'rise told 2000500 4\n')
     assert re.findall(r'^FIND told .* by=(\S+) ', log, re.M) == ['02000ABC,02000DEF,02001004,02001013,0200101D', '02000ABC,02000DEF,02001013,0200101D']
+    # And one that nobody raised: the emulator read another's cache line.
+    _, log = play(tmp_path, [*events, '500 set 2000500 22F0000', '510 set 2000500 2'], habits=HABITS + 'rise told 2000500 4\n')
+    assert len(re.findall(r'^FIND told ', log, re.M)) == 2
 
 
 def test_what_a_function_costs(play, tmp_path):
@@ -106,6 +109,14 @@ def test_what_a_function_costs(play, tmp_path):
                                         f'{refresh} registers 2005000 0 2300000', f'{refresh} step . {start + took:X}']
     _, log = play(tmp_path, ['1 set 100 9', *call(200, 1000, 50), *call(200, 1100, 70), *call(300, 2000, 90)], habits=HABITS + 'time thing 2004000\n')
     assert re.findall(r'^TIME (.*)$', log, re.M) == ['thing refresh=600 place=9 calls=3 cycles=210 longest=90 busiest=120']
+    _, log = play(tmp_path, ['1 set 100 9', '1 set 200 2000300', '1 set 2000310 4D2', *call(200, 1000, 50)], habits=HABITS + 'log thing 2004000 +\n')
+    assert re.findall(r'^(?:CALL|BACK|TIME) .*$', log, re.M) == [
+        'CALL thing refresh=200 clock=1000 r0=00000000 r1=00000000 r2=00000000 r3=00000000 lr=02005001 deep=1234', 'BACK thing clock=1050 took=50 r0=00000000']
+
+
+def test_what_the_report_says_of_it(tmp_path):
+    (tmp_path / 'one.log').write_text('PLACE 9 from=1 refresh=120 step=0 stayed=120\n'
+                                      'TIME thing refresh=600 place=9 calls=3 cycles=210 longest=90 busiest=120\nEND refresh=6000 step=9 place=9\n')
     assert 'thing in VSMode: 3 calls, 35 ticks each, at most 45, 60 in one refresh, 0.02 a refresh' in random_hand.report([str(tmp_path / 'one.log')], {9: 'VSMode'})[0]
 
 
@@ -143,9 +154,11 @@ def test_a_habit_it_does_not_know_is_no_run(play, tmp_path, line):
 
 def test_the_report(tmp_path, monkeypatch):
     heap = lambda n, size: f'PLACE {n} from=0 refresh={{}} step=1 stayed=5 top={size}\n'
-    lines = [heap(7, 9001), heap(9, 40001)] + [x for k in range(6) for x in (heap(7, 50001 - 2000 * k), heap(9, 40001 - 3000 * (k % 3)))]
+    lines = [heap(7, 60001), heap(9, 40001)] + [x for k in range(6) for x in (heap(7, 50001 - 2000 * k), heap(9, 40001 - 3000 * (k % 3)))]
     log = ''.join(line.format(1000 + 10 * n) for n, line in enumerate(lines))
     log += 'FIND failed value=2 refresh=1500 step=33 place=9 by=02000010,02000014,02000021 top=1\nFIND failed value=3 refresh=1600 step=35 place=9 top=1\n'
+    log += ''.join(f'WATCH refresh={r} step=1 place=9 playing={p} bgm=44 streamed={n}\n' for r, p, n in (
+        (1800, 1, 5), (2400, 1, 9), (3000, 1, 9), (3600, 0, 9), (4200, 0, 9)))
     log += 'SOUND channel=4 source=02100000 since=150 refresh=2900 place=7 control=88000000\nEND refresh=7180 step=300 place=7 top=1\n'
     (tmp_path / '5.log').write_text(log)
     (tmp_path / '5.log.count').write_text('7 row 0 10\n7 row 2 1\n')
@@ -153,9 +166,13 @@ def test_the_report(tmp_path, monkeypatch):
     text = '\n'.join(lines)
     assert text.startswith('1 sessions (1 to their end), 0.0 hours of the console, 300 deeds, 14 scenes, 2 of 3 kinds') and 'never seen: Title' in text
     assert 'row: 2 values, 0 2' in text and 'channel 4 plays 02100000' in text
-    # The heap's end shrinks in the one place, and in the other it has its size again and again.
-    assert text.count('SHRINKS') == 1 and 'at the start of ModeSelect' in text
-    assert 'FIND failed in VSMode, 2 times; first: 5.log, value 2, refresh 1500, step 33' in text and found == 3
+    assert text.count('without new data') == 1 and '5.log: music 44 plays without new data at refresh 3000 in VSMode' in text
+    # The best that any scene has at its start, in the middle of the session and at its end.
+    assert text.count('SHRINKS') == 1 and '5.log: 48000 bytes at refresh 1040, not more than 44000 from 1080 on' in text
+    steady = log.replace('top=42001', 'top=48001')
+    (tmp_path / '6.log').write_text(steady)
+    assert 'SHRINKS' not in '\n'.join(random_hand.report([str(tmp_path / '6.log')], {})[0])
+    assert 'FIND failed in VSMode, 2 times; first: 5.log, value 2, refresh 1500, step 33' in text and found == 4
     names = {0x02000010: 'store', 0x02000012: 'store', 0x0200001E: 'caller'}
     monkeypatch.setattr(subprocess, 'run', lambda args, input, **_: subprocess.CompletedProcess(
         args, 0, ''.join(f'{names[int(a, 16)]}\nfile.c:{int(a, 16) & 0xFF}\n' for a in input.split())))

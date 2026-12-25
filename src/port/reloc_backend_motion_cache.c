@@ -1511,7 +1511,9 @@ static void ndsBattlePackResidencyRearm(void)
     }
 }
 
-NDS_COLD static void ndsBattlePackResidencyFail(void)
+/* The match goes on without the pack: no fault, if it is not worth its room or
+ * has none. */
+NDS_COLD static void ndsBattlePackResidencyForgo(void)
 {
     /* Hand the reserve to the raw cache rather than stranding 288 KiB of arena
      * on a degraded run -- but ONLY while the cache has taken nothing yet, or
@@ -1524,6 +1526,12 @@ NDS_COLD static void ndsBattlePackResidencyFail(void)
     }
     ndsBattlePackResidencyDrop();
     sNdsBattlePackLoadState = NDS_BATTLEPACK_LOAD_FAILED;
+}
+
+/* It had its room, and the file did not give it. */
+NDS_COLD static void ndsBattlePackResidencyFail(void)
+{
+    ndsBattlePackResidencyForgo();
     gNdsBattlePackLoadFails++;
 }
 
@@ -1545,7 +1553,7 @@ static sb32 ndsBattlePackResidencyStep(void)
     {
         if (sNdsBattlePackLoadState != NDS_BATTLEPACK_LOAD_FAILED)
         {
-            ndsBattlePackResidencyFail();
+            ndsBattlePackResidencyForgo();
         }
         return FALSE;
     }
@@ -1557,7 +1565,7 @@ static sb32 ndsBattlePackResidencyStep(void)
     {
         if (sNdsBattlePackLoadState != NDS_BATTLEPACK_LOAD_FAILED)
         {
-            ndsBattlePackResidencyFail();
+            ndsBattlePackResidencyForgo();
         }
         return FALSE;
     }
@@ -1579,7 +1587,7 @@ static sb32 ndsBattlePackResidencyStep(void)
         if ((ndsAnimCacheArenaEnsure() == FALSE) ||
             (sNdsAnimCacheArenaRawOnly != FALSE))
         {
-            ndsBattlePackResidencyFail();
+            ndsBattlePackResidencyForgo();
             return FALSE;
         }
         if (ndsRelocAssetReadRawRange(NDS_BATTLEPACK_PATH, 0u, head,
@@ -2554,7 +2562,10 @@ static void ndsAnimPrefetchNote(u32 asset_id)
 {
     u32 i;
 
-    if (sNdsAnimCacheArenaElastic == FALSE)
+    /* A ring, lent or a block of its own: until 2026-12-25 nothing was read
+     * ahead for the second, which a match has that dropped Fox's resident clips
+     * for its fighters (Ike, Palutena, Fox and Mario). */
+    if (sNdsAnimCacheArenaRawOnly == FALSE)
     {
         return;
     }

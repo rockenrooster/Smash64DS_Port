@@ -165,9 +165,8 @@ COUNTERS = re.compile(r'gNds\w*(Fail(s|ed|ure|ures|Count|ureCount)?|Reject(s|ed|
                       r'|PanicCount|ErrorStopCount|SeamMissCount|PoolExhaustCount|EventDropCount|AbortCount|ThreadsDropped|PacketsBad|StillsMissing'
                       r'|FileMissingCount|BadIdCount|BadDescKind|P4\w+Misses)$')
 # They count what is no fault: a row that is refused with a sound, a clip that the full animation cache reads from the card,
-# a particle that has faded out, an item outside the picture, the arena's search for its size at the start; and what an alarm
-# has already.
-KNOWN = {'gNdsParticleSubmitFailCount', 'gNdsItemRendererRejectedDrawCount', 'gNdsAnimCacheRejects', 'gNdsAnimCacheArenaOverflows', 'gNdsAnimCacheRejectedUniqueCount',
+# a particle that has faded out, the arena's search for its size at the start; and what an alarm has already.
+KNOWN = {'gNdsParticleSubmitFailCount', 'gNdsAnimCacheRejects', 'gNdsAnimCacheArenaOverflows', 'gNdsAnimCacheRejectedUniqueCount',
          'gNdsMenuShellDeniedCount', 'gNdsMenuShellCssDropRefuseCount', 'gNdsMenuShellCssStartDeniedCount', 'gNdsCardRefusals',
          'gNdsSyMallocOverflowCount', 'gNdsBackupWriteFailCount', 'gNdsFastTimingMismatch', 'gNdsTaskmanArenaAllocFailCount'}
 
@@ -281,21 +280,28 @@ def report(logs, names, elf=None):
     seen, sounds, trends, stayed, costs = collections.defaultdict(collections.Counter), [], [], collections.Counter(), collections.defaultdict(list)
     who = lambda n: names.get(int(n), str(n))
     for path in logs:
-        tops = collections.defaultdict(list)
-        last, here = 0, None
+        tops = []
+        last, here, music = 0, None, None
         for line in open(path, encoding='utf-8', errors='replace'):
             if m := FIND.match(line):
                 by = re.search(r' by=([0-9A-F,]+)', m[6])
                 finds.append((path, m[1], int(m[2]), int(m[3]), int(m[4]), who(m[5]), tuple(by[1].split(',')) if by else ()))
             elif m := TIME.match(line):
                 costs[m[1], who(m[3])].append(tuple(map(int, m.groups()[3:])))
+            elif line.startswith('WATCH '):
+                v = values(line)
+                now = tuple(v.get(n) for n in ('playing', 'bgm', 'streamed'))
+                if now == music and now[0] == 1:
+                    trends.append(f"{os.path.basename(path)}: music {now[1]} plays without new data at refresh {v['refresh']} in {who(v['place'])}")
+                music = now
             elif m := PLACE.match(line):
+                music = None
                 places[who(m[1])] += 1
                 v = values(m[6])
                 stayed[here] += int(m[3]) - last
                 last, here = int(m[3]), who(m[1])
                 if v.get('top', ~0 & 0xFFFFFFFF) != 0xFFFFFFFF:
-                    tops[who(m[1])].append((last, v['top'] & ~3))
+                    tops.append((last, v['top'] & ~3))
             elif m := SOUND.match(line):
                 sounds.append((path, *m.groups()))
             elif line.startswith('END '):
@@ -304,13 +310,13 @@ def report(logs, names, elf=None):
                 stayed[here] += int(re.search(r'refresh=(\d+)', line)[1]) - last
                 last = int(re.search(r'refresh=(\d+)', line)[1])
         refreshes += last
-        # The room at the end of libc's heap where a scene begins: what is lost for good is missing at the best of the later
-        # visits too. (The first two still build what stays.)
-        for name, row in tops.items():
-            half = len(row) // 2 + 1
-            early, late = max(row[2:half], key=lambda x: x[1], default=None), max(row[half:], key=lambda x: x[1], default=None)
-            if len(row) >= 6 and early[1] - late[1] > 1024:
-                trends.append(f'{os.path.basename(path)}: at the start of {name} {early[1]} bytes at refresh {early[0]}, not more than {late[1]} from {row[half][0]} on')
+        # The room at the end of libc's heap where scenes begin, in the middle of the session and at its end: what is lost for good
+        # is missing at the best of the later ones too. (Right after a match it is always small, and at the start it is not yet used.)
+        third = len(tops) // 3
+        if third >= 4:
+            early, late = max(tops[third:2 * third], key=lambda x: x[1]), max(tops[2 * third:], key=lambda x: x[1])
+            if early[1] - late[1] > 1024:
+                trends.append(f'{os.path.basename(path)}: {early[1]} bytes at refresh {early[0]}, not more than {late[1]} from {tops[2 * third][0]} on')
         if os.path.exists(path + '.count'):
             for line in open(path + '.count', encoding='utf-8'):
                 _, name, value, n = line.split()
@@ -334,7 +340,7 @@ def report(logs, names, elf=None):
         lines.append(f'shots drawn, {bin(drawn).count("1")} of {len(shots)} kinds: ' + ', '.join(n for k, n in shots.items() if drawn >> k & 1)
                      + '; not: ' + ', '.join(n for k, n in shots.items() if not drawn >> k & 1))
     lines += [f'{name}: {len(c)} values, ' + ' '.join(f'{v}' for v in sorted(c)) for name, c in sorted(seen.items())]
-    lines += [f'SHRINKS {t}' for t in trends]
+    lines += [('' if 'music' in t else 'SHRINKS ') + t for t in trends]
     for path, channel, source, since, refresh, place, control in sounds:
         lines.append(f'sound: {os.path.basename(path)} channel {channel} plays {source} since refresh {since}, still at {refresh} in {who(place)} ({control})')
     ways = {first_steps(f[6]): f[6] for f in reversed(finds) if f[6]} if elf else {}
