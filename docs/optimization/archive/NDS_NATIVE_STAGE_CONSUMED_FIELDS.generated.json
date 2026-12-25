@@ -2689,10 +2689,6 @@
           "classification": "live_camera_dependent"
         },
         {
-          "access": "dobj.parent",
-          "classification": "immutable_generation"
-        },
-        {
           "access": "dobj.rotate.vec.f.x",
           "classification": "live_camera_independent"
         },
