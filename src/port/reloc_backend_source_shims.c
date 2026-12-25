@@ -2006,38 +2006,28 @@ sb32 ftParamCheckSetFighterColAnimID(GObj *fighter_gobj, s32 colanim_id,
 sb32 ftParamCheckSetSkeletonColAnimID(GObj *fighter_gobj, s32 damage_level)
 {
     FTStruct *fp = (fighter_gobj != NULL) ? ftGetStruct(fighter_gobj) : NULL;
-    sb32 result = FALSE;
+    s32 family = nGMColAnimFighterDamageElectricCommonStart;
 
+    if ((fp == NULL) || (damage_level < 0) || (damage_level >= 4))
+    {
+        return FALSE;
+    }
     /* BattleShip ftparam.c:1326-1330 maps each fighter kind to its electric
-     * family. dFTParamSkeletonColAnimIDs[] is 0x14 for both Mario and Fox,
-     * i.e. nGMColAnimFighterDamageElectricSkeletonStart, and those two own a
-     * native electric body. Every other fighter runs the source's own
-     * no-skeleton family (0x10, the Common scripts) so the flash and the
-     * ShockSmall sparks are never dropped. OWED: native electric bodies for
-     * the rest of the roster (0x14/0x18/0x1C); each costs ~7 KB of arena. */
-    if ((fp != NULL) && (damage_level >= 0) && (damage_level < 4))
+     * family: 0x14, the scripts with a skeleton, for Mario and Fox. By the
+     * fighter and nothing else: the two families make their sparks at different
+     * ticks, each spark draws random numbers, and until 2026-12-25 this asked
+     * whether the skeleton's image was loaded, on this console. Whether it is
+     * decides the drawing alone (include/nds/nds_fighter_skeleton.h).
+     * OWED: the other fighters' skeletons (0x14, 0x18 and 0x1C). They run the
+     * source's family without one (0x10), and so does a P4 content, which has its
+     * parent's kind (Wolf, Peach and Sonic are Fox, Crash and Lanky Mario). */
+    if (((fp->fkind == nFTKindMario) || (fp->fkind == nFTKindFox)) &&
+        (fp->nds_p4_content == 0u))
     {
-        extern sb32 ndsFTManagerSkeletonReady(s32 fkind);
-
-        /* The body image is resident only when the match has an electric
-         * attacker; an unexpected source still gets the flash, never a
-         * rejected fighter draw. A P4 content has its parent's kind (Wolf,
-         * Peach and Sonic are Fox, Crash and Lanky Mario) but no electric
-         * body of its own: it takes the common family, as the rest of the
-         * cast does. */
-        result = ftParamCheckSetFighterColAnimID(
-            fighter_gobj,
-            ((fp->nds_p4_content == 0u) &&
-             (ndsFTManagerSkeletonReady(fp->fkind) != FALSE) ?
-                 nGMColAnimFighterDamageElectricSkeletonStart :
-                 nGMColAnimFighterDamageElectricCommonStart) + damage_level,
-            0);
+        family = nGMColAnimFighterDamageElectricSkeletonStart;
     }
-    if (result != FALSE)
-    {
-        return TRUE;
-    }
-    return FALSE;
+    return ftParamCheckSetFighterColAnimID(fighter_gobj, family + damage_level,
+                                           0);
 }
 
 static void ndsFTParamSetHitStatusColAnim(GObj *fighter_gobj, s32 hitstatus)

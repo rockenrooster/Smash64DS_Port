@@ -21,8 +21,10 @@
  * ABI shadows; reloc_data.h supplies the one macro ftmanager.c needs.
  */
 #include <nds/nds_ft_pose.h>
+#include <nds/nds_battle.h>
 #include <nds/nds_effects.h>
 #include <nds/nds_fighter_preview.h>
+#include <nds/nds_fighter_skeleton.h>
 #include <nds/nds_renderer.h>
 #include <nds/nds_preview_pack.h>
 #include <nds/nds_reloc_assets.h>
@@ -953,41 +955,58 @@ void ndsFTManagerRestoreKirbyPreviewMainMotion(void)
 #endif
 }
 
-/* The ~7 KB electric body is only worth its arena when someone in the match
- * can land an electric hit. Any other electric source falls back to the
- * source's no-skeleton flash (ndsFTManagerSkeletonReady below), never to a
- * rejected draw. */
-static sb32 ndsFTManagerMatchHasElectricAttacker(void)
+/* The image of a fighter's bones, about 7 KB for both details; none: SLOTS_ALL. A
+ * content has its parent's kind, but bones of its own, which are not here yet. */
+static u32 ndsFTManagerSkeletonSlot(const FTStruct *fp)
 {
-    s32 player;
-
-    if (gSCManagerBattleState == NULL)
+    if (fp->nds_p4_content == 0u)
     {
-        return FALSE;
-    }
-    for (player = 0; player < GMCOMMON_PLAYERS_MAX; player++)
-    {
-        s32 fkind = gSCManagerBattleState->players[player].fkind;
-
-        if ((gSCManagerBattleState->players[player].pkind != nFTPlayerKindNot) &&
-            /* Kirby is not listed: he can only copy electricity from a
-             * Pikachu or Ness who is already in this match. */
-            ((fkind == nFTKindPikachu) || (fkind == nFTKindNPikachu) ||
-             (fkind == nFTKindNess) || (fkind == nFTKindNNess)))
+        if (fp->fkind == nFTKindMario)
         {
-            return TRUE;
+            return NDS_NATIVE_IMAGE_SLOT_MARIO_SKELETON1;
+        }
+        if (fp->fkind == nFTKindFox)
+        {
+            return NDS_NATIVE_IMAGE_SLOT_FOX_SKELETON1;
         }
     }
-    return FALSE;
+    return NDS_NATIVE_IMAGE_OWNER_SLOTS_ALL;
 }
 
-sb32 ndsFTManagerSkeletonReady(s32 fkind)
+sb32 ndsFTManagerSkeletonLoaded(const FTStruct *fp)
 {
-    if (fkind == nFTKindMario)
-        return ndsRendererNativeOwnerImageResident(NDS_NATIVE_IMAGE_SLOT_MARIO_SKELETON1, 0u);
-    if (fkind == nFTKindFox)
-        return ndsRendererNativeOwnerImageResident(NDS_NATIVE_IMAGE_SLOT_FOX_SKELETON1, 0u);
-    return FALSE;
+    const u32 slot = ndsFTManagerSkeletonSlot(fp);
+
+    return ((slot < NDS_NATIVE_IMAGE_OWNER_SLOTS_ALL) &&
+            (ndsRendererNativeOwnerImageResident(slot, 0u) != FALSE)) ?
+        TRUE : FALSE;
+}
+
+/* Until 2026-12-25 only a match with Pikachu or Ness loaded them, but Samus, Fox,
+ * Master Hand, the Ray Gun and five of the contents hit with electricity too.
+ * Behind the match's own large blocks, so they take none of its room; a fighter
+ * who is alone (the boards) is hit by nobody. */
+NDS_COLD void ndsFTManagerPrepareSkeletons(void)
+{
+    GObj *gobj = gGCCommonLinks[nGCCommonLinkIDFighter];
+
+    if ((gobj == NULL) || (gobj->link_next == NULL))
+    {
+        return;
+    }
+    for (; gobj != NULL; gobj = gobj->link_next)
+    {
+        const u32 slot = ndsFTManagerSkeletonSlot(ftGetStruct(gobj));
+
+        if ((slot < NDS_NATIVE_IMAGE_OWNER_SLOTS_ALL) &&
+            (((uintptr_t)gSYTaskmanGeneralHeap.end -
+              (uintptr_t)gSYTaskmanGeneralHeap.ptr) >=
+             (ndsRendererNativeOwnerImageSize(slot, 0u) +
+              NDS_BATTLE_KEEP_FREE)))
+        {
+            (void)ndsRendererNativeEnsureOwnerImage(slot, 0u);
+        }
+    }
 }
 
 /* THE ONE MAPPING FROM FIGHTER KIND TO NATIVE OWNER-IMAGE SLOT. Shared by the
@@ -1233,18 +1252,6 @@ void ndsFTManagerEnsureOwnerImages(FTDesc *desc)
     {
         return;
     }
-    /* Electric bodies share one image across HIGH/LOW; load at construction,
-     * never when a hit first selects the alternate skeleton. Results
-     * fighters cannot be hit, and that scene has no arena room to spare. */
-    if (desc != NULL && desc->pkind != nFTPlayerKindDemo &&
-        gSCManagerSceneData.scene_curr != nSCKindVSResults &&
-        ndsFTManagerMatchHasElectricAttacker() != FALSE)
-    {
-        if (desc->fkind == nFTKindMario)
-            (void)ndsRendererNativeEnsureOwnerImage(NDS_NATIVE_IMAGE_SLOT_MARIO_SKELETON1, 0u);
-        if (desc->fkind == nFTKindFox)
-            (void)ndsRendererNativeEnsureOwnerImage(NDS_NATIVE_IMAGE_SLOT_FOX_SKELETON1, 0u);
-    }
     /* P2-3r4. A P2-3 fighter's generated geometry lives in a NitroFS image, so
      * it has to be resident before anything can draw this fighter. HERE is the
      * right seam: fighter creation is load-time work in every caller (battle
@@ -1319,7 +1326,7 @@ void ndsFTManagerEnsureOwnerImages(FTDesc *desc)
  * the allocation that froze Kongo Jungle at load. This runs from
  * ftManagerAllocFighter, before any figatree heap or fighter exists, and
  * ensures every player's images through the SAME ndsFTManagerEnsureOwnerImages
- * construction will call (same kinds, details and electric skeletons), only in
+ * construction will call (same kinds and details), only in
  * descending size. Construction then finds them resident. Nothing is loaded
  * that construction would not have loaded; only the order changes. */
 static void ndsFTManagerBattleLowDetail(FTDesc *desc);

@@ -238,10 +238,9 @@ static SCCommonData gSCManagerSceneData;
 #define NDS_NATIVE_IMAGE_SLOT_FOX_SKELETON1 24u
 #define NDS_NATIVE_IMAGE_OWNER_SLOTS_ALL 25u
 
-/* The gate's inputs: the test kind's slot, no electric attacker, no content,
- * and the players the battle keeps low (s_low_only). */
+/* The gate's inputs: the test kind's slot, no content, and the players the
+ * battle keeps low (s_low_only). */
 static u32 s_low_only;
-static int ndsFTManagerMatchHasElectricAttacker(void) { return FALSE; }
 static u32 ndsFTManagerImageSlotForPlayer(s32 player, s32 fkind)
 {
     (void)player;
