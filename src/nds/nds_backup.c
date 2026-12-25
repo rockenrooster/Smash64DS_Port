@@ -31,8 +31,8 @@ __attribute__((used)) volatile u32 gNdsBackupSoundMode;
 /* Explicit device prefixes on purpose: nitroFSInit makes `nitro:` the default
  * device, so a bare relative path would resolve into the read-only ROM
  * filesystem. A flashcart mounts through DLDI as `fat:`; a DSi's SD as `sd:`. */
-/* Harnesses force unlocks and accumulate scripted records. Exercise the same
- * storage path while keeping that data out of the player's save. */
+/* The players' save too, whatever the name says: see nds_backup.h before
+ * changing it. */
 #define NDS_BACKUP_FILENAME "smash64ds-diagnostic.sav"
 static const char *const sNdsBackupPaths[] = {
     "fat:/" NDS_BACKUP_FILENAME,
@@ -278,8 +278,7 @@ s32 ndsBackupFlush(void)
     return result;
 }
 
-/* Siblings: P7 U2's VS records (nds_p7_records.c), named after the save the
- * same way (a harness build's are diagnostic too). */
+/* Siblings: P7 U2's VS records (nds_p7_records.c), named after the save. */
 #define NDS_BACKUP_RECORDS_FILENAME "smash64ds-diagnostic-vs.sav"
 #define NDS_BACKUP_1P_RECORDS_FILENAME "smash64ds-diagnostic-1p.sav"
 #define NDS_BACKUP_SIBLING_NAMES(volume, name)     { volume name, volume name ".bak", volume name ".tmp" }
