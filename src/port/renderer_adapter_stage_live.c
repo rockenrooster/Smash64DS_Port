@@ -47,11 +47,13 @@ static sb32 ndsRendererAdapterNativeStageTransformFlags(const DObj *dobj, u16 *o
  * admits (ndsRendererAdapterNativeStageTransformFlags). */
 #define NDS_STAGE_LIVE_TRA 0u           /* translation only */
 #define NDS_STAGE_LIVE_TRA_ROT 1u
-#define NDS_STAGE_LIVE_TRA_ROT_SCA 2u   /* also Tra + RecalcRotRpyRSca */
+#define NDS_STAGE_LIVE_TRA_ROT_SCA 2u
 #define NDS_STAGE_LIVE_EYE 3u           /* kind 40 + RotRpyR: faces the eye */
 #define NDS_STAGE_LIVE_YAW 4u           /* Tra + kind 48: turns about Y only */
 #define NDS_STAGE_LIVE_SCREEN 5u        /* Tra + kind 46, or 0x46 which has no
-                                         * scale: faces the screen */
+                                         * scale, or 44 which has no turn
+                                         * (objdef.h names it RecalcRotRpyRSca):
+                                         * faces the screen */
 #define NDS_STAGE_LIVE_KIND_EYE 40u     /* objdisplay.c case 40 */
 #define NDS_STAGE_LIVE_HIDE_FLAGS (DOBJ_FLAG_HIDDEN | DOBJ_FLAG_NOTEXTURE)
 #define NDS_STAGE_SEGMENT_BLOOM_BIT(gobj) \
@@ -182,6 +184,7 @@ static u32 ndsStageLiveKind(const DObj *dobj)
         switch (dobj->xobjs[1]->kind)
         {
         case nGCMatrixKind48: return NDS_STAGE_LIVE_YAW;
+        case nGCMatrixKindRecalcRotRpyRSca:
         case nGCMatrixKind46:
         case NDS_RENDERER_ADAPTER_MVP_RECALC_Z_0X46_KIND: return NDS_STAGE_LIVE_SCREEN;
         default: return NDS_STAGE_LIVE_TRA_ROT_SCA;
@@ -395,7 +398,8 @@ static void ndsStageLiveBoardScale(NDSStageLiveBoard *board, DObj *dobj, u32 kin
     }
     board->words = &gNdsStageGxProgram.words[gNdsStageGxProgram.bindings[binding].world_word];
     board->yaw = (kind == NDS_STAGE_LIVE_YAW) ? 1u : 0u;
-    if (kind == NDS_STAGE_LIVE_SCREEN)
+    if ((kind == NDS_STAGE_LIVE_SCREEN) &&
+        (dobj->xobjs[1]->kind != nGCMatrixKindRecalcRotRpyRSca))
     {
         ndsStageLiveSinCos(&dobj->rotate.vec.f.z, &sinz, &cosz);
     }
