@@ -300,7 +300,7 @@ typedef struct NDSFtrLeanInstance
     u8 joint_count;
     u8 rebind;
     u8 reprove;                 /* the old path drew since the last proof */
-    u8 skeleton;                /* slice 6: colanim.skeleton_id the plan was
+    u8 skeleton;                /* slice 6: the skeleton shown that the plan was
                                    resolved under (Mario/Fox program 0xFE) */
     u8 wide_high;               /* slice 6: this slot's high-detail lists
                                    outgrow an entry (Donkey, Link): go wide
@@ -1992,7 +1992,7 @@ listed:
     NDS_FTR_LEAN_EVENT_PART(6u, ev_mark);
     inst->kind = (u8)kind;
     inst->detail = (u8)use_low_detail;
-    inst->skeleton = (u8)fp->colanim.skeleton_id;
+    inst->skeleton = (u8)ndsFighterSkeletonShown(fp);
     inst->program = (u8)program;
     inst->status_gen = sNdsFighterStatusGeneration[slot];
     inst->heap_gen = gNdsTaskmanHeapGeneration;
@@ -2069,7 +2069,7 @@ static u32 ndsFtrLeanProve(u32 slot, FTStruct *fp, NDSFtrLeanInstance *inst,
      * carries it and a toggle re-selects the list by key (both lists stay
      * held, one per entry). */
     if ((inst->kind != kind) || (inst->detail != use_low_detail) ||
-        (inst->skeleton != (u8)fp->colanim.skeleton_id) ||
+        (inst->skeleton != ndsFighterSkeletonShown(fp)) ||
         (inst->heap_gen != gNdsTaskmanHeapGeneration) ||
         (inst->root != fp->joints[nFTPartsJointTopN]) ||
         (file == NULL) || (file->data != inst->file_data) ||
@@ -2302,7 +2302,7 @@ ndsFtrLeanRun(u32 slot, FTStruct *fp)
      * skeleton colour family (ftParamCheckSetSkeletonColAnimID selects the
      * source's no-skeleton flash for them), so a skeleton frame of any other
      * kind is not reachable -- named, never drawn wrong, if it ever is. */
-    if ((fp->colanim.skeleton_id != 0) &&
+    if ((ndsFighterSkeletonShown(fp) != 0u) &&
         (owner_slot != NDS_RENDERER_NATIVE_FIGHTER_OWNER_MARIO) &&
         (owner_slot != NDS_RENDERER_NATIVE_FIGHTER_OWNER_FOX))
     {

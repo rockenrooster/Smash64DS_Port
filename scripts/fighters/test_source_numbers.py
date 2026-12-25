@@ -3,7 +3,10 @@
 Ten weapons could be alive at once until 2026-12-24, where the N64 has room for 32: the eleventh shot was not made, and
 nothing said so. The crowd's table of names lacked Giant DK's entry, and for the new fighters it shouted the name of the
 one they run on, though their own chants were packed: nobody read them. A number that stands in two places is compared
-here with the one it was taken from, and what the generator writes for a new fighter must have a reader."""
+here with the one it was taken from, and what the generator writes for a new fighter must have a reader.
+
+Mario's fireball had a ground test of its own on Dream Land. It was the N64's to the bit in 1,496 of 1,500 flights, and in
+the others a ball that came from outside, low over the stage's edge, sank into the ground instead of bouncing back."""
 import pathlib
 import re
 
@@ -61,3 +64,17 @@ def test_everything_generated_for_a_new_fighter_is_read():
     read = set(re.findall(r'(?:->|\.)\s*(\w+)\b(?!\s*=[^=])', code))
     assert len(fields) > 60
     assert {f'{struct}.{field}' for field, struct in fields.items() if field not in read | UNREAD | {'pad'}} == set()
+
+
+def test_shots_and_items_meet_the_ground_by_the_n64s_test():
+    own = []
+    for path in sorted((ROOT / 'src/import').glob('*.c')):
+        macros = {}
+        for line in re.sub(r'\\\r?\n', ' ', text(path)).splitlines():
+            if found := re.match(r'\s*#\s*(?:define\s+(\w+)(?:\([^)]*\))?\s*(.*)|undef\s+(\w+))', line):
+                macros.pop(found[3], None) if found[3] else macros.update({found[1]: found[2]})
+            elif re.match(r'\s*#\s*include\s+"[^"]*decomp/src/(?:wp|it)/[^"]*"', line):
+                own += [f'{path.name}: {name} -> {to}' for name, to in macros.items()
+                        if re.match(r'(?:wp|it)Map|mpProcess|mpCommon|mpCollision', name) and not to.startswith('ndsBase')]
+    # nds_mp_step.h: the N64's step, or its answer where nothing is near (test_near_lines.py compares the two)
+    assert {o for o in own if 'NDS_MP_STEP_' not in o} == set()

@@ -6,6 +6,7 @@
  * taskman_seam.c. */
 
 #include <nds/nds_battle.h>
+#include <nds/nds_fighter_skeleton.h>
 #include <nds/nds_gx_stream.h>
 #include <nds/nds_ifcommon_oam.h>
 #include <nds/nds_load_ahead.h>
@@ -1380,14 +1381,10 @@ static void ndsBattlePlayableFinalizePresentedIteration(void)
  * whose heap has no room for it draws its entrance into the engine, as before the
  * queue, and then takes GO's sprite tiles (ndsBattleQueueTakeTiles).
  *
- * No room: when what the battle still takes would not get all it asks for. In the
- * owner's match (Ike, Palutena, Fox, Mario on Sector Z) that is 51 KB up to the
- * first list with every variant, and that one wants 16 KB over 49 free
- * (ndsFtrLeanWideScratch). 232 bytes short of it, Palutena's list was made again
- * at every blink, 600K ticks each, eight late frames of the fight; the tiles in
- * the heap's place cost five of the entrance. */
+ * No room: NDS_BATTLE_KEEP_FREE. 232 bytes short of it, Palutena's list was made
+ * again at every blink, 600K ticks each, eight late frames of the fight; the tiles
+ * in the heap's place cost five of the entrance. */
 #define NDS_BATTLE_QUEUE_BYTES (32u * 1024u)
-#define NDS_BATTLE_QUEUE_KEEP_FREE (128u * 1024u)
 /* Lab: every match as one without that room (the menus' ROMs:
  * CPPFLAGS=-DNDS_LAB_QUEUE_TIGHT=1). */
 #if defined(NDS_LAB_FOURCPU_WORDS) && NDS_LAB_FOURCPU_WORDS
@@ -1406,7 +1403,7 @@ static NDS_COLD void ndsBattleQueuePrepare(void)
     if ((gNdsLabQueueNoHeap == 0u) &&
         ((uintptr_t)gSYTaskmanGeneralHeap.end >
          (uintptr_t)gSYTaskmanGeneralHeap.ptr) &&
-        (free_bytes >= NDS_BATTLE_QUEUE_BYTES + NDS_BATTLE_QUEUE_KEEP_FREE))
+        (free_bytes >= NDS_BATTLE_QUEUE_BYTES + NDS_BATTLE_KEEP_FREE))
     {
         ndsGxsSetBuffer(syTaskmanMalloc(NDS_BATTLE_QUEUE_BYTES, 32u),
                         NDS_BATTLE_QUEUE_BYTES / sizeof(u32));
@@ -1424,7 +1421,7 @@ static NDS_COLD void ndsBattleUploadsPrepare(void)
          (uintptr_t)gSYTaskmanGeneralHeap.ptr) &&
         ((u32)((uintptr_t)gSYTaskmanGeneralHeap.end -
                (uintptr_t)gSYTaskmanGeneralHeap.ptr) >=
-         NDS_BATTLE_UPLOADS_BYTES + NDS_BATTLE_QUEUE_KEEP_FREE))
+         NDS_BATTLE_UPLOADS_BYTES + NDS_BATTLE_KEEP_FREE))
     {
         ndsPlatformGlLaterSetBuffer(
             syTaskmanMalloc(NDS_BATTLE_UPLOADS_BYTES, 32u),
@@ -1446,6 +1443,7 @@ NDS_COLD void ndsHostBattlePrepare(void)
     ndsPlatformPresentLeadEnable(TRUE);
     ndsBattleQueuePrepare();
     ndsBattleUploadsPrepare();
+    ndsFTManagerPrepareSkeletons();
     ndsFighterPrepareMatch();
     ndsFTCommonPrepareEntrances();
     (void)ndsAnimCachePreloadFinish();

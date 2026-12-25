@@ -240,6 +240,7 @@ sb32 ndsFighterDisplayContractCheckTargetInBounds(f32 pos_x, f32 pos_y)
  * twelve source words are unchanged (once a frame for the game camera, which
  * every caller passes). */
 #include <stdint.h>
+#include <nds/nds_fighter_skeleton.h>
 #include <nds/nds_p4.h>
 #include <nds/nds_collision_mtx.h>
 #include <nds/nds_hwmath_unit.h>
@@ -856,7 +857,7 @@ static void ndsFtrDrawMemoBuildKey(u32 *k, const FTStruct *fp,
     k[8] = (sky_fog_alpha & 0xffffu) | (is_shade_fog << 16);
     k[9] = (u32)(uintptr_t)root;
     k[10] = (u32)(uintptr_t)fp->attr;
-    k[11] = (((u32)(u8)fp->colanim.skeleton_id) << 8) |
+    k[11] = (ndsFighterSkeletonShown(fp) << 8) |
             (((u32)(u8)fp->shade) << 16) |
             (((u32)(u8)fp->costume) << 24);
     k[12] = ((u32)(u8)fp->detail_curr) | ((u32)fp->display_mode << 8);
@@ -889,7 +890,7 @@ ndsFighterDisplayWalk(const FTStruct *fp, const DObj *dobj,
     NDSRendererNativeFighterPreamble preamble = *shared;
     u32 n = 0u;
 
-    if (fp->colanim.skeleton_id != 0)
+    if (ndsFighterSkeletonShown(fp) != 0u)
     {
         return NDS_FTR_WALK_LEFT;
     }
@@ -1344,7 +1345,7 @@ static void ndsFtrHeadInputs(u32 *in, const FTStruct *fp, const void *root)
             ((fp->is_use_fogcolor != FALSE) ? 8u : 0u) |
             ((sNdsFighterDisplayCurrentLightValid != 0u) ? 16u : 0u) |
             ((sNdsFighterDisplayCurrentLightCount & 7u) << 5) |
-            (((u32)(u8)anim->skeleton_id) << 8) |
+            (ndsFighterSkeletonShown(fp) << 8) |
             (((u32)(u8)fp->shade) << 16) |
             (((u32)(u8)fp->costume) << 24);
     in[1] = ((u32)(u8)fp->detail_curr) |
@@ -2673,7 +2674,7 @@ typedef struct NDSFighterDrawPlan
     u32 key_owner_generation;
     u32 key_data_size;
     u32 key_status_generation;
-    /* use_low_detail | colanim.skeleton_id << 8 (NDS_FTR_PLAN_DETAIL_KEY). */
+    /* use_low_detail | the skeleton shown << 8 (NDS_FTR_PLAN_DETAIL_KEY). */
     u32 key_use_low_detail;
     u32 valid;
 } NDSFighterDrawPlan;
@@ -2687,7 +2688,7 @@ typedef struct NDSFighterDrawPlan
  * ended, until the next status change. Found by the lean route-2 oracle on
  * Mario/Fox with an electric attacker in the match (structure mismatches). */
 #define NDS_FTR_PLAN_DETAIL_KEY(use_low_detail, fp) \
-    ((u32)(use_low_detail) | ((u32)(u8)(fp)->colanim.skeleton_id << 8))
+    ((u32)(use_low_detail) | (ndsFighterSkeletonShown(fp) << 8))
 
 static NDSFighterDrawPlan sNdsFighterDrawPlan[GMCOMMON_PLAYERS_MAX];
 

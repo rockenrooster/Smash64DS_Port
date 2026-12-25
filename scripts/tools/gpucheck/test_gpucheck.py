@@ -14,6 +14,7 @@ sys.path.insert(0, str(HERE.parent))
 import gpucheck  # noqa: E402
 
 PATCH = (HERE / 'melonds-gpucheck.patch').read_text(encoding='utf-8')
+STOP = (HERE / 'melonds-gpustop.patch').read_text(encoding='utf-8')
 MODE, PUSH, POP, STORE, RESTORE, MOVE = 0x10, 0x11, 0x12, 0x13, 0x14, 0x1C
 COLOUR, TEXCOORD, CORNER16, CORNER, RELATIVE = 0x20, 0x22, 0x23, 0x24, 0x28
 ATTRIBUTES, TEXTURE, BEGIN, END, SWAP, VIEWPORT = 0x29, 0x2A, 0x40, 0x41, 0x50, 0x60
@@ -254,6 +255,47 @@ def test_a_tile_larger_than_its_image(tmp_path):
     (tmp_path / 'src/nds/a.generated.inc').write_text(
         tile('', 0xF5700000, image) + tile('Size', 0xF2000000, 63 << 14 | 31 << 2) + tile('Size', 0xF2000000, 31 << 14 | 31 << 2))
     assert dict(gpucheck.tiles(tmp_path)) == {('src/nds/a.generated.inc', 'IA16', '64x32', '32x32', 'mirror / repeat'): 1}
+
+
+GOES_ON = [(60, 0, 0, 9), (120, 60, 60, 9), (180, 120, 120, 22), (240, 180, 180, 22)]
+
+
+@pytest.mark.parametrize('after, expected, halted', [
+    # It crawls, one second of it in the next scene, and dies there.
+    (['STOPS refresh=250 swaps=9 picture=190 scene=22 queue=173', 'stopped refresh=300 swaps=5 picture=191 scene=22 queue=250',
+      'stopped refresh=360 swaps=5 picture=196 scene=22 queue=250', 'stopped refresh=420 swaps=0 picture=196 scene=24 queue=250',
+      'HALTS THE PROCESSOR refresh=425 swaps=1 picture=196 scene=24 queue=256', 'halted refresh=480 swaps=0 picture=196 scene=24 queue=256'],
+     ['STOPS at picture 190 of scene 22, refresh 250, 173 places taken', 'stopped, scene 22: 5.0 pictures a second, 191 to 196',
+      'HALTS THE PROCESSOR at picture 196 of scene 24, refresh 425, 256 places taken'], True),
+    # It is woken.
+    (['STOPS refresh=250 swaps=9 picture=190 scene=22 queue=173', 'GOES ON refresh=264 swaps=0 picture=190 scene=22 queue=250',
+      'runs refresh=300 swaps=30 picture=220 scene=22 queue=0', 'runs refresh=360 swaps=60 picture=280 scene=22 queue=0'],
+     ['STOPS at picture 190 of scene 22, refresh 250, 173 places taken', 'GOES ON at picture 190 of scene 22, refresh 264, 250 places taken',
+      'runs, scene 22: 59.8 pictures a second, 220 to 280'], False)])
+def test_the_log_of_an_engine_that_stops(tmp_path, after, expected, halted):
+    runs = [f'runs refresh={r} swaps={s} picture={p} scene={scene} queue=0' for r, s, p, scene in GOES_ON]
+    (tmp_path / 'one.stop').write_text('\n'.join(runs + after) + '\n')
+    assert gpucheck.stopped(tmp_path / 'one.stop') == (
+        ['runs, scene 9: 59.8 pictures a second, 0 to 60', 'runs, scene 22: 59.8 pictures a second, 120 to 180'] + expected, halted)
+
+
+def test_how_full_the_queue_would_have_been(tmp_path, monkeypatch):
+    monkeypatch.setattr(gpucheck, 'symbols', lambda elf: [(0x02000100, 'T', 'before'), (0x02000200, 't', 'theWriter'), (0x02000300, 'B', 'data')])
+    (tmp_path / 'one.queue').write_text('scene=22 places=89 pc=0200023C over=0\nscene=24 places=762 pc=02000100 over=12\n')
+    assert gpucheck.queue(tmp_path / 'one.queue', 'some.elf') == (
+        ['scene 22: at most 89 of 256 places, by theWriter',
+         'scene 24: at most 762 of 256 places, by before; 12 WORDS WOULD HAVE HALTED THE PROCESSOR'], 12)
+
+
+def test_the_stop_patch_and_the_script_speak_of_the_same_things(monkeypatch):
+    monkeypatch.setattr(gpucheck, 'symbols', lambda elf: [(0x02000100, 'B', gpucheck.SCENE), (0x02000200, 'B', gpucheck.PICTURE)])
+    env = gpucheck.variables('some.elf', 'C:/out/one', gpucheck.CHECKS, False, 'dead,600', 24)
+    assert set(env) == set(re.findall(r'getenv\("(MELONDS_GXSTOP\w*)"\)', STOP))
+    assert env['MELONDS_GXSTOP_SCENE'] == '02000100,24' and env['MELONDS_GXSTOP_COUNTER'] == '02000200'
+    assert gpucheck.variables('some.elf', 'C:/out/one', (), False, 'dead,600')['MELONDS_GXSTOP_SCENE'] == '02000100'
+    assert tuple(re.findall(r'^\+//       (\w+)  +\S', STOP, re.M)) == gpucheck.STOPS
+    for event in ('STOPS', 'GOES ON', 'HALTS THE PROCESSOR', 'runs', 'stopped', 'halted'):
+        assert f'"{event}"' in STOP
 
 
 def test_the_patch_and_the_script_speak_of_the_same_variables(monkeypatch):
