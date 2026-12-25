@@ -2030,44 +2030,85 @@ void ftParamSetHitStatusAll(GObj *fighter_gobj, s32 hitstatus)
 }
 
 extern void gmCollisionCopyMatrix(Mtx44f dst, Mtx44f src);
+extern void func_ovl2_800ED490(Mtx44f dst, Mtx44f lhs, Mtx44f rhs);
 
 
-/* BUGS.md #2: this returned identity plus the joint's *local* translate, so a
- * grab placed the victim at the capturer's hand offset measured from the world
- * origin instead of from the hand -- the snap the owner sees. The contract is
- * the joint's world matrix, and ftcommoncapturepulled.c's non-US branch spells
- * the same computation out: func_ovl2_800EDBA4 to rebuild the chain, then read
- * parts->mtx_translate. That cache is live here -- ndsFTParamsInvalidateFighterParts
- * clears unk_dobjtrans_word every frame -- so use it rather than recomposing.
- * ftcommoncapturepulled.c is the only caller; scsubsysfighter.c declares this
- * but never calls it. */
-void func_ovl0_800C9A38(Mtx44f mtx, DObj *dobj)
+/* 1 / the length of a matrix row; 0 stays 0 (lbcommon.c:1492-1497). */
+static f32 ndsLBCommonRowInverse(const f32 *row)
 {
-    FTParts *parts;
-    s32 i;
-    s32 j;
+    const f32 length = sqrtf(SQUARE(row[0]) + SQUARE(row[1]) + SQUARE(row[2]));
 
-    for (i = 0; i < 4; i++)
-    {
-        for (j = 0; j < 4; j++)
-        {
-            mtx[i][j] = (i == j) ? 1.0F : 0.0F;
-        }
-    }
-    if ((dobj == NULL) || (dobj->parent_gobj == NULL))
-    {
-        return;
-    }
-    func_ovl2_800EDBA4(dobj);
-    parts = ftGetParts(dobj);
-    if (parts != NULL)
-    {
-        gmCollisionCopyMatrix(mtx, parts->mtx_translate);
-    }
+    return (length != 0.0F) ? (1.0F / length) : length;
 }
 
-/* The same for the trail of a swung sword (ftmain.c, ftMainProcParams' last
- * step), its walk owed (include/nds/nds_ft_trail.h). */
+/* lbcommon.c:1477-1604: where a joint is and how it is turned, with every scale
+ * on the way to it left out. ftcommoncapturepulled.c:19 hangs a caught or thrown
+ * fighter from this, by his own size and not by his holder's. Until 2026-12-25
+ * it was the plain world matrix, as the Japanese version has it: he hung too far
+ * from the hands of all who are larger than 1 (Donkey Kong 1.25, Link 1.24, Mario
+ * 1.12, Giant Donkey Kong 2) and too near to Kirby's (0.91).
+ * The parent's world comes first: a pose still owed is made by asking for it. */
+void func_ovl0_800C9A38(Mtx44f mtx, DObj *dobj)
+{
+    f32 (*world)[4];
+    Mtx44f local;
+    FTParts *parts;
+    f32 inverse;
+    s32 row;
+    s32 column;
+
+    if ((dobj == NULL) || (dobj->parent_gobj == NULL) ||
+        ((parts = ftGetParts(dobj)) == NULL))
+    {
+        for (row = 0; row < 4; row++)
+        {
+            for (column = 0; column < 4; column++)
+            {
+                mtx[row][column] = (row == column) ? 1.0F : 0.0F;
+            }
+        }
+        return;
+    }
+    if ((ftGetStruct(dobj->parent_gobj)->is_use_animlocks != FALSE) ||
+        (dobj->parent == DOBJ_PARENT_NULL))
+    {
+        func_ovl2_800EDBA4(dobj);
+        gmCollisionCopyMatrix(mtx, parts->mtx_translate);
+        for (row = 0; row < 3; row++)
+        {
+            inverse = ndsLBCommonRowInverse(mtx[row]);
+            for (column = 0; column < 3; column++)
+            {
+                mtx[row][column] *= inverse;
+            }
+        }
+        return;
+    }
+    func_ovl2_800EDBA4(dobj->parent);
+    world = ftGetParts(dobj->parent)->mtx_translate;
+    gmCollisionTransformMatrixAll(dobj, parts, local);
+    for (row = 0; row < 3; row++)
+    {
+        inverse = ndsLBCommonRowInverse(local[row]);
+        for (column = 0; column < 3; column++)
+        {
+            local[row][column] *= inverse;
+        }
+    }
+    for (column = 0; column < 3; column++)
+    {
+        inverse = ndsLBCommonRowInverse(world[column]);
+        for (row = 0; row < 3; row++)
+        {
+            local[row][column] *= inverse;
+        }
+    }
+    func_ovl2_800ED490(mtx, world, local);
+}
+
+/* The trail of a swung sword takes it too (ftmain.c, ftMainProcParams' last
+ * step), but no more of it than a place and a direction, which the scales leave
+ * alone: the plain world, its walk owed (include/nds/nds_ft_trail.h). */
 void ndsFtTrailMatrix(Mtx44f mtx, DObj *dobj)
 {
     ndsFtTrailWalk(dobj);
