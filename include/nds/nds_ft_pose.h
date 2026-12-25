@@ -170,6 +170,22 @@ typedef struct NdsFtPoseJoint
 /* A joint that is not running, in `due`: no whole wait and no binary32 one. */
 #define NDS_FT_POSE_STOPPED 0x7fffffff
 
+/* THE TARGETS THAT OUTLIVE A CLIP. The source's AObjs keep their last target when
+ * the next clip is bound (gcAddDObjAnimJoint clears the kind alone), and a track
+ * whose first key in a clip brings frames goes on from it. No clip of BattleShip's
+ * begins one so, but 46 of Remix's do: the capes of Marth, Roy and Ike swing from
+ * one move into the next that way, 12 tracks, and Sheik has 9. A track that has
+ * been asked for once is kept here from bind to bind; there is room for more than
+ * any of them asks. (An old target rate is not kept: the one track that begins
+ * with a curve never had one.) */
+#define NDS_FT_POSE_OLD_TARGETS 20u
+typedef struct NdsFtPoseOldTarget
+{
+    s16 target;                         /* as the figatree has it */
+    u8 joint_id;
+    u8 track;
+} NdsFtPoseOldTarget;
+
 typedef struct NdsFtPose
 {
     GObj *gobj;                         /* owner, NULL while the slot is free */
@@ -234,6 +250,10 @@ typedef struct NdsFtPose
     f32 kept_was;                       /* what it was before */
     u8 rests;                           /* NDS_FT_POSE_REST_*: the locked joints
                                          * go to rest (ndsFtPoseThenRest) */
+    u8 old_count;                       /* how many of the next there are */
+    u8 seeks;                           /* a start in a clip's middle: its keys
+                                         * are not the clip's first */
+    NdsFtPoseOldTarget *old;
 } __attribute__((aligned(32))) NdsFtPose;
 /* An ID past the fighter's DObjDesc rows; a DObj without FTParts. */
 #define NDS_FT_POSE_EXTRA 1u

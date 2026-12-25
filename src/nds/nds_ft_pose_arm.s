@@ -683,9 +683,9 @@ ndsFtPoseKeys:
 	b       .Lkey_target
 .Lkey_first:
 	push    {r0-r3, r12, lr}
-	mov     r1, r0
-	ldrsh   r2, [r2, #(TRACK_VALUES + 2)]
-	ldr     r0, [r5, #JOINT_DOBJ]
+	mov     r2, r0
+	mov     r1, r5
+	ldr     r0, [sp, #24]                   /* the pose */
 	bl      ndsFtPoseSeedBase
 	ldr     r2, [sp, #8]
 	strh    r0, [r2, #(TRACK_VALUES + 2)]

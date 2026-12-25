@@ -8,8 +8,9 @@
  * static:
  *
  *   BASE ..        the fighter FTStruct pool (ftManagerAllocFighter)
- *   POSE_BASE ..   the pose fighters' tracks, then their joints
- *                  (nds_ft_pose.c); the tracks want it at a multiple of 256
+ *   POSE_BASE ..   the pose fighters' tracks, then their joints and the
+ *                  targets they keep (nds_ft_pose.c); the tracks want it at a
+ *                  multiple of 256
  *   OBJ_BASE ..    one GObj + one DObj per battle fighter
  *                  (ndsGcDonateFighterObjs)
  *
@@ -27,7 +28,7 @@
 #define NDS_ARM9_WRAM_FTSTRUCT_POOL_MAX 0x3000u
 
 #define NDS_ARM9_WRAM_POSE_SLOTS 4u
-#define NDS_ARM9_WRAM_POSE_SLOT_BYTES 4768u
+#define NDS_ARM9_WRAM_POSE_SLOT_BYTES 4848u
 #define NDS_ARM9_WRAM_POSE_BASE                                                 \
     (NDS_ARM9_WRAM_BASE + NDS_ARM9_WRAM_FTSTRUCT_POOL_MAX)
 
