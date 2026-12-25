@@ -21,9 +21,10 @@ A match of a gate ROM, in one of the PC's emulator places (`bench.py`):
 python scripts\tools\gpucheck.py run build-sweep-s16 mixE-g1 mixE:1
 ```
 
-It plays `--frames` pictures (1500), prints what each check found and keeps the files as
-`builds/gpucheck/<TAG>.words`, `.words.sum`, `.banks`, `.textures`, `.textures.txt` and
-`.alpha`. It exits with 1 after a fault of the words or a shown polygon without a bank.
+It plays `--frames` pictures (1500, about a minute), prints what each check found and keeps
+the files as `builds/gpucheck/<TAG>.words`, `.words.sum`, `.banks`, `.textures`,
+`.textures.txt` and `.alpha`. It exits with 1 after a fault of the words or a shown polygon
+without a bank.
 `--checks words,banks` runs only these; `--shots` keeps both screens before, with and
 twice after the first shown polygons without a bank (`bench.py`'s raw format).
 
@@ -48,7 +49,11 @@ BEGIN, END or SWAP, a stack too full or too empty. None may be left.
 A `note` is allowed, and a place to look at first when a console shows what the emulator
 does not: a list that leans on the colour, texture or corner that the transfer before it
 left, a matrix restored that was not stored since the swap, commands inside a polygon or
-behind the swap. It also tells of wasted words. The game has some of them on purpose.
+behind the swap. It also tells of wasted words. The game has five kinds:
+`BETWEEN_THE_CORNERS_OF_A_POLYGON` (matrices of skinned fighters, light vectors),
+`BEGIN_WITHOUT_CORNERS`, `RELATIVE_CORNER_BEFORE_A_WHOLE_ONE`, `SWAP_WITHOUT_END` and
+`BEHIND_SWAP_IN_THE_SAME_TRANSFER`. A session through the menus, twelve matches and the
+whole 1P Game (2026-12-24, 755 million words) had these and no fault: another kind is new.
 
 `FILE` holds each kind once, when it first happened, with the words around it: `>` marks the
 word at which it was noticed, which can be the one behind the word at fault. The letter is
@@ -73,8 +78,9 @@ python scripts\tools\gpucheck.py tiles
   frames each one was shown.
 - `compare` is the check of a change: the same match before and after it, and only what
   the change meant to touch may be new.
-- `halves` lists textures whose rows have two halves that are alike but not equal, as when
-  an image half as wide is read at double width. Some real images are like that.
+- `halves` lists textures with 16 rows whose two halves are alike but not equal, as when an
+  image half as wide is read at double width. Some real images are like that: in a session
+  of 1,105 textures it named all six misread ones, and five that are right.
 - `tiles` needs no emulator: tiles of the generated effect programs that are larger than
   the image their masks hold. The N64 mirrors or repeats the image there. Code that uploads
   the tile's size and not the image's reads past it.

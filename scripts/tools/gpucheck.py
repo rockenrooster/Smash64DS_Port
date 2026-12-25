@@ -104,12 +104,13 @@ def banks(path):
 
 
 def alpha(path):
+    """The scenes with a test that hides something: one with reference 0 takes only what is clear already."""
     scenes, first = collections.Counter(), []
     for line in open(path, encoding='utf-8'):
         m = re.match(r'frame (\d+) scene (\d+) from (\d+): (on, below (\d+))?', line)
-        if m and m[4]:
+        if m and m[4] and int(m[5]):
             scenes[int(m[2]), int(m[5])] += 1
-        if 'goes up with the test ON' in line:
+        if 'goes up with the test ON' in line and 'reference 0,' not in line:
             first.append(line.strip())
     lines = [f'scene {s}: on with reference {r}, {n} times' for (s, r), n in sorted(scenes.items())]
     return lines + first or ['never on']
@@ -184,29 +185,37 @@ def compare(old, new):
     return [t for t in new if key(t) not in before], len(before - {key(t) for t in new})
 
 
+def doubled(rows):
+    """How far the two halves of these rows are apart, against other ways to lay them: 1 when they are not alike."""
+    w, h = len(rows[0]), len(rows)
+    half, grey = w // 2, [g for r in rows for g in r]
+    mean = sum(grey) / len(grey)
+    if sum((g - mean) ** 2 for g in grey) / len(grey) < 64:
+        return 1                                        # nearly one colour
+    apart = lambda pairs: sum(abs(a - b) for a, b in pairs) / (half * h)
+    same = apart((r[x], r[half + x]) for r in rows for x in range(half))
+    if not same:
+        return 1                                        # an image that repeats
+    mirror = apart((r[x], r[w - 1 - x]) for r in rows for x in range(half))
+    shifted = apart((r[x], r[half + (x + half // 2) % half]) for r in rows for x in range(half))
+    down = sum(abs(a - b) for p, q in zip(rows, rows[1:]) for a, b in zip(p, q)) / (w * (h - 1))
+    step = sum(abs(q[x] - p[half + x]) for p, q in zip(rows, rows[1:]) for x in range(half)) / (half * (h - 1))
+    return same / max(1e-3, min(mirror, shifted)) if step <= down * 1.05 and same <= down * 0.8 else 1
+
+
 def halves(textures):
-    """[(score, texture)]: the two halves of each row are much alike without being equal, as two lines of an image
-    half as wide are. PK Thunder's bursts were read so until 2026-12-24. Some real images are like that, too."""
+    """[(score, texture)]: in some 16 rows the two halves are much alike without being equal, as two lines of an
+    image half as wide are. (Not in all rows: behind a misread image lies what is its neighbour's.) PK Thunder's
+    bursts were read so until 2026-12-24. Some real images are like that, too."""
     found = []
     for t in textures:
         w, h = t['width'], t['height']
         if w < 16:
             continue
         grey = [sum(p) / 3 for p in pixels(t, (0, 0, 0))]
-        mean = sum(grey) / len(grey)
-        if sum((g - mean) ** 2 for g in grey) / len(grey) < 64:
-            continue                                    # nearly one colour
-        half, rows = w // 2, [grey[y * w:(y + 1) * w] for y in range(h)]
-        apart = lambda pairs: sum(abs(a - b) for a, b in pairs) / (half * h)
-        same = apart((r[x], r[half + x]) for r in rows for x in range(half))
-        if not same:
-            continue                                    # an image that repeats
-        mirror = apart((r[x], r[w - 1 - x]) for r in rows for x in range(half))
-        shifted = apart((r[x], r[half + (x + half // 2) % half]) for r in rows for x in range(half))
-        down = sum(abs(a - b) for p, q in zip(rows, rows[1:]) for a, b in zip(p, q)) / (w * (h - 1))
-        step = sum(abs(q[x] - p[half + x]) for p, q in zip(rows, rows[1:]) for x in range(half)) / (half * (h - 1))
-        score = same / max(1e-3, min(mirror, shifted))
-        if score < 0.55 and step <= down * 1.05 and same <= down * 0.8:
+        rows = [grey[y * w:(y + 1) * w] for y in range(h)]
+        score = min(doubled(rows[y:y + 16]) for y in range(0, h, 16))
+        if score < 0.4:
             found.append((score, t))
     return sorted(found, key=lambda f: f[0])
 

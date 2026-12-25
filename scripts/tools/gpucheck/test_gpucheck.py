@@ -213,6 +213,17 @@ def test_compare_and_half_width(play, tmp_path):
     assert Image.open(tmp_path / 'sheet.png').getpixel((2 * 8, 11 + 2 * 14)) == (grey, grey, grey)
 
 
+def test_half_width_above_the_rows_of_a_neighbour():
+    values, state = blob(16, 32), 1
+    for _ in range(32 * 48):
+        state = state * 1103515245 + 12345 & 0x7FFFFFFF
+        values.append(state >> 16 & 15)
+    t = {'width': 32, 'height': 64, 'format': 3, 'param': 0, 'colours': [i * 2 * 0x421 for i in range(16)] + [0] * 240,
+         'texels': bytes(values[i] | values[i + 1] << 4 for i in range(0, 32 * 64, 2))}
+    assert len(gpucheck.halves([t])) == 1
+    assert gpucheck.halves([dict(t, height=32, texels=t['texels'][16 * 16:16 * 48])]) == []     # the neighbour alone
+
+
 def test_polygons_without_a_bank(play, tmp_path):
     bad_texels, bad_colours, good = texture(8, 8, 3, 0x20000), texture(8, 8, 3), texture(8, 8, 7)
     three = [f'polygon {bad_texels:x} 0 0', f'polygon {bad_colours:x} 0 0', f'polygon {good:x} 0 0']
@@ -231,7 +242,8 @@ def test_the_alpha_test_by_scene(play, tmp_path):
     assert gpucheck.alpha(tmp_path / 'one.alpha') == [
         'scene 22: on with reference 7, 1 times',
         'frame 90 scene 22 from 24: its picture 1 goes up with the test ON, reference 7, 0 polygons']
-    play(tmp_path / 'two', ['picture 1 7'])
+    play(tmp_path / 'two', ['picture 1 7', 'frame 9', 'picture 5 0'])
+    assert 'on, below 0' in (tmp_path / 'two.alpha').read_text()
     assert gpucheck.alpha(tmp_path / 'two.alpha') == ['never on']
 
 
