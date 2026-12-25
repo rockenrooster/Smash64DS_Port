@@ -2045,6 +2045,27 @@ static u32 ndsAudioFgmActiveChannels(void)
     return active;
 }
 
+/* THE MIXER'S ROOM (2026-12-25; the owner: hit sounds crackle in a busy match).
+ * The DS adds up its channels and cuts what is more than 16 bits. A sound at full
+ * volume in the middle takes half of that on each side, and with four fighters and
+ * items five to eight of them sound at once: the sum was cut 7 to 14 times a minute,
+ * for 1 to 7 ms and by up to 4 dB. So a sound that starts while more than two others
+ * sound starts lower, by how many they are; a fade keeps the factor. In 128ths, by
+ * the number of the others, the music (two channels of its own) not among them. */
+static const u8 kNdsAudioFgmCrowdGain[NDS_AUDIO_FGM_CHANNEL_COUNT] = {
+    128u, 128u, 128u, 112u, 96u, 84u, 76u, 70u,
+    64u, 64u, 64u, 64u, 64u, 64u, 64u, 64u
+};
+static u8 sNdsAudioFgmChannelGain[NDS_AUDIO_FGM_CHANNEL_COUNT];
+/* Lab: 1 plays every sound at its own volume. */
+volatile u32 gNdsAudioFgmCrowdOff __attribute__((used));
+
+static void ndsAudioFgmSetChannelVolume(s32 channel, u32 volume)
+{
+    soundSetVolume((u32)channel,
+                   (u8)((volume * sNdsAudioFgmChannelGain[channel]) >> 7));
+}
+
 /* Owner BUGS.md: "In match: some stuttering during heavy fighting".
  * libnds' soundPlaySample takes the lowest channel absent from
  * soundGetActiveChannels(), 0..15. The BGM stream owns 14 and 15 and starts
@@ -2060,20 +2081,30 @@ static s32 ndsAudioFgmPlaySample(const void *data, u32 data_bytes, u16 freq,
                                  u16 loop_point_words)
 {
     u32 busy = ndsAudioFgmActiveChannels() | NDS_BGM_HW_CHANNEL_MASK;
-    u32 channel;
+    u32 channel = NDS_AUDIO_FGM_CHANNEL_COUNT;
+    u32 others = 0u;
+    u32 i;
 
-    for (channel = 0u; channel < NDS_AUDIO_FGM_CHANNEL_COUNT; channel++)
+    for (i = NDS_AUDIO_FGM_CHANNEL_COUNT; i-- != 0u; )
     {
-        if ((busy & (1u << channel)) == 0u)
+        if ((busy & (1u << i)) == 0u)
         {
-            break;
+            channel = i;
+        }
+        else if ((NDS_BGM_HW_CHANNEL_MASK & (1u << i)) == 0u)
+        {
+            others++;
         }
     }
     if (channel >= NDS_AUDIO_FGM_CHANNEL_COUNT)
     {
         return -1;
     }
-    soundPreparePcm(channel | SOUND_START, (u32)volume << 4, pan,
+    sNdsAudioFgmChannelGain[channel] = (gNdsAudioFgmCrowdOff == 0u) ?
+        kNdsAudioFgmCrowdGain[others] : 128u;
+    /* (11 bits, what 128 of 128 and volume << 4 are) */
+    soundPreparePcm(channel | SOUND_START,
+                    ((u32)volume * sNdsAudioFgmChannelGain[channel]) >> 3, pan,
                     soundTimerFromHz(freq),
                     (loop != FALSE) ? SoundMode_Repeat : SoundMode_OneShot,
                     SoundFmt_ImaAdpcm, data, loop_point_words,
@@ -2846,7 +2877,7 @@ void ndsAudioFgmUpdate(void)
                             now));
                     break;
                 }
-                soundSetVolume(handle->channel, point[2]);
+                ndsAudioFgmSetChannelVolume(handle->channel, point[2]);
                 handle->volume = point[2];
                 handle->envelope_index++;
                 NDS_DIAG(gNdsAudioFgmEnvelopeStepCount++);
@@ -2923,9 +2954,9 @@ void ndsAudioFgmUpdate(void)
                     u32 span = ndsAudioFgmReleaseCpuTicks();
                     u32 remaining = span - (u32)into_release;
 
-                    soundSetVolume(
+                    ndsAudioFgmSetChannelVolume(
                         handle->channel,
-                        (u8)(((u32)handle->volume * remaining) / span));
+                        ((u32)handle->volume * remaining) / span);
                     NDS_DIAG(gNdsAudioFgmReleaseRampCount++);
                 }
             }
