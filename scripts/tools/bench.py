@@ -16,7 +16,8 @@ RUNS    comma list of ROSTER:STAGE, e.g. "cast:7,duo:6,mixA:5". A roster is a na
         are the emulator's own finished frame, read through the debugger; taking them
         moves no timing.
 --jobs  runs side by side. Whatever is asked, at most EMULATORS emulators run on this
-        PC at once, every tree counted (the owner's limit; ask before raising it).
+        PC at once, every tree counted: three, five in the full test before a release
+        (the owner's limits; ask before raising them).
 
 Runs use the patched emulator (scripts/tools/calltree/README.md), on which a match
 repeats to the tick. Another build of melonDS is ~0.1% off it, and one whose debugger
@@ -81,7 +82,9 @@ ROSTERS = {
     'duoCS': ([0, 1, 255, 255], [9, 13, 0, 0], 1),      # Crash, Sonic
     'duoGI': ([0, 7, 255, 255], [17, 19, 0, 0], 1),     # MrGAW, Ike
 }
-EMULATORS = 3        # the owner, 2026-12-22 (2 before)
+# Emulators at once on the owner's PC, every tree counted: three (the owner, 2026-12-22), and five for the full test
+# before a release on dev, for nothing else (2026-12-25). That test sets the variable; ask before raising either.
+EMULATORS = 5 if os.environ.get('S64_RELEASE_TEST') == '1' else 3
 HIDE = subprocess.STARTUPINFO()
 HIDE.dwFlags |= subprocess.STARTF_USESHOWWINDOW
 HIDE.wShowWindow = 0

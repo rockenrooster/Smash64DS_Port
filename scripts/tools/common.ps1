@@ -62,10 +62,17 @@ $S64SweepEvictions = @('ndsF32ToFixed')
 $S64ContentParent = @{ 1 = 1; 2 = 7; 3 = 1; 4 = 6; 5 = 7; 6 = 7; 7 = 0; 8 = 1; 9 = 0; 10 = 0;
     11 = 7; 13 = 1; 14 = 7; 15 = 0; 16 = 10; 17 = 0; 18 = 7; 19 = 7; 20 = 1 }
 
-# One build at a time: the lab linker script and the UI-kit outputs are shared.
+# One build at a time in a tree: the lab linker script and the UI-kit outputs are
+# shared. The trees on D: and H: wait for each other as well, those are DrivePool
+# pools on the owner's PC; one on a disk of its own builds beside them.
+function Get-S64BuildMutexName {
+    if (@('D:', 'H:') -contains $S64Repo.Substring(0, 2).ToUpper()) { return 'Global\smash64ds_build_lab' }
+    return 'Global\smash64ds_build_lab_' + ($S64Repo.ToLower() -replace '[^a-z0-9]', '_')
+}
+
 # Below normal priority, which make and its compilers inherit: the PC is in use.
 function Invoke-S64Serialized([scriptblock]$Body) {
-    $mutex = [System.Threading.Mutex]::new($false, 'Global\smash64ds_build_lab')
+    $mutex = [System.Threading.Mutex]::new($false, (Get-S64BuildMutexName))
     try { [void]$mutex.WaitOne() } catch [System.Threading.AbandonedMutexException] { }
     $self = [System.Diagnostics.Process]::GetCurrentProcess()
     $before = $self.PriorityClass

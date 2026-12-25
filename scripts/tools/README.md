@@ -21,13 +21,15 @@ table, and where runs write. Conventions:
   audit summaries to `builds/probes/audit-*.txt`. Every gdb driver records a
   freeze-report trip as an `X STALL` line (`Get-S64StallLines`, when the ROM
   carries the report; `probe_session.ps1 -NoStall` leaves it out).
-- Builds are serialised on one named mutex (the lab linker script and UI-kit
-  outputs are shared); never edit sources while one runs.
+- Builds of a tree are serialised on a named mutex (the lab linker script and
+  UI-kit outputs are shared), and so are all trees on D: and H:; a tree on
+  another disk builds beside them. Never edit sources while one runs.
 
 ## Checks
 
 | tool | does |
 |---|---|
+| `quick_tests.py [BASE] [--list]` | while one works: only the tests that read what changed since BASE (default: what is not committed), and why each was taken. Seconds instead of the whole suite, which belongs before a release |
 | `quick_check.ps1 [-Reference TAG] [-Skip host,configs,digests]` | the checks a change passes, in one command: the host tests, the five configs built incrementally into `builds/qc-*` (play = the ship link, walk, gate, profiling gate, wireless lab; each seeded once from the newest build of its kind), and the heavy roster's replay digests on Hyrule Temple, Congo Jungle and Yoshi's Island against a reference gate sweep (`-Reference s82v` = `artifacts/performance/p8-sweep/s82v-<slot>-...csv`; `compare-replay-digest.py --ticks 16`: the same frames, or the same tick stream when a new ROM image only moved presentation timing). Summary: `builds/probes/quick-check.txt`; exit 0 only when every step that ran passed |
 | `run_host_tests.py OUT [--workers N]` | every tracked `scripts/**/test_*.py` under pytest, one process a file, N at a time: a line a file and a TOTAL line; exit 0 only with no failure, error or timeout |
 
