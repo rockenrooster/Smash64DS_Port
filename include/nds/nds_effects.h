@@ -147,7 +147,11 @@ void ndsEFManagerStopAttachedEffects(GObj *fighter_gobj);
  * a flag-0 run because no source effect is attached there. */
 extern volatile u32 gNdsEFManagerSourceEffectStopCount;
 
-/* DS effect-instance pool depth, replacing the source's EFFECT_ALLOC_NUM 38.
+/* DS effect-instance pool depth, replacing the source's EFFECT_ALLOC_NUM 38 in
+ * the old direct-boot targets only: the shell, the walk and the gate ROM build
+ * with the source's 38 (mk/targets.mk). Do not cut it there: the makers and the
+ * particle scripts draw from the game's random numbers, and Yoshi's egg opens by
+ * its effect's animation, so a refused effect changes the match.
  *
  * Every source effect that allocates takes an EFStruct from
  * efManagerGetEffectNoForce FIRST and a GObj from gcMakeGObjSPAfter second;

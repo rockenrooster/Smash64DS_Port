@@ -132,17 +132,6 @@ extern volatile u32 gNdsITCommonDataRejectCount;
 extern volatile u32 gNdsTaskmanGeneralHeapFreeMin;
 /* Peak live DObjs. x136 bytes is heap the match never gives back. */
 extern volatile u32 gNdsGCDrawsActiveMax;
-/* Weapons alive at once: the source's WEAPON_ALLOC_MAX (wp/wpdef.h), 704 bytes
- * each. An empty pool makes no weapon, and nobody is told: a shot, a cloud or a
- * piece of lightning is missing. It stood at ten until 2026-12-24, for a heap
- * that had 33 KB left; a Thunder takes six and a PK Thunder five, and of 862
- * clouds of Koffing's in linked matches three never came. The tightest match has
- * 108 KB left now. */
-#ifndef NDS_WEAPON_POOL
-#define NDS_WEAPON_POOL 32
-#endif
-/* The effect-instance pool is the same kind of DS pool-size override; it lives
- * in include/nds/nds_effects.h, beside the effect counters it is measured with. */
 extern volatile u32 gNdsFighterProjectileProofKindMask;
 extern volatile u32 gNdsFighterProjectileProofAttackStateMask;
 extern volatile u32 gNdsFighterProjectileProofDamageMax;

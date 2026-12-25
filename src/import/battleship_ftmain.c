@@ -605,11 +605,10 @@ static sb32 ndsP4CustomReflectKind(const FTStruct *fp)
  * reflects, so for its search they read reflectable. The clash test ahead
  * of the reflect test reads the same flag; an absorbing inhale has no
  * attack of its own to clash with. */
-#define NDS_P4_FORCED_REFLECT_MAX 16
 static void ndsP4SearchHitWeapon(GObj *fighter_gobj)
 {
     FTStruct *fp = ftGetStruct(fighter_gobj);
-    WPAttackColl *forced[NDS_P4_FORCED_REFLECT_MAX];
+    WPAttackColl *forced[WEAPON_ALLOC_MAX];
     GObj *weapon_gobj;
     s32 count = 0;
     s32 i;
@@ -623,7 +622,7 @@ static void ndsP4SearchHitWeapon(GObj *fighter_gobj)
 
             if (((wp->kind == nWPKindSamusBomb) || (wp->kind == nWPKindThunderHead) ||
                  (wp->kind == nWPKindThunderTrail)) &&
-                !(wp->attack_coll.can_reflect) && (count < NDS_P4_FORCED_REFLECT_MAX))
+                !(wp->attack_coll.can_reflect) && (count < WEAPON_ALLOC_MAX))
             {
                 wp->attack_coll.can_reflect = TRUE;
                 forced[count++] = &wp->attack_coll;
