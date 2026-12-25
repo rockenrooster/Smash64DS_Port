@@ -14,6 +14,7 @@ it says. For how things work now, start at [HOW_IT_WORKS.md](../HOW_IT_WORKS.md)
 | [optimization/](optimization/) | Performance research, profiling notes and optimization plans from July to October 2026 |
 | [reviews/](reviews/) | Design reviews and research briefs |
 | `PERF_LEDGER_2026-07_to_09.md` | Performance measurements, July to September 2026 |
+| `KNOWN_ISSUES_2026-07_to_10.md` | The ledger of open gaps and tool notes, July to October 2026 |
 | `Smash64DS_Runtime2_SwitchPlan.md`, `SRC_REFACTOR_PLAN.md`, `AUDIO_BACKEND_SCOUT.md` | Earlier design and refactoring plans |
 | `OPTIMIZE_LIST.md`, `HW_RENDERER_VISIBILITY_FINDINGS.md`, `FTSTRUCT_PARITY.md` | An early optimization wish list, a July renderer checkpoint, and a structure-layout comparison |
 
