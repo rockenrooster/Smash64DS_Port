@@ -485,7 +485,7 @@ static u32 sNdsRendererHardwareTexelAlphaGraded;
  * a translucent run's (2026-12-25). The same for their IA8 and IA16 pictures,
  * which also stand under the PRIM/ENV mixes: the palette is the mix then.
  * Without it whatever had any alpha at all was opaque, and what fades out on the
- * N64 had a hard rim in the ENV colour: Ness's PK Fire and PK Flash, Starmie's
+ * N64 had a hard rim in the ENV colour: Ness's PK Fire and Psychic Magnet, Starmie's
  * Swift, Venusaur's leaves, the spark on Link's bomb, Sector Z's lights. */
 static u32 sNdsRendererHardwareSoftEdges;
 
