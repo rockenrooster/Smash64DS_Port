@@ -628,16 +628,18 @@ static void ndsIFCommonPreserveGObjRuntimeReserve(void)
  * line ifcommon.c:2305 dereferenced it.
  *
  * Keep one already-allocated interface actor and express both source threads as
- * this tiny explicit state machine. `user_data.s` remains the sleep counter.
- * Setting it to N and returning models gcSleepCurrentGObjThread(N): the current
- * update yields immediately, N subsequent updates decrement, and execution
- * resumes on the following update. No fighter status, camera operation, random
- * focus id, or source delay is skipped. */
+ * this tiny explicit state machine. `user_data.s` is the sleep counter: a
+ * thread that calls gcSleepCurrentGObjThread(N) goes on in the Nth update after
+ * that one, and so does this. (Until 2026-12-25 every sleep but the first took
+ * one more. It matters: when the camera goes from fighter to fighter, the
+ * fourth's appearance of 120 updates ends on GO's own, and here it ended six
+ * later.) EntryFocus's process is linked behind EntryAll's, so it starts in the
+ * update that makes it. No fighter status, camera operation, random focus id,
+ * or source delay is skipped. */
 static void ndsIFCommonEntryAllProcUpdate(GObj *interface_gobj)
 {
-    if (interface_gobj->user_data.s != 0)
+    if (--interface_gobj->user_data.s > 0)
     {
-        interface_gobj->user_data.s--;
         return;
     }
 
@@ -767,7 +769,7 @@ void ifCommonEntryAllMakeInterface(void)
         sNdsIFCommonEntryFocusState.fighter_gobj = NULL;
         gcAddGObjProcess(interface_gobj, ndsIFCommonEntryAllProcUpdate,
                          nGCProcessKindFunc, 5);
-        interface_gobj->user_data.s = 90;
+        interface_gobj->user_data.s = 1 + 90;   /* the update that begins the sleep, too */
         gSCManagerBattleState->game_status = nSCBattleGameStatusWait;
     }
 }
