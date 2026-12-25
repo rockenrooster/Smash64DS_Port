@@ -558,20 +558,15 @@ def combine_reads(w0, w1):
                                for i, m in enumerate(muxes)) if m in READS}
 
 
-def check_own_state(name, ops):
-    """Refuse a ground or scene root that draws by what an earlier list left.
-
-    A layer's props come in any number and order, the ones outside the view are
-    skipped, and the GX words of one that comes back are kept for all its like
-    (include/nds/nds_list_record.h). So such a root sets all that its groups
-    read. (An item's, a weapon's or an effect's tree is drawn in one order:
-    the runtime keeps count of what its lists leave each other.)"""
+def unset_reads(ops):
+    """{what a group reads that no op before it has set}."""
     seen = set()
+    missing = set()
     combine = None
     for op, w0, w1, _ in ops:
         if op == STATE_OTHERMODE and (w0 >> 24) == 0xE2:
             shift = 31 - ((w0 >> 8) & 0xFF) - (w0 & 0xFF)
-            if shift <= 3:
+            if shift <= 3 and shift + (w0 & 0xFF) == 31:    # not the alpha compare alone
                 seen.add("render mode")
         elif op == STATE_COMBINE:
             combine = (w0, w1)
@@ -585,10 +580,24 @@ def check_own_state(name, ops):
             seen |= {"PRIM", "ENV"}
         elif op == OP_EMIT:
             read = {"combine"} if combine is None else combine_reads(*combine)
-            missing = sorted((read | {"render mode"}) - seen)
-            if missing:
-                raise Refused(f"{name}: a group reads the {', '.join(missing)} "
-                              "an earlier list left")
+            missing |= (read | {"render mode"}) - seen
+    return missing
+
+
+def check_own_state(name, ops):
+    """Refuse a ground or scene root that draws by what an earlier list left.
+
+    A layer's props come in any number and order, the ones outside the view are
+    skipped, and the GX words of one that comes back are kept for all its like
+    (include/nds/nds_list_record.h). So such a root sets all that its groups
+    read. (An item's, a weapon's or an effect's tree is drawn in one order:
+    the runtime keeps count of what its lists leave each other, and gives the
+    first of them the mode of its display list head. Who relies on that:
+    scripts/items/test_unset_state.py.)"""
+    missing = sorted(unset_reads(ops))
+    if missing:
+        raise Refused(f"{name}: a group reads the {', '.join(missing)} "
+                      "an earlier list left")
 
 
 def check_fading(name, ops, slots):

@@ -84,26 +84,12 @@ ndsRendererAdapterEntryEffectSeedStats(DObj *dobj, NDSRendererStats *stats)
     }
     if (sNdsRendererAdapterEffectSubmitActive != FALSE)
     {
-        if ((sNdsRendererAdapterEffectColorMask & 1u) != 0u)
-        {
-            stats->prim_color = sNdsRendererAdapterEffectPrimColor;
-        }
-        if ((sNdsRendererAdapterEffectColorMask & 2u) != 0u)
-        {
-            stats->env_color = sNdsRendererAdapterEffectEnvColor;
-        }
-        if (sNdsRendererAdapterEffectOtherModeValid != FALSE)
-        {
-            stats->othermode_l = sNdsRendererAdapterEffectOtherModeL;
-        }
-        /* A list-1 draw whose proc set no mode inherits the battle camera's
-         * own XLU head (gmcamera.c:1055 writes G_RM_AA_ZB_XLU_SURF into
-         * gSYTaskmanDLHeads[1] before every layer), not the last effect's. */
-        if ((sNdsRendererAdapterEffectOtherModeThisProc == 0u) &&
-            (sNdsRendererAdapterEffectSubmitHead == 1u))
-        {
-            stats->othermode_l = G_RM_AA_ZB_XLU_SURF | G_RM_AA_ZB_XLU_SURF2;
-        }
+        ndsRendererAdapterSeedEffect(stats);
+    }
+    else
+    {
+        stats->othermode_l = ndsRendererAdapterOwnerMode(
+            dobj->parent_gobj, sNdsRendererAdapterEffectSubmitHead);
     }
 }
 
@@ -1651,7 +1637,9 @@ ndsFxListKey(const DObj *dobj, const Gfx *dl, u32 head, u32 initial_geometry_mod
     if (sNdsRendererAdapterEffectSubmitActive != FALSE)
     {
         ndsFxKeyMix(k, sNdsRendererAdapterEffectColorMask |
-                       ((u32)(sNdsRendererAdapterEffectOtherModeValid != 0u) << 8));
+                       ((u32)(sNdsRendererAdapterEffectOtherModeValid != 0u) << 8) |
+                       ((u32)(sNdsRendererAdapterEffectOtherModeThisProc != 0u) << 9) |
+                       (sNdsRendererAdapterEffectSubmitHead << 10));
         ndsFxKeyMix(k, sNdsRendererAdapterEffectPrimColor);
         ndsFxKeyMix(k, sNdsRendererAdapterEffectEnvColor);
         ndsFxKeyMix(k, sNdsRendererAdapterEffectOtherModeL);
@@ -2366,6 +2354,16 @@ static sb32 __attribute__((noinline)) ndsRendererAdapterSubmitStageDLFast(
     sNdsRendererAdapterStagePersistentFresh = FALSE;
     ndsFighterDLDrawResetRuntimeRendererStats(render_stats);
     NDS_DIAG(gNdsStageGCDrawAllLoopHardwareCarrySeedCount++);
+    /* On the first head a baked effect without a mode of its proc's has the one
+     * the list before it left: the parts of Castle's Lakitu do. */
+    if ((route_kind == NDS_SDL_ROUTE_BAKED) &&
+        (sNdsRendererAdapterEffectSubmitActive != FALSE) &&
+        ((sNdsRendererAdapterEffectOtherModeThisProc != 0u) ||
+         (sNdsRendererAdapterEffectSubmitHead == 1u)))
+    {
+        ndsRendererAdapterSeedEffect(render_stats);
+    }
+    ndsRendererAdapterSeedWeapon(owner, render_stats);
 
     if (route_kind == NDS_SDL_ROUTE_CHARGE_SHOT)
     {
@@ -2437,18 +2435,7 @@ static sb32 __attribute__((noinline)) ndsRendererAdapterSubmitStageDLFast(
     {
         if (sNdsRendererAdapterEffectSubmitActive != FALSE)
         {
-            if ((sNdsRendererAdapterEffectColorMask & 1u) != 0u)
-            {
-                render_stats->prim_color = sNdsRendererAdapterEffectPrimColor;
-            }
-            if ((sNdsRendererAdapterEffectColorMask & 2u) != 0u)
-            {
-                render_stats->env_color = sNdsRendererAdapterEffectEnvColor;
-            }
-            if (sNdsRendererAdapterEffectOtherModeValid != 0u)
-            {
-                render_stats->othermode_l = sNdsRendererAdapterEffectOtherModeL;
-            }
+            ndsRendererAdapterSeedEffect(render_stats);
             gNdsEffectDLSubmitOtherModeIn = render_stats->othermode_l;
         }
         handled = ndsRendererSubmitNativeItemKirbyStar(
@@ -2474,18 +2461,7 @@ static sb32 __attribute__((noinline)) ndsRendererAdapterSubmitStageDLFast(
          * body's effect-submit seeds come first, as for the Kirby star. */
         if (sNdsRendererAdapterEffectSubmitActive != FALSE)
         {
-            if ((sNdsRendererAdapterEffectColorMask & 1u) != 0u)
-            {
-                render_stats->prim_color = sNdsRendererAdapterEffectPrimColor;
-            }
-            if ((sNdsRendererAdapterEffectColorMask & 2u) != 0u)
-            {
-                render_stats->env_color = sNdsRendererAdapterEffectEnvColor;
-            }
-            if (sNdsRendererAdapterEffectOtherModeValid != 0u)
-            {
-                render_stats->othermode_l = sNdsRendererAdapterEffectOtherModeL;
-            }
+            ndsRendererAdapterSeedEffect(render_stats);
             gNdsEffectDLSubmitOtherModeIn = render_stats->othermode_l;
         }
         handled = ndsRendererAdapterPikachuThunder(loaded, dobj, dl, &config,

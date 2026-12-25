@@ -1043,6 +1043,7 @@ typedef struct NDSEntryPartDraw {
     u32 prim_color, env_color;  /* the display proc's */
     u32 variant;                /* the MObj's TEXID, a wave's colours */
     u32 combines;           /* a record's: that the lists before it set */
+    u32 flash;              /* ENV as an item's animation has it, 0: not one */
 } NDSEntryPartDraw;
 const NDSEntryPart *ndsRendererEntryPartFind(const void *dl, u32 *known);
 /* Whether parts can be made ahead of their draw and leave some for the rest. */

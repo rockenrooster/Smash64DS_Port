@@ -73,6 +73,14 @@ u32 graded_w, graded_h, tex_param, param_sets;
 #define TEXGEN_TEXCOORD (1u << 30)
 #define NDS_RENDERER_GX_STATE_TEXTURE_PARAMS 1u
 #define ndsRendererHardwareUseTextureMatrix(s) ((s) != NULL)
+/* No picture with soft edges here (scripts/items/test_item_flash.py has one). */
+typedef struct { u32 texFormat; } gl_texture_data;
+static struct { struct { void **data; } texturePtrs; } glGlobalData;
+#define NDS_FTR_CARVE_IS_NAME(name) 1
+#define ndsRendererTextureIsSoft(format) ((format) != 0u)
+#define NDS_RENDERER_POLY_ID_MASK 63u
+#define POLY_ID(n) ((u32)(n) << 24)
+#define ndsRendererNextPolyId() 8u
 #define ndsRendererHardwareInvalidateGXState(m) ((void)(m))
 #define glGetTexParameter() tex_param
 #define glTexParameter(t,p) (tex_param = (u32)(p), param_sets++)

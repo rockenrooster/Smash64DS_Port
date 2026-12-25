@@ -732,6 +732,9 @@ static inline void ndsRendererHardwareWriteFighterVertex16Words(u32 xy, u32 z)
 #define NDS_RENDERER_BLEND_ALPHA_CYCLE1_SHIFT 18u
 #define NDS_RENDERER_BLEND_ALPHA_CYCLE2_SHIFT 16u
 #define NDS_RENDERER_POLY_ID_MASK 0x3fu
+/* POLYGON_ATTR's bit for "only where the depth is the same", and here the mark
+ * of a flash (nds_native_item_wave1_emit.exec.inc), translucent always. */
+#define NDS_POLY_DEPTH_EQUAL (1u << 14)
 #define NDS_RENDERER_TEXTURE_PARAM_MUTABLE_MASK \
     ((3u << 30) | GL_TEXTURE_WRAP_S | GL_TEXTURE_WRAP_T | \
      GL_TEXTURE_FLIP_S | GL_TEXTURE_FLIP_T)

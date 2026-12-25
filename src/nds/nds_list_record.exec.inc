@@ -21,9 +21,6 @@
 #define NDS_LIST_PIECE_FADES 0x80000000u
 #define NDS_LIST_PIECE_NUMBER 0x40000000u
 #define NDS_LIST_PIECE_FORMAT 0x00ffffffu
-/* POLYGON_ATTR's bit for "only where the depth is the same", and here the mark
- * of a flash (nds_native_item_wave1_emit.exec.inc), translucent always. */
-#define NDS_POLY_DEPTH_EQUAL (1u << 14)
 /* A corner that keeps one coordinate of the last. */
 #define NDS_LIST_CMD_VTX_XY 0x25u
 #define NDS_LIST_CMD_VTX_XZ 0x26u
