@@ -1,5 +1,49 @@
 # Stability and reliability audit
 
+## The release at 60 pictures a second (2026-12-24, code `2108ae1257f`)
+
+The ROMs: gate `pg7`, walk `walk-1222`, wireless `net3`, play `play-1222a`, all of one state;
+an accurate emulator, three at a time. The release is this code with a switch for the lower
+screen's figures (SELECT on the title screen, `ba956533429`) and two mends (`8e670ebf4df`),
+which have a row of their own: ROMs `pg9` and `net9`. In every run below: no crash, no freeze
+report, no native failure, no read that the card refused.
+
+| Run | What | Result |
+| --- | --- | --- |
+| 1P Game | all 32 fighters (the twelve, Metal Mario, the 19 others), eight minutes each, through every stage to Master Hand | 32 runs, 445 battles, all to the fight with Master Hand; lowest free heap 80,500 |
+| Training | all 32 fighters, the next one in the list as the CPU, on all sixteen VS stages | 32 runs, each back to its select; 181,416 |
+| Break the Targets, Board the Platforms | all 32 fighters | 64 runs; 250,644 and 131,008 |
+| VS through the menus | 6 and 12 matches of three minutes in a row | 18 matches; 312,524, and within 8 KB from the first to the last |
+| Four players, every item at the highest rate | eight line-ups with all fighters but Metal Mario in them, eight stages, three minutes each | 84,976 pictures (`pg9`): 14 stood for two refreshes, besides the first of each match; 151,024 |
+| Half an hour each | four CPUs, every item at the highest rate: Donkey Kong, Samus, Link and Kirby on Hyrule Castle; Ike, Palutena, Fox and Mario on Sector Z | 108,465 and 108,401 pictures: 41 and 139 stood for two refreshes, none longer; free heap steady, 175,920 and 99,308 at the lowest |
+| Wireless | five-minute matches, the heaviest line-ups, every item at the highest rate: four on two consoles, two on three, two on four, three on two that lose every tenth packet (three consoles and lost packets on `net9`) | 0 desyncs, 0 aborts, 59.2 pictures a second at the slowest |
+| One power-on | twelve VS matches on all nine N64 stages, the whole 1P Game between the fifth and the sixth, the credits twice, a challenger, Sudden Death, a pause exit | no crash, freeze report or stall; free texture memory, palettes and heap the same to the byte at the first, sixth and eleventh match with one line-up, libc within 128 bytes; 124 million packed words to the 3D engine, none that breaks its rule (code `b0f58d0e47f`) |
+| The same match alone, behind others and through the menus | eight stages forwards and backwards, seven more forwards, up to five matches in a row from the character select, the first and the second match behind the 1P Game and behind Training | every state digest and picture as alone, but the first picture, which the opening darkens |
+| Garbage in the memories | the whole battle heap, the packets' memory, the fighters' WRAM and four texture banks filled with 0xffffffff, 0x7f7f7f7f or 0x02345678 before the match: twelve matches on fifteen stages | the same states and pictures |
+| Time of later matches | matches 2 to 4 in a row against the same alone | 0.1 % more ticks a picture at the most |
+| Every VS stage, both screens | sixteen matches of four with items, three pictures each, looked at | every stage has its picture on both screens; eight added fighters had no emblem behind their damage (mended, `94af5c435d5`) |
+| Version A | a walk ROM without Ike and Palutena (code `51a48a7b01b`): the four selects with all 30 previews and 540 random choices, five matches of four in a row, both boards, Training, the Data screens, the 1P Game to its end with Snake and Link, the unlock table | 239 scenes, no crash, no native failure; nothing asks for the two; seeds, places and damage as in Version B at the 16 moments compared; lowest heap 142,292 |
+| Linked consoles | two consoles with different cards and pasts; one drawing 60 pictures a second and one 30; four Palutenas and Kirbys with her power, their ledges, second jumps and flames; Sudden Death with one heap left full | 61 matches and 36 sudden deaths, 156,506 ticks, 78,340 compares: 0 desyncs ([P3_STATUS.md](P3_Multiplayer/P3_STATUS.md)); on `net9` 20 battles more, also with a slow card and 3 % of the packets lost on one side: 0 desyncs, 0 aborts |
+| The two mends (`8e670ebf4df`), the ROM before them against the one with them | Ness's side smash against a fireball, a laser and a green shell; Koffing's clouds beside a standing fighter; four matches without either; three linked matches and a sudden death with two Nesses swinging at shots and a Koffing every few seconds | before: every shot hit Ness, the bat's sound was never asked for, the clouds had size 0 in all of 899 ticks and hit 3 times; now: each shot turns in the first tick the bat meets it and belongs to Ness, the clouds grow from 50 to 275 as in the N64's data and hit 26 times; the four matches are the same in every tick; linked, also with one console at 30 pictures and one at 60: 7,955 ticks, 48 shots sent back, 30 Koffings, the clouds' words the same on both consoles in all 24,704 places, 0 desyncs |
+| Host tests | `scripts/tools/run_host_tests.py` | 1,031 of 1,031 |
+
+**What this found, all mended:** from the second match on a fighter could lose his entrance and
+play foreign memory (`4b6be941650`); two linked consoles with different cards did not agree on
+the size of the heap (`c04e8fc8c63`); a console that leaves out a picture or reads ahead in idle
+time laid its later objects elsewhere, and the hit code's kept worlds went by that place
+(`897a3c12919`, `58f1b3954b7`); Sudden Death's letters went by what each console had free
+(`77fe4d908e3`); the names of the credits were missing the second time in a session
+(`8a516cbe738`). And for the eye: PK Thunder's head and wave and Thunder Jolt's bursts read a
+mirrored quarter as a whole image and showed stripes, in the released version too
+(`6fce3ac431c`); the healing sparkles were blocks (`51a48a7b01b`); Training and the bonus boards
+never got the finer particle sheets (`b18b2ea569e`); the lower screen was black on Hyrule Temple
+(`5f53d5cc002`), and Wolf, Sonic, Peach, Ganondorf, Crash, Snake, Mr. Game & Watch and Mad Piano
+had no emblem behind their damage, in the released version too (`94af5c435d5`). Last, by reading
+what a linked match had logged: Ness's bat sent no shot back and Koffing's smog had no size, in
+the released version too (`8e670ebf4df`).
+
+**What was not run:** wireless between real consoles; any console but the owner's DS.
+
 ## Words of the geometry FIFO (2026-12-24)
 
 GBATEK asks that the last command of a packed word has a parameter; END, PUSH_MTX and

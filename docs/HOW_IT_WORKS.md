@@ -231,10 +231,11 @@ a console can join. The design is in [P3_Multiplayer/P3_STATUS.md](P3_Multiplaye
   melonDS for the same work ([PERF_LEDGER.md](PERF_LEDGER.md)).
 - **Scripted runs.** Test builds can walk the menus and play matches with CPU players on their own. Scripts drive them
   through melonDS's GDB connection and read counters from the game's memory: frame cost, free heap, failures.
-- **A stability matrix,** run on the final code: the 1P Game, Training and the bonus stages with every fighter; 5- and
-  30-minute four-player matches with every item; 50 rematch laps; random matches; wireless sessions of 2, 3 and 4
-  consoles; and stress runs with 16 KB less memory and slow SD cards. 0 crashes, freezes or desyncs
-  ([STABILITY_AUDIT.md](STABILITY_AUDIT.md)).
+- **A stability matrix** before every release. In December 2026: the 1P Game, Training and the bonus stages with every
+  fighter; 3- and 30-minute four-player matches with every item; 12 matches in a row through the menus; wireless
+  sessions of 2, 3 and 4 consoles, also with every tenth packet lost and with consoles that had played different
+  things before. 0 crashes, freezes or desyncs. October's also had 50 rematch laps, random matches, 16 KB less memory
+  and slow SD cards ([STABILITY_AUDIT.md](STABILITY_AUDIT.md)).
 - **Reproducible builds.** Two different PCs build byte-identical ROMs, and every build is checked against those
   reference hashes.
 
