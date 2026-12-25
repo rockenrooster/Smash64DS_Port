@@ -24,6 +24,7 @@
 #include <sys/objdef.h>
 #include <sys/objman.h>
 #include <nds/nds_ftpublic.h>
+#include <nds/nds_p4.h>
 #include <nds/nds_startup.h>
 
 /* THE COMPILE SEAM, and it is the whole reason this flag had never been built.
@@ -58,15 +59,9 @@ GObj *ftParamGetPlayerNumGObj(s32 player_num);
 #define DObjGetStruct(gobj) ((DObj *)(gobj)->obj)
 #endif
 
-/* ft/ftcommondata.c is NOT compiled in this port -- `nm` finds no
- * dFTCommonDataPublicFighterCallFGMs in the shipping ELF -- so the crowd
- * actor's one data dependency is supplied here, transcribed from
- * `decomp/BattleShip-main/decomp/src/ft/ftcommondata.c:113-142` entry for
- * entry. Twenty-six entries: twelve fighters in fkind order, a VoiceEnd hole,
- * Giant Mario, then twelve more VoiceEnd. Only Mario (609) and Fox (605) are
- * reachable in P1 and only those two are packed; every other row resolves to a
- * cue the pack does not carry, which fails closed and is silent. */
-u16 dFTCommonDataPublicFighterCallFGMs[26] = {
+/* ft/ftcommondata.c:113's table, by fkind: ft/ftcommondata.c is not compiled in
+ * this port. The twenty-seventh entry is Giant DK's. */
+u16 dFTCommonDataPublicFighterCallFGMs[nFTKindEnumCount] = {
     nSYAudioVoicePublicMario,
     nSYAudioVoicePublicFox,
     nSYAudioVoicePublicDonkey,
@@ -93,7 +88,25 @@ u16 dFTCommonDataPublicFighterCallFGMs[26] = {
     nSYAudioFGMVoiceEnd,
     nSYAudioFGMVoiceEnd,
     nSYAudioFGMVoiceEnd,
+    nSYAudioFGMVoiceEnd,
 };
+
+/* What the crowd shouts for him. A new fighter runs on his parent's fkind, and
+ * the crowd shouted the parent's name: "Fox" for Falco and Palutena. His own
+ * chant stands in his table (Remix's crowd_chant_fgm). */
+static const u16 *ndsFtPublicCallFGMs(GObj *fighter_gobj)
+{
+    static u16 row[ARRAY_COUNT(dFTCommonDataPublicFighterCallFGMs)];
+    const FTStruct *fp = ftGetStruct(fighter_gobj);
+    const NDSP4Fighter *f = ndsP4Fighter(ndsP4Content(fp));
+
+    if ((f == NULL) || (f->present == NULL) || ((u32)fp->fkind >= ARRAY_COUNT(row)))
+    {
+        return dFTCommonDataPublicFighterCallFGMs;
+    }
+    row[fp->fkind] = f->present->crowd_chant_fgm;
+    return row;
+}
 
 /* The dash-run damage proof used to live inside the stub that stood here, so
  * its counters would have died with the stub. It is a port-side recorder now
@@ -147,7 +160,12 @@ static void ndsFtPublicStopFGM(alSoundEffect *sfx)
 #define ftPublicTryStartCall battleship_ftPublicTryStartCall
 #define ftPublicProcUpdate battleship_ftPublicProcUpdate
 
+/* ftPublicTryStartCall's one read of the table. */
+#define dFTCommonDataPublicFighterCallFGMs (ndsFtPublicCallFGMs(fighter_gobj))
+
 #include "../../decomp/BattleShip-main/decomp/src/ft/ftpublic.c"
+
+#undef dFTCommonDataPublicFighterCallFGMs
 
 #undef ftPublicMakeActor
 #undef ftPublicCommonCheck
