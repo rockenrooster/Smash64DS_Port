@@ -72,9 +72,9 @@ typedef struct NDSFxItem
 } NDSFxItem;
 
 /* The colours and the blend mode a list of `owner`'s inherits
- * (ndsRendererAdapterEntryEffectSeedStats). Until 2026-12-25 a weapon's had none
- * and was solid: Kirby's Final Cutter wave, 80 % on the N64, and the blade of
- * Link's spin, whose colours fade. */
+ * (ndsRendererAdapterEntryEffectSeedStats). The weapons that have no mode of
+ * their own, Kirby's Final Cutter wave and the blade of Link's spin, set an alpha
+ * compare, which alone makes ndsRendererHardwareAlpha read their alpha. */
 static inline u32 ndsFxOtherMode(const GObj *owner, u32 head)
 {
     if (sNdsRendererAdapterEffectSubmitActive == FALSE)
