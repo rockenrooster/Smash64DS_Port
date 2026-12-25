@@ -704,6 +704,15 @@ static void ndsMenuShellModeSelectPlayBgm(void)
 
 void ndsMenuShellRunModeSelect(void)
 {
+    const u32 prev = gSCManagerSceneData.scene_prev;
+
+    /* mnModeSelectInitVars, mnmodeselect.c:663: the cursor starts on the entry
+     * the player comes back from. The static alone cannot remember it: a battle
+     * borrows the memory it lies in, and after every match the cursor stood on
+     * 1P GAME (until 2026-12-25). */
+    sMenuModeCursor = (prev == (u32)nSCKindVSMode) ? NDS_MENU_MODE_VS :
+        ((prev == (u32)nSCKindOption) ? NDS_MENU_MODE_OPTION :
+         ((prev == (u32)nSCKindData) ? NDS_MENU_MODE_DATA : NDS_MENU_MODE_1P));
     ndsMenuShellModeSelectPlayBgm();
     ndsMenuShellRun(NDS_MENU_SHELL_SCREEN_MODE);
 }
