@@ -98,8 +98,10 @@ void ndsBaseGcPlayMObjMatAnim(MObj *mobj);
  * starts one tick late. Outside a battle the word is 1 (the source rate).
  * Exceptions keep the source rate: the one-shot costume bake
  * (lbCommonAddMObjForFighterPartsDObj, src/port/reloc_backend_source_shims.c),
- * which removes its AObjs right after its play, and Yoshi's Island's clouds,
- * whose MObj `anim_wait` gryoster.c reads to make cloud lines solid. */
+ * which removes its AObjs right after its play, Yoshi's Island's clouds,
+ * whose MObj `anim_wait` gryoster.c reads to make cloud lines solid, and the
+ * small shock spark, which ends by its MObj's `anim_frame`
+ * (battleship_efmanager.c). */
 volatile u32 gNdsMObjTickMul __attribute__((used, section(".data"))) = 1u;
 
 /* speed * mul; exact for mul 2 on a normal speed (one exponent step). */
@@ -188,7 +190,7 @@ void ndsGcParseMObjMatAnimJointNow(MObj *mobj)
  *     value = vb·(2t³-3t²+1) + vt·(3t²-2t³) + rb·L·(1-t)² + rt·L·(t²-t)
  *
  * so this is a change of *representation*, not of the curve. What differs from
- * the original is rounding: Q12 truncation instead of MIPS single-precision at
+ * the original is rounding: fixed point instead of MIPS single-precision at
  * every step. `PROJECT_GOAL.md` requires mechanical equivalence and lists
  * "fixed-point replacements" as an allowed technique; it does not require bit
  * exactness. The Task 9 state hash asserts the stronger property and is expected
@@ -272,24 +274,18 @@ volatile u32 gNdsCubicEvals;
  * bound can never be measured against stale code. Do not put anything between
  * the markers that needs a DS header. */
 
-/* Two fixed-point scales, and the split is what makes the bound affordable.
+/* The scale follows the values (2026-12-25). Since every other joint track is
+ * stored in fixed point (`ndsOATrackQ`), this kernel serves a path's alone: a
+ * place along it, 0 to 1, whose speed is a thousandth a tick. With values and
+ * rates in Q12, Sector Z's Arwing left at 0.00122 a tick where its script says
+ * 0.00114 and flew up to 460 units ahead of its place or behind it. So the
+ * largest of the four terms -- a rate counts with its length -- gets 29 bits,
+ * whatever it measures.
  *
- * `NDS_CUBIC_VF` (12) holds joint VALUES. Their own quantum lands straight in
- * the result, so 1/4096 of a radian or a world unit is already far finer than
- * anything gameplay can see.
- *
- * `NDS_CUBIC_BF` (16) holds the four Hermite BASIS terms. Two of them carry a
- * factor of `length`, so their quantum reaches the result multiplied by
- * L*|rate| -- the curve's steepness in value units per t. At Q12 that amplifier
- * put a 60-unit translation crossed in 13 frames 0.107 units off the float
- * original, measured by `check_cubic_error_bound.py`. Four more bits divide
- * that by 16 and cost two 32x32->64 multiplies (SMULL, one instruction each).
- *
- * They are the Q-form scales under their original names: the whole point of
- * Requirement 4 is that the AObj now STORES what this kernel used to convert. */
-#define NDS_CUBIC_VF NDS_AQ_VF
-#define NDS_CUBIC_BF NDS_AQ_BF
-#define NDS_CUBIC_BONE NDS_AQ_BONE
+ * `NDS_CUBIC_BF` (26) holds the four Hermite BASIS terms: `t` may reach 2, and
+ * then the largest is 5. */
+#define NDS_CUBIC_BF 26
+#define NDS_CUBIC_BONE (1 << NDS_CUBIC_BF)
 
 /* (a * b) -> Q`bits` in one integer multiply, without `__aeabi_fmul`.
  *
@@ -398,77 +394,72 @@ static inline s32 ndsF32MulToFixed(f32 a, f32 b, s32 bits)
  * `ndsAnimClamp64` moved to `nds_anim_fixed.h` (P2-2p6) with the field
  * kernel; the saturation reasoning is kept beside them there. */
 
+/* The exponent of a power of two above |v|, far below any other for 0. */
+static inline s32 ndsF32Above(f32 v)
+{
+    const s32 exp = (s32)((ndsAnimFloatBits(v) >> 23) & 0xffu);
+
+    return (exp != 0) ? (exp - 126) : -1000;
+}
+
 static NDS_CUBIC_ATTR f32 ndsCubicValueFixed(const AObj *aobj)
 {
-    /* The one unavoidable real multiply: `length` advances every tick, so `t`
-     * cannot be carried across evaluations.
-     *
-     * Route bit 1 selects the pre-cut form -- a soft-float multiply followed by
-     * a separate convert -- so the fused version can be priced on this same
-     * binary. The route test is a register `tst` present in both arms, so it
-     * cancels out of the difference; it does mean the lab ROM's fused arm is
-     * marginally slower than the shipped one, which is the accepted cost. */
-    s32 t = ndsAnimClamp(NDS_ANIM_CUT_ON(2u) ?
-        ndsF32MulToFixed(aobj->length, aobj->length_invert,
-                           NDS_CUBIC_BF) :
-        ndsAnimF32ToFixed(aobj->length * aobj->length_invert, NDS_CUBIC_BF),
-        NDS_AQ_T_MAX);
-    s32 length_q = ndsAnimClamp(
-        ndsAnimF32ToFixed(aobj->length, NDS_CUBIC_VF), NDS_AQ_LEN_MAX);
+    const s32 length_above = ndsF32Above(aobj->length);
+    const s32 rate_base_above = ndsF32Above(aobj->rate_base) + length_above;
+    const s32 rate_target_above =
+        ndsF32Above(aobj->rate_target) + length_above;
+    s32 above = ndsF32Above(aobj->value_base);
+    s32 bits;
+    s32 t;
     s32 t2;
     s32 t3;
-    s32 omt2;
-    s32 tmt;
-    s32 h_vb;
     s32 h_vt;
-    s32 h_rb;
-    s32 h_rt;
     s64 acc;
 
+    NDS_DIAG(gNdsCubicEvals++);
+    if (above < ndsF32Above(aobj->value_target))
+    {
+        above = ndsF32Above(aobj->value_target);
+    }
+    if (above < rate_base_above)
+    {
+        above = rate_base_above;
+    }
+    if (above < rate_target_above)
+    {
+        above = rate_target_above;
+    }
+    if (above < -64)
+    {
+        return 0.0F;
+    }
+    bits = 29 - above;
+
+    /* `length` advances every tick, so `t` cannot be carried across
+     * evaluations. */
+    t = ndsAnimClamp(ndsF32MulToFixed(aobj->length, aobj->length_invert,
+                                      NDS_CUBIC_BF), 2 * NDS_CUBIC_BONE);
     /* NDS_AQ_OPAQUE (nds_anim_fixed.h): keeps each product a single
      * SMULL/SMLAL instead of the 64 x 64 sequence GCC emits once it has proved
      * the truncations below are no-ops. Values unchanged. */
     NDS_AQ_OPAQUE(t);
-    NDS_AQ_OPAQUE(length_q);
-    /* t is Q16 and normally in [0,1], so t*t reaches 2^32 and needs the 64-bit
-     * product. Every requantising shift rounds rather than truncates. */
     t2 = (s32)((((s64)t * t) + (NDS_CUBIC_BONE / 2)) >> NDS_CUBIC_BF);
     NDS_AQ_OPAQUE(t2);
     t3 = (s32)((((s64)t2 * t) + (NDS_CUBIC_BONE / 2)) >> NDS_CUBIC_BF);
     NDS_AQ_OPAQUE(t3);
-    /* (1-t)^2 == 1 - 2t + t^2 exactly, so reuse t2 instead of squaring (1-t).
-     * Cheaper by a multiply AND a shift, and it deletes that rounding step
-     * rather than merely rounding it -- which matters because near t=1 the
-     * square is small and a truncated one loses most of its significance. */
-    omt2 = (t2 - (2 * t)) + NDS_CUBIC_BONE;
-    tmt = t2 - t;
-    h_vb = ((2 * t3) - (3 * t2)) + NDS_CUBIC_BONE;
     h_vt = (3 * t2) - (2 * t3);
-    NDS_AQ_OPAQUE(omt2);
-    NDS_AQ_OPAQUE(tmt);
-    /* These two carry a factor of `length`, which is unbounded, so they are the
-     * only places that need a wider intermediate for range as well as rounding.
-     * Q12 value x Q16 basis, shifted by VF, is Q16 again. SMULL/SMLAL make a
-     * 32x32->64 on ARM9 a single instruction; it is the 64-bit ADDS/ADCS chains
-     * that arm A paid for, and there are none left here. */
-    h_rb = (s32)((((s64)length_q * omt2) + (1 << (NDS_CUBIC_VF - 1))) >>
-        NDS_CUBIC_VF);
-    h_rt = (s32)((((s64)length_q * tmt) +
-        (1 << (NDS_CUBIC_VF - 1))) >> NDS_CUBIC_VF);
-    NDS_AQ_OPAQUE(h_vb);
     NDS_AQ_OPAQUE(h_vt);
-    NDS_AQ_OPAQUE(h_rb);
-    NDS_AQ_OPAQUE(h_rt);
-    /* Q12 x Q16 = Q28 in the accumulator, shifted back to Q12 at the end. */
-    acc = (s64)ndsAnimF32ToFixed(aobj->value_base, NDS_CUBIC_VF) * h_vb;
-
-    NDS_DIAG(gNdsCubicEvals++);
-    acc += (s64)ndsAnimF32ToFixed(aobj->value_target, NDS_CUBIC_VF) * h_vt;
-    acc += (s64)ndsAnimF32ToFixed(aobj->rate_base, NDS_CUBIC_VF) * h_rb;
-    acc += (s64)ndsAnimF32ToFixed(aobj->rate_target, NDS_CUBIC_VF) * h_rt;
+    acc = (s64)ndsAnimF32ToFixed(aobj->value_base, bits) *
+        (NDS_CUBIC_BONE - h_vt);
+    acc += (s64)ndsAnimF32ToFixed(aobj->value_target, bits) * h_vt;
+    /* (1-t)^2 == 1 - 2t + t^2 exactly, so t2 serves instead of another
+     * square, and near t = 1 loses nothing of a small one. */
+    acc += (s64)ndsF32MulToFixed(aobj->rate_base, aobj->length, bits) *
+        ((t2 - (2 * t)) + NDS_CUBIC_BONE);
+    acc += (s64)ndsF32MulToFixed(aobj->rate_target, aobj->length, bits) *
+        (t2 - t);
     return ndsAnimFixedToF32(
-        (s32)((acc + (NDS_CUBIC_BONE / 2)) >> NDS_CUBIC_BF),
-        NDS_CUBIC_VF);
+        ndsAnimClamp64((acc + (NDS_CUBIC_BONE / 2)) >> NDS_CUBIC_BF), bits);
 }
 
 /* Requirement 4. The same three curves over an AObj that is ALREADY fixed point.
@@ -1064,17 +1055,21 @@ void gcParseDObjAnimJoint(DObj *dobj)
                     if (payload_u != 0u)
                     {
                         /* (target - base) / payload, Q16, the magnitude
-                         * rounded to nearest (the fighter parser's). */
-                        s32 d = (ndsAQLoad(a->value_target) -
-                                 ndsAQLoad(a->value_base))
-                                    << (NDS_AQ_RF - NDS_AQ_VF);
-                        u32 h = payload_u >> 1;
-                        s32 r = (d < 0) ?
-                            -(s32)ndsOADivide((u32)(-d) + h, payload_u,
-                                              whole) :
-                            (s32)ndsOADivide((u32)d + h, payload_u, whole);
+                         * rounded to nearest (the fighter parser's). The
+                         * whole Q12 part first: a way shifted to Q16 before
+                         * the division holds 32,767 units, and in Sector Z
+                         * ships fly 46,000 in one line. Until 2026-12-25 two
+                         * of them flew the other way. */
+                        const s32 d = ndsAQLoad(a->value_target) -
+                            ndsAQLoad(a->value_base);
+                        const u32 way = (d < 0) ? (0u - (u32)d) : (u32)d;
+                        const u32 q12 = ndsOADivide(way, payload_u, whole);
+                        const u32 rest = way - (q12 * payload_u);
+                        const s32 r = (s32)((q12 << (NDS_AQ_RF - NDS_AQ_VF)) +
+                            ndsOADivide((rest << (NDS_AQ_RF - NDS_AQ_VF)) +
+                                        (payload_u >> 1), payload_u, whole));
 
-                        a->rate_base = ndsAQStore(r);
+                        a->rate_base = ndsAQStore((d < 0) ? -r : r);
                     }
                     else if (was_linear == 0u)
                     {
