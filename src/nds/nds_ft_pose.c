@@ -94,12 +94,13 @@ typedef struct NdsFtPoseWram
         s32 due[nFTPartsJointNumMax];
         NdsFtPoseJoint joints[nFTPartsJointNumMax];
     } clock[NDS_ARM9_WRAM_POSE_SLOTS];
+    NdsFtPoseOldTarget old[NDS_ARM9_WRAM_POSE_SLOTS][NDS_FT_POSE_OLD_TARGETS];
 } NdsFtPoseWram;
 _Static_assert(NDS_FT_POSE_FIGHTERS <= NDS_ARM9_WRAM_POSE_SLOTS,
                "one WRAM pose slot per pose fighter");
 _Static_assert(sizeof(NdsFtPoseWram) <=
                    NDS_ARM9_WRAM_POSE_SLOTS * NDS_ARM9_WRAM_POSE_SLOT_BYTES,
-               "the pose slots' joints and tracks fit their WRAM");
+               "the pose slots' joints, tracks and targets fit their WRAM");
 _Static_assert((sizeof(NdsFtPoseTracks) % NDS_FT_POSE_TRACKS_ALIGN) == 0u,
                "the next pose slot's tracks are aligned too");
 
@@ -278,6 +279,7 @@ static NdsFtPose *ndsFtPoseOpen(GObj *gobj, u32 count)
         {
             pose->gobj = gobj;
             pose->common_attr = NULL;
+            pose->old_count = 0u;
             pose->stale_kinds[0] = pose->stale_kinds[1] = 0xffffffffu;
             pose->body_evaluated = 1u;
             ndsFtPoseClear(pose);
@@ -336,6 +338,7 @@ static NdsFtPose *ndsFtPoseOpen(GObj *gobj, u32 count)
         pose->tracks = &wram->tracks[pose - sNdsFtPose];
         pose->due = wram->clock[pose - sNdsFtPose].due;
         pose->joints = wram->clock[pose - sNdsFtPose].joints;
+        pose->old = wram->old[pose - sNdsFtPose];
     }
     else
     {
@@ -344,15 +347,18 @@ static NdsFtPose *ndsFtPoseOpen(GObj *gobj, u32 count)
         pose->due = syTaskmanMalloc(sizeof(s32) * capacity, 0x4u);
         pose->joints = syTaskmanMalloc(sizeof(NdsFtPoseJoint) * capacity,
                                        0x4u);
+        pose->old = syTaskmanMalloc(
+            sizeof(NdsFtPoseOldTarget) * NDS_FT_POSE_OLD_TARGETS, 0x4u);
     }
     if ((pose->tracks == NULL) || (pose->due == NULL) ||
-        (pose->joints == NULL))
+        (pose->joints == NULL) || (pose->old == NULL))
     {
         pose->tracks = NULL;
         return NULL;
     }
     pose->gobj = gobj;
     pose->common_attr = NULL;
+    pose->old_count = 0u;
     pose->heap_generation = gNdsTaskmanHeapGeneration;
     pose->capacity = (u8)capacity;
     pose->stale_kinds[0] = pose->stale_kinds[1] = 0xffffffffu;
@@ -681,6 +687,32 @@ ndsFtPoseListJoints(NdsFtPose *pose, const FTStruct *fp, DObj *root)
     return TRUE;
 }
 
+/* What the clip bound now has told the kept tracks last (NdsFtPoseOldTarget). One
+ * that it does not name keeps what it had, over any number of clips. */
+static void __attribute__((noinline, cold))
+ndsFtPoseKeepTargets(NdsFtPose *pose)
+{
+    const NdsFtPoseJoint *const end = pose->joints + pose->entry_count;
+    u32 k;
+
+    for (k = 0u; k < pose->old_count; k++)
+    {
+        NdsFtPoseOldTarget *old = &pose->old[k];
+        const NdsFtPoseJoint *joint = pose->joints;
+
+        while ((joint != end) && (joint->joint_id != old->joint_id))
+        {
+            joint++;
+        }
+        if ((joint != end) &&
+            (joint->slot_of_track[old->track] != NDS_FT_POSE_NO_SLOT))
+        {
+            old->target = pose->tracks->track[
+                joint->slot_of_track[old->track]].value_target;
+        }
+    }
+}
+
 sb32 __attribute__((noinline, target("arm"), optimize("O2")))
 ndsFtPoseBindTree(DObj *root, void **figatree, const u8 *base, u32 size,
                   const u32 *image, f32 anim_frame)
@@ -700,6 +732,10 @@ ndsFtPoseBindTree(DObj *root, void **figatree, const u8 *base, u32 size,
             gNdsFtPoseBindFull++;
             return FALSE;
         }
+    }
+    if (pose->old_count != 0u)
+    {
+        ndsFtPoseKeepTargets(pose);     /* before its tracks are handed out again */
     }
     if ((pose->listed != 0u) && (fixed != 0u) &&
         (pose->joints[0].dobj == root) && (pose->common_attr == fp->attr))
@@ -978,34 +1014,56 @@ s32 __attribute__((noinline, cold)) ndsFtPoseRecipSlow(u32 n)
     return ndsFtAnimRecipQ30(n);
 }
 
-/* A track's first value key in a clip reads the source AObj's old target
- * (ftanim.c: value_base = value_target), and the source's AObj outlives the
- * clip that made it; the engine's slot starts at 0. No BattleShip clip's first
- * key carries a payload (all 1,736 AObj16 files, 2026-10-12), so none reads
- * that base, but 46 Remix clips do: Sheik's neutral special begins her hip's
- * scale X/Z on a 7-frame line, and from 0 the hip was singular -- the hurtbox
- * inversion's own infinite loop (gmcollision.c:256, "zero div in
- * gcSetInvMatrix()"), a frozen match on Sector Z. The joint's pose float is
- * what the previous clip left there: its old target wherever that clip ended
- * its segment. Rotation and scale only; a translate-scaled fighter's float is
- * not the track's value. */
+/* The base of a track's first value key in a clip, where that key brings frames:
+ * the source AObj's old target (ftanim.c: value_base = value_target; include/nds/
+ * nds_ft_pose.h, "the targets that outlive a clip").
+ *
+ * Until 2026-12-25 it was the joint's float in every case, taken for what the last
+ * clip had left there. But a status change puts the joints back to their rest
+ * before it binds the next clip (ft/ftmain.c:4655), so Marth's, Roy's and Ike's
+ * capes jumped there at the start of idle, walks, falls and most attacks. It is
+ * still what a track gets the first time it is asked for, when nobody has kept its
+ * target. 0, the source's fresh AObj, would do for a cape, but Sheik's neutral
+ * special begins her hip's scale X/Z so, and from 0 the hip was singular -- the
+ * hurtbox inversion's own infinite loop (gmcollision.c:256, "zero div in
+ * gcSetInvMatrix()"), a frozen match on Sector Z. Rotation and scale only: a
+ * translate-scaled fighter's float is not the track's value, and there it is 0. */
 s32 __attribute__((noinline, cold))
-ndsFtPoseSeedBase(const DObj *dobj, u32 i, s32 target)
+ndsFtPoseSeedBase(NdsFtPose *pose, const NdsFtPoseJoint *joint, u32 i)
 {
-    s32 q;
+    s32 q = 0;
+    u32 k;
 
-    if ((i >= 3u) && (i <= 6u))
+    for (k = 0u; k < pose->old_count; k++)
     {
-        return target;
+        if ((pose->old[k].joint_id == joint->joint_id) &&
+            (pose->old[k].track == i))
+        {
+            return pose->old[k].target;
+        }
     }
-    q = ndsAnimF32ToFixed(*(const f32 *)(const void *)
-                            ((const u8 *)dobj + sNdsFtPoseStoreOffset[i]),
-                        NDS_AQ_VF);
-    if (sNdsFtPoseShiftVal[i] != 0u)
+    if ((i < 3u) || (i > 6u))
     {
-        q = (q + (1 << (sNdsFtPoseShiftVal[i] - 1u))) >> sNdsFtPoseShiftVal[i];
+        q = ndsAnimF32ToFixed(*(const f32 *)(const void *)
+                                ((const u8 *)joint->dobj +
+                                 sNdsFtPoseStoreOffset[i]),
+                              NDS_AQ_VF);
+        if (sNdsFtPoseShiftVal[i] != 0u)
+        {
+            q = (q + (1 << (sNdsFtPoseShiftVal[i] - 1u))) >>
+                sNdsFtPoseShiftVal[i];
+        }
+        q = (q > 32767) ? 32767 : ((q < -32768) ? -32768 : q);
     }
-    return (q > 32767) ? 32767 : ((q < -32768) ? -32768 : q);
+    if ((k < NDS_FT_POSE_OLD_TARGETS) && (pose->seeks == 0u) &&
+        (joint->joint_id != 0u))
+    {
+        pose->old[k].target = (s16)q;
+        pose->old[k].joint_id = joint->joint_id;
+        pose->old[k].track = (u8)i;
+        pose->old_count = (u8)(k + 1u);
+    }
+    return q;
 }
 
 /* Linear's Q16 rate: two Q12 integers divided, magnitude rounded to nearest,
@@ -1091,6 +1149,7 @@ ndsFtPosePlaceOfStill(NdsFtPose *pose)
                 continue;
             }
             *tracks->track[slot].dst = value;
+            ndsFtPoseKeepTargets(pose);
             set->turn &= ~bit;
             set->other &= ~bit;
             set->fixed &= ~bit;
@@ -1245,6 +1304,7 @@ ndsFtPoseMakeKeys(NdsFtPose *pose, u32 e, const AObjEvent16 *from,
             made[k >> 5] |= 1u << (k & 31u);
         }
     }
+    pose->seeks = 1u;
     for (; k < count; k++)
     {
         if (((made[k >> 5] >> (k & 31u)) & 1u) != 0u)
@@ -1261,6 +1321,7 @@ ndsFtPoseMakeKeys(NdsFtPose *pose, u32 e, const AObjEvent16 *from,
                                    (1 << NDS_AQ_LF))));
         }
     }
+    pose->seeks = 0u;
     keys->count = keys->named = keys->lengths = keys->slopes = 0u;
 }
 
@@ -2381,7 +2442,10 @@ void ndsFtPoseLeave(const GObj *gobj)
     {
         ndsFtTrailSettle(gobj);
     }
-    if ((pose != NULL) && (pose->extras != 0u))
+    /* (Forgo drops commands that wait for a look; the kept targets need them.) */
+    if ((pose != NULL) &&
+        ((pose->extras != 0u) ||
+         ((pose->old_count != 0u) && (pose->late != 0u))))
     {
         ndsFtPoseSettleUp(pose);
     }

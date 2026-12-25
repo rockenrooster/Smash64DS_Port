@@ -48,7 +48,7 @@ void ndsP4AnimLocksRestNow(FTStruct *fp);
 WRAM = '''#pragma once
 extern unsigned char sWram[];
 #define NDS_ARM9_WRAM_POSE_SLOTS 4u
-#define NDS_ARM9_WRAM_POSE_SLOT_BYTES 4768u
+#define NDS_ARM9_WRAM_POSE_SLOT_BYTES 4848u
 #define NDS_ARM9_WRAM_POSE_BASE sWram
 '''
 DRIVER = r'''
@@ -58,7 +58,7 @@ DRIVER = r'''
 #include <nds/nds_ft_pose.h>
 #include <nds/nds_anim_fixed.h>
 #define JOINTS %d
-unsigned char sWram[4 * 4768] __attribute__((aligned(256)));
+unsigned char sWram[4 * 4848] __attribute__((aligned(256)));
 volatile u32 gNdsTaskmanHeapGeneration = 1, gNdsCubicSaturations, gNdsObjAnimRunawayCount, gNdsObjAnimRunawayMask,
     gNdsObjAnimRunawayScript, gNdsObjAnimRunawayOpcode;
 u32 gNdsAnimLandings;
