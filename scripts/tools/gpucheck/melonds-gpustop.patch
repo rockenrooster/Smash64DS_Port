@@ -1,0 +1,233 @@
+diff --git a/src/GPU3D.cpp b/src/GPU3D.cpp
+index e28276d4..9d0442fb 100644
+--- a/src/GPU3D.cpp
++++ b/src/GPU3D.cpp
+@@ -144,6 +144,7 @@ const u8 CmdNumParams[256] =
+ };
+ 
+ #include "GXCheck.h"
++#include "GXStop.h"
+ 
+ void MatrixLoadIdentity(s32* m);
+ 
+@@ -572,6 +573,19 @@ void GPU3D::DoSavestate(Savestate* file) noexcept
+ 
+ void GPU3D::SetEnabled(bool geometry, bool rendering) noexcept
+ {
++    GXStop::Stopper& stop = GXStop::Stop();
++    if (stop.Done && !geometry)
++    {
++        if (stop.Is("shifted")) ExecParamCount = 0;
++        stop.WasOff |= stop.Is("power") || (stop.Is("halves") && !rendering);
++    }
++    else if (stop.Stopped && stop.WasOff)
++    {
++        CmdFIFO.Clear(); CmdPIPE.Clear(); CmdStallQueue.Clear();
++        NumCommands = NumPushPopCommands = NumTestCommands = ExecParamCount = 0;
++        NDS.GXFIFOUnstall();
++        stop.Goes(NDS);
++    }
+     GeometryEnabled = geometry;
+     RenderingEnabled = rendering;
+ 
+@@ -1688,6 +1702,7 @@ void GPU3D::VecTest(u32 param) noexcept
+ 
+ void GPU3D::CmdFIFOWrite(const CmdFIFOEntry& entry) noexcept
+ {
++    GXStop::Stop().Entry(NDS, entry.Command);
+     if (CmdFIFO.IsEmpty() && !CmdPIPE.IsFull())
+     {
+         CmdPIPE.Write(entry);
+@@ -1702,6 +1717,7 @@ void GPU3D::CmdFIFOWrite(const CmdFIFOEntry& entry) noexcept
+ 
+             CmdStallQueue.Write(entry);
+             NDS.GXFIFOStall();
++            GXStop::Stop().Full(NDS);
+             return;
+         }
+ 
+@@ -2381,6 +2397,12 @@ void GPU3D::FinishWork(s32 cycles) noexcept
+ 
+ void GPU3D::Run() noexcept
+ {
++    if (GXStop::Stop().Stopped)
++    {
++        GXStat |= (1<<27);
++        Timestamp = std::max(NDS.ARM9Timestamp, NDS.DMA9Timestamp) >> NDS.ARM9ClockShift;
++        return;
++    }
+     if (!GeometryEnabled || FlushRequest ||
+         (CmdPIPE.IsEmpty() && !(GXStat & (1<<27))))
+     {
+@@ -2394,7 +2416,7 @@ void GPU3D::Run() noexcept
+ 
+     if (CycleCount <= 0)
+     {
+-        while (CycleCount <= 0 && !CmdPIPE.IsEmpty())
++        while (CycleCount <= 0 && !CmdPIPE.IsEmpty() && !GXStop::Stop().Stands(NDS))
+         {
+             if (NumPushPopCommands == 0) GXStat &= ~(1<<14);
+             if (NumTestCommands == 0)    GXStat &= ~(1<<0);
+@@ -2543,6 +2565,7 @@ void GPU3D::VBlank() noexcept
+ 
+ void GPU3D::VCount215(GPU& gpu) noexcept
+ {
++    GXStop::Stop().Refresh(NDS);
+     static GXCheck::Textures textures;
+     static GXCheck::Banks banks;
+     if (textures.File) textures.Look(RenderPolygonRAM.data(), RenderNumPolygons, gpu, NDS);
+@@ -2736,6 +2759,7 @@ u32 GPU3D::Read32(u32 addr) noexcept
+             Run();
+ 
+             u32 fifolevel = CmdFIFO.Level();
++            GXStop::Stop().Taken = fifolevel;
+ 
+             return GXStat |
+                    ((PosMatrixStackPointer & 0x1F) << 8) |
+@@ -2945,6 +2969,15 @@ void GPU3D::Write32(u32 addr, u32 val) noexcept
+         return;
+ 
+     case 0x04000600:
++        if (GXStop::Stopper& stop = GXStop::Stop(); stop.Stopped && (val & (1<<29)) && !stop.Is("dead") && !stop.Is("power") && !stop.Is("halves"))
++        {
++            CmdFIFO.Clear(); CmdPIPE.Clear(); CmdStallQueue.Clear();
++            NumPushPopCommands = NumTestCommands = 0;
++            if (stop.Is("clear")) NumCommands = ExecParamCount = 0;
++            NDS.GXFIFOUnstall();
++            CheckFIFODMA();
++            if (!stop.Is("empties")) stop.Goes(NDS);
++        }
+         if (val & 0x8000)
+         {
+             GXStat &= ~0x8000;
+diff --git a/src/GXStop.h b/src/GXStop.h
+new file mode 100644
+index 00000000..6b18f66c
+--- /dev/null
++++ b/src/GXStop.h
+@@ -0,0 +1,125 @@
++// A 3D engine that stops, as a console's may and no emulator's does (scripts/tools/gpucheck/README.md).
++//
++//   MELONDS_GXSTOP=HOW,PICTURE[,COMMANDS]
++//       At the first refresh at which the program's own counter has reached PICTURE the engine carries out so many commands
++//       more (300) and then no other. Its queue goes on taking words until it is full. HOW:
++//       dead      for good (GBATEK, SWAP_BUFFERS: a polygon that lacks a corner)
++//       empties   for good, but GXSTAT bit 29 empties the queue
++//       clear     until that bit is written; the command it was reading is forgotten
++//       shifted   as clear, but the numbers it had read of that command stay and shift those of the next, until POWCNT1 bit 3 was off
++//       power     until that bit has gone off and on
++//       halves    until the bits 2 and 3 have been off together
++//   MELONDS_GXSTOP_COUNTER=HEX        the word that counts the program's pictures
++//   MELONDS_GXSTOP_SCENE=HEX[,N]      the byte that has the program's scene, for the log; with N, PICTURE counts the refreshes since
++//                                     it became N instead
++//   MELONDS_GXSTOP_LOG=FILE           a line at every event and one a second: what, refresh, swaps since the last line, counter,
++//                                     scene, places taken in the queue. "halted": the processor stands at the full queue of a stopped engine
++//   MELONDS_GXSTOP_QUEUE=FILE         by scene, how many of the queue's 256 places a dead engine would have had taken when the program
++//                                     noticed. It notices when it reads GXSTAT or waits for a transfer that does not end
++#ifndef GXSTOP_H
++#define GXSTOP_H
++
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <map>
++
++namespace GXStop
++{
++using namespace melonDS;
++
++struct Stopper
++{
++    char How[16] = "";
++    u32 Picture = 0, Commands = 300, Counter = 0, SceneAt = 0, Scene = 0;
++    bool Armed = false, Stopped = false, Done = false, Halted = false, WasOff = false;
++    u32 Left = 0, InScene = 0, LastFrame = 0, Swaps = 0;
++    FILE* Log = nullptr;
++
++    // Behind a look: places taken, whether a transfer has put the last of them, and the most of each scene.
++    const char* const QueueFile = getenv("MELONDS_GXSTOP_QUEUE");
++    struct Most { u32 Places = 0, Pc = 0, Over = 0; };
++    std::map<u32, Most> Mosts;
++    u32 Taken = 0;
++    bool Transfer = false;
++
++    Stopper()
++    {
++        if (const char* s = getenv("MELONDS_GXSTOP")) sscanf(s, "%15[a-z],%u,%u", How, &Picture, &Commands);
++        if (const char* s = getenv("MELONDS_GXSTOP_COUNTER")) Counter = strtoul(s, nullptr, 16);
++        if (const char* s = getenv("MELONDS_GXSTOP_SCENE")) sscanf(s, "%x,%u", &SceneAt, &Scene);
++        if (const char* s = getenv("MELONDS_GXSTOP_LOG")) Log = fopen(s, "w");
++    }
++    bool Is(const char* how) const { return !strcmp(How, how); }
++
++    u32 SceneNow(NDS& nds) const { return SceneAt ? nds.ARM9.ReadMem(SceneAt, 8) : 0; }
++
++    void Say(NDS& nds, const char* what)
++    {
++        if (!Log) return;
++        fprintf(Log, "%s refresh=%u swaps=%u picture=%u scene=%u queue=%u\n", what, nds.NumFrames, Swaps, Counter ? nds.ARM9.ReadMem(Counter, 32) : 0,
++                SceneNow(nds), nds.GPU.GPU3D.CmdFIFO.Level());
++        fflush(Log);
++        Swaps = 0;
++    }
++
++    // Once a refresh.
++    void Refresh(NDS& nds)
++    {
++        if (nds.NumFrames == LastFrame) return;
++        LastFrame = nds.NumFrames;
++        if (*How && !Armed && !Done)
++        {
++            InScene = (Scene && SceneNow(nds) == Scene) ? InScene + 1 : 0;
++            if (Scene ? InScene >= Picture : Counter && nds.ARM9.ReadMem(Counter, 32) >= Picture) { Armed = true; Left = Commands; }
++        }
++        if (nds.NumFrames % 60) return;
++        Say(nds, Halted ? "halted" : Stopped ? "stopped" : "runs");
++        if (!QueueFile || nds.NumFrames % 600) return;
++        if (FILE* f = fopen(QueueFile, "w"))
++        {
++            for (auto& [scene, m] : Mosts) fprintf(f, "scene=%u places=%u pc=%08X over=%u\n", scene, m.Places, m.Pc, m.Over);
++            fclose(f);
++        }
++    }
++
++    // May it carry out the next command?
++    bool Stands(NDS& nds)
++    {
++        if (Stopped || !Armed) return Stopped;
++        if (Left--) return false;
++        Armed = false;
++        Stopped = Done = true;
++        Say(nds, "STOPS");
++        return true;
++    }
++
++    // An entry on its way into the queue.
++    void Entry(NDS& nds, u8 command)
++    {
++        Swaps += command == 0x50;
++        if (!QueueFile) return;
++        const bool transfer = nds.DMAs[0].Executing || nds.DMAs[1].Executing || nds.DMAs[2].Executing || nds.DMAs[3].Executing;
++        if (!transfer && Transfer && Taken > 240) Taken = 0;        // (it would not have ended: whoever waited for it has noticed)
++        Transfer = transfer;
++        Taken++;
++        if (transfer) return;
++        Most& m = Mosts[SceneNow(nds)];
++        m.Over += Taken > 256;
++        if (Taken > m.Places) { m.Places = Taken; m.Pc = nds.ARM9.R[15] - ((nds.ARM9.CPSR & 0x20) ? 4 : 8); }
++    }
++
++    void Full(NDS& nds)
++    {
++        if (!Stopped || Halted) return;
++        Halted = true;
++        Say(nds, "HALTS THE PROCESSOR");
++    }
++
++    void Goes(NDS& nds) { Stopped = WasOff = false; Say(nds, "GOES ON"); }
++};
++
++static Stopper& Stop() { static Stopper s; return s; }
++}
++
++#endif

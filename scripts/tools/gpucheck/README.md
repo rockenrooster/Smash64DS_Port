@@ -87,6 +87,25 @@ python scripts\tools\gpucheck.py tiles
 
 A dump holds the game's own art: it stays in `builds/`, never in git.
 
+## An engine that stops
+
+`melonds-gpustop.patch`, on top of the other one, lets the 3D engine stop at a chosen picture, as the owner's DS did in
+October 2026 and no emulator does. Its queue goes on taking words, and a processor that writes to the full one stands
+still. What the game has to do then is in `src/nds/nds_gx_engine.c`. To repeat the runs (a gate ROM's match; Results,
+scene 24, of a walk ROM under any runner; its log):
+
+```powershell
+python scripts\tools\gpucheck.py run pg21 mixE-dead mixE:1 --stop dead,600
+python scripts\tools\gpucheck.py env builds\walk-u16\smash64ds.elf builds\gpucheck\results --stop dead,100 --scene 24 | Invoke-Expression
+python scripts\tools\gpucheck.py stopped builds\gpucheck\results\gpucheck.stop
+```
+
+`dead` and `empties` never come back, `clear`, `shifted`, `power` and `halves` do, each by another way (`GXStop.h` in the
+patch). A good run has as many pictures a second behind the stop as before it, and never `HALTS THE PROCESSOR`: 29.9 and
+28.9 for this match on `pg21`, 5.0 on `pg20`, which did not know of it yet. `run` also tells by scene how full the queue
+would have been when the game noticed, in every picture and not only in that of the stop (250 is where the game's own
+tries to wake the engine end).
+
 ## What they do not see
 
 - What the chip does with a word: a clean list can still meet a fault of the hardware.
@@ -109,6 +128,7 @@ cd melonDS-gpucheck
 git checkout 4a1abf61
 git apply <repo>\scripts\tools\calltree\melonds-calltree.patch
 git apply <repo>\scripts\tools\gpucheck\melonds-gpucheck.patch
+git apply <repo>\scripts\tools\gpucheck\melonds-gpustop.patch
 cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_STATIC=ON -DUSE_QT6=OFF -DCMAKE_PREFIX_PATH=<ucrt64>/qt5-static
 cmake --build build -j 8
 ```
