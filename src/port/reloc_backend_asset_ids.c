@@ -1494,12 +1494,6 @@ static void ndsRelocAddStatusBufferFile(u32 token, void *addr)
                           sNdsRelocStatusBufferMax, token, addr);
 }
 
-static void ndsRelocSetStatusBufferFile(u32 token, void *addr)
-{
-    ndsRelocSetStatusNode(sNdsRelocStatusBuffer, &sNdsRelocStatusBufferCount,
-                          sNdsRelocStatusBufferMax, token, addr);
-}
-
 static void ndsRelocSetForceStatusBufferFile(u32 token, void *addr)
 {
     ndsRelocSetStatusNode(sNdsRelocForceStatusBuffer,
