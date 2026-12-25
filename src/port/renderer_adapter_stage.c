@@ -442,6 +442,53 @@ static u32 sNdsRendererAdapterItemOtherModeLValid[NDS_RENDERER_STAGE_DL_HEADS];
 static u32 sNdsRendererAdapterItemOtherModeH[NDS_RENDERER_STAGE_DL_HEADS];
 static u32 sNdsRendererAdapterItemOtherModeHValid[NDS_RENDERER_STAGE_DL_HEADS];
 
+/* What stands on a head while no proc has written a mode of its own: the battle
+ * camera sets both before every layer (gmcamera.c:1055-1062), and a proc that
+ * changes one sets it back behind its model. 0 for the first is read as opaque.
+ * It was 0 for the second too: the pillar of Ness's PK Fire, whose display proc
+ * (itDisplayXLUProcDisplay) sets none, stood there as a solid rectangle until
+ * 2026-12-25. */
+static inline u32 ndsRendererAdapterHeadMode(u32 head)
+{
+    return (head == 1u) ? (G_RM_AA_ZB_XLU_SURF | G_RM_AA_ZB_XLU_SURF2) : 0u;
+}
+
+/* The colours and the mode in front of an effect's list: what its display proc
+ * wrote, and the mode the layer's brackets left. Where the proc set none, the
+ * second head has the camera's and not the last effect's. */
+static void ndsRendererAdapterSeedEffect(NDSRendererStats *stats)
+{
+    if ((sNdsRendererAdapterEffectColorMask & 1u) != 0u)
+    {
+        stats->prim_color = sNdsRendererAdapterEffectPrimColor;
+    }
+    if ((sNdsRendererAdapterEffectColorMask & 2u) != 0u)
+    {
+        stats->env_color = sNdsRendererAdapterEffectEnvColor;
+    }
+    if ((sNdsRendererAdapterEffectOtherModeThisProc == 0u) &&
+        (sNdsRendererAdapterEffectSubmitHead == 1u))
+    {
+        stats->othermode_l = ndsRendererAdapterHeadMode(1u);
+    }
+    else if (sNdsRendererAdapterEffectOtherModeValid != 0u)
+    {
+        stats->othermode_l = sNdsRendererAdapterEffectOtherModeL;
+    }
+}
+
+/* And in front of a weapon's: every weapon's display proc sets the second head
+ * translucent (wpdisplay.c, wpDisplayDrawNormal). */
+static void ndsRendererAdapterSeedWeapon(const GObj *owner, NDSRendererStats *stats)
+{
+    if ((owner != NULL) && (owner->id == nGCCommonKindWeapon) &&
+        (sNdsRendererAdapterItemSubmitActive == FALSE) &&
+        (sNdsRendererAdapterEffectSubmitHead == 1u))
+    {
+        stats->othermode_l = G_RM_AA_XLU_SURF | G_RM_AA_XLU_SURF2;
+    }
+}
+
 /* One G_SETOTHERMODE_L packet folded into the running value, using the same
  * shift/length decode as ndsRendererRecordOtherMode (nds_renderer.c:5869) so
  * the two cannot disagree about what a word means. */
@@ -657,8 +704,8 @@ void ndsRendererAdapterCaptureItemDisplayProcState(void)
         sNdsRendererAdapterItemColorMask[head] = 0u;
         sNdsRendererAdapterItemPrimColor[head] = 0u;
         sNdsRendererAdapterItemEnvColor[head] = 0u;
-        sNdsRendererAdapterItemOtherModeL[head] = 0u;
-        sNdsRendererAdapterItemOtherModeLValid[head] = 0u;
+        sNdsRendererAdapterItemOtherModeL[head] = ndsRendererAdapterHeadMode(head);
+        sNdsRendererAdapterItemOtherModeLValid[head] = (head == 1u) ? 1u : 0u;
         sNdsRendererAdapterItemOtherModeH[head] = 0u;
         sNdsRendererAdapterItemOtherModeHValid[head] = 0u;
         if (ndsRendererAdapterDisplayProcSpanValid(cursor, end) == FALSE)
@@ -717,10 +764,11 @@ static void ndsRendererAdapterSkipItemDisplayProc(sb32 colanim, sb32 xlu,
         sNdsRendererAdapterItemColorMask[head] = set * 2u;
         sNdsRendererAdapterItemPrimColor[head] = 0u;
         sNdsRendererAdapterItemEnvColor[head] = (set != 0u) ? env_color : 0u;
-        sNdsRendererAdapterItemOtherModeL[head] = (set == 0u) ? 0u :
+        sNdsRendererAdapterItemOtherModeL[head] =
+            (set == 0u) ? ndsRendererAdapterHeadMode(head) :
             (head == 0u) ? (G_RM_PASS | G_RM_AA_ZB_OPA_SURF2) :
                            (G_RM_PASS | G_RM_AA_ZB_XLU_SURF2);
-        sNdsRendererAdapterItemOtherModeLValid[head] = set;
+        sNdsRendererAdapterItemOtherModeLValid[head] = (head == 1u) ? 1u : set;
         sNdsRendererAdapterItemOtherModeH[head] = (set != 0u) ? G_CYC_2CYCLE : 0u;
         sNdsRendererAdapterItemOtherModeHValid[head] = set;
     }

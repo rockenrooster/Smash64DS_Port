@@ -1426,7 +1426,7 @@ static u32 ndsRendererNativeStageRunRangeShift(const NDSNativeStageRun *run);
 
 /* What a translucent run asks of its texture's upload, for this run alone: an I
  * tile's intensity as coverage, an IA tile's own alpha (Sector Z: the lights of
- * the Great Fox and the engines of the Arwings, hard discs until 2026-12-25). */
+ * the Great Fox, hard discs until 2026-12-25). */
 static void ndsRendererNativeStageHoldAlpha(u32 held)
 {
     sNdsRendererHardwareIntensityCoverage = held;

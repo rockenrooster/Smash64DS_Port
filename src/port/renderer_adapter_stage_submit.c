@@ -341,23 +341,11 @@ static void __attribute__((noinline)) ndsRendererAdapterSubmitStageDLBody(
         /* Source order: the proc emits prim/env into the head stream and THEN
          * the model list, so these must land before the list executes and must
          * be allowed to be overridden by the list's own colour commands. */
-        if ((sNdsRendererAdapterEffectColorMask & 1u) != 0u)
-        {
-            render_stats->prim_color = sNdsRendererAdapterEffectPrimColor;
-        }
-        if ((sNdsRendererAdapterEffectColorMask & 2u) != 0u)
-        {
-            render_stats->env_color = sNdsRendererAdapterEffectEnvColor;
-        }
-        /* THE ONLY WRITER OF THE CAPTURED BLEND STATE, and it is inside the
-         * effect-submit guard. Without this the effect layer inherits whatever
-         * othermode_l the previous list left, which is an opaque stage mode,
-         * and ndsRendererHardwareAlpha takes its alpha-31 early return for
-         * every effect polygon. */
-        if (sNdsRendererAdapterEffectOtherModeValid != 0u)
-        {
-            render_stats->othermode_l = sNdsRendererAdapterEffectOtherModeL;
-        }
+        /* Without the mode the effect layer inherits whatever othermode_l the
+         * previous list left, which is an opaque stage mode, and
+         * ndsRendererHardwareAlpha takes its alpha-31 early return for every
+         * effect polygon. */
+        ndsRendererAdapterSeedEffect(render_stats);
         /* Latched HERE, not at the display-proc marker, because the marker
          * publishes the layer's sticky value and a probe stopping at one effect
          * would read another effect's mode. This is the mode THIS list starts
@@ -369,6 +357,7 @@ static void __attribute__((noinline)) ndsRendererAdapterSubmitStageDLBody(
         effect_hw_vertex_before = render_stats->hardware_vertex_count;
         effect_hw_triangle_before = render_stats->hardware_triangle_count;
     }
+    ndsRendererAdapterSeedWeapon(dobj->parent_gobj, render_stats);
     if (sNdsRendererAdapterItemSubmitActive != FALSE)
     {
         u32 head = (sNdsRendererAdapterItemSubmitHead <
