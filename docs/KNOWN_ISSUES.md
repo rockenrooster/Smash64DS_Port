@@ -186,6 +186,40 @@ Correct as they stand, recorded so they are not re-reported:
   renderer-key word matches. This accepted P1 visual debt prevents gameplay
   conversion; complete dynamic actor texture variants remain P2 fidelity work.
 
+### Nobody compares what we draw with the source, image by image (plan, 2026-12-24)
+
+PK Thunder and Thunder Jolt showed stripes of the wrong images from 2026-09-20 until
+`6fce3ac431c`. No check sees such a fault: the match's state is right, and a texture is bound.
+
+**The comparison**, by script, for every texture that a match shows:
+
+1. Ours, from the emulator: texels, size, format, wrap and flip bits, palette, transparent colour,
+   over the coordinates its polygons use.
+2. The source's image, palette and tile (window, mask, shift, mirror, clamp), decoded by a small
+   model of the N64's tile over the same coordinates.
+3. Texel against texel in the DS's steps. Copied images must be equal; those made smaller, softer
+   or with light in them have a limit for each kind. One line a texture (equal, close, or wrong in
+   size, wrap, palette or transparency), sorted by the error times the area seen.
+
+**There is** the texture dump of a patched melonDS (twelve matches and the 1P Game: 1,105
+textures), a search in it for that one fault (six textures, all of these two moves), a list of the
+31 kinds of tile in the generated owners that are larger than their image, and a decoder for the
+N64's formats, without the tile (`scripts/p6/model_scene.py`). Patch and scripts are not in the
+repository yet.
+
+**Missing** are
+
+- the source of each texture. The content alone found one for 405 of 903, some perhaps by chance.
+  So the converters in the game have to log image, tile and palette in a lab build (ten places
+  upload textures), and the generators that bake texels (about 17) to list file, offset and tile;
+- the tile model and the comparison;
+- what no match happens to show: a second session had 25 textures the first had not, and lacked 39.
+  Packs can be compared without the game, for the rest a lab run has to make every effect once.
+
+**Cost** (estimates): first the textures converted in the game, where the fault was: some 400 lines,
+one lab build, an hour with one emulator. Then the generators' lists, a few lines in each, but every
+pack is made again. The lab run last. The release ROM stays as it is.
+
 ## Audio
 
 - The DS backend does not yet prove every reachable source pitch/voice event.
