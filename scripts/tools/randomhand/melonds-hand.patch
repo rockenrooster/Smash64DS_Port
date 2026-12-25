@@ -1,3 +1,32 @@
+diff --git a/src/ARM.cpp b/src/ARM.cpp
+index cee4c2ee..4cf9255f 100644
+--- a/src/ARM.cpp
++++ b/src/ARM.cpp
+@@ -29,6 +29,8 @@
+ #include "GPU.h"
+ #include "ARMJIT_Memory.h"
+ 
++#include "Hand.h"
++
+ namespace melonDS
+ {
+ using Platform::Log;
+@@ -820,6 +822,7 @@ void ARMv5::StartExecTHUMB()
+     NextInstr[0] = NextInstr[1];
+     PerformanceProfiler.BeginInstruction(
+         R[15] - 4, true, static_cast<u32>(CurInstr), NDS.ARM9Timestamp);
++    if (!Hand::Times.empty()) [[unlikely]] Hand::Next(R[15] - 4, R[14], R[13], NDS.ARM9Timestamp, NDS.NumFrames);
+     
+     CheckInterlock = true;
+     // check for interlocks
+@@ -876,6 +879,7 @@ void ARMv5::StartExecARM()
+     R[15] += 4;
+     CurInstr = NextInstr[0];
+     NextInstr[0] = NextInstr[1];
++    if (!Hand::Times.empty()) [[unlikely]] Hand::Next(R[15] - 8, R[14], R[13], NDS.ARM9Timestamp, NDS.NumFrames);
+     PerformanceProfiler.BeginInstruction(
+         R[15] - 8, false, static_cast<u32>(CurInstr), NDS.ARM9Timestamp);
+ 
 diff --git a/src/CP15.cpp b/src/CP15.cpp
 index 77e45a9b..5a84f8d9 100644
 --- a/src/CP15.cpp
@@ -43,10 +72,10 @@ index 585f0bea..6011ae4b 100644
  
 diff --git a/src/Hand.h b/src/Hand.h
 new file mode 100644
-index 00000000..c8c223f4
+index 00000000..7b81148d
 --- /dev/null
 +++ b/src/Hand.h
-@@ -0,0 +1,394 @@
+@@ -0,0 +1,441 @@
 +// A random hand at the buttons (scripts/tools/randomhand/README.md).
 +//
 +//   MELONDS_HAND=SEED        the hand plays; the same seed, habits, ROM and card give the same run
@@ -68,6 +97,9 @@ index 00000000..c8c223f4
 +//                                               goes on. by=: the instruction that stored it, its link register, and what on the stack
 +//                                               is an address right behind a call
 +//   calm PATH SIZE VALUE                        while the word has VALUE a picture may stand still (a pause)
++//   time NAME ADDRESS                           what this function costs with all it calls and what interrupts it: every ten seconds and at
++//                                               every change of place its calls since then, their ARM9 cycles, those of the longest
++//                                               one, and of the refresh that had the most of it
 +#ifndef HAND_H
 +#define HAND_H
 +
@@ -124,6 +156,33 @@ index 00000000..c8c223f4
 +// The words of main memory whose writers are wanted, a bit each (CP15.cpp asks at every store).
 +inline u8 Marks[0x400000 / 32];
 +inline bool Marked(u32 address) { return (address >> 24) == 2 && (Marks[(address & 0x3FFFFF) >> 5] >> ((address >> 2) & 7) & 1); }
++
++struct Timed
++{
++    std::string Name;
++    u32 From = 0, Back = 0, Stack = 0, Calls = 0, Refresh = 0;
++    u64 Began = 0, Cycles = 0, Longest = 0, InRefresh = 0, Busiest = 0;
++};
++inline std::vector<Timed> Times;
++// The instruction to come (ARM.cpp asks at every one while a function's time is wanted).
++inline void Next(u32 pc, u32 lr, u32 sp, u64 now, u32 refresh)
++{
++    for (Timed& t : Times)
++    {
++        if (!t.Back)
++        {
++            if (pc != t.From) continue;
++            t.Back = lr & ~1u; t.Stack = sp; t.Began = now;
++        }
++        else if (pc == t.Back && sp == t.Stack)
++        {
++            const u64 took = now - t.Began;
++            if (t.Refresh != refresh) { t.Refresh = refresh; t.InRefresh = 0; }
++            t.Back = 0; t.Calls++; t.Cycles += took; t.InRefresh += took;
++            t.Longest = std::max(t.Longest, took); t.Busiest = std::max(t.Busiest, t.InRefresh);
++        }
++    }
++}
 +
 +struct Step { std::string Keys; u32 Min = 1, Max = 1; };
 +struct Deed { u32 Weight = 0; std::string Name; std::vector<Step> Steps; u32 Least = 1, Most = 1; };
@@ -246,6 +305,13 @@ index 00000000..c8c223f4
 +                else if (a.At.At.size() == 1) Marks[(a.At.At[0] & 0x3FFFFF) >> 5] |= 1 << ((a.At.At[0] >> 2) & 7);
 +                Alarms.push_back(a);
 +            }
++            else if (what == "time")
++            {
++                Timed t;
++                if (!(words >> t.Name >> path)) Bad(line);
++                t.From = strtoul(path.c_str(), nullptr, 16) & ~1u;
++                Times.push_back(t);
++            }
 +            else Bad(line);
 +        }
 +        if (!Where.Good || !Else.Total) Bad("no place, or nothing to do at *");
@@ -293,6 +359,16 @@ index 00000000..c8c223f4
 +        w = { pc, lr };
 +        for (u32 at = nds.ARM9.R[13] & ~3u, end = at + 4 * 200; at != end && w.size() < 16; at += 4)
 +            if (const u32 word = nds.ARM9.ReadMem(at, 32); word != w.back() && Called(nds, word)) w.push_back(word);
++    }
++
++    void TellTimes(NDS& nds)
++    {
++        for (Timed& t : Times)
++        {
++            if (t.Calls) fprintf(Log, "TIME %s refresh=%u place=%u calls=%u cycles=%llu longest=%llu busiest=%llu\n", t.Name.c_str(), nds.NumFrames, At,
++                                 t.Calls, (unsigned long long)t.Cycles, (unsigned long long)t.Longest, (unsigned long long)t.Busiest);
++            t.Calls = 0; t.Cycles = t.Longest = t.Busiest = 0;
++        }
 +    }
 +
 +    void Find(NDS& nds, const char* name, u32 value, u32 after, const Path* word = nullptr)
@@ -354,7 +430,7 @@ index 00000000..c8c223f4
 +        if (nds.NumFrames < 120) { for (Alarm& a : Alarms) a.Last = a.Now; return; }
 +        if (at != At)
 +        {
-+            if (Log) { fprintf(Log, "PLACE %u from=%u refresh=%u step=%u stayed=%u", at, At, nds.NumFrames, Number, nds.NumFrames - Since); Values(nds); }
++            if (Log) { TellTimes(nds); fprintf(Log, "PLACE %u from=%u refresh=%u step=%u stayed=%u", at, At, nds.NumFrames, Number, nds.NumFrames - Since); Values(nds); }
 +            At = at; Since = nds.NumFrames; StuckTold = false; Now = nullptr; Until = 0;
 +        }
 +        for (Alarm& a : Alarms)
@@ -383,7 +459,7 @@ index 00000000..c8c223f4
 +        if (Log) Listen(nds);
 +        const u32 limit = Rules().Stuck;
 +        if (limit && !StuckTold && nds.NumFrames - Since > limit * 60) { StuckTold = true; Find(nds, "stuck", limit, 0); }
-+        if (nds.NumFrames % 600 == 0 && Log) { fprintf(Log, "WATCH refresh=%u step=%u place=%u", nds.NumFrames, Number, At); Values(nds); }
++        if (nds.NumFrames % 600 == 0 && Log) { TellTimes(nds); fprintf(Log, "WATCH refresh=%u step=%u place=%u", nds.NumFrames, Number, At); Values(nds); }
 +        if (nds.NumFrames % 3600 == 0) Tell();
 +    }
 +
@@ -409,7 +485,7 @@ index 00000000..c8c223f4
 +        if ((End && nds.NumFrames >= End) || (EndAt && nds.NumFrames >= EndAt))
 +        {
 +            On = false;
-+            if (Log) { Tell(); fprintf(Log, "END refresh=%u step=%u place=%u", nds.NumFrames, Number, At); Values(nds); fclose(Log); Log = nullptr; }
++            if (Log) { Tell(); TellTimes(nds); fprintf(Log, "END refresh=%u step=%u place=%u", nds.NumFrames, Number, At); Values(nds); fclose(Log); Log = nullptr; }
 +            return Held = 0;
 +        }
 +        if (nds.NumFrames < Until) return Held;

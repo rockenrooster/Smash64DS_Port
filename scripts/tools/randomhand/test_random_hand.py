@@ -99,6 +99,16 @@ def test_who_raised_a_counter(play, tmp_path):
     assert re.findall(r'^FIND told .* by=(\S+) ', log, re.M) == ['02000ABC,02000DEF,02001004,02001013,0200101D', '02000ABC,02000DEF,02001013,0200101D']
 
 
+def test_what_a_function_costs(play, tmp_path):
+    # Into it at 1000, a deeper call of its own (another stack), out of it; twice in one refresh, and once more later.
+    call = lambda refresh, start, took: [f'{refresh} registers 2004000 2005001 2300000', f'{refresh} step . {start:X}',
+                                        f'{refresh} registers 2005000 2006000 22FFF00', f'{refresh} step . {start + 1:X}',
+                                        f'{refresh} registers 2005000 0 2300000', f'{refresh} step . {start + took:X}']
+    _, log = play(tmp_path, ['1 set 100 9', *call(200, 1000, 50), *call(200, 1100, 70), *call(300, 2000, 90)], habits=HABITS + 'time thing 2004000\n')
+    assert re.findall(r'^TIME (.*)$', log, re.M) == ['thing refresh=600 place=9 calls=3 cycles=210 longest=90 busiest=120']
+    assert 'thing in VSMode: 3 calls, 35 ticks each, at most 45, 60 in one refresh, 0.02 a refresh' in random_hand.report([str(tmp_path / 'one.log')], {9: 'VSMode'})[0]
+
+
 def test_a_word_read_wrongly_once_is_no_news(play, tmp_path):
     events = ['1 set 100 9', '1 set 10C 3']
     for refresh, address, wrong, right in ((500, '10C', '1FFB851', '3'), (600, '10C', '0', '3'), (700, '100', 'ED', '9'), (803, '108', '7', '0'), (900, '104', '99', '0')):

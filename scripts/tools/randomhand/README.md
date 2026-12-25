@@ -35,12 +35,16 @@ The same seed with the same ROM, habits and emulator is the same run, to the ref
 and look, or a debugger. `SEED.log.REFRESH.NAME.raw` is a picture of both screens (256 x 384, four bytes a point, blue
 first) at the first three finds of a name.
 
-The report's first lines say what the hours are worth: which of the game's scenes it has seen and how often, and for each
-row of a menu, rule, stage and fighter which values it had.
+The report's first lines say what the hours are worth: which of the game's scenes it has seen, how often and for how
+long, and for each row of a menu, rule, stage and fighter which values it had.
+
+`--time ndsRelocGetMotionClip,...` adds what functions of the program cost while somebody plays: scene by scene the
+calls, the ticks of each (with all it calls and what interrupts it), the longest one, the most in one refresh and the
+average of a refresh. A refresh is 560,190 ticks.
 
 ## The hand
 
-What it does where is in `random_hand.py` (`MENU`, `SELECT`, `FIGHT`, `SCREENS`, and `VERSUS` for `--round vs`): a weight,
+What it does where is in `random_hand.py` (`MENU`, `SELECT`, `FIGHT`, ..., and `VERSUS` for `--round vs`): a weight,
 a name and steps like `S:3-4,-:20-90,ABLR:6-20`, which is START, a while of nothing, and the four buttons that end a
 paused match. `Hand.h` in the patch explains the lines. A change of the habits is another hand: its seeds are other runs.
 
