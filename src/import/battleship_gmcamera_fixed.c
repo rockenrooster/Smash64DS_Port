@@ -469,10 +469,22 @@ static inline int32_t ndsCamSinQ15(int32_t index)
     return ((id & 0x800u) != 0u) ? -value : value;
 }
 
-/* (s32)(radians * 651.8986206F), from Q12 radians. */
+/* lbCommonCos's index less its quarter turn: (s32)((radians + 90 degrees) *
+ * 651.8986206F), from Q12 radians. No angle here is below -90 degrees, so the
+ * source's cast rounds down. */
 static inline int32_t ndsCamAngleIndex(int32_t radians_q)
 {
     return (int32_t)(((int64_t)radians_q * INT64_C(683565276)) >> 32);
+}
+
+/* lbCommonSin's: (s32)(radians * 651.8986206F). Of a negative angle the cast
+ * cuts toward zero. Rounded down, it read the sine one step (0.09 degrees) too
+ * low, and the eye stood 15 units off at a distance of 10,000 (until
+ * 2026-12-25). */
+static inline int32_t ndsCamSineIndex(int32_t radians_q)
+{
+    return (radians_q < 0) ? -ndsCamAngleIndex(-radians_q) :
+        ndsCamAngleIndex(radians_q);
 }
 
 /* gmCameraGetClampDimensionsMax (gmcamera.c:469): the extents over the
@@ -558,7 +570,6 @@ ndsCamFuncCameraQ(GObj *camera_gobj, u32 mode)
     int32_t dir[3];
     int32_t angle_x;
     int32_t angle_y;
-    int32_t id;
     u32 i;
 
     ndsCamInterestsQ(box, &hz, &vt);
@@ -624,13 +635,13 @@ ndsCamFuncCameraQ(GObj *camera_gobj, u32 mode)
     }
 
     /* gmCameraGetAdjustAtAngle(at, &dir, x = angle_x, y = angle_y), Q15. */
-    id = ndsCamAngleIndex(ndsCamQ(gGMCameraPauseCameraEyeY) + angle_y +
-                          ndsCamQ(gMPCollisionGroundData->light_angle.z));
-    dir[1] = -ndsCamSinQ15(id);
-    dir[2] = ndsCamSinQ15(id + 0x400);
-    id = ndsCamAngleIndex(ndsCamQ(gGMCameraPauseCameraEyeX) + angle_x);
-    dir[0] = (ndsCamSinQ15(id) * dir[2]) >> 15;
-    dir[2] = (dir[2] * ndsCamSinQ15(id + 0x400)) >> 15;
+    angle_y += ndsCamQ(gGMCameraPauseCameraEyeY) +
+        ndsCamQ(gMPCollisionGroundData->light_angle.z);
+    angle_x += ndsCamQ(gGMCameraPauseCameraEyeX);
+    dir[1] = -ndsCamSinQ15(ndsCamSineIndex(angle_y));
+    dir[2] = ndsCamSinQ15(ndsCamAngleIndex(angle_y) + 0x400);
+    dir[0] = (ndsCamSinQ15(ndsCamSineIndex(angle_x)) * dir[2]) >> 15;
+    dir[2] = (dir[2] * ndsCamSinQ15(ndsCamAngleIndex(angle_x) + 0x400)) >> 15;
 
     /* func_ovl2_8010C5C0: eye eased a tenth of the way to at + dist * dir.
      * gmCameraUpdateAcidZoom is the same ease with the target held at
