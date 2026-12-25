@@ -89,9 +89,14 @@ to 60 in [P8/SIXTY_FPS.md](../P8/SIXTY_FPS.md).
   their own (`NDS_PLAYTEST_LINES`), which the release has not.
 - **Saves** of the version before go on: nothing in the save's code or layout has changed
   since `344a07131f0`.
-- **Checked before it:** 1,027 host tests; the stability run and the linked consoles
+- **Checked before it:** 1,031 host tests; the stability run and the linked consoles
   ([STABILITY_AUDIT.md](../STABILITY_AUDIT.md)); the owner's DS with the state before the
   last mends (ROM 1224d: "plays good enough for me").
+- **Two mends came after the stability run had begun** (`8e670ebf4df`): Ness's bat sends shots
+  back and Koffing's smog has its size, both for the first time in this port. Checked by
+  themselves: a fireball, a laser and a green shell turn round and belong to Ness; the smog
+  grows from 50 to 275 as in the N64's data (it was 0) and hits 26 times where it hit 3 times;
+  four matches without either are the same in every tick.
 - **Not checked:** wireless between real consoles, and any console but the owner's DS.
 
 ## Decisions and findings (2026-12-17)
