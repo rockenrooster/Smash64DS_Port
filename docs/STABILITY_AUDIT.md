@@ -1,5 +1,24 @@
 # Stability and reliability audit
 
+## A 3D engine that stops (2026-12-25, code `858f7eb6ffa`)
+
+The accurate emulator with a 3D engine that takes no more commands from a chosen moment on: for
+good, until its queue is cleared (GXSTAT bit 29), until its geometry half or both halves have
+been without power, or awake again with the numbers of a half-read matrix left over. The walk
+ROM; how the game goes on is in `src/nds/nds_gx_engine.c`.
+
+| Where it stops | Result |
+| --- | --- |
+| In a match on Peach's Castle, for good | 0.28 seconds lost, once, then 59.8 pictures and ticks a second to its end, through Results, the select, a second match and Sudden Death. Before: 5 pictures a second and dead in Results; the release of 12-18: 1.6 a second |
+| There, until the queue is cleared or its power was off | back after 0.22 to 0.28 seconds; one that needs both halves off is back in Results, and the second match has the pictures of a healthy console, to the pixel |
+| In Results at two moments, in both character selects, in the first pictures of a board and later, in the credits at their first command and later | the game goes on |
+| On one of two linked consoles, the guest or the host | 0 desyncs, 0 aborts; the other one waits 17 and 18 refreshes, once (0 without a stop) |
+| Places of 256 that its queue has taken when the program notices | 113 at most in versus, on the boards and in Training, 166 in the 1P Game with its ending and credits. Before: 1,416 in a match's load and 762 in Results, where the 257th halts the console |
+| `scripts/effects/test_gx_engine.py` | 19 tests against a model of such engines; without any one of 16 protections they fail |
+
+Not known: whether the ports of a real console take no writes while its geometry half has no
+power (GBATEK, POWCNT1). An engine that stays stopped is made harmless that way.
+
 ## The release at 60 pictures a second (2026-12-24, code `2108ae1257f`)
 
 The ROMs: gate `pg7`, walk `walk-1222`, wireless `net3`, play `play-1222a`, all of one state;
