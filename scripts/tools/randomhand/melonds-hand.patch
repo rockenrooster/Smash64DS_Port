@@ -1,0 +1,492 @@
+diff --git a/src/CP15.cpp b/src/CP15.cpp
+index 77e45a9b..5a84f8d9 100644
+--- a/src/CP15.cpp
++++ b/src/CP15.cpp
+@@ -30,6 +30,7 @@
+ #include "ARMJIT_Memory.h"
+ #include "ARMJIT.h"
+ #include "CP15_Constants.h"
++#include "Hand.h"
+ 
+ namespace melonDS
+ {
+@@ -37,7 +38,8 @@ namespace melonDS
+ // GXCheck.h: who stored each word that the 3D engine will get by DMA.
+ extern bool GXCheckWords;
+ void GXCheckStored(NDS& nds, u32 address, u32 pc, u32 lr);
+-#define GXCHECK_STORED(address) if (GXCheckWords) GXCheckStored(NDS, address, R[15] - ((CPSR & 0x20) ? 4 : 8), R[14])
++#define GXCHECK_STORED(address) if (GXCheckWords) GXCheckStored(NDS, address, R[15] - ((CPSR & 0x20) ? 4 : 8), R[14]); \
++                                if (Hand::Marked(address)) Hand::Play().Stored(NDS, address, R[15] - ((CPSR & 0x20) ? 4 : 8), R[14])
+ using Platform::Log;
+ using Platform::LogLevel;
+ 
+diff --git a/src/GPU.cpp b/src/GPU.cpp
+index 585f0bea..6011ae4b 100644
+--- a/src/GPU.cpp
++++ b/src/GPU.cpp
+@@ -25,6 +25,8 @@
+ #include "GPU2D_Soft.h"
+ #include "GPU3D.h"
+ 
++#include "Hand.h"
++
+ namespace melonDS
+ {
+ using Platform::Log;
+@@ -922,6 +924,7 @@ void GPU::FinishFrame(u32 lines) noexcept
+ {
+     FrontBuffer = FrontBuffer ? 0 : 1;
+     AssignFramebuffers();
++    if (Hand::Play().On) Hand::Play().Shown(NDS, Framebuffer[FrontBuffer][0].get(), Framebuffer[FrontBuffer][1].get());
+ 
+     TotalScanlines = lines;
+ 
+diff --git a/src/Hand.h b/src/Hand.h
+new file mode 100644
+index 00000000..c8c223f4
+--- /dev/null
++++ b/src/Hand.h
+@@ -0,0 +1,394 @@
++// A random hand at the buttons (scripts/tools/randomhand/README.md).
++//
++//   MELONDS_HAND=SEED        the hand plays; the same seed, habits, ROM and card give the same run
++//   MELONDS_HAND_HABITS=FILE what it does where, what it watches, and what ends a run (scripts/tools/random_hand.py writes it)
++//   MELONDS_HAND_LOG=FILE    every step, every change of place, every find
++//   MELONDS_HAND_END=N       the run ends at this refresh (the log says END; the program is closed by whoever started it)
++//   MELONDS_RTC=Y,M,D,H,M,S  the console's clock at the start, instead of the PC's
++//
++// The habits, a line each; a path is a hexadecimal address, or ADDRESS>OFFSET>OFFSET through pointers; sizes are 1, 2 or 4 bytes:
++//   place PATH SIZE                             the word that says where the game is
++//   at N NAME [still=S] [stuck=S]               what follows is for place N (* for all without lines of their own). A picture that
++//                                               stands still, or a place that is not left, for so many seconds is a find
++//   do WEIGHT NAME STEP,STEP,.. [xA-B]          a STEP is KEYS:MIN-MAX, held for so many refreshes. KEYS: A B X Y L R, S START, E SELECT,
++//                                               u d l r, ? a direction by chance, = the last one again, - none. x: that often in a row
++//   watch NAME PATH SIZE                        in the log at every change of place, and every ten seconds
++//   count NAME PATH SIZE [PATH SIZE VALUE]      which values it takes, place by place (only while the second word has VALUE)
++//   alarm NAME PATH SIZE OP VALUE [AFTER]       a find (OP: = ! < >); the run goes on for AFTER refreshes (600), then ends
++//   rise NAME PATH SIZE                         a find when it is higher than before, the first five times and at every doubling; the run
++//                                               goes on. by=: the instruction that stored it, its link register, and what on the stack
++//                                               is an address right behind a call
++//   calm PATH SIZE VALUE                        while the word has VALUE a picture may stand still (a pause)
++#ifndef HAND_H
++#define HAND_H
++
++#include <algorithm>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <map>
++#include <sstream>
++#include <string>
++#include <fstream>
++#include <vector>
++
++namespace Hand
++{
++using namespace melonDS;
++
++struct Path
++{
++    std::vector<u32> At;
++    u32 Size = 4;
++    bool Good = false;
++
++    bool Read(const std::string& text, u32 size)
++    {
++        std::istringstream in(text);
++        for (std::string part; std::getline(in, part, '>');) At.push_back(strtoul(part.c_str(), nullptr, 16));
++        Size = size;
++        return Good = !At.empty();
++    }
++    // 0xFFFFFFFF where the way there is no pointer into main memory.
++    u32 Value(NDS& nds) const
++    {
++        u32 at = At[0];
++        for (size_t i = 1; i < At.size(); i++)
++        {
++            at = nds.ARM9.ReadMem(at, 32);
++            if (at < 0x02000000 || at >= 0x03000000) return ~0u;
++            at += At[i];
++        }
++        return nds.ARM9.ReadMem(at, Size * 8);
++    }
++    // The middle one of the last three: a word whose cache line is just being filled reads as another's for one refresh. (Once a refresh.)
++    u32 Past[2] = { ~0u, ~0u };
++    u32 Calmly(NDS& nds)
++    {
++        const u32 now = Value(nds), a = Past[0], b = Past[1];
++        Past[1] = a;
++        Past[0] = now;
++        return std::max(std::min(now, a), std::min(std::max(now, a), b));
++    }
++};
++
++// The words of main memory whose writers are wanted, a bit each (CP15.cpp asks at every store).
++inline u8 Marks[0x400000 / 32];
++inline bool Marked(u32 address) { return (address >> 24) == 2 && (Marks[(address & 0x3FFFFF) >> 5] >> ((address >> 2) & 7) & 1); }
++
++struct Step { std::string Keys; u32 Min = 1, Max = 1; };
++struct Deed { u32 Weight = 0; std::string Name; std::vector<Step> Steps; u32 Least = 1, Most = 1; };
++struct Place { std::string Name; u32 Still = 0, Stuck = 0, Total = 0; std::vector<Deed> Deeds; };
++struct Watch { std::string Name; Path At; };
++struct Count { std::string Name; Path At, If; u32 IfValue = 0, Now = 0, Before = 0; };
++struct Alarm { std::string Name; Path At; char Op = '='; u32 Value = 0, After = 600; bool Rises = false, Rung = false; u32 Last = 0, Now = 0, Times = 0; };
++
++struct Player
++{
++    bool On = false;
++    FILE* Log = nullptr;
++    std::string LogName;
++    u64 State = 1;
++    u32 End = 0, EndAt = 0, Number = 0;
++
++    Path Where;
++    std::map<u32, Place> Places;
++    Place Else;
++    std::vector<Watch> Watches;
++    std::vector<Count> Counts;
++    std::vector<Alarm> Alarms;
++    std::vector<Count> Calms;
++    std::map<std::string, u32> Seen, Shots;
++    std::map<u32, std::vector<u32>> Writers;
++
++    u32 At = ~0u, Since = 0;                    // the place, and the refresh at which it was entered
++    const Deed* Now = nullptr;
++    size_t StepAt = 0;
++    u32 Again = 0, Until = 0, Held = 0, Way = 0, LastFrame = ~0u;
++    u64 Picture = 0;
++    u32 PictureSince = 0;
++    bool StillTold = false, StuckTold = false;
++    struct { u32 Source = 0, Since = 0; bool Told = false; } Sounds[16];
++
++    u32 Chance(u32 n)
++    {
++        State ^= State << 13; State ^= State >> 7; State ^= State << 17;
++        return n ? (u32)((State >> 16) % n) : 0;
++    }
++
++    static bool Range(const std::string& text, u32& a, u32& b)
++    {
++        const int n = sscanf(text.c_str(), "%u-%u", &a, &b);
++        if (n == 1) b = a;
++        return n >= 1 && a <= b;
++    }
++
++    [[noreturn]] void Bad(const std::string& line)
++    {
++        if (Log) { fprintf(Log, "BAD HABIT %s\n", line.c_str()); fclose(Log); }
++        exit(3);
++    }
++
++    void ReadHabits(const char* file)
++    {
++        std::ifstream in(file);
++        Place* place = &Else;
++        if (!in) Bad(std::string("no file ") + file);
++        for (std::string line; std::getline(in, line);)
++        {
++            std::istringstream words(line.substr(0, line.find('#')));
++            std::string what, name, path, more;
++            u32 size = 0;
++            if (!(words >> what)) continue;
++            if (what == "place") { if (!(words >> path >> size) || !Where.Read(path, size)) Bad(line); }
++            else if (what == "at")
++            {
++                std::string number;
++                if (!(words >> number >> name)) Bad(line);
++                place = number == "*" ? &Else : &Places[strtoul(number.c_str(), nullptr, 10)];
++                place->Name = name;
++                while (words >> more) if (sscanf(more.c_str(), "still=%u", &place->Still) != 1 && sscanf(more.c_str(), "stuck=%u", &place->Stuck) != 1) Bad(line);
++            }
++            else if (what == "do")
++            {
++                Deed deed;
++                std::string steps;
++                if (!(words >> deed.Weight >> deed.Name >> steps)) Bad(line);
++                std::istringstream list(steps);
++                for (std::string one; std::getline(list, one, ',');)
++                {
++                    Step step;
++                    const size_t colon = one.find(':');
++                    if (colon == std::string::npos || !Range(one.substr(colon + 1), step.Min, step.Max)) Bad(line);
++                    step.Keys = one.substr(0, colon);
++                    if (step.Keys.find_first_not_of("ABXYLRSEudlr?=-") != std::string::npos) Bad(line);
++                    deed.Steps.push_back(step);
++                }
++                if (words >> more && (more[0] != 'x' || !Range(more.substr(1), deed.Least, deed.Most))) Bad(line);
++                place->Total += deed.Weight;
++                place->Deeds.push_back(deed);
++            }
++            else if (what == "watch")
++            {
++                Watch w;
++                if (!(words >> w.Name >> path >> size) || !w.At.Read(path, size)) Bad(line);
++                Watches.push_back(w);
++            }
++            else if (what == "count")
++            {
++                Count c;
++                if (!(words >> c.Name >> path >> size) || !c.At.Read(path, size)) Bad(line);
++                if (words >> path >> size >> c.IfValue) c.If.Read(path, size);
++                Counts.push_back(c);
++            }
++            else if (what == "calm")
++            {
++                Count c;
++                if (!(words >> path >> size >> c.IfValue) || !c.If.Read(path, size)) Bad(line);
++                Calms.push_back(c);
++            }
++            else if (what == "alarm" || what == "rise")
++            {
++                Alarm a;
++                std::string op;
++                a.Rises = what == "rise";
++                if (!(words >> a.Name >> path >> size) || !a.At.Read(path, size)) Bad(line);
++                if (!a.Rises) { if (!(words >> op >> a.Value)) Bad(line); a.Op = op[0]; words >> a.After; }
++                else if (a.At.At.size() == 1) Marks[(a.At.At[0] & 0x3FFFFF) >> 5] |= 1 << ((a.At.At[0] >> 2) & 7);
++                Alarms.push_back(a);
++            }
++            else Bad(line);
++        }
++        if (!Where.Good || !Else.Total) Bad("no place, or nothing to do at *");
++    }
++
++    Player()
++    {
++        const char* seed = getenv("MELONDS_HAND");
++        if (!seed || !*seed) return;
++        State = strtoull(seed, nullptr, 0) * 0x9E3779B97F4A7C15ull | 1;
++        for (int i = 0; i < 8; i++) Chance(1);
++        if (const char* s = getenv("MELONDS_HAND_LOG")) { LogName = s; Log = fopen(s, "w"); }
++        if (const char* s = getenv("MELONDS_HAND_END")) End = strtoul(s, nullptr, 10);
++        ReadHabits(getenv("MELONDS_HAND_HABITS") ? getenv("MELONDS_HAND_HABITS") : "");
++        On = true;
++    }
++
++    const Place& Here() const { auto p = Places.find(At); return p == Places.end() || !p->second.Total ? Else : p->second; }
++    const Place& Rules() const { auto p = Places.find(At); return p == Places.end() ? Else : p->second; }
++
++    void Values(NDS& nds)
++    {
++        for (const Watch& w : Watches) fprintf(Log, " %s=%u", w.Name.c_str(), w.At.Value(nds));
++        fputc('\n', Log);
++        fflush(Log);
++    }
++
++    // Is this the address of an instruction right behind a call?
++    static bool Called(NDS& nds, u32 address)
++    {
++        if ((address & 0x3FFFFF) < 16 || ((address >> 24) != 2 && (address >> 15) != 0x01FF8000 >> 15)) return false;
++        if (address & 1)
++        {
++            const u32 one = nds.ARM9.ReadMem(address - 5, 16), two = nds.ARM9.ReadMem(address - 3, 16);
++            return (two & 0xFF87) == 0x4780 || ((one & 0xF800) == 0xF000 && (two & 0xE800) == 0xE800);
++        }
++        if (address & 2) return false;
++        const u32 call = nds.ARM9.ReadMem(address - 4, 32);
++        return (call & 0x0F000000) == 0x0B000000 || (call & 0xFE000000) == 0xFA000000 || (call & 0x0FFFFFF0) == 0x012FFF30;
++    }
++
++    void Stored(NDS& nds, u32 address, u32 pc, u32 lr)
++    {
++        auto& w = Writers[address & 0x3FFFFC];
++        w = { pc, lr };
++        for (u32 at = nds.ARM9.R[13] & ~3u, end = at + 4 * 200; at != end && w.size() < 16; at += 4)
++            if (const u32 word = nds.ARM9.ReadMem(at, 32); word != w.back() && Called(nds, word)) w.push_back(word);
++    }
++
++    void Find(NDS& nds, const char* name, u32 value, u32 after, const Path* word = nullptr)
++    {
++        if (!Log) return;
++        fprintf(Log, "FIND %s value=%u refresh=%u step=%u place=%u", name, value, nds.NumFrames, Number, At);
++        if (auto w = word ? Writers.find(word->At[0] & 0x3FFFFC) : Writers.end(); w != Writers.end())
++            for (size_t i = 0; i < w->second.size(); i++) fprintf(Log, "%s%08X", i ? "," : " by=", w->second[i]);
++        Values(nds);
++        Shot(nds, name);
++        if (after) EndAt = EndAt ? std::min(EndAt, nds.NumFrames + after) : nds.NumFrames + after;
++    }
++
++    // Both screens, as LOG.REFRESH.NAME.raw: 256x384, 32 bits a point.
++    u32 *Screen[2] = { nullptr, nullptr };
++    void Shot(NDS& nds, const char* name)
++    {
++        if (!Screen[0] || ++Shots[name] > 3) return;
++        char file[700];
++        snprintf(file, sizeof(file), "%s.%06u.%s.raw", LogName.c_str(), nds.NumFrames, name);
++        if (FILE* f = fopen(file, "wb")) { fwrite(Screen[0], 4, 256 * 192, f); fwrite(Screen[1], 4, 256 * 192, f); fclose(f); }
++    }
++
++    // A picture has been finished (GPU.cpp).
++    void Shown(NDS& nds, u32* top, u32* bottom)
++    {
++        if (!On) return;
++        Screen[0] = top; Screen[1] = bottom;
++        u64 sum = 1469598103934665603ull;
++        for (int i = 0; i < 256 * 192; i += 5) sum = ((sum ^ top[i]) * 1099511628211ull ^ bottom[i]) * 1099511628211ull;
++        for (const Count& c : Calms) if (c.If.Value(nds) == c.IfValue) sum = ~Picture;
++        if (sum != Picture) { Picture = sum; PictureSince = nds.NumFrames; StillTold = false; return; }
++        const u32 limit = Rules().Still;
++        if (!limit || StillTold || nds.NumFrames - PictureSince < limit * 60 || nds.NumFrames - Since < limit * 60) return;
++        StillTold = true;
++        Find(nds, "still", limit, 0);
++    }
++
++    void Listen(NDS& nds)
++    {
++        for (int i = 0; i < 16; i++)
++        {
++            const auto& c = nds.SPU.ChannelNow(i);
++            auto& s = Sounds[i];
++            if (!(c.Cnt & 0x80000000)) { s.Source = 0; continue; }
++            if (s.Source != c.SrcAddr) { s.Source = c.SrcAddr; s.Since = nds.NumFrames; s.Told = false; continue; }
++            if (s.Told || nds.NumFrames - s.Since < 45 * 60) continue;
++            s.Told = true;
++            fprintf(Log, "SOUND channel=%d source=%08X since=%u refresh=%u place=%u control=%08X\n", i, c.SrcAddr, s.Since, nds.NumFrames, At, c.Cnt);
++        }
++    }
++
++    void Look(NDS& nds)
++    {
++        // (Before that the program has not cleared its memory, or begins with what is no news: the first look is what a rise is measured by.)
++        const u32 at = Where.Calmly(nds);
++        for (Alarm& a : Alarms) a.Now = a.At.Calmly(nds);
++        for (Count& c : Counts) { c.Before = c.Now; c.Now = c.At.Value(nds); }
++        if (nds.NumFrames < 120) { for (Alarm& a : Alarms) a.Last = a.Now; return; }
++        if (at != At)
++        {
++            if (Log) { fprintf(Log, "PLACE %u from=%u refresh=%u step=%u stayed=%u", at, At, nds.NumFrames, Number, nds.NumFrames - Since); Values(nds); }
++            At = at; Since = nds.NumFrames; StuckTold = false; Now = nullptr; Until = 0;
++        }
++        for (Alarm& a : Alarms)
++        {
++            const u32 v = a.Now;
++            if (a.Rises)
++            {
++                // (Five times, and then at every doubling: some rise in each picture.)
++                if (v > a.Last && v != ~0u && (++a.Times <= 5 || !(a.Times & (a.Times - 1)))) Find(nds, a.Name.c_str(), v, 0, &a.At);
++                a.Last = v == ~0u ? a.Last : v;
++                continue;
++            }
++            const bool rings = a.Op == '=' ? v == a.Value : a.Op == '!' ? v != a.Value : a.Op == '<' ? v < a.Value : v > a.Value;
++            if (rings && !a.Rung && v != ~0u) Find(nds, a.Name.c_str(), v, a.After);
++            a.Rung = rings;
++        }
++        if (nds.NumFrames % 10) return;
++        if (Where.Past[0] == At) for (const Count& c : Counts)
++        {
++            if ((c.If.Good && c.If.Value(nds) != c.IfValue) || c.Now != c.Before) continue;
++            char key[160];
++            snprintf(key, sizeof(key), "%u %s %u", At, c.Name.c_str(), c.Now);
++            Seen[key]++;
++        }
++        if (nds.NumFrames % 60) return;
++        if (Log) Listen(nds);
++        const u32 limit = Rules().Stuck;
++        if (limit && !StuckTold && nds.NumFrames - Since > limit * 60) { StuckTold = true; Find(nds, "stuck", limit, 0); }
++        if (nds.NumFrames % 600 == 0 && Log) { fprintf(Log, "WATCH refresh=%u step=%u place=%u", nds.NumFrames, Number, At); Values(nds); }
++        if (nds.NumFrames % 3600 == 0) Tell();
++    }
++
++    void Tell()
++    {
++        if (FILE* f = fopen((LogName + ".count").c_str(), "w")) { for (auto& [key, n] : Seen) fprintf(f, "%s %u\n", key.c_str(), n); fclose(f); }
++    }
++
++    static u32 Mask(char c)
++    {
++        static const char keys[] = "ABESrludRLXY";      // the order of KEYINPUT, then X and Y
++        const char* at = strchr(keys, c);
++        return at ? 1u << (at - keys) : 0;
++    }
++
++    // The keys of the refresh to come: a set bit is held.
++    u32 Keys(NDS& nds)
++    {
++        if (!On || nds.NumFrames == LastFrame) return Held;
++        LastFrame = nds.NumFrames;
++        Look(nds);
++        if (nds.NumFrames < 120) return Held = 0;
++        if ((End && nds.NumFrames >= End) || (EndAt && nds.NumFrames >= EndAt))
++        {
++            On = false;
++            if (Log) { Tell(); fprintf(Log, "END refresh=%u step=%u place=%u", nds.NumFrames, Number, At); Values(nds); fclose(Log); Log = nullptr; }
++            return Held = 0;
++        }
++        if (nds.NumFrames < Until) return Held;
++        if (Now && ++StepAt >= Now->Steps.size()) { StepAt = 0; if (!Again--) Now = nullptr; }
++        if (!Now)
++        {
++            const Place& here = Here();
++            u32 pick = Chance(here.Total);
++            for (const Deed& d : here.Deeds) { if (pick < d.Weight) { Now = &d; break; } pick -= d.Weight; }
++            Again = Now->Least + Chance(Now->Most - Now->Least + 1) - 1;
++            StepAt = 0;
++            Number++;
++            if (Log) fprintf(Log, "%u %u %u %s x%u\n", Number, nds.NumFrames, At, Now->Name.c_str(), Again + 1);
++        }
++        const Step& step = Now->Steps[StepAt];
++        static const char* const ways[8] = { "u", "d", "l", "r", "ul", "ur", "dl", "dr" };
++        Held = 0;
++        for (const char c : step.Keys)
++        {
++            if (c == '?') { const u32 w = Chance(12); Way = 0; for (const char* k = ways[w < 8 ? w : 2 + (w & 1)]; *k; k++) Way |= Mask(*k); }
++            Held |= c == '?' || c == '=' ? Way : Mask(c);
++        }
++        Until = nds.NumFrames + step.Min + Chance(step.Max - step.Min + 1);
++        return Held;
++    }
++};
++
++inline Player& Play() { static Player p; return p; }       // (one for the whole program)
++}
++
++#endif
+diff --git a/src/NDS.cpp b/src/NDS.cpp
+index 5c624e86..d4fe47b0 100644
+--- a/src/NDS.cpp
++++ b/src/NDS.cpp
+@@ -45,6 +45,8 @@
+ #include "ARMJIT.h"
+ #include "ARMJIT_Memory.h"
+ 
++#include "Hand.h"
++
+ namespace melonDS
+ {
+ 
+@@ -2049,6 +2051,7 @@ void NDS::CheckKeyIRQ(u32 cpu, u32 oldkey, u32 newkey)
+ 
+ void NDS::SetKeyMask(u32 mask)
+ {
++    if (Hand::Play().On) mask = ~Hand::Play().Keys(*this) & 0xFFF;
+     u32 key_lo = mask & 0x3FF;
+     u32 key_hi = (mask >> 10) & 0x3;
+ 
+diff --git a/src/SPU.h b/src/SPU.h
+index 19253891..38346ce7 100644
+--- a/src/SPU.h
++++ b/src/SPU.h
+@@ -216,6 +216,7 @@ private:
+ class SPU
+ {
+ public:
++    const SPUChannel& ChannelNow(int i) const { return Channels[i]; }      // Hand.h
+     explicit SPU(melonDS::NDS& nds, AudioBitDepth bitdepth, AudioInterpolation interpolation);
+     ~SPU();
+     void Reset();
+diff --git a/src/frontend/qt_sdl/EmuInstance.cpp b/src/frontend/qt_sdl/EmuInstance.cpp
+index 75db0018..76bb0f24 100644
+--- a/src/frontend/qt_sdl/EmuInstance.cpp
++++ b/src/frontend/qt_sdl/EmuInstance.cpp
+@@ -1215,6 +1215,11 @@ void EmuInstance::setDateTime()
+ {
+     QDateTime hosttime = QDateTime::currentDateTime();
+     QDateTime time = hosttime.addSecs(localCfg.GetInt64("RTC.Offset"));
++    if (const char* clock = getenv("MELONDS_RTC"))              // Hand.h: a run that can be repeated
++    {
++        int y, m, d, h = 12, min = 0, s = 0;
++        if (sscanf(clock, "%d,%d,%d,%d,%d,%d", &y, &m, &d, &h, &min, &s) >= 3) time = QDateTime(QDate(y, m, d), QTime(h, min, s));
++    }
+ 
+     nds->RTC.SetDateTime(time.date().year(), time.date().month(), time.date().day(),
+                          time.time().hour(), time.time().minute(), time.time().second());
