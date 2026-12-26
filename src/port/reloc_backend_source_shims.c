@@ -3369,6 +3369,9 @@ static void ndsFtStepJointSource(FTStruct *fp, DObj *joint,
  * every object of the game until 2026-12-22: each effect of a hit had all four
  * fighters walked again.) */
 u32 gNdsFtAttachCount[4];             /* (read by nds_shield_pose.c too) */
+/* The motions that the pose engine took over instead: no joint has to be walked for
+ * them, but a held shield has to know (nds_shield_pose.c, NDSShieldChain). */
+u32 gNdsFtBindCount[4];
 
 void ndsFtNoteAttach(const GObj *gobj)
 {

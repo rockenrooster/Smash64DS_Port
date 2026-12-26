@@ -1738,17 +1738,20 @@ static inline u32 *ndsShieldPoseTrackField(DObj *dobj, u32 bit)
 }
 
 /* A player's guard ticks that follow each other without anything between them: the same
- * status, whose clock goes on by one, and no script attached to the fighter. Only then
- * are the joints' players as the last tick left them, stopped. The attaches alone do not
- * tell: a motion that the pose engine binds is none (lbCommonAddFighterPartsFigatree), and
- * a shield that went up over one was taken for the last one going on. Its joints kept the
- * motion's 16-bit scripts, which the fighter's next step read as 32-bit ones: the game hung
- * (2026-12-24, found in a match before it left the house). */
+ * status, whose clock goes on by one, and no motion or script begun by the fighter. Only
+ * then are the joints' players as the last tick left them, stopped. A shield that is taken
+ * for the last one going on keeps its motion's 16-bit scripts in the joints, which the
+ * fighter's next step reads as 32-bit ones: the game hangs. It did twice: a motion that the
+ * pose engine binds is no attach (lbCommonAddFighterPartsFigatree; 2026-12-24), and the
+ * status and its clock do not tell either: a shield hit, let go, raised and hit again while
+ * it rose came to its first tick, behind the hit's pause, one past the old hit's last
+ * (2026-12-25, a random hand after 45 minutes). So the bound motions are counted, too. */
 typedef struct NDSShieldChain
 {
     const FTStruct *fp;
     u32 heap_generation;
     u32 attach_count;
+    u32 bind_count;
     u32 tics;
     s32 status_id;
     u32 number;
@@ -1763,6 +1766,7 @@ static u32 NDS_SHIELD_POSE_CODE ndsShieldChainNumber(const FTStruct *fp)
     if ((chain->fp != fp) || (chain->status_id != fp->status_id) ||
         (fp->status_total_tics != (chain->tics + 1u)) ||
         (chain->attach_count != gNdsFtAttachCount[(u32)fp->player & 3u]) ||
+        (chain->bind_count != gNdsFtBindCount[(u32)fp->player & 3u]) ||
         (chain->heap_generation != gNdsTaskmanHeapGeneration))
     {
         chain->number++;
@@ -1778,6 +1782,7 @@ static u32 NDS_SHIELD_POSE_CODE ndsShieldChainNote(const FTStruct *fp)
     chain->fp = fp;
     chain->heap_generation = gNdsTaskmanHeapGeneration;
     chain->attach_count = gNdsFtAttachCount[(u32)fp->player & 3u];
+    chain->bind_count = gNdsFtBindCount[(u32)fp->player & 3u];
     chain->tics = fp->status_total_tics;
     chain->status_id = fp->status_id;
     return chain->number;

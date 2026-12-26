@@ -998,6 +998,7 @@ void lbCommonAddFighterPartsFigatree(DObj *root_dobj, void *figatree,
         if (ndsFtPoseBindTree(root_dobj, figatree, base, size, image,
                               anim_frame) != FALSE)
         {
+            gNdsFtBindCount[(u32)fp->player & 3u]++;
             return;
         }
     }

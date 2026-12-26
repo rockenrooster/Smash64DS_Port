@@ -304,6 +304,7 @@ extern volatile u32 gNdsFtPoseAObjLiveMax;
  * `anim_frame` is ftMainSetStatus's frame_begin. FALSE,
  * with the engine off, when no slot holds the tree: the caller binds every
  * joint generically. */
+extern u32 gNdsFtBindCount[4];      /* a player's motions bound, by whoever calls this */
 sb32 ndsFtPoseBindTree(DObj *root, void **figatree, const u8 *base, u32 size,
                        const u32 *image, f32 anim_frame);
 
