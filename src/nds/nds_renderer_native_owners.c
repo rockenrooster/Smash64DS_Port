@@ -1603,6 +1603,16 @@ static struct
     NDSNativeStageTurnRow rows[NDS_NATIVE_STAGE_TURN_ROWS];
     u16 names[NDS_NATIVE_STAGE_TURN_NAMES];     /* 0: not to be had */
 } sNdsNativeStageTurns;
+
+/* The rows of the stage at hand. Only a run that turns clears the table for its
+ * scene, so behind Saffron City a stage without any would find the whirls' rows
+ * and look at materials that it has not (the 1P Game stopped there). */
+NDS_RENDERER_COLD static u32 ndsRendererNativeStageTurnRowCount(void)
+{
+    return (sNdsNativeStageTurns.scene == gNdsRendererSceneTextureVramResetCount) ?
+        sNdsNativeStageTurns.row_count : 0u;
+}
+
 /* The adapter's, while it has the stage prepared (its stack). */
 static const NDSRendererNativeStageTurn *sNdsNativeStageTurning;
 

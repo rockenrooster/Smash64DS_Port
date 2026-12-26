@@ -196,18 +196,20 @@ NDS_RENDERER_COLD static u32 ndsStageGxRunSegment(u32 run)
 
 NDS_RENDERER_COLD u32 ndsStageGxTurnCount(u32 *shown)
 {
+    const u32 rows = ndsRendererNativeStageTurnRowCount();
     u32 i;
 
     *shown = 0u;
-    for (i = 0u; i < sNdsNativeStageTurns.row_count; i++) { *shown += sNdsNativeStageTurns.rows[i].count; }
-    return sNdsNativeStageTurns.row_count;
+    for (i = 0u; i < rows; i++) { *shown += sNdsNativeStageTurns.rows[i].count; }
+    return rows;
 }
 
 NDS_RENDERER_COLD u32 ndsStageGxTurns(NDSStageGxTurn *turns, NDSStageGxTurnWords *words)
 {
+    const u32 rows = ndsRendererNativeStageTurnRowCount();
     u32 count = 0u, i, n;
 
-    for (i = 0u; i < sNdsNativeStageTurns.row_count; i++)
+    for (i = 0u; i < rows; i++)
     {
         const NDSNativeStageTurnRow *row = &sNdsNativeStageTurns.rows[i];
         const u16 *names = &sNdsNativeStageTurns.names[row->first];

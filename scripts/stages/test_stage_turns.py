@@ -251,3 +251,40 @@ def test_a_frame_shows_what_the_script_is_at(ours):
                 values.append(player.values[key])
             words = [int(w) for w in ours('t', f'{kind} {count}\n' + '\n'.join(map(repr, map(float, values))))]
             assert words == [w for v in values for w in (100 + int(v), 200 + int(v))], (name, mobj)
+
+
+NEXT = r'''
+#include <stdint.h>
+#include <stdio.h>
+typedef uint8_t u8; typedef uint32_t u32;
+static struct { u32 scene, row_count; struct { u8 count; } rows[24]; } sNdsNativeStageTurns;
+static volatile u32 gNdsRendererSceneTextureVramResetCount;
+@CODE@
+int main(void)
+{
+    u32 shown, rows, battle;
+    /* Saffron City's battle leaves its two whirls, three pictures each. */
+    sNdsNativeStageTurns.scene = gNdsRendererSceneTextureVramResetCount = 7;
+    sNdsNativeStageTurns.row_count = 2;
+    sNdsNativeStageTurns.rows[0].count = sNdsNativeStageTurns.rows[1].count = 3;
+    for (battle = 0; battle < 2; battle++, gNdsRendererSceneTextureVramResetCount++) {
+        rows = ndsStageGxTurnCount(&shown);
+        printf("%u %u ", rows, shown);
+    }
+    return 0;
+}
+'''
+
+
+def test_a_stage_without_any_does_not_find_the_last_ones(tmp_path):
+    """The full test of 2026-12-25: every 1P Game crashed on the stage behind Saffron City."""
+    owners = (ROOT / 'src/nds/nds_renderer_native_owners.c').read_text(encoding='utf-8')
+    program = (ROOT / 'src/nds/nds_stage_gx.exec.inc').read_text(encoding='utf-8')
+    count, rows = function(program, 'ndsStageGxTurnCount'), function(program, 'ndsStageGxTurns')
+    (tmp_path / 'next.c').write_text(NEXT.replace('@CODE@', function(owners, 'ndsRendererNativeStageTurnRowCount') + count))
+    built = subprocess.run([shutil.which('gcc'), '-std=gnu11', '-Wall', '-Werror', str(tmp_path / 'next.c'),
+                            '-o', str(tmp_path / 'next.exe')], capture_output=True, text=True)
+    assert built.returncode == 0, built.stderr
+    ran = subprocess.run([str(tmp_path / 'next.exe')], capture_output=True, text=True)
+    assert ran.stdout.split() == ['2', '6', '0', '0']
+    assert 'ndsRendererNativeStageTurnRowCount()' in rows and '.row_count' not in rows + count
