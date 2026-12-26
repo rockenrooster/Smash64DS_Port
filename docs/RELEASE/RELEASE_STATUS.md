@@ -60,6 +60,40 @@ This file is the cursor: the first row that is not done is the next job.
 | Palutena: three glow masks | Ultimate effect images from a download | extract from `data.arc` |
 | Portraits, congratulations stills | the owner's art | check they are original, then commit |
 
+## Release of 2026-12-25: closer to the N64, and a freeze less (branch `dev`)
+
+`master` keeps the version of 2026-12-19 until the owner says otherwise. What is new for
+players is in the README.
+
+| | Version A | Version B |
+|---|---|---|
+| Size | 124,227,584 B | 131,264,512 B |
+| SHA-256 | `d5afd2abebade08742af96b25de65d8dff7c1abed6df737995ffa0f7279a82a4` | `350523141c4197e18dc28d6bd22b02406a7015f9c98328411ddceb3e668cd0ac` |
+| Build id | `4e4622d0dce7b116` | `8503af1b8fdb26ed` |
+| This PC (Windows 11, 6 of its cores) | 19 min | 20 min |
+| The miniserver (Windows Server 2022) | 24 min | 37 min |
+
+- Both PCs built them from the commit's ZIP in an empty folder with `build.cmd -Yes`: the
+  same ROMs, byte for byte.
+- **Saves** of the versions before go on: nothing in the save's code or layout has changed
+  since `344a07131f0`.
+- **Wireless:** both DS need this version. The other's build id is checked, as ever.
+- **Speed,** by the emulator: the owner's measure is P95 required, P97 preferred, P99 if it is
+  cheap. Fifteen of sixteen stages hold P99, one match on Sector Z P97 (98.8 % on time). Half
+  an hour of the owner's match (Ike, Palutena, Fox and Mario on Sector Z, every item at the
+  highest rate) has 233 late pictures of 107,957; the release of the day before, on the same
+  emulator, 173 of 107,723. So it is as fast as that one, not faster.
+- **Checked before it:** 1,290 host tests, and the full test
+  ([longtest](../../scripts/tools/longtest/README.md)): 152 jobs, every fighter through the 1P
+  Game, the boards and Training, a match on each stage, two half hours, 2 to 4 linked
+  consoles, and four hours of random buttons on the ROMs themselves. One job is no fault: Metal
+  Mario's computer player lost to Master Hand until the time was up.
+- **Two faults that this test found,** both mended before the release: every 1P Game stopped on
+  the stage behind Saffron City (`844379f7a58`, new since the morning), and a shield hit again
+  while it rose hung the game (`32f8ac4522d`, in the release of 2026-12-24 as well).
+- **Not checked:** this very state on a real DS (the owner has ROM 1225d, the state of the
+  morning), wireless between real consoles, any other console.
+
 ## Release of 2026-12-24: 60 pictures a second (branch `dev`)
 
 The owner, 2026-12-24: this release goes to `dev`; `master` keeps the version of

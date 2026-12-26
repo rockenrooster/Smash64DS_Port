@@ -12,6 +12,11 @@ What is missing, different from the N64 or untested, as of December 25, 2026. Bu
   material counts 0, 2 ... 14, 16 and misses it. Play the stick and its spark at the source's rate, as
   `battleship_efmanager.c` does for the small electric spark.
 - The Characters screen under Data. Its row is there and does not open.
+- **Pictures that stand still.** Planet Zebes' acid, the reflections of Meta Crystal, ten pictures on Dinosaur Land, and
+  those of four added boards (Board the Platforms of Sonic, Wolf and King Dedede, Break the Targets of Crash).
+- **Textures that are not ready.** Two to four times in an hour of random play a battle began without the texture of the
+  dust behind a fighter who is hit away, and of Fox's gun (`gNdsDamageFlyMDustTexturePrepareFailCount`,
+  `gNdsRendererFoxGunFailCount`). What one sees of it has not been looked at.
 - **Bones of Mr. Game & Watch and Meta Knight.** Every other fighter shows his when electricity hits him. Where these two
   come from, the first has none and the second has kept Jigglypuff's, a pink ball; here both show their body.
 

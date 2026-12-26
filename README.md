@@ -65,7 +65,8 @@ All 20 fighters this port adds, Metal Mario included, as the character select sh
 
 **End of December 2026**
 
-- **Steadier:** fewer frames come late, most of all with many items on the stage.
+- **A rare freeze is gone:** a shield that was hit again while it was still going up could stop the game for good. The
+  last version had this fault, too.
 - **Drawn as on the N64:** Captain Falcon's car, Jigglypuff's Sing (its notes were missing), PK Fire, Starmie's stars,
   Thunder Shock, Kirby's warp star and Final Cutter, capsules, Chansey's egg and the ships behind Sector Z. Bombs and
   the hammer flash before their time is up.
@@ -375,8 +376,8 @@ A build that matches these plays wirelessly with every other matching build of i
 
 | Version | Size | SHA-256 |
 | --- | --- | --- |
-| A | 124,148,736 bytes | `9f4ca518857a1616296aee1dd5c3c8a36cfc6c0f887720287d86d4fb58abc33e` |
-| B | 131,179,520 bytes | `10271c3760d15b14434001b0f87a4f39ea357d2557ef2711cae75efc0fee6ffd` |
+| A | 124,227,584 bytes | `d5afd2abebade08742af96b25de65d8dff7c1abed6df737995ffa0f7279a82a4` |
+| B | 131,264,512 bytes | `350523141c4197e18dc28d6bd22b02406a7015f9c98328411ddceb3e668cd0ac` |
 
 Two different PCs (Windows 11 and Windows Server 2022) built exactly these ROMs.
 
