@@ -183,8 +183,7 @@ def emulate(rom, text, logs, timeout, until=None, consoles=1, linger=0):
     with bench.emulator_slot() as place:
         bench.need_rom(rom)
         d = bench.emulator(place, 4960 + 4 * place, bench.WATCHING, gdb=False)
-        env = dict(os.environ, MELONDS_WATCH=d + 'watch#.txt', MELONDS_WATCH_LOG=d + 'watch#.log', MELONDS_NO_2D='1',
-                   MELONDS_NO_ACTIVATE='1')
+        env = dict(os.environ, MELONDS_WATCH=d + 'watch#.txt', MELONDS_WATCH_LOG=d + 'watch#.log', MELONDS_NO_2D='1')
         own = [f'{d}watch{i}.log' for i in range(consoles)]
         for i in range(consoles):
             with open(f'{d}watch{i}.txt', 'w') as f:
@@ -192,7 +191,7 @@ def emulate(rom, text, logs, timeout, until=None, consoles=1, linger=0):
             if os.path.exists(own[i]):
                 os.remove(own[i])
         if consoles > 1:        # the settings of the first console for all: no sound, no debugger
-            env['MELONDS_MP_INSTANCES'] = str(consoles)
+            env['MELONDS_MP_INSTANCES'], env['MELONDS_NO_ACTIVATE'] = str(consoles), '1'
             with open(d + 'melonDS.toml', encoding='utf-8') as f:
                 t = f.read()
             first = ''.join(re.findall(r'(?ms)^\[Instance0\b.*?(?=^\[(?!Instance0\b)|\Z)', t))
@@ -207,6 +206,7 @@ def emulate(rom, text, logs, timeout, until=None, consoles=1, linger=0):
         try:
             while e.poll() is None and time.time() - begun < timeout and not over:
                 time.sleep(0.5)
+                bench.hide_windows(e.pid)
                 size = os.path.getsize(own[0]) if os.path.exists(own[0]) else 0
                 if until and size != seen:
                     seen, over = size, until(events(own[0]))

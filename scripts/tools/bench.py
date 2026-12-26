@@ -36,6 +36,7 @@ A/B for a change that keeps the digest: about a minute a match instead of ten.
 import argparse
 import contextlib
 import csv
+import ctypes
 import msvcrt
 import os
 import re
@@ -96,6 +97,24 @@ EMULATORS = 5 if os.environ.get('S64_RELEASE_TEST') == '1' else 3
 HIDE = subprocess.STARTUPINFO()
 HIDE.dwFlags |= subprocess.STARTF_USESHOWWINDOW
 HIDE.wShowWindow = 0
+
+
+def hide_windows(pid):
+    """No emulator of ours on the owner's screen (2026-12-25: "why are the emulators flashing?"). HIDE keeps a console's
+    first window away, as long as nobody sets MELONDS_NO_ACTIVATE, which shows it; linked ones open more of them."""
+    user = ctypes.WinDLL('user32')
+    handle, number = ctypes.c_void_p, ctypes.c_ulong
+    user.GetWindowThreadProcessId.argtypes = [handle, ctypes.POINTER(number)]
+    user.IsWindowVisible.argtypes, user.ShowWindowAsync.argtypes = [handle], [handle, ctypes.c_int]
+
+    @ctypes.WINFUNCTYPE(ctypes.c_int, handle, handle)
+    def look(window, _):
+        owner = number()
+        user.GetWindowThreadProcessId(window, ctypes.byref(owner))
+        if owner.value == pid and user.IsWindowVisible(window):
+            user.ShowWindowAsync(window, 0)
+        return 1
+    user.EnumWindows(look, None)
 
 
 def word(v):
@@ -345,8 +364,7 @@ def watch(d, rom, elf, run, args):
         f.write(text)
     if os.path.exists(d + 'watch.log'):
         os.remove(d + 'watch.log')
-    env = dict(os.environ, MELONDS_WATCH=d + 'watch.txt', MELONDS_WATCH_LOG=d + 'watch.log', MELONDS_NO_2D='1',
-               MELONDS_NO_ACTIVATE='1')
+    env = dict(os.environ, MELONDS_WATCH=d + 'watch.txt', MELONDS_WATCH_LOG=d + 'watch.log', MELONDS_NO_2D='1')
     e = subprocess.Popen([d + 'melonDS.exe', rom], cwd=d, startupinfo=HIDE, env=env,
                          creationflags=subprocess.BELOW_NORMAL_PRIORITY_CLASS,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
