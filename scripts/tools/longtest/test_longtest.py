@@ -78,6 +78,9 @@ def test_a_match_is_judged_by_its_numbers():
     assert release_test.judge('gate', command, 0, line.format(3600, 4, 0))[0]
     assert not release_test.judge('gate', command, 0, line.format(3600, 4, 1))[0]
     assert not release_test.judge('gate', command, 0, line.format(100, 1700, 0))[0]
+    for late, held in ((36, 'P99 held'), (37, 'P97 held'), (108, 'P97 held'), (180, 'P95 held'), (181, 'MISSES P95')):
+        clean, said = release_test.judge('gate', command, 0, line.format(3600 - late, late - 1, 0))
+        assert held in said and clean == (held != 'MISSES P95')
     assert not release_test.judge('gate', command, 0, line.format(2000, 4, 0))[0]
     assert not release_test.judge('gate', command, 1, 'TIMEOUT')[0]
     assert not release_test.judge('camp', [], 1, '')[0]

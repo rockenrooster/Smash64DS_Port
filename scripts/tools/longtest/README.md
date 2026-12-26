@@ -19,7 +19,7 @@ run alone.
 | `modes.py` | the 1P Game to the picture behind the credits, the boards, Training, matches in a row through the menus | a crash, a full heap, a list not drawn, a card that refuses, a byte written to video memory, a battle below 55 pictures a second, a mode without an end |
 | `soak.py` | one long match with every item, automatic pacing | a crash, a list not drawn, no Results; it counts every late picture (`--late FILE` names them) |
 | `linked.py` | two to four consoles in the wireless lab's matches | digests that differ, a match broken off, fewer matches than asked for |
-| `../bench.py` | three minutes on each stage | one picture in a hundred late, a list not drawn |
+| `../bench.py` | a match on each stage | more than five pictures in a hundred late (the owner: P95 required, P97 preferred, P99 if it is cheap), a list not drawn |
 | `../random_hand.py` | anything a player can reach | its finds ([README](../randomhand/README.md)) |
 
 All but the last run on the emulator that watches the game itself ([../watch](../watch/README.md)): it saves the numbers

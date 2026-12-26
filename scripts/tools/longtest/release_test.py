@@ -80,6 +80,11 @@ def jobs_of(walk, net, gate, play, out):
     return jobs
 
 
+def held(late, all_of_them):
+    """How many pictures in a hundred came in time. The owner, 2026-12-25: 95 required, 97 preferred, 99 if it is cheap."""
+    return next((p for p in (99, 97, 95) if 100 * late <= (100 - p) * all_of_them), 0)
+
+
 def judge(group, command, code, text):
     """(clean, what to say of it)"""
     lines = [x.strip() for x in text.strip().split('\n') if x.strip()]
@@ -94,8 +99,9 @@ def judge(group, command, code, text):
         heap = re.search(r'HeapFreeMin=(\d+)', text)
         fault = re.search(r'FAULT.*', text)
         asked = int(command[command.index('--frames') + 1])
-        return not int(failed[1]) and not fault and on + sum(late) > 0.95 * asked and sum(late) < 0.01 * on, \
-            f'{on} pictures on time, {sum(late)} late, lists not drawn {failed[1]}, lowest heap {heap[1]}' + \
+        share = held(sum(late), on + sum(late))
+        return not int(failed[1]) and not fault and on + sum(late) > 0.95 * asked and share > 0, \
+            f'{on} pictures on time, {sum(late)} late (' + (f'P{share} held' if share else 'MISSES P95') + f'), lists not drawn {failed[1]}, lowest heap {heap[1]}' + \
             (f', {fault[0]}' if fault else '')
     said = lines[-1]
     if group == 'random':
