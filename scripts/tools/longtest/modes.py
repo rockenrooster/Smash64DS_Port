@@ -89,14 +89,17 @@ def mode(what):
 def bad_of(program, ev, over):
     """What must not be there, in words."""
     said = []
+    # These two only ever count up. A refresh can fall into the refill of their cache line and read what stood there
+    # before (4294967295, and 0 again a refresh later): what they say at the end is what they are.
+    for e in {e.what: e for e in ev if e.what in ('chip', 'soundcard')}.values():
+        if e.value:
+            said.append(f'{e.what} {e.value} at {e.frame // 60} s')
     for e in ev:
         where = f" at {e.frame // 60} s in scene {e.at['scene']} stage {e.at['stage']}" if 'scene' in e.at else ''
         if e.what in ('fault', 'memory', 'sound', 'refused', 'unread', 'nocard', 'stood'):
             said.append(f'{e.what}{where}: {e.where(program)}')
         elif e.what == 'undrawn':
             said.append(f"undrawn list{where}: owner {e.at['r0']}, list {e.at['r1']:x}, reason {e.at['r2']}")
-        elif e.what in ('chip', 'soundcard') and e.value:
-            said.append(f'{e.what} {e.value} at {e.frame // 60} s')
         elif e.what == 'battle' and 60 * e.at['frames'] < SLOW * (e.at['now'] - e.at['since']):
             said.append(f"slow battle in scene {e.at['scene']} on stage {e.at['map']}")
         elif e.what == 'bytes':

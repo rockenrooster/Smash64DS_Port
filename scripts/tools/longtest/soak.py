@@ -60,6 +60,8 @@ def main():
     sets = {k: int(v, 0) for k, v in (x.split('=') for x in a.set)}
     log = f"{a.out}/{a.tag}-{a.run.replace('/', '_').replace(':', '-g')}.log"
     ev, took, over = watching.play(rom, listed(program, a.run.split(':'), a.minutes, sets), log, a.minutes * 200 + 600)
+    # (a number read in the middle of a cache line's refill is none: no match has more pictures than refreshes)
+    ev = [e for e in ev if e.at.get('picture', 0) <= e.frame]
     minutes = [e for e in ev if e.what == 'every' and e.at['picture']]
     late = [e for e in ev if e.what.startswith('took') and e.value and e.at['picture']]
     if a.late:

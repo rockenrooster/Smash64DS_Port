@@ -39,6 +39,7 @@ def test_what_is_bad():
     assert modes.bad_of(program, log(BATTLE.format(990), '1 chip 0'), True) == []
     assert modes.bad_of(program, log(BATTLE.format(500)), True) == ['slow battle in scene 52 on stage 6']
     assert modes.bad_of(program, log('60 chip 2'), True) == ['chip 2 at 1 s']
+    assert modes.bad_of(program, log('7 chip 0', '60 chip 4294967295', '61 chip 0'), True) == []
     assert modes.bad_of(program, log('60 chip 0'), False) == ['did not come to its end']
     byte = '5 bytes pc=02000108 lr=02000201 addr=06000010 val=01 was=00'
     assert modes.bad_of(program, log(byte, byte), True) == ['byte written to 6000010 by 0x2000100, called by 0x2000201']
