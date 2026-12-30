@@ -1,7 +1,7 @@
 <h1 align="center">Smash 64 DS Port</h1>
 
 <p align="center">
-  <img src="media/match-teaser.gif" alt="A four-player battle on Sector Z, filmed on a real Nintendo DS" width="512">
+  <img src="media/sector-z-teaser.gif" alt="A four-player battle on Sector Z, filmed on a real Nintendo DS" width="512">
 </p>
 
 <p align="center">
@@ -22,7 +22,7 @@
   <a href="#new-fighters">New fighters</a> ·
   <a href="#controls">Controls</a> ·
   <a href="#playing-together">Play together</a> ·
-  <a href="media/match-full.mp4">Watch a full match</a>
+  <a href="media/match-full.mp4?raw=true">Download a full match (video, 35 MB)</a>
 </p>
 
 > **There's no ROM to download here.** You build the game yourself from your own copy of Super Smash Bros. A script does
