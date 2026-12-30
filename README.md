@@ -6,8 +6,8 @@
 
 <p align="center">
   <b>Super Smash Bros. for the N64, on the Nintendo DS.</b><br>
-  The actual N64 game, ported to the DS from its decompiled code: not a remake.<br>
-  17 extra fighters from the Smash Remix mods, more stages, and wireless battles for up to four players.
+  This is the actual N64 game, ported from its decompiled code. It's not a remake.<br>
+  It adds 17 fighters from the Smash Remix mods, more stages, and wireless battles for up to four players.
 </p>
 
 <p align="center">
@@ -25,15 +25,15 @@
   <a href="media/match-full.mp4">Watch a full match</a>
 </p>
 
-> **There is no ROM to download here.** You make the game yourself, from your own copy of Super Smash Bros. A script
-> does all the work on a Windows PC: from about 15 minutes on a fast PC to a few hours on an older one.
+> **There's no ROM to download here.** You build the game yourself from your own copy of Super Smash Bros. A script does
+> all the work on a Windows PC. It takes about 15 minutes on a fast PC and up to a few hours on an older one.
 > [How to build it](#build-the-game)
 
 Please support me on Patreon to help me continue this project! (slow progress for now) https://www.patreon.com/cw/Rockenrooster
 
 ## New fighters
 
-All 20 fighters this port adds, Metal Mario included, as the character select shows them, two to a card:
+These are the 20 fighters this port adds, including Metal Mario, as they look on the character select:
 
 <table>
   <tr>
@@ -63,41 +63,31 @@ All 20 fighters this port adds, Metal Mario included, as the character select sh
 
 ## What's new
 
-**End of December 2026**
+**December 2026 update**
 
-- **A rare freeze is gone:** a shield that was hit again while it was still going up could stop the game for good. The
-  last version had this fault, too.
-- **Drawn as on the N64:** Captain Falcon's car, Jigglypuff's Sing (its notes were missing), PK Fire, Starmie's stars,
-  Thunder Shock, Kirby's warp star and Final Cutter, capsules, Chansey's egg and the ships behind Sector Z. Bombs and
-  the hammer flash before their time is up.
-- **Bones:** every fighter shows his skeleton when electricity hits him, the added ones too. Only Mario and Fox did.
-  Mr. Game & Watch and Meta Knight have none.
-- **Throws and shots:** a caught fighter hangs right in the hand, and up to 32 shots fly at once. It was 10.
-- **Stages:** Dream Land's water flows again, Whispy makes his faces, and the Koopas, lamps and whirls of five more
-  stages move, which stood still in the last version. Nobody falls through a rising platform any more, and Sector Z's
-  Arwing keeps to its path.
-- **Sound:** the crowd shouts every fighter's own name, and busy fights crackle less.
-- **If the DS stops its 3D chip,** the match goes on with its sound and the lower screen, and the game tries to wake
-  the chip up. So far this is tested in the emulator only.
-
-**December 2026**
-
-- **60 frames per second:** matches run as smoothly as on the N64, also with four players. The version before showed 30.
-- **Quicker menus:** the character and stage selects show their 3D models as soon as the cursor stops.
-- **Closer to the N64:** fighters have shadows and stand level on slopes, moves flash and glow, hard hits throw sparks,
-  PK Thunder and Thunder Jolt have their real shape, broken crates fly apart, 18 missing sounds are back, Ness's bat
-  sends shots back, Koffing's gas hurts all around it, and many smaller differences are gone.
-- **The lower screen** shows the stage behind the timer and the damage. It used to be black.
-- **Wireless:** your buttons act sooner, and a lost packet no longer holds up the match. So far this is tested in the
-  emulator only.
-- **Safer loading:** the files a match loads are checked, and read again if the card delivered one damaged.
-- **Palutena** (Version B) gets up from a ledge again. Her Explosive Flame is 10% bigger, and her second jump goes 10%
+- **60 frames per second.** Matches now run as smoothly as on the N64, even with four players. The previous version ran
+  at 30.
+- **Faster menus.** The 3D models on the character and stage selects appear as soon as the cursor stops.
+- **More of the N64's look.** Fighters have shadows and stand properly on slopes. Moves flash and glow, hard hits throw
+  sparks, and broken crates fly apart. Many attacks, items and Pokémon that looked wrong now look right, from PK Fire
+  and PK Thunder to Captain Falcon's car. Dream Land's water flows again.
+- **Skeletons for everyone.** Electric hits now show the skeleton of every fighter except Mr. Game & Watch and Meta
+  Knight. Before, only Mario and Fox had one.
+- **Fairer fights.** Thrown fighters are held in the right place, Ness's bat reflects shots, Koffing's gas hits
+  everything around it, and up to 32 shots can fly at once instead of 10. You no longer fall through rising platforms.
+- **Better sound.** 18 missing sounds are back, the crowd calls every fighter by the right name, and busy fights crackle
+  less.
+- **A livelier lower screen.** It shows the stage behind the timer and damage. It used to be black.
+- **More responsive wireless play.** Your buttons act sooner, and a lost packet no longer holds up the match. We've only
+  tested this in the emulator so far.
+- **Safer loading.** The game checks the files a match needs and reads them again if the SD card returns damaged data.
+- **Palutena (Version B)** can get up from a ledge again. Her Explosive Flame is 10% bigger, and her second jump goes 10%
   higher.
 
 ## Build the game
 
-You make the game on your own PC, from your own game files. You need a 64-bit Windows 10 or 11 PC (most from 2015 or
-later work), an internet connection the first time, and the game files below.
+You build the game on your own PC from your own game files. You need a 64-bit Windows 10 or 11 PC (most from 2015 or
+later work), an internet connection for the first build, and the game files listed below.
 
 ### Choose a version
 
@@ -108,12 +98,12 @@ later work), an internet connection the first time, and the game files below.
 | **Build time** | 15 minutes to over an hour | 25 minutes to a few hours |
 | **Free disk space** | 9 GB | 12 GB |
 
-**Not sure? Choose Version A.** Version B is experimental: Ike and Palutena are newer and may still have rough edges.
-Build times depend a lot on your PC. Versions A and B cannot play wirelessly with each other.
+**Not sure? Choose Version A.** Version B is experimental. Ike and Palutena are newer and may still have rough edges.
+Build times depend a lot on your PC. Versions A and B can't play wirelessly with each other.
 
 ### Your game files
 
-Copy them from games you own. The build checks each one and tells you if it is not the right one.
+Copy these files from games you own. The build checks each one and tells you if it's the wrong file.
 
 | Game | For | Which file | Size |
 | --- | --- | --- | --- |
@@ -128,21 +118,21 @@ Copy them from games you own. The build checks each one and tells you if it is n
 2. **Start.** Double-click **`build.cmd`** in that folder (if Windows asks, choose **Run**). Pick your N64 game file.
    Press **Enter** for Version A, or type **y** and press Enter for Version B and pick your 3DS and Ultimate files.
    Then press **Enter** at *Start?*
-3. **Wait.** You can keep using your PC. Two melonDS windows open minimized for a while: leave them alone. If the
-   build stops, run `build.cmd` again and it carries on where it left off.
+3. **Wait.** You can keep using your PC. Two minimized melonDS windows will open for a while. Leave them open. If the
+   build stops, run `build.cmd` again and it continues where it left off.
 4. **Play.** Your game is `builds\release-A\smash64ds.nds` (118 MB), or `builds\release-B\smash64ds.nds` (125 MB) for
    Version B. Copy it to a DS flashcart, or open it in [melonDS](https://melonds.kuribo64.net/): turn on **Config >
    Emu settings > DLDI > Enable DLDI** first, so the game can save.
 
-At the end the build should say your game **matches**: it is identical to everyone else's, so it can play wirelessly
-with other copies of the same version.
+At the end, the build should say that your game **matches**. That means it's identical to everyone else's copy of that
+version, so you can play wirelessly together.
 
 <details>
 <summary>More about the build</summary>
 
-- The first time, it downloads 300 to 500 MB of tools into `C:\Smash64DS-tools`, and nothing anywhere else. It shows
-  the list first and waits for your OK.
-- It only reads your game files: it never changes them or sends them anywhere.
+- The first build downloads 300 to 500 MB of tools into `C:\Smash64DS-tools` and installs nothing anywhere else. It
+  shows you the list first and waits for your OK.
+- It only reads your game files. It never changes them or sends them anywhere.
 - Using Git? `git clone --recurse-submodules https://github.com/rockenrooster/Smash64DS_Port.git C:\Smash64DS`, then
   run `build.cmd`.
 - If it stops with a red message, see [If the build stops](#if-the-build-stops).
@@ -162,23 +152,23 @@ with other copies of the same version.
 | **Select** | Taunt |
 | **Start** | Pause |
 
-**Tips:** the D-pad has no half-press, so left and right always dash (there is no walking). For a smash attack,
-press a direction and A at the same time.
+**Tips:** the D-pad can't be pressed halfway like the N64 stick, so left and right always dash and you can't walk. For a
+smash attack, press a direction and A at the same time.
 
-**Frame rate:** press **Select** once on the title screen, and the lower screen shows the frame rate and the speed of
-your SD card. Press it again to hide them. They are off each time you start the game.
+**Frame rate:** press **Select** on the title screen to show the frame rate and the speed of your SD card on the lower
+screen. Press it again to hide them. They're off each time you start the game.
 
 ## Playing together
 
 - Everyone needs their own DS (or melonDS window) running the **same version** of the game. Version A and Version B
   cannot play together.
 - In **VS Mode**, one player picks **HOST** and the others pick **JOIN**. CPU players can fill the empty spots.
-- It uses the DS's own local wireless, so everyone plays in the same room. There is no online play.
+- It uses the DS's local wireless, so everyone has to be in the same room. There's no online play.
 - The host's unlocked fighters and stages count for everyone in the room.
 - **In melonDS:** open more windows with **System > Multiplayer > Launch new instance**, load the same game in each,
   then HOST in one and JOIN in the others.
 
-If you cannot connect, check that everyone's build said it **matches** at the end.
+If you can't connect, check that everyone's build said **matches** at the end.
 
 ## What's in the game
 
@@ -212,10 +202,10 @@ If you cannot connect, check that everyone's build said it **matches** at the en
 
 ### Unlocking fighters and stages
 
-New fighters and stages unlock as you play, like on the N64. Meet a fighter's challenge and they show up to fight you:
-beat them to unlock them.
+New fighters and stages unlock as you play, like on the N64. When you meet a fighter's challenge, they show up to fight
+you. Beat them to unlock them.
 
-**Want everything right away?** Press **Select** on the **VS Options** screen. Every fighter and stage unlocks, and
+**Want everything right away?** Press **Select** on the **VS Options** screen. That unlocks every fighter and stage, and
 your save keeps them.
 
 <details>
@@ -262,19 +252,24 @@ your save keeps them.
 
 ## What's not finished yet
 
-- **Missing:** the opening movie (the game starts at the title screen), the demo the title screen plays when you
-  leave it alone, How to Play, and the Characters screen under Data (the row is there but does not open).
-- **Not every moment runs at 60 frames per second.** Matches do, as on the N64, also with four players. The DS is much
-  less powerful, though, and in the busiest moments a picture can stay a little longer.
-- **Loading** between screens takes a little longer than on the N64, and longer still from a slow SD card.
-- **Known bugs:** menu sounds on the character and stage selects lag a little; hit sounds can crackle in busy
-  matches. The full list is in [docs/BUGS.md](docs/BUGS.md).
-- **One report is still open:** on a DSi, the version of December 18 crashed in Break the Targets with some fighters.
-  We could not make it happen here. If you see a crash, please open an issue: say which console and card you use and
-  what you played, and add a photo of both screens.
+- **Missing screens:** the opening movie (the game starts at the title screen), the demo that plays when you leave the
+  title screen alone, How to Play, and the Characters screen under Data. You can see its menu entry, but it doesn't open.
+- **Short slowdowns:** matches run at 60 frames per second, but the DS is much less powerful than the N64. In the busiest
+  moments, a frame can stay on screen a little longer.
+- **Loading** between screens takes a little longer than on the N64, and longer still with a slow SD card.
+- **Pictures that should move but don't:** Planet Zebes' acid, the reflections in Meta Crystal, parts of Dinosaur Land,
+  and a few bonus stages of the added fighters.
+- **Sound:** menu sounds on the character and stage selects lag a little, and hit sounds can crackle in busy matches.
+- **Not tested on real hardware:** wireless play between two or more DS consoles. It works in the emulator.
+- **One open crash report:** on a DSi, the version of December 18 crashed in Break the Targets with some fighters. We
+  couldn't reproduce it. If the game crashes for you, please open an issue. Tell us which console and flashcart you
+  use and what you were playing, and add a photo of both screens.
 
-It is stable: before release, every mode was played with every fighter, including 30-minute four-player matches with
-every item and wireless sessions of two, three and four consoles, with no crash or freeze.
+See [docs/BUGS.md](docs/BUGS.md) and [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) for the full lists.
+
+**How we test:** before this release, automated tests in the emulator played the 1P Game, both bonus games and Training
+with every fighter, a match on every stage, 30-minute four-player matches with every item, and wireless matches with two,
+three and four consoles. None of them crashed or froze. The game was also played on a real Nintendo DS.
 
 ## FAQ
 
@@ -282,21 +277,22 @@ every item and wireless sessions of two, three and four consoles, with no crash 
 Version A, unless you want Ike and Palutena and have the 3DS and Ultimate games too. Version B is experimental.
 
 **Why can't I just download the game?**
-It is made from Nintendo's game, which cannot be shared. Instead, the build makes it on your PC from your own copy.
-This project contains no Nintendo files.
+It's made from Nintendo's game, which we can't share. Instead, the script builds it on your PC from your own copy. This
+project contains no Nintendo files.
 
 **Does it work on a real DS?**
-Yes, from a flashcart on a DS or DS Lite. The videos here are recorded in melonDS only because it is easier.
+Yes, from a flashcart on a DS or DS Lite. We recorded the videos here in melonDS only because that's easier.
 
 **Can I play online?**
 No. Wireless play is local, like other DS games: everyone in the same room, 2 to 4 players.
 
 **Where are my saves?**
-In files at the top of the SD card (in melonDS, inside its SD card). To keep your progress, keep them with the game.
+In files in the main folder of your SD card (in melonDS, on its virtual SD card). To keep your progress, keep those files
+with the game. Saves from the previous version still work.
 
 **How do I update?**
-Download the new ZIP, unzip it into a new folder and run `build.cmd` there. The tools it installed are reused, so
-it downloads less. (With Git: `git pull --recurse-submodules`, then run `build.cmd` again.)
+Download the new ZIP, unzip it into a new folder and run `build.cmd` there. It reuses the tools from last time, so it
+downloads less. (With Git: `git pull --recurse-submodules`, then run `build.cmd` again.)
 
 **How do I remove it all?**
 Delete the project folder and `C:\Smash64DS-tools`. Nothing else was installed.
@@ -320,7 +316,7 @@ When something goes wrong, the build stops and says why in red. Find the message
 | *the intro bake failed three times* | Run `build.cmd` again. It only redoes what is missing. |
 | *Differs from the reference ROM* (at the end) | Your game works, but it will not play wirelessly with other people's. Please open an issue and attach `builds\release-logs\build.log`. |
 
-Antivirus software can make the build much slower; that is normal. For anything else, open an issue on this page and
+Antivirus software can make the build much slower. That's normal. For anything else, open an issue on this page and
 attach `builds\release-logs\build.log`.
 
 ## For developers
