@@ -1,7 +1,7 @@
 <h1 align="center">Smash 64 DS Port</h1>
 
 <p align="center">
-  <img src="media/match-teaser.gif" alt="Mario vs. Fox on Dream Land, running on a Nintendo DS" width="512">
+  <img src="media/match-teaser.gif" alt="A four-player battle on Sector Z, filmed on a real Nintendo DS" width="512">
 </p>
 
 <p align="center">
@@ -281,7 +281,8 @@ It's made from Nintendo's game, which we can't share. Instead, the script builds
 project contains no Nintendo files.
 
 **Does it work on a real DS?**
-Yes, from a flashcart on a DS or DS Lite. We recorded the videos here in melonDS only because that's easier.
+Yes, from a flashcart on a DS or DS Lite. The videos on this page were filmed on a real DS. We steadied
+the picture, corrected the colors and cleaned up the sound. The case around the screens is a still picture of the same DS.
 
 **Can I play online?**
 No. Wireless play is local, like other DS games: everyone in the same room, 2 to 4 players.
