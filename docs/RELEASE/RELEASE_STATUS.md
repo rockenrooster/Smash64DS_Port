@@ -60,10 +60,10 @@ This file is the cursor: the first row that is not done is the next job.
 | Palutena: three glow masks | Ultimate effect images from a download | extract from `data.arc` |
 | Portraits, congratulations stills | the owner's art | check they are original, then commit |
 
-## Release of 2026-12-25: closer to the N64, and a freeze less (branch `dev`)
+## Release of 2026-12-25: closer to the N64, and a freeze less (`dev` and `master`)
 
-`master` keeps the version of 2026-12-19 until the owner says otherwise. What is new for
-players is in the README.
+On `dev` since 2026-12-25, on `master` since 2026-12-30, after the owner had played it on
+their DS. What is new for players is in the README.
 
 | | Version A | Version B |
 |---|---|---|
@@ -91,8 +91,7 @@ players is in the README.
 - **Two faults that this test found,** both mended before the release: every 1P Game stopped on
   the stage behind Saffron City (`844379f7a58`, new since the morning), and a shield hit again
   while it rose hung the game (`32f8ac4522d`, in the release of 2026-12-24 as well).
-- **Not checked:** this very state on a real DS (the owner has ROM 1225d, the state of the
-  morning), wireless between real consoles, any other console.
+- **Not checked:** wireless between real consoles, and any console but the owner's DS.
 
 ## Release of 2026-12-24: 60 pictures a second (branch `dev`)
 
