@@ -21,8 +21,7 @@
   <a href="#build-the-game"><b>Build the game</b></a> ·
   <a href="#new-fighters">New fighters</a> ·
   <a href="#controls">Controls</a> ·
-  <a href="#playing-together">Play together</a> ·
-  <a href="media/match-full.mp4?raw=true">Download a full match (video, 35 MB)</a>
+  <a href="#playing-together">Play together</a>
 </p>
 
 > **There's no ROM to download here.** You build the game yourself from your own copy of Super Smash Bros. A script does
@@ -281,8 +280,8 @@ It's made from Nintendo's game, which we can't share. Instead, the script builds
 project contains no Nintendo files.
 
 **Does it work on a real DS?**
-Yes, from a flashcart on a DS or DS Lite. The videos on this page were filmed on a real DS. We steadied
-the picture, corrected the colors and cleaned up the sound. The case around the screens is a still picture of the same DS.
+Yes, from a flashcart on a DS or DS Lite. The clip at the top of this page was filmed on a real DS. We
+steadied the picture and corrected the colors. The case around the screens is a still picture of the same DS.
 
 **Can I play online?**
 No. Wireless play is local, like other DS games: everyone in the same room, 2 to 4 players.
