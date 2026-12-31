@@ -271,6 +271,7 @@ STEP = 2 * math.pi / 4096
 CAST = {'Mario': (1.12, (-31.68, -20.65, -3.0), 55.58, 60.891, 50.0), 'Fox': (1.0, (-33.29, -32.34, 11.22), 106.63, 89.754, 50.0),
         'Donkey': (1.25, (-67.79, -13.63, -2.63), 132.63, 152.787, 50.0), 'Samus': (1.0, (-33.15, -76.13, -16.54), 160.9, 176.271, 100.0),
         'Kirby': (0.95, (-30.0, -5.0, 0.0), 14.0, 61.848, 50.0)}
+GIANT = {'GDonkey': (2.0, *CAST['Donkey'][1:])}         # Donkey Kong's legs at the size of his own file (215_GDonkeyMain.c)
 
 
 def case(joints, shin, least, floor, lr=1, contour=3, locks=0, steep=0.5235988):
@@ -307,7 +308,7 @@ def leg(joints, turned, thigh, shin_length):
 
 def fighter(r, name=None):
     """A standing pose and a floor; the case, its joints and the length of the shin."""
-    size, hip, thigh, shin, least = CAST[name or r.choice(list(CAST))]
+    size, hip, thigh, shin, least = {**CAST, **GIANT}[name or r.choice(list(CAST))]
     turn = lambda *spans: tuple(r.uniform(-s, s) for s in spans)
     one = (1.0, 1.0, 1.0)
     x, lr = r.uniform(-3000, 3000), r.choice((-1, 1))
@@ -355,11 +356,11 @@ def compare(console, joints, floor, lr, shin, least, **more):
     return worst, moved, ours, theirs
 
 
-def spread(console, seed, count, kind=None):
+def spread(console, seed, count, kind=None, name=None):
     """The farthest that `count` fighters are from the source's: knee, foot, hinge; and how many moved a foot."""
     r, far, seen = random.Random(seed), [0.0, 0.0, 0.0], 0
     for _ in range(count):
-        joints, floor, lr, shin, least = fighter(r)
+        joints, floor, lr, shin, least = fighter(r, name)
         more = kind(r, joints) if kind else {}
         worst, moved, ours, theirs = compare(console, joints, floor, lr, shin, least, **more)
         far = [max(a, b) for a, b in zip(far, worst)]
@@ -376,6 +377,11 @@ def near(far, hinge=0.007):
 def test_a_standing_fighters_feet(console):
     far, seen = spread(console, 23, 300)
     assert near(far) and seen > 180
+
+
+def test_the_giant_s_feet(console):
+    far, seen = spread(console, 29, 150, name='GDonkey')
+    assert near(far) and seen > 80
 
 
 def scaled(*which):

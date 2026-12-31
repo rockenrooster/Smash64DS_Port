@@ -208,7 +208,7 @@ ndsHbNodeMake:
 	mov	r6, r6, asr #2
 	stmia	r1!, {r4, r5, r6}
 	add	r3, r2, #DOBJ_SCALE
-	mov	r9, #16				@ below two, one for all axes
+	mov	r9, #16				@ below four, one for all axes
 	bl	.Lq14x3
 	.irp	v, r4, r5, r6			@ a mirrored axis is the caller's
 	cmp	\v, #0
@@ -342,13 +342,20 @@ ndsHbBoxMake:
 	addlo	r7, r12, #0x08000000
 	cmplo	r7, #0x10000000
 	bhs	.Lfail
+@ A size from two on is past a signed halfword (Giant Donkey Kong's is two: as
+@ minus two it turned his boxes inside out, and nothing hit him). So the factor
+@ is the size less two, and twice the value is added: the same to the last bit.
 	ldmia	r3, {r4, r5, r6, r9}
+	sub	r9, r9, #2 * ONE
 	mov	r10, r10, lsl #2
 	mov	r11, r11, lsl #2
 	mov	r12, r12, lsl #2
 	smlawb	r4, r10, r9, r4
 	smlawb	r5, r11, r9, r5
 	smlawb	r6, r12, r9, r6
+	add	r4, r4, r10, asr #1
+	add	r5, r5, r11, asr #1
+	add	r6, r6, r12, asr #1
 	mov	r4, r4, lsl #1
 	mov	r5, r5, lsl #1
 	mov	r6, r6, lsl #1
@@ -395,9 +402,11 @@ ndsHbBoxMake:
 	sub	r0, r0, #12
 	ldr	lr, [sp]
 	ldr	lr, [lr, #ROOT_SCALE]
+	sub	lr, lr, #2 * ONE		@ as above
 	.irp	v, r8, r9, r10
 	mov	\v, \v, lsl #2
-	smulwb	\v, \v, lr
+	smulwb	r12, \v, lr
+	add	\v, r12, \v, asr #1
 	add	\v, \v, #MARGIN
 	mov	\v, \v, lsl #1
 	.endr
@@ -413,7 +422,9 @@ ndsHbBoxMake:
 @ Half each face's distance: the size, scaled, and the margin.
 	ldmia	r0, {r4, r5, r6}
 	.irp	v, r4, r5, r6
-	smulwb	\v, \v, lr			@ Q14 * Q14 >> 16: Q12
+	mov	r7, \v, lsl #1
+	smlawb	\v, r7, lr, \v		@ Q14 * Q14 >> 16, doubled: Q13
+	mov	\v, \v, asr #1
 	add	\v, \v, #MARGIN
 	mov	\v, \v, asr #1
 	.endr

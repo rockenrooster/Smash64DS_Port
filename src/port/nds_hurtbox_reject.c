@@ -1363,7 +1363,7 @@ ndsHbNodeRoot(NDSHbNode *node, const DObj *dobj, const FTParts *parts,
     u32 c;
 
     if ((bad != 0u) || (scale < (NDS_HB_Q14_ONE / 4)) ||
-        (scale >= (2 * NDS_HB_Q14_ONE)))
+        (scale >= (4 * NDS_HB_Q14_ONE)))
     {
         return 0;
     }
@@ -1886,7 +1886,7 @@ static int ndsHbVictimFar(NDSHbVictim *v, const NDSHbAttackMemo *am)
         {
             return 0;
         }
-        v->reach = ((v->reach * v->root.scale) >> 14) + 1;
+        v->reach = (int32_t)(((u32)v->reach * (u32)v->root.scale) >> 14) + 1;
         v->plan->reach = v->reach;
     }
     near = (2 * v->reach) +

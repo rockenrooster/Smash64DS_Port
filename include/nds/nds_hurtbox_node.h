@@ -18,7 +18,7 @@ typedef struct NDSHbNode
 typedef struct NDSHbRoot
 {
     int32_t at[3];      /* Q12 */
-    int32_t scale;      /* Q14 */
+    int32_t scale;      /* Q14, below four: past a signed halfword from two on */
 } NDSHbRoot;
 
 /* `dobj`'s node from its parent's, or the root's own (parent NULL) with *root

@@ -9,6 +9,7 @@ little; and on limbs stretched out straight, where an attack touches the last hu
 also asked whether any can be reached at all."""
 import math
 import random
+import re
 import struct
 
 import pytest
@@ -21,6 +22,8 @@ from test_slope_contour import DECOMP, END, IN, OUT, ROOT, STACK, carry, local, 
 
 REJECT = 'src/port/nds_hurtbox_reject.c'
 JOINTS, BOXES, ATTACKS = 12, 11, 8
+# The sizes of the fighters the skeletons are after; `every_size` has those of all, in the game's own files.
+SIZES = (1.0, 0.85, 1.12, 1.25)
 KINDS = ('', 'scaled', 'kept', 'locks', 'stretched', 'shrunk', 'scaled locks')
 # Samus's grapple beam: seven joints behind one that is short on every axis, on the lock walk.
 # A joint of Samus's grapple beam in two of its statuses: short on all axes, and flat along one.
@@ -184,7 +187,8 @@ class Console(slope.Console):
         self.mu.emu_start(self.names[name] | 1, END)
 
     def decide(self, case):
-        self.mu.mem_write(OUT - 4, struct.pack('<f', HAIR))
+        size = struct.unpack_from('<f', case, 24)[0]         # the root's scale: his bones are as much longer, and a step of their turns
+        self.mu.mem_write(OUT - 4, struct.pack('<f', HAIR * max(1.0, size / max(SIZES))))
         self.call('decide', case, OUT, OUT - 4)
         return list(struct.iter_unpack('<2B', bytes(self.mu.mem_read(OUT, 2 * ATTACKS * BOXES))))
 
@@ -196,12 +200,23 @@ class Console(slope.Console):
         return [(v[k], v[k + 1], points(k + 2), points(k + 14)) for k in range(0, 26 * JOINTS, 26)]
 
 
-def fighter(r, kind):
+def every_size():
+    """Each size a fighter of the game has (FTAttributes.size, the first number in its main file). Giant Donkey Kong's is 2.0,
+    and no attack hit him from 21 to 31 December 2026: these tests went up to 1.25."""
+    sizes = {}
+    for path in sorted((DECOMP / 'relocData').glob('*Main.c')):
+        found = re.search(r'^\s*([\d.]+)f?, /\* size \*/', path.read_text(encoding='utf-8', errors='replace'), re.M)
+        if found:
+            sizes[path.stem.split('_', 1)[1][:-4]] = float(found[1])
+    return sizes
+
+
+def fighter(r, kind, sizes=SIZES):
     """A skeleton with its hurtboxes and eight attacks near them; kind: one of KINDS."""
     if kind == 'stretched':
-        return stretched(r)
+        return stretched(r, sizes)
     turn = lambda s: tuple(r.uniform(-s, s) for _ in range(3))
-    size, small = r.choice((1.0, 0.85, 1.12, 1.25)), 0
+    size, small = r.choice(sizes), 0
     joints, parents, kept = [((r.uniform(-3000, 3000), r.uniform(-500, 3000), 0.0), (0.0, r.choice((-1, 1)) * math.pi / 2, 0.0), (size,) * 3)], [0], [0] * JOINTS
     for i in range(1, JOINTS):
         parents.append(max(0, i - r.choice((1, 1, 1, 2, 3))))
@@ -256,9 +271,9 @@ def fighter(r, kind):
     return data + b''.join(attacks)
 
 
-def stretched(r):
+def stretched(r, sizes=SIZES):
     """A straight chain of bones; attacks that just touch the hurtbox at its end from beyond."""
-    size, way = r.choice((1.0, 0.85, 1.12, 1.25)), r.choice(((1, 0, 0), (0, -1, 0), (0, 0, 1), (0.6, 0.64, -0.48)))
+    size, way = r.choice(sizes), r.choice(((1, 0, 0), (0, -1, 0), (0, 0, 1), (0.6, 0.64, -0.48)))
     joints = [((r.uniform(-3000, 3000), r.uniform(-500, 3000), 0.0), (0.0, r.choice((-1, 1)) * math.pi / 2, 0.0), (size,) * 3)]
     for _ in range(1, JOINTS):
         bone = r.uniform(5, 90)
@@ -276,12 +291,12 @@ def stretched(r):
     return data + bytes(4) + b''.join(struct.pack('<i6f', j, *o, *h) for j, o, h in boxes) + b''.join(attacks)
 
 
-def compare(console, matrix, seed, count, kind):
+def compare(console, matrix, seed, count, kind, sizes=SIZES):
     """What became of the pairs: asked, hits (the source's), near (went on to the joint's matrix), floats (that gave none
     either), unlike (another answer than the matrix's), wrong (another than the source's)."""
     r, n, before = random.Random(seed), dict.fromkeys(('asked', 'hits', 'near', 'floats', 'unlike', 'wrong'), 0), console.exact
     for _ in range(count):
-        case = fighter(r, kind)
+        case = fighter(r, kind, sizes)
         for (said, source), (exact, _) in zip(console.decide(case), matrix.decide(case)):
             if said == 3:
                 continue
@@ -314,6 +329,32 @@ def test_the_answer_is_the_matrix_s_and_the_source_s(console, matrix, kind):
     # Joints shrunk below a quarter or grown past four have no matrix in fixed point; within four units of such a hurtbox
     # the float code is asked, and only there.
     assert n['near'] < {'shrunk': 0.09, 'scaled': 0.05, 'scaled locks': 0.05}.get(kind, 0.02) * n['asked']
+
+
+@pytest.mark.parametrize('kind', KINDS)
+@pytest.mark.parametrize('sizes', (tuple(sorted(set(every_size().values()))), (2.0,), (0.3, 0.5, 1.7, 1.99, 2.01, 2.6, 3.3, 3.99)),
+                         ids=('the cast', 'giant', 'any'))
+def test_a_fighter_of_any_size_is_hit(console, matrix, kind, sizes):
+    """The kernel takes sizes from a quarter to below four; what it lays out inside out answers "a miss" and is believed."""
+    n = compare(console, matrix, 5, 60, kind, sizes)
+    print(kind or 'turned', sizes, n)
+    assert n['unlike'] == n['wrong'] == 0
+    assert n['hits'] > 100
+    # A big fighter is not left to the slow way either: where his joints are only turned, the boxes answer.
+    assert kind in ('scaled', 'shrunk', 'scaled locks') or n['near'] < 0.03 * n['asked']
+
+
+def test_the_sizes_are_the_game_s():
+    sizes = every_size()
+    assert len(sizes) > 24 and sizes['GDonkey'] == max(sizes.values()) == 2.0 and min(sizes.values()) > 0.25
+
+
+@pytest.mark.parametrize('kind', ('', 'kept', 'locks'))
+def test_what_hangs_on_a_giant_is_drawn_where_he_is(console, kind):
+    r = random.Random(9)
+    for _ in range(40):
+        for has, row, picture, tick in console.drawn(fighter(r, kind, (2.0,))):
+            assert has and max(map(math.dist, picture, tick)) < 2.0
 
 
 @pytest.mark.parametrize('kind', ('', 'scaled', 'kept', 'locks', 'scaled locks', 'beam locks'))
