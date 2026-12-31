@@ -8,7 +8,8 @@ How to change the port: set up, rebuild, run, test and follow the project's rule
 - **Windows only.** The build (`build.cmd`, PowerShell and devkitPro's MSYS2) and the tools run on Windows.
 - **Your own game files.** The repository holds no game data: the build extracts everything from your own dumps. Never
   commit a dump or anything made from one (see "Rules" below).
-- **Branches.** Work happens on `dev`. `master` is updated when a version is released.
+- **Branches.** Work happens on `dev`. `master` is updated when a version is released. Each release gets its entry, with
+  date and time, in [CHANGELOG.md](../CHANGELOG.md), and the README names the latest one.
 
 ## 1. Build once
 

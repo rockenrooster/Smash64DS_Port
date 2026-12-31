@@ -62,7 +62,10 @@ These are the 20 fighters this port adds, including Metal Mario, as they look on
 
 ## What's new
 
-**December 2026 update**
+**Latest version: December 31, 2026** (1:02 PM US Central, 19:02 UTC). The [changelog](CHANGELOG.md) lists every version
+with its date and time.
+
+**New in December 2026:**
 
 - **60 frames per second.** Matches now run as smoothly as on the N64, even with four players. The previous version ran
   at 30.

@@ -180,6 +180,11 @@ function Install-S64DevkitPro([hashtable]$Toolchain, [string]$Dir) {
         '[options]', 'HoldPkg = pacman', 'Architecture = auto', 'CheckSpace', 'ParallelDownloads = 5',
         'SigLevel = Never', 'LocalFileSigLevel = Never') -join "`n"
     [IO.File]::WriteAllText((Join-Path $msys 'etc\pacman-s64.conf'), "$conf`n")
+    # The first login would make a keyring for signed packages and ask servers on
+    # the internet for each of its keys, one after another: where they do not
+    # answer, that stood for an hour and more (issue 9). Nothing here is signed
+    # (SigLevel above); the build checks each package against its pinned SHA-256.
+    Remove-Item -LiteralPath (Join-Path $msys 'etc\post-install\07-pacman-key.post')
     Write-Host '    setting up MSYS2'
     Invoke-S64Msys 'toolchain-msys2-setup' $root 'true'
 

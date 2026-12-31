@@ -394,6 +394,13 @@ warnings beforehand."
   `rom_B` again. A fresh build has no pictures when it bakes, so its bake ROM
   and both references are unchanged.
 
+- **MSYS2's first login asked key servers** (issue 9, 2026-12-31): it makes a
+  keyring and looks up each packager's key on the internet, one after another.
+  Here that took 18 s; against a server that takes the call and never answers it
+  stood at the first of 12 keys until it was stopped. Nothing we install is signed
+  by those keys, so the step goes before the first login: 1 s, and every tool the
+  same file as before.
+
 What could still break it: devkitPro's server dropping these package versions
 (the files are in this PC's `C:\devkitPro\msys2\var\cache\pacman\pkg`, for a
 mirror; pins.json would then name it), and the melonDS release's zip being
