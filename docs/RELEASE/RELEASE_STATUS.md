@@ -60,6 +60,35 @@ This file is the cursor: the first row that is not done is the next job.
 | Palutena: three glow masks | Ultimate effect images from a download | extract from `data.arc` |
 | Portraits, congratulations stills | the owner's art | check they are original, then commit |
 
+## Release of 2026-12-31: Giant Donkey Kong can be hit (`dev` and `master`)
+
+One fault of the version of 2026-12-25 mended, nothing else changed for players
+([issue 10](https://github.com/rockenrooster/Smash64DS_Port/issues/10), reported from a DSi): hardly
+an attack hit Giant Donkey Kong, and his stage of the 1P Game could not be cleared.
+
+| | Version A | Version B |
+|---|---|---|
+| Size | 124,227,584 B | 131,264,512 B |
+| SHA-256 | `469a38f19c6b43f114506f14f99652949fe7d7d20a3df702e3419cd65a300d70` | `28328a59e4bb572204ef189537a6d39b9bf569cffdc5a6a86f1eea9ebd7ef82f` |
+| Build id | `3e0e167742849709` | `6e6ed07fc8200451` |
+| This PC (Windows 11), beside other work | 15 and 17 min | 24 min |
+
+- Built twice from the commit's ZIP in empty folders with `build.cmd -Yes`: the same ROMs, byte
+  for byte. **On this PC only;** the miniserver has not built them.
+- **The fault.** His size is 2.0, and the hit test's kernel took a size as a signed halfword at
+  Q14, which ends just below two: he got minus two. In `dev` since 2026-12-21. For every size
+  below two the mended kernel gives the same boxes to the last bit.
+- **Why nothing noticed.** The kernel's test went up to a size of 1.25; it takes every fighter's
+  from the game's files now. And the 1P Game's test run took the enemies out by itself; now a
+  level-9 computer player has to hit them.
+- **Saves** of the versions before go on. **Wireless:** both DS need this version.
+- **Checked before it:** 1,395 host tests; the 1P Game with every fighter, fought for real (Giant
+  Donkey Kong lasts 11 to 63 seconds, and without the mend seven fights did not beat him); a match
+  on each of the 16 stages; 20 minutes of random buttons in matches on each of the two ROMs,
+  with the same few counters as the version before.
+- **Not checked:** this version on a real DS or DSi; the boards, Training, the half-hour matches
+  and linked consoles were not played again.
+
 ## Release of 2026-12-25: closer to the N64, and a freeze less (`dev` and `master`)
 
 On `dev` since 2026-12-25, on `master` since 2026-12-30, after the owner had played it on

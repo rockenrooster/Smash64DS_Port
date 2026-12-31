@@ -72,6 +72,8 @@ These are the 20 fighters this port adds, including Metal Mario, as they look on
   and PK Thunder to Captain Falcon's car. Dream Land's water flows again.
 - **Skeletons for everyone.** Electric hits now show the skeleton of every fighter except Mr. Game & Watch and Meta
   Knight. Before, only Mario and Fox had one.
+- **Giant Donkey Kong can be beaten again.** Attacks went straight through him in the version of December 25, so nobody
+  could get past his stage in the 1P Game.
 - **Fairer fights.** Thrown fighters are held in the right place, Ness's bat reflects shots, Koffing's gas hits
   everything around it, and up to 32 shots can fly at once instead of 10. You no longer fall through rising platforms.
 - **Better sound.** 18 missing sounds are back, the crowd calls every fighter by the right name, and busy fights crackle
@@ -372,10 +374,10 @@ A build that matches these plays wirelessly with every other matching build of i
 
 | Version | Size | SHA-256 |
 | --- | --- | --- |
-| A | 124,227,584 bytes | `d5afd2abebade08742af96b25de65d8dff7c1abed6df737995ffa0f7279a82a4` |
-| B | 131,264,512 bytes | `350523141c4197e18dc28d6bd22b02406a7015f9c98328411ddceb3e668cd0ac` |
+| A | 124,227,584 bytes | `469a38f19c6b43f114506f14f99652949fe7d7d20a3df702e3419cd65a300d70` |
+| B | 131,264,512 bytes | `28328a59e4bb572204ef189537a6d39b9bf569cffdc5a6a86f1eea9ebd7ef82f` |
 
-Two different PCs (Windows 11 and Windows Server 2022) built exactly these ROMs.
+Two clean builds in two empty folders (Windows 11) gave exactly these ROMs.
 
 </details>
 
