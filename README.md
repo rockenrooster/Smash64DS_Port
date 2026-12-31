@@ -24,6 +24,13 @@
   <a href="#playing-together">Play together</a>
 </p>
 
+**Latest version: December 31, 2026** (1:02 PM US Central, 19:02 UTC)
+
+- Giant Donkey Kong can be beaten again in the 1P Game.
+- The build no longer gets stuck at *setting up MSYS2*.
+
+[Full changelog](CHANGELOG.md)
+
 > **There's no ROM to download here.** You build the game yourself from your own copy of Super Smash Bros. A script does
 > all the work on a Windows PC. It takes about 15 minutes on a fast PC and up to a few hours on an older one.
 > [How to build it](#build-the-game)
@@ -61,9 +68,6 @@ These are the 20 fighters this port adds, including Metal Mario, as they look on
   Smash Ultimate.)
 
 ## What's new
-
-**Latest version: December 31, 2026** (1:02 PM US Central, 19:02 UTC). The [changelog](CHANGELOG.md) lists every version
-with its date and time.
 
 **New in December 2026:**
 
