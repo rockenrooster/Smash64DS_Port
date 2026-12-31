@@ -1,0 +1,29 @@
+name: Waiting for reply
+
+# An issue with the label "waiting for reply" closes after 7 days without an answer. Any comment
+# takes the label off again, and the issue stays open. Only a person puts the label on: ask first,
+# then add it, or the question itself counts as the answer.
+
+on:
+  schedule:
+    - cron: '17 15 * * *'
+  workflow_dispatch:
+
+permissions:
+  issues: write
+
+jobs:
+  close:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/stale@v10
+        with:
+          stale-issue-label: waiting for reply
+          days-before-issue-stale: -1
+          days-before-issue-close: 7
+          days-before-pr-stale: -1
+          days-before-pr-close: -1
+          close-issue-reason: not_planned
+          close-issue-message: >-
+            Closing this because there was no answer for 7 days. If it still happens with the latest version, just
+            comment here and we'll open it again.
