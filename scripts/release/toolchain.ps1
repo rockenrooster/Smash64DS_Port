@@ -134,16 +134,44 @@ function Get-S64DevkitProRoot([hashtable]$Toolchain, [string]$Dir) {
 }
 
 # Runs a command in the toolchain's MSYS2 (a login shell, as devkitPro's own
-# MSYS2 runs) with its output in builds\release-logs\<Name>.log.
-function Invoke-S64Msys([string]$Name, [string]$Root, [string]$Command) {
+# MSYS2 runs) with its output in builds\release-logs\<Name>.log. A failure stops
+# the build; with -MayFail it does not, and the caller looks at what came of it.
+function Invoke-S64Msys([string]$Name, [string]$Root, [string]$Command, [switch]$MayFail) {
     $saved = @{ MSYSTEM = $env:MSYSTEM; CHERE_INVOKING = $env:CHERE_INVOKING }
     $env:MSYSTEM = 'MSYS'
     $env:CHERE_INVOKING = '1'
     try {
-        Invoke-Logged $Name (Join-Path $Root 'msys2\usr\bin\bash.exe') @('-lc', $Command) | Out-Null
+        $bash = Join-Path $Root 'msys2\usr\bin\bash.exe'
+        if ($MayFail) { & $bash -lc $Command *> (Join-Path $Logs "$Name.log") }
+        else { Invoke-Logged $Name $bash @('-lc', $Command) | Out-Null }
     } finally {
         $env:MSYSTEM = $saved.MSYSTEM
         $env:CHERE_INVOKING = $saved.CHERE_INVOKING
+    }
+}
+
+# The pinned package files, into Cache (the MSYS2's own pacman cache): pacman
+# downloads them (devkitPro's server serves pacman) and each file is checked. One
+# the servers no longer have, or have changed, comes from the project's release
+# of the same files (pins.json, packages_mirror), checked by the same SHA-256.
+function Save-S64Packages([hashtable]$Toolchain, [string]$Root, [string]$Cache) {
+    Write-Host "    downloading devkitPro's packages ($($Toolchain.packages_mb) MB)"
+    $urls = ($Toolchain.packages | ForEach-Object { $_.url }) -join ' '
+    $missing = @($Toolchain.packages)
+    for ($try = 1; $try -le 3 -and $missing.Count; $try++) {
+        Invoke-S64Msys 'toolchain-download' $Root -MayFail `
+            "pacman --config /etc/pacman-s64.conf -U --downloadonly --noconfirm $urls"
+        $missing = @(foreach ($p in $Toolchain.packages) {
+            $f = Join-Path $Cache $p.file
+            if (-not (Test-Path -LiteralPath $f) -or (Get-Sha256 $f) -ne $p.sha256) {
+                Remove-Item -LiteralPath $f -ErrorAction SilentlyContinue
+                $p
+            }
+        })
+    }
+    foreach ($p in $missing) {
+        Save-S64Download "$($Toolchain.packages_mirror)/$($p.file)" $p.sha256 (Join-Path $Cache $p.file) `
+            "$($p.file) from the project's copy" | Out-Null
     }
 }
 
@@ -188,30 +216,8 @@ function Install-S64DevkitPro([hashtable]$Toolchain, [string]$Dir) {
     Write-Host '    setting up MSYS2'
     Invoke-S64Msys 'toolchain-msys2-setup' $root 'true'
 
-    # 3. The pinned packages: pacman downloads them (devkitPro's server serves
-    # pacman), the build checks each file, then pacman installs them.
-    Write-Host "    downloading devkitPro's packages ($($Toolchain.packages_mb) MB)"
-    $urls = ($Toolchain.packages | ForEach-Object { $_.url }) -join ' '
-    $cache = Join-Path $msys 'var\cache\pacman\pkg'
-    $ok = $false
-    for ($try = 1; $try -le 3 -and -not $ok; $try++) {
-        $ok = $true
-        try {
-            Invoke-S64Msys 'toolchain-download' $root "pacman --config /etc/pacman-s64.conf -U --downloadonly --noconfirm $urls"
-        } catch { $ok = $false }
-        foreach ($p in $Toolchain.packages) {
-            $f = Join-Path $cache $p.file
-            if (-not (Test-Path -LiteralPath $f) -or (Get-Sha256 $f) -ne $p.sha256) {
-                Remove-Item -LiteralPath $f -ErrorAction SilentlyContinue
-                $ok = $false
-            }
-        }
-    }
-    if (-not $ok) {
-        Stop-Build ("devkitPro's pinned packages could not be downloaded or differ from their pins " +
-            "(log: builds\release-logs\toolchain-download.log). If https://pkg.devkitpro.org no longer " +
-            "offers these versions, see docs\RELEASE\RELEASE_STATUS.md.")
-    }
+    # 3. The pinned packages, downloaded and checked; then pacman installs them.
+    Save-S64Packages $Toolchain $root (Join-Path $msys 'var\cache\pacman\pkg')
     Write-Host "    installing devkitPro"
     $files = ($Toolchain.packages | ForEach-Object { "/var/cache/pacman/pkg/$($_.file)" }) -join ' '
     Invoke-S64Msys 'toolchain-install' $root "pacman --config /etc/pacman-s64.conf -U --noconfirm $files"

@@ -27,7 +27,8 @@ CHECKS = [[sys.executable, '-B', *x.split()] for x in (
     'scripts/check_ftanim_target_exact.py',
     'scripts/check_mp_floor_crossing_exact.py',
     'scripts/check_mp_line_extent_reject_exact.py',
-    # The build's second address for the Remix sources.
+    # The build's second addresses, for devkitPro's packages and the Remix sources.
+    '-m pytest -q -p no:cacheprovider scripts/release/test_package_mirror.py',
     '-m pytest -q -p no:cacheprovider scripts/release/test_source_mirrors.py',
     # The release test's own logic.
     '-m pytest -q -p no:cacheprovider scripts/tools/longtest',

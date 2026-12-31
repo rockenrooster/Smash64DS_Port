@@ -410,10 +410,20 @@ warnings beforehand."
   a failed `git clone --recurse-submodules` left at its commit without files,
   which the build took for complete.
 
-What could still break it: devkitPro's server dropping these package versions
-(the 14 pinned files are in the owner's checkout, `backups/external-sources/devkitpro-packages`,
-git-ignored, for a mirror; pins.json would then name it), and the melonDS release's zip being
-deleted (`-MelonDS` takes a copy of the same build, checked by its SHA-256).
+- **devkitPro's packages have a second address** (2026-12-31): the 14 pinned
+  files, unchanged, and their sources are in the project's release
+  `toolchain-r67.1` (pins.json, `packages_mirror`); a package the original
+  servers no longer have, or have changed, comes from there, checked by the same
+  SHA-256. Tried with the real servers' names broken, and with one package they
+  do not have: every installed tool is the same file. Until now a failed
+  download stopped the build at its first try. Moving a package pin: publish a
+  new release with the new files and their sources, and keep the old one, which
+  older versions of the build name. `scripts/release/test_package_mirror.py`
+  tests it. `devkitarm-rules` states no licence; the owner chose to include it.
+
+What could still break it: the MSYS2 base, Python, Git or PowerShell download
+going away (large projects; no second address), and the melonDS or toolchain
+release being deleted (`-MelonDS` takes a copy of the same build, checked by its SHA-256).
 
 ## Build time (2026-12-19 and 20, branch `dev`)
 

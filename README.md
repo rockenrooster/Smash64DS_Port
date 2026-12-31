@@ -362,7 +362,7 @@ build needs a CPU with AVX2 and FMA, and hard links in its tools folder (a poole
 | Tool | Version | From |
 | --- | --- | --- |
 | PowerShell (only if the PC has no PowerShell 7) | 7.6.11 | github.com/PowerShell |
-| devkitPro: devkitARM, libnds, libfat, calico, ndstool (in MSYS2, with GNU Make and diffutils) | devkitARM r67.1-1, libnds 2.0.2-1, calico 1.2.0-1 | pkg.devkitpro.org, repo.msys2.org |
+| devkitPro: devkitARM, libnds, libfat, calico, ndstool (in MSYS2, with GNU Make and diffutils) | devkitARM r67.1-1, libnds 2.0.2-1, calico 1.2.0-1 | pkg.devkitpro.org, repo.msys2.org; if they no longer have a file, [this project's copy](https://github.com/rockenrooster/Smash64DS_Port/releases/tag/toolchain-r67.1) |
 | Python, with tkinter and the packages in [requirements.txt](scripts/release/requirements.txt) | 3.13.17 | nuget.org, python.org, PyPI |
 | Git (only if the PC has no Git for Windows) | 2.54.0 | github.com/git-for-windows |
 | The project's melonDS build, which renders the 1P Game's intro pictures | [melonds-aa8850cb](https://github.com/rockenrooster/Smash64DS_Port/releases/tag/melonds-aa8850cb) (with its source) | this project's Releases page |

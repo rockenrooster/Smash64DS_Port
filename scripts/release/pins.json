@@ -66,6 +66,7 @@
    "mb": 41
   },
   "packages_mb": 135,
+  "packages_mirror": "https://github.com/rockenrooster/Smash64DS_Port/releases/download/toolchain-r67.1",
   "packages": [
    {"file": "devkitARM-r67.1-1-any.pkg.tar.zst", "url": "https://pkg.devkitpro.org/packages/devkitARM-r67.1-1-any.pkg.tar.zst", "sha256": "0b727ce22f197dfbc6be0ef1d3feb2dbaca6c51bdd113fa6f3b17cea5a22721e"},
    {"file": "devkitarm-rules-1.6.0-4-any.pkg.tar.zst", "url": "https://pkg.devkitpro.org/packages/devkitarm-rules-1.6.0-4-any.pkg.tar.zst", "sha256": "35023b2b5f07a2dcfb600063854c712206341fb5df3ffbaf8ff825d3cbc15fcc"},
