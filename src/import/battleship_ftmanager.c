@@ -1389,12 +1389,23 @@ static void ndsCampaignWalkCpuRoute(FTDesc *desc)
               FALSE) && (gNdsCampaignWalkMeasure == 0u))
     {
         desc->level = 1;
-        /* Walk speed: an 18-Yoshi team outlasted a level-9 player's five
-         * minutes. Enemies start at 120%, so a hit or two ends each; Master
-         * Hand keeps its own HP rules. */
+        /* Walk speed (owner 2026-12-31): enemies start at 300%, so a hit
+         * ends each, but it has to land. Master Hand is out at 300 points
+         * by himself: the first fight has all of them, and each after a
+         * defeat 100 less, or a poor fighter (Metal Mario) never gets by. */
         if (desc->fkind != nFTKindBoss)
         {
-            desc->damage = 120;
+            desc->damage = 300;
+        }
+        else
+        {
+            static u8 sNdsWalkBossFights;
+
+            desc->damage = 100 * sNdsWalkBossFights;
+            if (sNdsWalkBossFights < 2u)
+            {
+                sNdsWalkBossFights++;
+            }
         }
     }
 }

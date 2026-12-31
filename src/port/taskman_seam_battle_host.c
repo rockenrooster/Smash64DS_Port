@@ -1509,9 +1509,8 @@ volatile u32 gNdsCampaignTransitionHeapFreeMin = 0xffffffffu;
 volatile u32 gNdsCampaignTransitionStartStage = 0xffffffffu;
 /* Pacing measurement window, GDB-written at a 1P battle's scene entry and
  * cleared when the window closes: while set the enemies keep the source's
- * level and damage and nothing is KO'd for the walk, so the fight is the one a
- * player sees (the level-9 human stays: a stand-in for a player who never
- * idles). */
+ * level and damage, so the fight is the one a player sees (the level-9 human
+ * stays: a stand-in for a player who never idles). */
 volatile u32 gNdsCampaignWalkMeasure;
 
 static u32 sNdsCampaignBattlePlaybackFrame;
@@ -1662,56 +1661,11 @@ static void ndsCampaignDrivePlayback(void)
         sNdsCampaignBattlePlaybackFrame++;
         gNdsCampaignBattlePlaybackFrameCount = sNdsCampaignBattlePlaybackFrame;
 
-        /* Campaign walk only (route 1, owner 2026-09-30: the human is a
-         * level-9 CPU, enemies level 1): every 45 battle frames after the
-         * first 120, the first live enemy is placed below the bottom blast
-         * zone, so the source's own dead check KOs it and the team/wave
-         * machinery spawns the next. A level-9 Link could not clear the
-         * 18-Yoshi team in its five minutes. Master Hand is left to the
-         * fight (its defeat is HP, not a fall). */
-        if ((gNdsMenuShellWalkRoute == 1u) && (gNdsCampaignWalkMeasure == 0u) &&
-            (sNdsCampaignBattlePlaybackFrame > 120u) &&
-            ((sNdsCampaignBattlePlaybackFrame % 45u) == 0u) &&
-            (gMPCollisionGroundData != NULL))
-        {
-            /* Round-robin over the enemy slots: a team slot whose fighter is
-             * already down keeps its GObj, and always taking the first slot
-             * starved the live ones. The live fighter decides, not the slot:
-             * after a whole ladder a slot the Master Hand stage leaves unused
-             * still names an earlier stage's fighter and its GObj, which the
-             * pool can hand to Master Hand, so the slot's own kind said
-             * "not the boss" while its GObj was Master Hand (owner video
-             * 2026-10-22: Master Hand dropped below the stage every 45
-             * frames of the S1 campaign audit's Wario run). */
-            static s32 sNdsCampaignKoNext;
-            s32 step;
-
-            for (step = 0; step < GMCOMMON_PLAYERS_MAX; step++)
-            {
-                s32 player = (sNdsCampaignKoNext + step) % GMCOMMON_PLAYERS_MAX;
-                GObj *enemy_gobj =
-                    gSCManagerBattleState->players[player].fighter_gobj;
-                const FTStruct *enemy_fp;
-
-                if ((player == gSCManagerSceneData.player) ||
-                    (gSCManagerBattleState->players[player].is_spgame_enemy ==
-                     FALSE) ||
-                    (ndsCampaignFighterLinked(enemy_gobj) == FALSE))
-                {
-                    continue;
-                }
-                enemy_fp = ftGetStruct(enemy_gobj);
-                if ((enemy_fp == NULL) || (enemy_fp->fkind == nFTKindBoss) ||
-                    ((s32)enemy_fp->player != player))
-                {
-                    continue;
-                }
-                DObjGetStruct(enemy_gobj)->translate.vec.f.y =
-                    gMPCollisionGroundData->map_bound_bottom - 4000.0F;
-                sNdsCampaignKoNext = player + 1;
-                break;
-            }
-        }
+        /* No enemy is taken out for the walk: the level-9 player has to hit
+         * them (battleship_ftmanager.c ndsCampaignWalkCpuRoute). Until
+         * 2026-12-31 one was dropped below the stage every 45 frames, and
+         * every campaign came through while nothing could hit Giant Donkey
+         * Kong. scripts/tools/longtest/modes.py reads what was dealt. */
 
         player_gobj = gSCManagerBattleState->players[
             gSCManagerSceneData.player].fighter_gobj;
