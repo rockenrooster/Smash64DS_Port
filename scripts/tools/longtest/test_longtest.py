@@ -21,6 +21,9 @@ def log(*lines):
 
 
 BATTLE = '900 trap battle pc=020d5198 lr=020e0001 scene=52 stage=3 map=6 frames={} now=1100 since=100 ticks=990 late=0'
+# The player, an ally, an enemy, and a slot without a fighter that still has an earlier stage's enemy.
+BATTLE += ''.join(f' kind{i}={kind} enemy{i}={enemy} took{i}={took}' for i, (kind, enemy, took) in enumerate(
+    ((0, 0, 50), (1, 0, 9), (1, 1, 30), (2, 1, 14))))
 
 
 def test_a_line_of_the_log():
@@ -46,6 +49,18 @@ def test_what_is_bad():
     undrawn = '120 trap undrawn pc=020c0648 lr=020c0001 scene=52 stage=1 r0=00000003 r1=0000abcd r2=00000002 stack 00000000'
     assert modes.bad_of(program, log(undrawn), True) == \
         ['undrawn list at 2 s in scene 52 stage 1: owner 3, list abcd, reason 2']
+
+
+def test_a_stage_where_nobody_can_be_hit_is_bad():
+    """Giant Donkey Kong in the release of 25 December 2026: hardly an attack hit him, and the campaigns came through."""
+    def fought(stage, took, scene=52):
+        return BATTLE.format(990).replace('took2=30', f'took2={took}').replace('stage=3', f'stage={stage}').replace(
+            'scene=52', f'scene={scene}')
+    assert modes.hurt(log(fought(6, 8))[0]) == [8]
+    assert modes.bad_of(NoProgram(), log(fought(5, 12), fought(6, 0)), True) == ['no enemy took a point on stage 6']
+    # A defeat may happen; two may not, but against a team or Master Hand. And a board has nobody to hit.
+    assert modes.bad_of(NoProgram(), log(fought(6, 0), fought(6, 8), fought(3, 0, scene=53)), True) == []
+    assert modes.bad_of(NoProgram(), log(*[fought(6, 8)] * 3, *[fought(12, 8)] * 3, *[fought(13, 99)] * 4), True) == ['stage 6 was fought 3 times']
 
 
 def test_when_a_mode_is_over():
@@ -76,7 +91,12 @@ def test_the_plan_leaves_nobody_out():
 def test_a_match_is_judged_by_its_numbers():
     command = ['bench.py', '--frames', '3600']
     line = 'x n 3251 vbi1-5 {} {} 0 0 1  gNdsNativeFailureLabCount={} gNdsTaskmanGeneralHeapFreeMin=99000 [60s]'
+    hits = [' ' + release_test.TOOK.format(i, j) + '=' for i in range(4) for j in range(4) if i != j]
+    unhurt = line + ''.join(x + ('0' if 'players[2].' in x else '40') for x in hits)
+    line += ''.join(x + '40' for x in hits)
     assert release_test.judge('gate', command, 0, line.format(3600, 4, 0))[0]
+    clean, said = release_test.judge('gate', command, 0, unhurt.format(3600, 4, 0))
+    assert not clean and 'hurt by the others [120, 120, 0, 120]' in said
     assert not release_test.judge('gate', command, 0, line.format(3600, 4, 1))[0]
     assert not release_test.judge('gate', command, 0, line.format(100, 1700, 0))[0]
     for late, held in ((36, 'P99 held'), (37, 'P97 held'), (108, 'P97 held'), (180, 'P95 held'), (181, 'MISSES P95')):

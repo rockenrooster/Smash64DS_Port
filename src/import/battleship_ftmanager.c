@@ -1391,17 +1391,19 @@ static void ndsCampaignWalkCpuRoute(FTDesc *desc)
         desc->level = 1;
         /* Walk speed (owner 2026-12-31): enemies start at 300%, so a hit
          * ends each, but it has to land. Master Hand is out at 300 points
-         * by himself: the first fight has all of them, and each after a
-         * defeat 100 less, or a poor fighter (Metal Mario) never gets by. */
+         * by himself: the first fight has all of them, the second half,
+         * and any after that 20, or a poor fighter (Metal Mario) never
+         * gets by. */
         if (desc->fkind != nFTKindBoss)
         {
             desc->damage = 300;
         }
         else
         {
+            static const u16 begins[3] = { 0u, 150u, 280u };
             static u8 sNdsWalkBossFights;
 
-            desc->damage = 100 * sNdsWalkBossFights;
+            desc->damage = begins[sNdsWalkBossFights];
             if (sNdsWalkBossFights < 2u)
             {
                 sNdsWalkBossFights++;

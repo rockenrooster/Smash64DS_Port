@@ -44,6 +44,9 @@ MATCHES = [(r, 10600) for r in ('0.1.2.3/0.0.0.0:0', '4.5.6.7/0.0.0.0:1', '8.9.1
                                 '7.7.0.1/5.6.7.8:4', '0.0.7.1/9.10.11.13:5', '2.5.4.8/0.0.0.0:6', '7.0.10.0/14.15.16.17:7',
                                 '7.7.1.0/18.19.20.0:8')] + [(f'0.1.2.3/0.0.0.0:{g}', 3600) for g in STAGES[9:]]
 
+# What fighter i of a match took from fighter j's attacks, in the game's own count.
+TOOK = 'gSCManagerTransferBattleState.players[{}].total_damage_players[{}]'
+
 
 def jobs_of(walk, net, gate, play, out):
     """[(group, name, command)], the longest first: at the end every lane has something short."""
@@ -70,7 +73,8 @@ def jobs_of(walk, net, gate, play, out):
     jobs += [mode('camp', f'camp-{n}', f'camp:{f}') for f, n in FIGHTERS]
     jobs += [('gate', f'match-{i + 1}', [sys.executable, f'{os.path.dirname(HERE)}/bench.py', gate, f'match{i + 1}', r,
                                        '--frames', str(n), '--jobs', '1', '--out', out, '--set', 'gNdsBattlePace=0',
-                                       '--set', 'gNdsBattleExactTicks=1', '--set', 'gNdsLabItemRate=5'])
+                                       '--set', 'gNdsBattleExactTicks=1', '--set', 'gNdsLabItemRate=5',
+                                       *(x for i in range(4) for j in range(4) if i != j for x in ('--extra', TOOK.format(i, j)))])
              for i, (r, n) in enumerate(MATCHES)]
     portraits = [(n, i) for i, n in enumerate(KINDS)] + [('MetalMario', 13)] + [(n, 64 + i) for i, n in ADDED.items()]
     jobs += [mode('train', f'train-{n}', f'train:{k}:{portraits[(i + 1) % len(portraits)][1]}:{STAGES[i % len(STAGES)]}')
@@ -100,8 +104,9 @@ def judge(group, command, code, text):
         fault = re.search(r'FAULT.*', text)
         asked = int(command[command.index('--frames') + 1])
         share = held(sum(late), on + sum(late))
-        return not int(failed[1]) and not fault and on + sum(late) > 0.95 * asked and share > 0, \
-            f'{on} pictures on time, {sum(late)} late (' + (f'P{share} held' if share else 'MISSES P95') + f'), lists not drawn {failed[1]}, lowest heap {heap[1]}' + \
+        took = [sum(int(x) for x in re.findall(re.escape(TOOK.format(i, '')[:-1]) + r'\d\]=(\d+)', text)) for i in range(4)]
+        return all(took) and not int(failed[1]) and not fault and on + sum(late) > 0.95 * asked and share > 0, \
+            f'{on} pictures on time, {sum(late)} late (' + (f'P{share} held' if share else 'MISSES P95') + f'), lists not drawn {failed[1]}, lowest heap {heap[1]}, hurt by the others {took}' + \
             (f', {fault[0]}' if fault else '')
     said = lines[-1]
     if group == 'random':

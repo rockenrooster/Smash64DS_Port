@@ -431,7 +431,7 @@ def run(args):
     first, _, last = args.seeds.partition('-')
     logs, worst = [], 0
     for seed in range(int(first), int(last or first) + 1):
-        plan, log, card = f'{out}/habits.txt', f'{out}/{seed}.log', f'{out}/{seed}.img'
+        plan, log, card = (f'{out}/{seed}.{x}' for x in ('habits', 'log', 'img'))      # of its own: others may run beside it
         for old in glob.glob(f'{out}/{seed}.*'):
             os.remove(old)
         with open(plan, 'w', encoding='utf-8') as f:
@@ -444,9 +444,9 @@ def run(args):
             how = play(home, rom, log, plan, seed, args.minutes * 3590, args.minutes * 60 * 6 + 600)
             # The save it leaves is read at the next start: a hand that does nothing, and the words it watches.
             idle = [line for line in text.splitlines() if line.startswith(('place', 'watch'))]
-            with open(f'{out}/idle.txt', 'w', encoding='utf-8') as f:
+            with open(f'{out}/{seed}.idle', 'w', encoding='utf-8') as f:
                 f.write('\n'.join(idle + ['at * somewhere', 'do 1 nothing -:60-60']) + '\n')
-            again = play(home, rom, f'{out}/{seed}.again', f'{out}/idle.txt', 1, 900, 300)
+            again = play(home, rom, f'{out}/{seed}.again', f'{out}/{seed}.idle', 1, 900, 300)
         end = values(open(f'{out}/{seed}.again', encoding='utf-8').read().split('END ')[-1]) if again == 'ended' else {}
         read = end.get('load') == 1                     # (the title writes a save at the first start already)
         print(f"seed {seed}: {how}; its save at the next start: "

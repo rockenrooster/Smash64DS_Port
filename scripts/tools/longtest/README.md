@@ -16,11 +16,15 @@ run alone.
 
 | Tool | What it plays | Bad is |
 | --- | --- | --- |
-| `modes.py` | the 1P Game to the picture behind the credits, the boards, Training, matches in a row through the menus | a crash, a full heap, a list not drawn, a card that refuses, a byte written to video memory, a battle below 55 pictures a second, a mode without an end |
+| `modes.py` | the 1P Game to the picture behind the credits, the boards, Training, matches in a row through the menus | a crash, a full heap, a list not drawn, a card that refuses, a byte written to video memory, a battle below 55 pictures a second, a stage of the 1P Game that is lost too often, a mode without an end |
 | `soak.py` | one long match with every item, automatic pacing | a crash, a list not drawn, no Results; it counts every late picture (`--late FILE` names them) |
 | `linked.py` | two to four consoles in the wireless lab's matches | digests that differ, a match broken off, fewer matches than asked for |
-| `../bench.py` | a match on each stage | more than five pictures in a hundred late (the owner: P95 required, P97 preferred, P99 if it is cheap), a list not drawn |
+| `../bench.py` | a match on each stage | a fighter whom nobody hurts, more than five pictures in a hundred late (the owner: P95 required, P97 preferred, P99 if it is cheap), a list not drawn |
 | `../random_hand.py` | anything a player can reach | its finds ([README](../randomhand/README.md)) |
+
+In the 1P Game a level-9 computer player fights for the player, and every enemy but Master Hand begins at 300%: a hit ends
+him, but it has to land. Until 31 December 2026 the walk took the enemies out by itself, and all campaigns came through a
+release in which hardly an attack hit Giant Donkey Kong.
 
 All but the last run on the emulator that watches the game itself ([../watch](../watch/README.md)): it saves the numbers
 at the right moment without a debugger, and the game plays the same frames as with one. `watching.py` makes its lists: a
