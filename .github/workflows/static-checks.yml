@@ -4,7 +4,7 @@ on:
   pull_request:
   push:
     branches:
-      - main
+      - dev
       - master
 
 jobs:
@@ -18,17 +18,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Docs check
-        run: .\scripts\check-docs.ps1
+      - name: Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
 
-      - name: Architecture check
-        run: .\scripts\check-architecture.ps1
+      - name: pytest
+        run: python -m pip install --quiet pytest
 
-      - name: Harness registry check
-        run: .\scripts\check-harness-registry.ps1
-
-      - name: GBI decode fixture check
-        run: .\scripts\check-gbi-decode-fixtures.ps1
-
-      - name: Generated-output dry run
-        run: .\scripts\clean-generated.ps1 -DryRun
+      # What a bare checkout can answer; scripts/tools/ci_checks.py has the list and runs on any PC.
+      - name: Checks
+        run: python scripts/tools/ci_checks.py
