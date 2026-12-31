@@ -164,10 +164,13 @@ function Start-Logged([string]$Name, [string]$Exe, [string[]]$Arguments, [string
     } -ArgumentList $Exe, $Arguments, $Cwd, $log
     return @{ Name = $Name; Job = $job; Log = $log }
 }
-function Wait-Logged($Run) {
+function Get-LoggedExit($Run) {
     # The exit code counts, not whether the job's process then closed in time
     # (on a busy PC it answered too late, which is an error of its own).
-    $code = Receive-Job -Job $Run.Job -Wait -AutoRemoveJob -ErrorAction SilentlyContinue | Select-Object -Last 1
+    return Receive-Job -Job $Run.Job -Wait -AutoRemoveJob -ErrorAction SilentlyContinue | Select-Object -Last 1
+}
+function Wait-Logged($Run) {
+    $code = Get-LoggedExit $Run
     if ($code -ne 0) {
         Get-Content $Run.Log -Tail 30 | ForEach-Object { Write-Host "    $_" }
         Stop-Build "$($Run.Name) failed (exit $code). Log: $($Run.Log)"
@@ -245,6 +248,49 @@ function Start-SourceClones([string]$Git) {
             Run = (Start-Logged "clone-$name" $Git @('clone', '--quiet', $Pins.submodule_urls[$path], $tmp)) })
     }
     return ,$clones
+}
+# Runs a program with its output in builds\release-logs\<Name>.log; true when it
+# worked. For a step that has a second way (Invoke-Logged stops the build).
+function Test-Logged([string]$Name, [string]$Exe, [string[]]$Arguments) {
+    & $Exe @Arguments *> (Join-Path $Logs "$Name.log")
+    return $LASTEXITCODE -eq 0
+}
+# The Remix sources when their owners' repositories are gone, or no longer have
+# the pinned commit: the project's forks have the same commits (pins.json,
+# submodule_mirrors). The commit's hash is the check, so a fork cannot differ.
+function Complete-SourceClone([string]$Git, $Clone) {
+    $pin = $Pins.submodules[$Clone.Path]
+    if (((Get-LoggedExit $Clone.Run) -eq 0) -and
+        (Test-Logged "checkout-$($Clone.Name)" $Git @('-C', $Clone.Tmp, 'checkout', '--quiet', $pin))) { return }
+    $mirror = $Pins.submodule_mirrors[$Clone.Path]
+    Write-Host "    could not get it from $($Pins.submodule_urls[$Clone.Path]); using $mirror"
+    if (Test-Path -LiteralPath $Clone.Tmp) { Remove-Item -LiteralPath $Clone.Tmp -Recurse -Force }
+    Invoke-Logged "mirror-$($Clone.Name)" $Git @('clone', '--quiet', $mirror, $Clone.Tmp) | Out-Null
+    Invoke-Logged "mirror-checkout-$($Clone.Name)" $Git @('-C', $Clone.Tmp, 'checkout', '--quiet', $pin) | Out-Null
+}
+function Update-Submodules([string]$Git) {
+    foreach ($path in $Pins.submodules.Keys) {
+        $name = ($path -replace '[\\/]', '-')
+        $dir = Join-Path $Repo $path
+        if (-not (Test-Logged "submodule-$name" $Git @('-C', $Repo, 'submodule', 'update', '--init', '--', $path))) {
+            $mirror = $Pins.submodule_mirrors[$path]
+            Write-Host "    could not get it from $($Pins.submodule_urls[$path]); using $mirror"
+            if (Test-Path -LiteralPath (Join-Path $dir '.git')) {
+                Invoke-Logged "mirror-$name" $Git @('-C', $dir, 'fetch', '--quiet', $mirror, $Pins.submodules[$path]) | Out-Null
+                Invoke-Logged "mirror-checkout-$name" $Git @('-C', $dir, 'checkout', '--quiet', $Pins.submodules[$path]) | Out-Null
+            } else {
+                Invoke-Logged "mirror-$name" $Git @('-C', $Repo, '-c', "submodule.$path.url=$mirror",
+                    'submodule', 'update', '--init', '--', $path) | Out-Null
+            }
+        }
+        # git clone --recurse-submodules that failed on one source leaves the
+        # other at its commit without any file (no index yet), and git then
+        # calls it up to date.
+        $index = & $Git -C $dir rev-parse --path-format=absolute --git-path index
+        if (-not (Test-Path -LiteralPath $index)) {
+            Invoke-Logged "submodule-files-$name" $Git @('-C', $dir, 'checkout', '--quiet', $Pins.submodules[$path]) | Out-Null
+        }
+    }
 }
 # The project's melonDS and bake scripts predate strict mode: run them without it.
 function Invoke-ProjectScript([string]$Path, [hashtable]$Params, [string]$Log) {
@@ -594,13 +640,12 @@ $env:PATH = @((Join-Path $venv 'Scripts'), (Split-Path $Git), (Join-Path $dkp 'm
 # -- 2. sources ---------------------------------------------------------------
 Write-Step '2/8 Checking the sources'
 if (Test-Path (Join-Path $Repo '.git')) {
-    Invoke-Logged 'submodules' $Git @('-C', $Repo, 'submodule', 'update', '--init') | Out-Null
+    Update-Submodules $Git
 }
 $zipDownload = -not (Test-Path (Join-Path $Repo '.git'))
 foreach ($c in $clones) {
     Write-Host "    cloning $($c.Path)"
-    Wait-Logged $c.Run
-    Invoke-Logged "checkout-$($c.Name)" $Git @('-C', $c.Tmp, 'checkout', '--quiet', $Pins.submodules[$c.Path]) | Out-Null
+    Complete-SourceClone $Git $c
     if (Test-Path -LiteralPath $c.Dir) { Remove-Item -LiteralPath $c.Dir -Recurse -Force }   # empty, or a stopped clone
     # A rename, tried again for a minute: an antivirus scanning the new
     # files can hold the folder (Move-Item then copied part of it, found

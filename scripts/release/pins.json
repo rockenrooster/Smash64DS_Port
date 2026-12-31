@@ -20,6 +20,10 @@
   "decomp/smashremix": "5e04fe7fcd023cd43c71f25f89bb6e810d254d55",
   "decomp/smashremix-plus-extra": "96621afea26a83305abaf81add07dcf5a9c5fe3e"
  },
+ "submodule_mirrors": {
+  "decomp/smashremix": "https://github.com/rockenrooster/smashremix.git",
+  "decomp/smashremix-plus-extra": "https://github.com/rockenrooster/smashremix-plus-extra.git"
+ },
  "submodule_urls": {
   "decomp/smashremix": "https://github.com/JSsixtyfour/smashremix.git",
   "decomp/smashremix-plus-extra": "https://github.com/joaorb64/smashremix-plus-extra.git"

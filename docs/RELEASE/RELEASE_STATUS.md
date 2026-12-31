@@ -401,9 +401,18 @@ warnings beforehand."
   by those keys, so the step goes before the first login: 1 s, and every tool the
   same file as before.
 
+- **The Remix sources have a second address** (2026-12-31): when Smash Remix or
+  Remix EXTRA cannot be had from its owner's repository, or no longer has the
+  pinned commit, step 2 takes the same commit from the project's fork
+  (pins.json, `submodule_mirrors`; the tag `smash64ds-pin` keeps the commit
+  there). Moving a pin: sync the fork, then set its tag to the new commit.
+  `scripts/release/test_source_mirrors.py` tests it. It also fills a source that
+  a failed `git clone --recurse-submodules` left at its commit without files,
+  which the build took for complete.
+
 What could still break it: devkitPro's server dropping these package versions
-(the files are in this PC's `C:\devkitPro\msys2\var\cache\pacman\pkg`, for a
-mirror; pins.json would then name it), and the melonDS release's zip being
+(the 14 pinned files are in the owner's checkout, `backups/external-sources/devkitpro-packages`,
+git-ignored, for a mirror; pins.json would then name it), and the melonDS release's zip being
 deleted (`-MelonDS` takes a copy of the same build, checked by its SHA-256).
 
 ## Build time (2026-12-19 and 20, branch `dev`)
