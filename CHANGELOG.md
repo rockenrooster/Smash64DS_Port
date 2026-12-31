@@ -21,11 +21,14 @@ Wireless play needs the same version on every console. Saves from every version 
   stage in the 1P Game. The versions of December 24 and 25 had this fault.
   ([#10](https://github.com/rockenrooster/Smash64DS_Port/issues/10))
 
-**The build, changed later the same day** (1:55 PM CST, 19:55 UTC). The game it makes is exactly the same, so there is no need to build
+**The build, changed later the same day** (from 1:55 PM CST, 19:55 UTC). The game it makes is exactly the same, so there is no need to build
 again:
 
 - The build no longer gets stuck at *setting up MSYS2* when certain internet servers don't answer.
   ([#9](https://github.com/rockenrooster/Smash64DS_Port/issues/9))
+- If Smash Remix, Remix EXTRA or devkitPro's packages are no longer available from their original addresses, the build
+  uses this project's copies of the same files. (Since 3:32 PM CST for the first two, 4:34 PM CST for devkitPro's.)
+- A failed download of devkitPro's packages is tried again instead of stopping the build. (Since 4:34 PM CST.)
 
 ## December 25, 2026
 
