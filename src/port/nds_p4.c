@@ -2097,10 +2097,9 @@ void ndsP4OnInitFighter(GObj *fighter_gobj)
     FTStruct *fp = ftGetStruct(fighter_gobj);
     const NDSP4Overrides *o;
 
-    /* S8: a new stock starts with the source's copy_kind (none), and no
-     * content power with it. */
-    fp->nds_p4_kirby_copy = 0u;
-    fp->nds_p4_kirby_hat = 0u;
+    /* S8: a new stock starts with the source's copy_kind (none): no content
+     * power with it, and no metal (Metal Mario's stayed on until 2026-12-31). */
+    ndsP4KirbyLoseCopy(fp);
     if (fp->nds_p4_content == 0u)
     {
         return;

@@ -18,6 +18,9 @@ Wireless play needs the same version on every console. Saves from every version 
 - **Crash's jump boxes work.** The metal boxes with an arrow in his Break the Targets and Board the Platforms launch him
   into the air, with their sound. Until now they were plain ground.
   ([#11](https://github.com/rockenrooster/Smash64DS_Port/issues/11))
+- **Kirby no longer stays metal.** When he had swallowed Metal Mario and was knocked out, he came back still metal and
+  heavy. Now that ends with the knockout, like every other copied power.
+  ([#13](https://github.com/rockenrooster/Smash64DS_Port/issues/13))
 
 ## December 31, 2026
 

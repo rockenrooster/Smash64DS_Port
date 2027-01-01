@@ -9,6 +9,9 @@ Two consoles in one wireless match may have played different ones before (2026-1
 So every such static is either emptied in a match's first tick or as the fighter is made
 (ndsP4NewMatch, on_init, ndsKirbyMetalResetMatch), or stands below with what makes sure that
 nobody reads the last match's value.
+
+And what Kirby holds of a copied fighter goes with a knockout: a Kirby who had swallowed Metal
+Mario came back from it still metal and as heavy (2026-12-31).
 """
 from __future__ import annotations
 
@@ -16,7 +19,8 @@ import re
 import unittest
 from pathlib import Path
 
-PORT = Path(__file__).resolve().parents[2] / 'src/port'
+ROOT = Path(__file__).resolve().parents[2]
+PORT = ROOT / 'src/port'
 
 FRESH = {
     'gNdsP4PlayerContent': 'who plays: set for the match before it begins',
@@ -76,6 +80,17 @@ class ContentMatchWordsTest(unittest.TestCase):
                             ('nds_p4_palutena.c', {'sNdsP4PalutenaLight', 'sNdsP4PalutenaDress'})):
             text = self.sources()[name].replace('ndsP4NewMatch(', 'ndsNobody(')
             self.assertEqual(left_over(text) - set(FRESH), asked)
+
+    def test_a_new_stock_takes_the_copy_away(self):
+        held = re.findall(r'\bu8 (nds_\w*kirby_(?!reserved)\w+);',
+                          (ROOT / 'include/ft/fighter.h').read_text(encoding='utf-8'))
+        self.assertIn('nds_kirby_metal', held)
+        bodies = functions(self.sources()['nds_p4.c'])
+        self.assertIn('ndsP4KirbyLoseCopy(fp);', bodies['ndsP4OnInitFighter'])
+        lost = bodies['ndsP4KirbyLoseCopy'] + bodies['ndsKirbyMetalClear']
+        self.assertIn('ndsKirbyMetalClear(fp);', lost)
+        for word in held:
+            self.assertIn(f'fp->{word} = 0u;', lost)
 
 
 if __name__ == '__main__':
