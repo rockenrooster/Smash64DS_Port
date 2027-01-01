@@ -6,6 +6,7 @@ ROMs are in [docs/RELEASE/RELEASE_STATUS.md](docs/RELEASE/RELEASE_STATUS.md).
 
 | Version | On `master` since | UTC |
 | --- | --- | --- |
+| [January 1, 2027](#january-1-2027) | January 1, 2027, 10:03 AM CST | January 1, 16:03 |
 | [December 31, 2026](#december-31-2026) | December 31, 2026, 1:02 PM CST | December 31, 19:02 |
 | [December 25, 2026](#december-25-2026) | December 30, 2026, 8:08 AM CST | December 30, 14:08 |
 | [December 24, 2026](#december-24-2026) | December 30, 2026, with the version of December 25 | December 30, 14:08 |
@@ -13,7 +14,9 @@ ROMs are in [docs/RELEASE/RELEASE_STATUS.md](docs/RELEASE/RELEASE_STATUS.md).
 
 Wireless play needs the same version on every console. Saves from every version below keep working in the newer ones.
 
-## On `dev`, not released yet
+## January 1, 2027
+
+*Released 10:03 AM CST (16:03 UTC).*
 
 - **Crash's jump boxes work.** The metal boxes with an arrow in his Break the Targets and Board the Platforms launch him
   into the air, with their sound. Until now they were plain ground.

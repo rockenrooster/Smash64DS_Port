@@ -1,7 +1,7 @@
-**Latest version: December 31, 2026** (1:02 PM US Central, 19:02 UTC)
+**Latest version: January 1, 2027** (10:03 AM US Central, 16:03 UTC)
 
-- Giant Donkey Kong can be beaten again in the 1P Game.
-- The build no longer gets stuck at *setting up MSYS2*.
+- Crash's metal jump boxes launch him in Break the Targets and Board the Platforms.
+- Kirby no longer stays metal after he is knocked out.
 
 [Full changelog](CHANGELOG.md)
 
@@ -381,8 +381,8 @@ A build that matches these plays wirelessly with every other matching build of i
 
 | Version | Size | SHA-256 |
 | --- | --- | --- |
-| A | 124,227,584 bytes | `469a38f19c6b43f114506f14f99652949fe7d7d20a3df702e3419cd65a300d70` |
-| B | 131,264,512 bytes | `28328a59e4bb572204ef189537a6d39b9bf569cffdc5a6a86f1eea9ebd7ef82f` |
+| A | 124,228,608 bytes | `09b250197803d96e2fab21f29435df1431497b72a45a3b71ebc11ebfd58eac85` |
+| B | 131,264,512 bytes | `a6b485c0cc205beadc3aba4ec87f989c3e16a1844ef2df3b1b12b9cd53f53fd3` |
 
 Two clean builds in two empty folders (Windows 11) gave exactly these ROMs.
 

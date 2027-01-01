@@ -60,6 +60,32 @@ This file is the cursor: the first row that is not done is the next job.
 | Palutena: three glow masks | Ultimate effect images from a download | extract from `data.arc` |
 | Portraits, congratulations stills | the owner's art | check they are original, then commit |
 
+## Release of 2027-01-01: Crash's jump boxes, and Kirby's metal (`dev` and `master`)
+
+Two faults mended, nothing else changed for players: Crash's metal jump boxes did not launch him
+([issue 11](https://github.com/rockenrooster/Smash64DS_Port/issues/11)), and Kirby stayed metal after
+a knockout ([issue 13](https://github.com/rockenrooster/Smash64DS_Port/issues/13)).
+
+| | Version A | Version B |
+|---|---|---|
+| Size | 124,228,608 B | 131,264,512 B |
+| SHA-256 | `09b250197803d96e2fab21f29435df1431497b72a45a3b71ebc11ebfd58eac85` | `a6b485c0cc205beadc3aba4ec87f989c3e16a1844ef2df3b1b12b9cd53f53fd3` |
+| Build id | `9fca171e218876b7` | `1410cdeb1b1492a7` |
+| This PC (Windows 11) | 13 and 14 min | 19 and 18 min |
+
+- Built twice from the ZIP of `e7fa2ea4cc3` in empty folders with `build.cmd -Yes`: the same ROMs,
+  byte for byte. **On this PC only;** the miniserver has not built them.
+- **Saves** of the versions before go on. **Wireless:** both DS need this version.
+- **Checked before it:** 1,416 host tests, and the full test
+  ([longtest](../../scripts/tools/longtest/README.md)): 155 jobs, 151 of them clean. Three runs of
+  random buttons were flagged for the same kind of counters as the version before (sounds skipped
+  when every channel or the sound memory is in use). The fourth, four linked consoles, is the fault below.
+- **Known, not mended:** when Crash spins right on "GO!" of a sudden death, the swirl around him is
+  missing for four pictures (1/15 s). Seen with Bowser, Crash, Ike and Dedede on Hyrule Castle: 30
+  effect textures do not fit at the start and load just after "GO!"
+  (`ndsSCVSBattleEntryRetireStep`). The consoles stayed equal. That code is older than this release.
+- **Not checked:** this version on a real DS or DSi.
+
 ## Release of 2026-12-31: Giant Donkey Kong can be hit (`dev` and `master`)
 
 One fault of the version of 2026-12-25 mended, nothing else changed for players
