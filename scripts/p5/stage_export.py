@@ -96,6 +96,33 @@ def closure(rom: remix_rom.Rom, first: int) -> list[int]:
     return sorted(seen)
 
 
+# What a floor, wall or ceiling does is the low byte of its vertices' flags: the source's
+# sixteen materials (mp/mpdef.h MPMaterial), and of Surface.asm's added ones the bounce
+# (battleship_ftmain.c ndsP5FloorBounce). A board with any other has to wait for its code: the
+# jump boxes of Crash's boards were plain ground in the releases of December 2026.
+KNOWN_MATERIALS = frozenset([*range(16), 0x24])
+
+
+def materials(rom: remix_rom.Rom, slot, geometry) -> set[int]:
+    """The materials a stage's collision lines use (MPGeometryData)."""
+    fid, off = geometry
+    groups = struct.unpack_from(">H", rom.file_bytes(fid), off)[0]
+    vertices, ids, links, lines = (slot(fid, off + 4 * k) for k in range(1, 5))
+
+    def halves(ref, at: int, count: int) -> tuple:
+        return struct.unpack_from(f">{count}H", rom.file_bytes(ref[0]), ref[1] + at)
+
+    found = set()
+    for group in range(groups):
+        for kind in range(4):                       # MPLineInfo: a group's first line and count, by kind
+            first, count = halves(lines, group * 18 + 2 + kind * 4, 2)
+            for line in range(first, first + count):
+                start, points = halves(links, line * 4, 2)
+                for vertex in halves(ids, start * 2, points):
+                    found.add(halves(vertices, vertex * 6 + 4, 1)[0] & 0xFF)
+    return found
+
+
 def export_stage(rom: remix_rom.Rom, u32, u8, f32, row: dict, out: Path,
                  table=None) -> dict:
     rid = row["remix_id"]
@@ -137,6 +164,10 @@ def export_stage(rom: remix_rom.Rom, u32, u8, f32, row: dict, out: Path,
     wallpaper = slot(map_fid, hoff + 0x48)
     if geometry is None or wallpaper is None:
         raise ExportError(f"{row['name']}: header has no collision geometry or wallpaper")
+    unknown = materials(rom, slot, geometry) - KNOWN_MATERIALS
+    if unknown:
+        raise ExportError(f"{row['name']}: the port has no code for the floor material "
+                          f"{', '.join(f'{m:#x}' for m in sorted(unknown))} (Remix's src/Surface.asm)")
     files = closure(rom, map_fid)
     # A hazard's own files (the registry's hazard_files: Bowser's Stadium's
     # bomb header and the model it externs), outside the map's closure.

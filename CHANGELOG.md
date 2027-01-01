@@ -13,6 +13,12 @@ ROMs are in [docs/RELEASE/RELEASE_STATUS.md](docs/RELEASE/RELEASE_STATUS.md).
 
 Wireless play needs the same version on every console. Saves from every version below keep working in the newer ones.
 
+## On `dev`, not released yet
+
+- **Crash's jump boxes work.** The metal boxes with an arrow in his Break the Targets and Board the Platforms launch him
+  into the air, with their sound. Until now they were plain ground.
+  ([#11](https://github.com/rockenrooster/Smash64DS_Port/issues/11))
+
 ## December 31, 2026
 
 *Released 1:02 PM CST (19:02 UTC).*

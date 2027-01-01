@@ -184,6 +184,17 @@ void battleship_ftMainProcessHitCollisionStatsMain(GObj *fighter_gobj);
 #else
 #define ftMainProcessHitCollisionStatsMain battleship_ftMainProcessHitCollisionStatsMain
 #endif
+#if NDS_P5
+/* P5: Remix's get_struct_ (Surface.asm, patch at 0x800E5C74) looks for its bounce
+ * floor where the source looks up what a floor does to a fighter. The definition
+ * (its first argument's first token is the type) becomes the base, and the call
+ * in ftMainSearchGroundHit goes through ndsP5GetGroundHitObstacle, below the
+ * include. */
+static sb32 ndsP5GetGroundHitObstacle(FTStruct *fp, GRAttackColl **p_gr_attack_coll);
+#define ftMainGetGroundHitObstacle(a_, b_) NDS_P5_GROUND_HIT_##a_, b_)
+#define NDS_P5_GROUND_HIT_FTStruct ndsP5BaseFTMainGetGroundHitObstacle(FTStruct
+#define NDS_P5_GROUND_HIT_fp ndsP5GetGroundHitObstacle(fp
+#endif
 #define ftMainCheckAddGroundObstacle battleship_ftMainCheckAddGroundObstacle
 #define ftMainClearGroundObstacle battleship_ftMainClearGroundObstacle
 #define ftMainSetHitHazard battleship_ftMainSetHitHazard
@@ -460,6 +471,30 @@ void battleship_ftMainProcessHitCollisionStatsMain(GObj *fighter_gobj)
     ndsP5TrackHitObject(ftGetStruct(fighter_gobj)->player,
                         sFTMainHitLogs[0].attacker_gobj);
     ndsP5BaseFTMainProcessHitCollisionStatsMain(fighter_gobj);
+}
+
+#undef ftMainGetGroundHitObstacle
+#undef NDS_P5_GROUND_HIT_FTStruct
+#undef NDS_P5_GROUND_HIT_fp
+
+/* The metal jump boxes on Crash's two bonus boards, the only ones of the added
+ * boards with a floor the source does not know (Surface.asm add_surface(bounce)). */
+#define NDS_P5_FLOOR_BOUNCE 0x24u
+#define NDS_P5_BOUNCE_VEL_Y 130.0F   /* BOUNCE_Y_VELOCITY 0x4302 */
+#define NDS_P5_BOUNCE_FGM 0x5C2      /* sounds/misc/crate_bounce */
+
+static void ndsP5FloorBounce(FTStruct *fp);
+
+static sb32 ndsP5GetGroundHitObstacle(FTStruct *fp, GRAttackColl **p_gr_attack_coll)
+{
+    if (((fp->coll_data.floor_flags & MAP_VERTEX_MAT_MASK) == NDS_P5_FLOOR_BOUNCE) &&
+        (fp->damagefloor_wait == 0) && (fp->ga == nMPKineticsGround) &&
+        (fp->coll_data.floor_line_id != -1) && (fp->coll_data.floor_line_id != -2))
+    {
+        ndsP5FloorBounce(fp);
+        return FALSE;
+    }
+    return ndsP5BaseFTMainGetGroundHitObstacle(fp, p_gr_attack_coll);
 }
 #endif
 #undef ftNessSpecialLwProcAbsorb
@@ -926,3 +961,31 @@ void ftMainSetStatus(GObj *fighter_gobj, s32 status_id,
     }
 #endif
 }
+
+#if NDS_P5
+/* Surface.asm _bounce: what the move does when he is hit out of it, then a
+ * forward jump at the box's own speed, with his other jumps still to come. Here,
+ * behind the source's names, for the setter below that knows the added fighters. */
+static void NDS_COLD __attribute__((noinline)) ndsP5FloorBounce(FTStruct *fp)
+{
+    GObj *fighter_gobj = fp->fighter_gobj;
+    void (*proc_leave)(GObj *) = (fp->proc_damage != NULL) ? fp->proc_damage : fp->proc_trap;
+
+    if (proc_leave != NULL)
+    {
+        proc_leave(fighter_gobj);
+    }
+    ftParamResetFighterColAnim(fighter_gobj);
+    ftMainSetStatus(fighter_gobj, nFTCommonStatusJumpF, 0.0F, 1.0F, FTSTATUS_PRESERVE_NONE);
+    ftMainPlayAnimEventsAll(fighter_gobj);
+    fp->physics.vel_air.y = NDS_P5_BOUNCE_VEL_Y;
+    fp->physics.vel_damage_air.y = 0.0F;
+    fp->is_absorb = FALSE;
+    fp->absorb_lr = 0;
+    fp->is_goto_attack100 = FALSE;
+    fp->is_fastfall = FALSE;
+    fp->ga = nMPKineticsAir;
+    fp->jumps_used = 1;
+    func_800269C0_275C0(NDS_P5_BOUNCE_FGM);
+}
+#endif
